@@ -10,3 +10,7 @@ terraform.tfvars
 # The real TLS certificate, its key and the key's passphrase (2026-09-18).
 *.pem
 pass.txt
+
+# The certificate in its other encodings, and a saved plan — which carries every variable value.
+*.p7b
+*.tfplan

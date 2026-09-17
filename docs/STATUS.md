@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-18 — desktop 1.0.18 published, to the instance's new name.**
+
+The installer built on 2026-09-18 00:52 was still only on this disk; the newest release the instance
+offered was **1.0.16**, built for `note.cluster6.internal`, which is not an address any more. 1.0.18
+is the first one carrying the real name — `build-defaults.json` inside the asar is
+`{"url": "https://note.example.org"}`, checked in the artefact rather than assumed from
+the build command — and 1.0.17 stays unpublished, as ADR 0198 says. Same procedure as the 1.0.16
+entry below: the dry run picked exactly `Note Setup 1.0.18.exe`, the feed's `sha512` equals the build's,
+the download **through the public name** is byte-identical (130,991,573 bytes), and the one-day
+`releases:write` token was revoked (204). Server side unchanged.
+
+**An installed app does not follow the move, and cannot be made to from the server.** `note:configure`
+is reachable only from the first-run page, and that page shows only when no server is saved
+(`main.ts:955`), so a new installer's baked address merely prefills a field nobody will see. Every
+app still pointed at `note.cluster6.internal` therefore needs, by hand: quit from the tray, delete
+`%APPDATA%\Note` (the saved address is `session.json`; the rest is the old instance's local copy,
+which the switch path would clear anyway), install 1.0.18, and sign in again. Anything queued in the
+outbox is lost either way — a server change clears it by design — and the hosts entry and the old
+instance CA can go with it.
+
 **2026-09-17 — a workflow can be exported, and a wiki page embedded in a document is boxed.**
 
 Two bugs reported by eye, both one declaration deep.

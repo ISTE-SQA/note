@@ -194,7 +194,7 @@ to run.
 
 What the container gate does **not** cover, and where those still live: `test:e2e`, `test:desktop`
 and `test:offline` need a browser and a running stack, and `deps:audit` verifies a constraint on
-*resolution* that a `npm ci` from a committed lockfile never exercises. §6 is unchanged for them.
+_resolution_ that a `npm ci` from a committed lockfile never exercises. §6 is unchanged for them.
 
 One thing this rests on: `.gitattributes` makes the working tree LF everywhere. Without it a Windows
 checkout is CRLF on disk, `oxfmt --check` reports every file in the repository as unformatted, and

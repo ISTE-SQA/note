@@ -361,6 +361,17 @@ The first version of the scan passed that second case: `kubernetes_resources` wi
 
 A rule with no backend (`/api/internal`) answers **500** on NGF — a refusal, like Traefik's 503.
 
+### cluster6 is on a real name and a public certificate (2026-09-18, ADR 0198)
+
+`https://note.example.org` on `192.0.2.51`, under a GÉANT/HARICA certificate valid
+until **2027-04-03**. `tls_secret_name = "note-tls"` with **`tls_ca_secret_name` empty**: the Secret is
+the operator's, so no Issuer and no Certificate are created, and the apply that made the move
+destroyed the pair that used to issue the self-signed one. The Secret holds the leaf **followed by its
+intermediate** — a leaf alone validates only where `GEANT TLS ECC 1` is already held.
+
+Nothing renews it. The section below is what an instance with no DNS name still does, and is how
+cluster6 was served until this date; it is no longer what cluster6 does.
+
 ### Serving on an address, with a CA of the instance's own
 
 `public_host` may be an IPv4 address, for an instance with no DNS name yet. The Gateway API's
@@ -385,7 +396,8 @@ Issuer.
 handle a permitted-IP name constraint, so an instance served on its address under an IP-constrained CA
 works in a browser and not in the app. cluster6 therefore moved on 2026-09-13 from the bare
 `192.0.2.12` to a name, `note.cluster6.internal` — which exists in no DNS, only in a hosts file —
-under a CA permitting `DNS:note.cluster6.internal` and excluding all of IPv4 and IPv6. The IP form
+under a CA permitting `DNS:note.cluster6.internal` and excluding all of IPv4 and IPv6. (That was the
+last step before the real name above; both of them are history for cluster6 now.) The IP form
 below is kept because the configuration still supports it; it is the browser-only form. The script closes off every name type it was not given a name of — with only an IP, DNS is
 permitted under `invalid` alone and IPv6 is excluded — because a constraint on one type says nothing
 about another. The key goes into the Secret and nowhere else.

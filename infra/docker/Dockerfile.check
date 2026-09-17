@@ -22,9 +22,9 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 
 # ---------------------------------------------------------------------------------------------
-# check — the three static gates. Separate RUN lines so a failure names itself.
+# deps — the tree and its node_modules, which is also what `--format` runs the formatters out of.
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS check
+FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 
 COPY . .
@@ -34,6 +34,10 @@ COPY . .
 # nothing, so the cooldown has nothing to constrain.
 RUN npm ci --no-audit --no-fund
 
+# ---------------------------------------------------------------------------------------------
+# check — the three static gates. Separate RUN lines so a failure names itself.
+# ---------------------------------------------------------------------------------------------
+FROM deps AS check
 RUN npm run typecheck
 RUN npm run lint:check
 RUN npm run format:check

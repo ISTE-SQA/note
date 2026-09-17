@@ -44,6 +44,13 @@ export class TotpRequiredError extends Error {
     }
 }
 
+/**
+ * How recently the session must have begun for an account with no password to be let past
+ * re-authentication. Long enough to find the settings panel after signing in, short enough that a
+ * token lifted from somewhere is past it.
+ */
+const freshSignInMs = 5 * 60 * 1000;
+
 export function toAdminUserDto(row: UserRow): AdminUser {
     return { ...toUserDto(row), disabledAt: row.disabledAt?.toISOString() ?? null };
 }
@@ -640,9 +647,12 @@ export class AuthService {
     /** Drops sessions that can no longer be used. Scheduled once BullMQ exists (Milestone 4). */
     async pruneSessions(): Promise<number> {
         const cutoff = new Date(Date.now() - 7 * 24 * 3600_000);
+        // Dead for a week rather than dead, for both columns. A row is also the evidence of when its
+        // family began — see {@link requireFreshSignIn} — so deleting an expired one the moment it
+        // expires could make a family that has been alive for a month look like a fresh sign-in.
         const deleted = await this.db
             .delete(sessions)
-            .where(or(lt(sessions.expiresAt, new Date()), lt(sessions.revokedAt, cutoff)))
+            .where(or(lt(sessions.expiresAt, cutoff), lt(sessions.revokedAt, cutoff)))
             .returning({ id: sessions.id });
         return deleted.length;
     }
@@ -659,7 +669,6 @@ export class AuthService {
         return new Set(revoked.map((row) => row.familyId)).size;
     }
 
-    /** Re-asks for the password before handing out or taking away a second factor. */
     /**
      * Proves the person at the keyboard owns the account, before it is handed a lasting credential.
      *
@@ -669,18 +678,26 @@ export class AuthService {
      * out of a log, plugin code running in the page — could plant a credential that survived the
      * owner rotating everything they knew about (security audit 2026-09-07, M4).
      *
-     * An account with no password is the one case this cannot ask: it signs in through an identity
-     * provider or through the passkeys it already has, and demanding a password it has never had
-     * would leave it unable to add a second one. Nothing reachable today creates such an account —
-     * every path sets a password — so this is the branch that keeps the rule honest if one ever does.
+     * An account with no password cannot be asked for one: it signs in through an identity provider
+     * or through the passkeys it already has, and demanding a password it has never had would leave
+     * it unable to add a second one. That branch used to return, which is the whole gate missing for
+     * exactly the accounts a stolen access token is most useful against (security review 2026-09-17,
+     * L1). What it is asked for instead is a **sign-in a few minutes old**: the session family this
+     * request arrived on began when somebody proved they hold the passkey or the identity, and that
+     * proof is what the password would have been standing in for. A token taken from a log, a page
+     * or an unlocked screen is on a family that began hours ago.
+     *
+     * A passkey assertion asked for here and now would be better, and needs a flow in the client that
+     * does not exist; the window is the signal the server already has.
      */
-    async reauthenticate(userId: string, password: string | undefined): Promise<void> {
+    async reauthenticate(userId: string, password: string | undefined, familyId?: string): Promise<void> {
         const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
         if (!user) {
             throw unauthorized("Account no longer exists");
         }
         if (!user.passwordHash) {
-            this.log.info({ userId }, "an account with no password of its own was let past re-authentication");
+            await this.requireFreshSignIn(userId, familyId);
+            this.log.info({ userId }, "an account with no password proved itself by having just signed in");
             return;
         }
         if (!password) {
@@ -691,6 +708,32 @@ export class AuthService {
         }
         if (!(await verifyPassword(user.passwordHash, password))) {
             throw unauthorized("That is not your password");
+        }
+    }
+
+    /**
+     * That the session this request arrived on began within {@link freshSignInMs}.
+     *
+     * The family's oldest surviving row is when it began: a refresh rotates the row and keeps the
+     * family, so `min(issued_at)` over the family is the moment somebody actually signed in. The one
+     * thing that could make an old family look young is pruning its early rows, which is why
+     * {@link pruneSessions} keeps a row until it has been dead for a week — an old family therefore
+     * still has a row from at least that long ago, or none at all.
+     */
+    private async requireFreshSignIn(userId: string, familyId: string | undefined): Promise<void> {
+        const [row] = familyId
+            ? await this.db
+                  .select({ startedAt: sql<Date | null>`min(${sessions.issuedAt})` })
+                  .from(sessions)
+                  .where(and(eq(sessions.userId, userId), eq(sessions.familyId, familyId)))
+            : [];
+        const startedAt = row?.startedAt ? new Date(row.startedAt).getTime() : 0;
+        if (Date.now() - startedAt > freshSignInMs) {
+            this.log.warn(
+                { userId, familyId },
+                "refused re-authentication on an old session of a passwordless account"
+            );
+            throw unauthorized("Sign in again before changing how this account is signed into");
         }
     }
 

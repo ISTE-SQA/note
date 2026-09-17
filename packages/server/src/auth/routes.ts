@@ -496,7 +496,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             // spends: single-use, five minutes, bound to this account. Asking here rather than at
             // registration also puts the question before the authenticator's prompt instead of
             // after it, which is the order the person is expecting to answer them in.
-            await app.authService.reauthenticate(request.principal!.userId, request.body.password);
+            await app.authService.reauthenticate(
+                request.principal!.userId,
+                request.body.password,
+                request.principal!.familyId
+            );
             return app.passkeys.registrationChallenge(request.principal!.userId);
         }
     );

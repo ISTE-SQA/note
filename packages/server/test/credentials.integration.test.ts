@@ -348,6 +348,51 @@ describe("passkeys", () => {
         expect(missing.statusCode).toBe(401);
     });
 
+    it("asks an account with no password for a sign-in minutes old instead", async () => {
+        /*
+         * The branch that used to return outright (security review 2026-09-17, L1). An account that
+         * signs in by passkey alone has no password to be asked for, and a stolen access token was
+         * therefore all it took to enrol another passkey on it — a credential that survives everything
+         * the owner can rotate. What it is asked for instead is the one proof the server already
+         * holds: this session began when somebody presented the passkey.
+         */
+        const token = await signIn();
+        await db
+            .update(users)
+            .set({ passwordHash: null })
+            .where(sql`${users.id} = ${userId}`);
+
+        try {
+            const fresh = await app.server.inject({
+                method: "POST",
+                url: "/api/auth/passkeys/challenge",
+                headers: as(token),
+                payload: {}
+            });
+            expect(fresh.statusCode).toBe(200);
+
+            // The same token, on a session that began this morning.
+            await db
+                .update(sessions)
+                .set({ issuedAt: new Date(Date.now() - 6 * 3600_000) })
+                .where(sql`${sessions.userId} = ${userId}`);
+            const stale = await app.server.inject({
+                method: "POST",
+                url: "/api/auth/passkeys/challenge",
+                headers: as(token),
+                payload: {}
+            });
+            expect(stale.statusCode).toBe(401);
+            expect(stale.json().error.message).toMatch(/Sign in again/);
+        } finally {
+            // Restored whatever happened above: everything after this signs in with the password.
+            await db
+                .update(users)
+                .set({ passwordHash: await hashPassword(password) })
+                .where(sql`${users.id} = ${userId}`);
+        }
+    });
+
     it("issues a registration challenge that carries this account, and can be used once", async () => {
         const token = await signIn();
         const challenge = await app.server.inject({

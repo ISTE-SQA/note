@@ -22,6 +22,7 @@ import {
     nextTick,
     onBeforeUnmount,
     onMounted,
+    ref,
     useTemplateRef,
     watch,
     type Component,
@@ -191,14 +192,6 @@ useIntersectionObserver(
     { root: scroller, rootMargin: "400px" }
 );
 
-/** Enter opens the top hit — the results are already there to be picked from. */
-function openFirstHit(): void {
-    const first = hits.value[0];
-    if (first) {
-        void openSearchHit(first, { query: term.value });
-    }
-}
-
 // --- what to offer when nothing is being searched -----------------------------------------------
 
 /** Enough to be a shortcut, few enough that the page is still mostly white space. */
@@ -217,6 +210,84 @@ const suggestions = computed(() =>
         .filter((container): container is NonNullable<typeof container> => container !== undefined)
         .slice(0, suggestionLimit)
 );
+
+// --- the keyboard -------------------------------------------------------------------------------
+
+/**
+ * Which row the arrow keys are on: an index into what the page is listing right now — the results
+ * while something is asked, the suggestions while nothing is — or `-1` for none.
+ *
+ * The same walk as `ContainerSearchPanel`: up and down move, the list wraps, Enter opens the row that
+ * is marked and the top one when none is. The caret stays in the box throughout, so typing carries on
+ * from wherever the arrows left off.
+ */
+const cursor = ref(-1);
+
+/** The rows the arrows walk, whichever list is on the page. */
+const rowCount = computed(() =>
+    hits.value.length > 0 ? hits.value.length : idle.value ? suggestions.value.length : 0
+);
+
+// A new question is a new list, and a mark left on row nine of the old one names nothing in it. Not
+// the hits themselves: a next page arriving under the marked row must leave it where it is.
+watch([term, () => JSON.stringify(filters), idle], () => {
+    cursor.value = -1;
+});
+watch(rowCount, (count) => {
+    if (cursor.value >= count) {
+        cursor.value = -1;
+    }
+});
+
+const results = useTemplateRef<HTMLElement>("results");
+
+function move(delta: number): void {
+    const count = rowCount.value;
+    if (count === 0) {
+        return;
+    }
+    // From no mark, down is the first row and up is the last.
+    const next = cursor.value === -1 ? (delta > 0 ? 0 : count - 1) : cursor.value + delta;
+    cursor.value = ((next % count) + count) % count;
+    void nextTick(() => {
+        results.value?.querySelector("[data-active=true]")?.scrollIntoView({ block: "nearest" });
+    });
+}
+
+/** Enter: the marked row, or the top hit — the results are already there to be picked from. */
+function openMarked(): void {
+    if (hits.value.length > 0) {
+        const hit = hits.value[cursor.value] ?? hits.value[0];
+        if (hit) {
+            void openSearchHit(hit, { query: term.value });
+        }
+        return;
+    }
+    const suggestion = idle.value ? suggestions.value[cursor.value] : undefined;
+    if (suggestion) {
+        void openContainer(suggestion.id, { exact: true });
+    }
+}
+
+function onKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) {
+        return;
+    }
+    switch (event.key) {
+        case "ArrowDown":
+            move(1);
+            break;
+        case "ArrowUp":
+            move(-1);
+            break;
+        case "Enter":
+            openMarked();
+            break;
+        default:
+            return;
+    }
+    event.preventDefault();
+}
 
 function iconOf(container: { icon: string | null; type: string }): Component {
     return containerIcon(container);
@@ -274,7 +345,7 @@ function pathOf(containerId: string): string {
                     placeholder="Search everything you can read"
                     aria-label="Search everything you can read"
                     data-testid="start-search-input"
-                    @keydown.enter.prevent="openFirstHit"
+                    @keydown="onKeydown"
                 />
                 <Loader2
                     v-if="status === 'loading'"
@@ -296,17 +367,18 @@ function pathOf(containerId: string): string {
         </div>
 
         <ScrollArea ref="resultsArea" class="min-h-0 flex-1">
-            <div class="mx-auto flex w-full max-w-2xl flex-col gap-3 px-6 pb-12">
+            <div ref="results" class="mx-auto flex w-full max-w-2xl flex-col gap-3 px-6 pb-12">
                 <p v-if="error" class="rounded-md border border-destructive/40 p-4 text-sm text-destructive">
                     {{ error }}
                 </p>
 
                 <ul class="flex flex-col gap-1" data-testid="search-results">
-                    <li v-for="hit in hits" :key="hit.containerId">
+                    <li v-for="(hit, index) in hits" :key="hit.containerId">
                         <button
                             type="button"
-                            class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50"
+                            class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
                             data-testid="search-hit"
+                            :data-active="index === cursor"
                             @click="openSearchHit(hit, { query: term })"
                         >
                             <PluginHitRow
@@ -349,11 +421,12 @@ function pathOf(containerId: string): string {
                         Jump back in
                     </p>
                     <ul class="flex flex-col gap-1" data-testid="start-suggestions">
-                        <li v-for="container in suggestions" :key="container.id">
+                        <li v-for="(container, index) in suggestions" :key="container.id">
                             <button
                                 type="button"
-                                class="flex w-full items-center gap-2 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:border-border hover:bg-accent/50"
+                                class="flex w-full items-center gap-2 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
                                 data-testid="start-suggestion"
+                                :data-active="index === cursor"
                                 :data-container-id="container.id"
                                 @click="openContainer(container.id, { exact: true })"
                             >

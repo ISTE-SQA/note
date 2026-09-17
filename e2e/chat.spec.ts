@@ -271,10 +271,11 @@ test.describe("a room bigger than the window", () => {
         await page.keyboard.press("Enter");
         await page.waitForTimeout(1500);
 
-        // No line opened under the card. With the keymaps the other way round this is `before + "\n"`,
-        // and the message never goes. (The fixture's server is `chat.invalid`, so the send is
-        // attempted and fails — what is asserted here is that Return was a send at all.)
-        expect(await doc()).toBe(before);
+        // Sent, so the box is empty: since ADR 0190 the draft becomes a pending row the moment Return
+        // is a send, whether or not the fixture's `chat.invalid` server then takes it. With the keymaps
+        // the other way round this is `before + "\n"`, and the message never goes.
+        expect(before).toContain("before");
+        await expect.poll(doc).toBe("");
     });
 
     /**

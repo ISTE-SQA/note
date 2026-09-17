@@ -137,8 +137,20 @@
      * types that scale arbitrarily. A type that knows how wide it is says so
      * (`ContainerTypeImpl.embedSize`) and is sized to what it drew instead. Either way a width dragged
      * onto one embed overrides both (`embed-resize.ts`).
+     *
+     * **A fraction of the page's measure, and not a constant.** It was `32rem` beside a measure of
+     * `84rem`, so a document quoted in a document was a 512px card with a 430px column of text in it,
+     * a third of the width of the paragraph directly above — text that wrapped four times where the
+     * page around it wrapped once, which reads as a rendering fault rather than as a quotation.
+     * Reported on 2026-09-17 with the wiki's page, which had the opposite fault for the same reason:
+     * the two numbers were independent, so nothing kept them in any relation at all.
+     *
+     * Five eighths is what a card wants to be: wide enough that prose inside it is prose, and inset
+     * from the column either side by enough that it reads as an object *in* the page rather than as
+     * the page. Stated as a ratio so that it stays that way if the measure is ever changed — which is
+     * the whole of what went wrong here.
      */
-    --note-embed-measure: 32rem;
+    --note-embed-measure: calc(var(--note-measure, 84rem) * 0.625);
 }
 
 /*
@@ -919,7 +931,7 @@
      */
     contain: inline-size;
     /* Not the whole page, unless the page is small. See `--note-embed-measure`. */
-    max-inline-size: var(--note-embed-measure, 32rem);
+    max-inline-size: var(--note-embed-measure, 52rem);
 }
 
 /*
@@ -945,10 +957,14 @@
 /*
  * A type that is *part of the page it is on* takes the page's width.
  *
- * It is the answer for the things that also refuse the card — a wiki page rendered as the document
- * around it, a citation in the sentence quoting it — and it is not the same statement as `natural`.
- * Those are prose, and prose has no natural width; capped at the embed measure they would be a column
- * of text narrower than the column of text containing it, with no border on screen to say why.
+ * It is the answer for the things that also refuse the card — a citation in the sentence quoting it, a
+ * reference badge — and it is not the same statement as `natural`. Those are prose, and prose has no
+ * natural width; capped at the embed measure they would be a column of text narrower than the column
+ * of text containing it, with no border on screen to say why.
+ *
+ * **The refusal is the point, not the page-likeness.** A card drawn at the page's width is a border
+ * on the page's own measure, which is a frame that frames nothing — the wiki's page asked for this
+ * and got exactly that (`plugins/mediawiki`, 2026-09-17). A type with chrome wants `measure`.
  */
 .cm-note-embed-block > .cm-note-embed[data-note-embed-size="page"],
 .note-embed[data-note-embed-size="page"] {

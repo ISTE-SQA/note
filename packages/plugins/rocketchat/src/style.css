@@ -156,9 +156,9 @@
 /*
  * A quoted message is as wide as what it says, up to the width of the message quoting it.
  *
- * The embed measure (`--note-embed-measure`, 32rem) is right for a drawing or a page, which would
- * otherwise take the whole room. A quote is a sentence, and capped at 32rem beside a transcript twice
- * that wide it wrapped its own header — name, handle, time, room — into a column with half the card
+ * The embed measure (`--note-embed-measure`) is right for a drawing or a page, which would otherwise
+ * take the whole room. A quote is a sentence, and capped at a card's width beside a transcript wider
+ * than that it wrapped its own header — name, handle, time, room — into a column with half the card
  * empty. `fit-content` gives it the width it needs and no more, which is `natural`'s rule
  * (`editor-document/style.css`) and needs the same trade: the containment goes, which a message can
  * afford because nothing in one is wider than the text around it.

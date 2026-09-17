@@ -146,13 +146,21 @@ const page: ContainerTypeImpl = {
      */
     embedChrome: "card",
     /**
-     * At the page's width, inside that card.
+     * At a card's width, which is **not** the page's.
      *
-     * Not the embed measure: prose inside prose in a column narrower than the one containing it reads
-     * as a rendering fault, and an article is long enough that the narrowing costs real lines. The
-     * card's border is what explains the frame; the width does not have to.
+     * It asked for `page` on the argument that prose inside prose, in a column narrower than the one
+     * containing it, reads as a rendering fault — and that is a true argument about an embed with no
+     * card. This one has a card, one line above: `page` is documented as the answer for a type that
+     * refuses the chrome *because it is prose*, and a mirrored page is the opposite of that. Given the
+     * whole column the card's border landed exactly on the page's own measure, so a quoted article was
+     * indistinguishable from the document quoting it except for a caption strip — 1344px of card in a
+     * 1344px column (reported 2026-09-17).
+     *
+     * The narrowing the old comment worried about is real and is what the border is for; it costs
+     * lines only if the measure and the embed measure are unrelated, which since the same report they
+     * are not (`--note-embed-measure`).
      */
-    embedSize: "page",
+    embedSize: "measure",
     /**
      * The page as prose (§5's `toText`), which is what the agent is given and what search indexes.
      *

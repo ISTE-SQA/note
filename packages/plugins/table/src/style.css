@@ -256,12 +256,12 @@
 /*
  * **An embed in a cell asks the column for room.**
  *
- * A card in a document is 32rem wide and takes that width from the page. In a cell there is no page:
- * the column is as wide as its *text*, and `contain: inline-size` on the card — which is what stops an
- * embedded table dragging the document it is in off the side of the window — means the thing inside it
- * contributes no width at all. So a directory dropped into a cell was drawn 98px wide and 723px tall,
- * every word of its empty state broken one letter to a line, in a cell that had been 113 by 33. It is
- * the same card that measures 512 by 166 one paragraph above the table.
+ * A card in a document is the embed measure wide and takes that width from the page. In a cell there
+ * is no page: the column is as wide as its *text*, and `contain: inline-size` on the card — which is
+ * what stops an embedded table dragging the document it is in off the side of the window — means the
+ * thing inside it contributes no width at all. So a directory dropped into a cell was drawn 98px wide
+ * and 723px tall, every word of its empty state broken one letter to a line, in a cell that had been
+ * 113 by 33. It is the same card that fills the embed measure one paragraph above the table.
  *
  * A minimum is the whole fix, and it is a minimum rather than a width because the column is still the
  * one that decides: automatic table layout takes the cell's min-content as the floor and gives the

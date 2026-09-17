@@ -962,7 +962,7 @@ test.describe("the document editor", () => {
      *   container in a tab. Hence the aim at the *bottom* of the second cell, and the tab count.
      * - A card takes its width from the page it is on, and a cell is not a page: the embed was drawn
      *   98px wide and 723px tall, one letter to a line, in a cell that had been 113 by 33. The same
-     *   card one paragraph above the table is 512 by 166.
+     *   card one paragraph above the table fills the embed measure.
      *
      * The width is asserted as a floor rather than a number because it is one: `--note-table-embed-min`
      * is what the column is asked for, and automatic table layout gives it that or more.

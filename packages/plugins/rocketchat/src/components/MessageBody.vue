@@ -149,7 +149,7 @@ async function quotesThisRoom(containerId: string, element: HTMLElement): Promis
     const target = await maybeContainer(props.ctx.containers, containerId).catch(() => undefined);
     if (target?.type === "rocketchat-message") {
         // Any quoted message, from this room or another: a line of speech rather than a page, so
-        // the card is sized to what it says (`style.css`) instead of the embed measure's 32rem.
+        // the card is sized to what it says (`style.css`) instead of the embed measure.
         element.dataset.chatMessageEmbed = "";
     }
     if (!props.container.parentId) {

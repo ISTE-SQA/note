@@ -206,10 +206,16 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * it is a promise that the type's *minimum* width is modest, because the host stops constraining
      * the width in order to ask; a type whose content cannot be made narrower should not.
      *
-     * `page` means "I am part of the page, and the page's width is mine" — a wiki page rendered as the
-     * document around it, a citation in a sentence. It is the answer for anything that also sets
-     * `embedChrome: "none"` *because it is prose*: a cap with no card to explain it is a column of
-     * text that is narrower than the column of text it is inside, for no reason a reader can see.
+     * `page` means "I am part of the page, and the page's width is mine" — a citation in a sentence, a
+     * reference badge. It is the answer for anything that also sets `embedChrome: "none"` *because it
+     * is prose*: a cap with no card to explain it is a column of text that is narrower than the column
+     * of text it is inside, for no reason a reader can see.
+     *
+     * **A type that draws a card does not want this**, however page-like what it draws is. The card's
+     * border is drawn at the width it is given, so at the page's width it lands on the page's own
+     * measure and the frame stops being a frame: the wiki's page asked for `page` and was a card the
+     * exact width of the document quoting it. `measure` is the answer there, and the border is what
+     * explains the narrowing.
      *
      * Whichever is chosen, the person reading has the last word: a width dragged onto one embed is
      * written into the document and overrides this (`EmbedRef.width`).

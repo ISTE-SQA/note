@@ -876,6 +876,54 @@ test.describe("the shell", () => {
         await expect(tip).toHaveCount(0);
     });
 
+    /**
+     * A settings section is only as wide as the pane, however long a line inside it is.
+     *
+     * The bug this is written for: the pane is the shrinking half of the dialog's row, and a flex item
+     * whose `min-width` is `auto` cannot be narrower than its content — so one trash row naming a
+     * container four folders down made the pane 1,609px inside a 1,024px dialog, which clips
+     * `overflow-hidden` and takes Restore and Delete with it. Every row still passed its unit test:
+     * the markup had `truncate` on it throughout, and truncation is unreachable while the box is free
+     * to grow. Hence a real browser and two assertions about geometry rather than about text.
+     */
+    test("keeps a deep path in the trash inside the settings dialog", async ({ page }) => {
+        const auth = { headers: { authorization: `Bearer ${admin.token}` } };
+        let parent = fixtureParent;
+        for (const folder of ["Engineering handbook", "Platform team", "Weekly sync notes archive"]) {
+            parent = await createContainer(admin, parent, "directory", `${folder} ${Date.now()}`);
+        }
+        const doomed = await createContainer(admin, parent, "document", `Draft ${Date.now()}`);
+        expect((await admin.api.delete(`/api/containers/${doomed}`, auth)).ok()).toBeTruthy();
+
+        await signIn(page);
+        await page.getByTestId("rail-settings").click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "Trash" }).click();
+        const row = page.getByTestId(`trash-entry-${doomed}`);
+        await expect(row).toBeVisible();
+
+        const pane = await dialog.boundingBox();
+        const entry = await row.boundingBox();
+        expect(pane).not.toBeNull();
+        expect(entry).not.toBeNull();
+        // Inside the dialog, with a pixel of tolerance for the border the two boxes share.
+        expect(entry!.x + entry!.width).toBeLessThanOrEqual(pane!.x + pane!.width + 1);
+        // And the row's two buttons with it — being drawn is not the same as being reachable, and what
+        // put them out of reach was the dialog's own `overflow-hidden` rather than the window's edge.
+        for (const button of [`trash-restore-${doomed}`, `trash-purge-${doomed}`]) {
+            const box = await page.getByTestId(button).boundingBox();
+            expect(box).not.toBeNull();
+            expect(box!.x + box!.width).toBeLessThanOrEqual(pane!.x + pane!.width + 1);
+        }
+
+        // What gives way is the path, never the date: a row is read for when the thing goes.
+        await expect(row).toContainText(/deleted (in \d+ days|tomorrow)/);
+
+        await page.getByTestId(`trash-purge-${doomed}`).click();
+        await page.getByRole("button", { name: "Delete permanently" }).click();
+        await expect(row).toHaveCount(0);
+    });
+
     test("gives a plugin's editor its own keys but never the shell's", async ({ page }) => {
         await resetLayout(admin);
         const title = `Shortcut ${Date.now()}`;

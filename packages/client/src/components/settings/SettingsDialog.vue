@@ -114,7 +114,14 @@ function show(key: SettingsSection): void {
                     </button>
                 </nav>
 
-                <ScrollArea class="min-h-0 flex-1">
+                <!--
+                    `min-w-0` because this is the shrinking half of a row: without it the flex item's
+                    automatic minimum is its content's, so one long line inside a section — a deep path
+                    in the trash, a token, an origin — widens this pane past the dialog, which clips it
+                    and takes the buttons on the right of every row with it. Truncation inside a section
+                    can only work once the pane itself is allowed to be narrower than what it holds.
+                -->
+                <ScrollArea class="min-h-0 min-w-0 flex-1">
                     <div class="p-5">
                         <!-- The dialog's content is unmounted when it closes, so a section that loads
                              from the API does so again on every open rather than showing a list that

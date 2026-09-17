@@ -223,10 +223,19 @@ onMounted(load);
                         <div class="truncate text-sm font-medium">
                             {{ entry.container.title || "Untitled" }}
                         </div>
-                        <div class="truncate text-xs text-muted-foreground">
-                            <template v-if="entry.path.length > 0">{{ entry.path.join(" / ") }} · </template>
-                            <template v-if="entry.contained > 0"> with {{ entry.contained }} inside · </template>
-                            {{ when(entry.deletedAt) }} · {{ remaining(entry) }}
+                        <!--
+                            The path is what gives way, and the dates are what do not. A row is read
+                            for when the thing goes, so "deleted in 7 days" must survive a path deep
+                            enough to fill the line — put one `truncate` across the whole sentence and
+                            a folder four levels down pushes the only number here off the end.
+                        -->
+                        <div class="flex gap-1 overflow-hidden text-xs text-muted-foreground">
+                            <span v-if="entry.path.length > 0" class="truncate">{{ entry.path.join(" / ") }}</span>
+                            <span class="shrink-0 whitespace-nowrap">
+                                <template v-if="entry.path.length > 0">· </template>
+                                <template v-if="entry.contained > 0">with {{ entry.contained }} inside · </template>
+                                {{ when(entry.deletedAt) }} · {{ remaining(entry) }}
+                            </span>
                         </div>
                     </div>
                     <Button

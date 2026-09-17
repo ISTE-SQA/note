@@ -196,6 +196,18 @@ export class AgentRuntime {
     constructor(private readonly deps: RuntimeDeps) {}
 
     /**
+     * The guard a turn is written under, asked without starting one.
+     *
+     * Exists because {@link begin} is not the only way into a running turn: steering appends to the
+     * row of one that is already going, and that path never asked (security review 2026-09-17, L2).
+     * It lives here rather than in `turns.ts` so that the two doors ask the same question of the same
+     * service, which is what ADR 0002's "one guard" means in practice.
+     */
+    async authorize(userId: string, chatId: string): Promise<void> {
+        await this.deps.acl.require(userId, chatId, "edit");
+    }
+
+    /**
      * Prepares a turn: the guard, the model, and the user's message in the tree.
      *
      * Separate from advancing it because it happens **once**, before the work is durable, and it is
@@ -205,7 +217,7 @@ export class AgentRuntime {
     async begin(request: TurnRequest): Promise<{ node: ChatNode; state: TurnState }> {
         // Writing into a chat is a write. The guard runs here, once, before anything is stored —
         // every tool the turn goes on to call runs it again for its own container.
-        await this.deps.acl.require(request.userId, request.chatId, "edit");
+        await this.authorize(request.userId, request.chatId);
         const chat = await this.deps.chats.ensure(request.userId, request.chatId);
         const model = request.model ?? chat.model ?? this.deps.provider.defaultModel();
 

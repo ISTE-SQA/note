@@ -35,6 +35,17 @@ import type { AgentRuntime, TurnQuestion, TurnRequest, TurnState } from "./runti
 const maxAttempts = 3;
 
 /**
+ * How much may be waiting for one running turn: messages, and bytes of them.
+ *
+ * Sixteen is far more than a person types while a turn runs and few enough that the round which
+ * reads them is still a conversation rather than a wall. The byte bound is what actually protects the
+ * next model round, since one frame may carry 100,000 characters: a megabyte holds any single frame
+ * the protocol allows, whatever it is encoded in, and several ordinary ones.
+ */
+const maxSteeringEntries = 16;
+const maxSteeringBytes = 1024 * 1024;
+
+/**
  * How long a `running` turn may go without writing anything before the heartbeat gives up on it.
  *
  * Generous, because the thing it must not interrupt is a slow model: a queue in front of a busy GPU
@@ -322,6 +333,15 @@ export class AgentTurns {
      * next turn when it settles.
      */
     async steer(request: TurnRequest): Promise<void> {
+        /*
+         * The chat's own guard, first and for both outcomes. Queuing matched the chat id and the user
+         * id and nothing else, so a grantee whose access was taken away mid-turn went on steering the
+         * turn they had started — writes into somebody else's transcript, since every tool the turn
+         * calls still checks its own container (security review 2026-09-17, L2). `send` asks the same
+         * question through `begin`; asking here as well costs one walk on a path a person takes by
+         * hand.
+         */
+        await this.deps.runtime.authorize(request.userId, request.chatId);
         if (await this.queueSteering(request)) {
             return;
         }
@@ -335,15 +355,47 @@ export class AgentTurns {
         }
     }
 
-    /** Appends to the running turn's queue, answering whether there was a turn to append to. */
+    /**
+     * Appends to the running turn's queue, answering whether there was a turn to append to.
+     *
+     * **The queue is bounded, in the `where` rather than around it** (security review 2026-09-17, L3).
+     * Everything here is handed to the model at the next round boundary, and nothing counted it: a
+     * frame is 100,000 characters and a script could send them as fast as the socket takes them, so a
+     * turn's next round was whatever had been written since the last one. The bound is part of the
+     * update because two frames can be appending at once, on two instances — a read followed by a
+     * write would let both through and the column is the only place the count actually is.
+     *
+     * An update that changes nothing is either "no turn" or "that turn's queue is full", and the two
+     * want different answers, so the row is asked about afterwards. Refused rather than dropped: a
+     * message the person typed that goes nowhere silently is the failure this whole path exists to
+     * avoid.
+     */
     private async queueSteering(request: TurnRequest): Promise<boolean> {
         const entry = JSON.stringify([{ id: request.userNodeId, text: request.text }]);
         const [queued] = await this.deps.db
             .update(chatTurns)
             .set({ steering: sql`${chatTurns.steering} || ${entry}::jsonb`, updatedAt: new Date() })
-            .where(and(eq(chatTurns.chatId, request.chatId), eq(chatTurns.userId, request.userId)))
+            .where(
+                and(
+                    eq(chatTurns.chatId, request.chatId),
+                    eq(chatTurns.userId, request.userId),
+                    sql`jsonb_array_length(${chatTurns.steering}) < ${maxSteeringEntries}`,
+                    sql`octet_length(${chatTurns.steering}::text) + ${Buffer.byteLength(entry)} <= ${maxSteeringBytes}`
+                )
+            )
             .returning({ id: chatTurns.id });
-        return queued !== undefined;
+        if (queued) {
+            return true;
+        }
+        const [running] = await this.deps.db
+            .select({ id: chatTurns.id })
+            .from(chatTurns)
+            .where(and(eq(chatTurns.chatId, request.chatId), eq(chatTurns.userId, request.userId)))
+            .limit(1);
+        if (running) {
+            throw conflict("This turn already has as much waiting for it as it can read at once");
+        }
+        return false;
     }
 
     /**

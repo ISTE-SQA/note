@@ -49,6 +49,8 @@ let chats: ChatService;
 let rootId: string;
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+/** Somebody with an account and no grant on the owner's chats. */
+const guest = { id: uuidv7(), email: `${prefix}-guest@example.test`, token: "" };
 
 /**
  * One scripted round per entry: what the model says when it is asked for the nth time.
@@ -172,6 +174,14 @@ beforeAll(async () => {
         passwordHash: await hashPassword(password)
     });
     await db.insert(identities).values({ id: uuidv7(), userId: owner.id, provider: "local", subject: owner.id });
+    await db.insert(users).values({
+        id: guest.id,
+        email: guest.email,
+        displayName: guest.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: guest.id, provider: "local", subject: guest.id });
     rootId = (await containers.ensureUserRoot(owner.id)).id;
 });
 
@@ -760,6 +770,92 @@ describe("steering a turn while it runs", () => {
         const path = await chats.activePath(chat.containerId);
         expect(path.map((entry) => entry.id)[0]).toBe(steerId);
         expect(path.at(-1)!.content).toBe("Hello.");
+    });
+});
+
+/**
+ * The two guards on the frame a person writes while a turn runs (security review 2026-09-17, L2, L3).
+ *
+ * The rows are written by hand rather than by running a turn: what is under test is the door the
+ * socket knocks on, and a scripted provider would only decide when the queue happens to be emptied.
+ */
+describe("what may be written into a running turn", () => {
+    /** A turn parked on this chat, for this user, with nothing carrying it. */
+    async function turnRow(chatId: string, userId: string): Promise<string> {
+        const id = uuidv7();
+        await db.insert(chatTurns).values({
+            id,
+            chatId,
+            userId,
+            state: "awaiting",
+            userNodeId: uuidv7(),
+            parentId: null,
+            model: "mock"
+        });
+        return id;
+    }
+
+    async function steeringOf(turnId: string) {
+        const [row] = await db.select({ steering: chatTurns.steering }).from(chatTurns).where(eq(chatTurns.id, turnId));
+        return row!.steering;
+    }
+
+    it("refuses a message from somebody who may no longer edit the chat", async () => {
+        // The grantee whose share was taken back while their turn was still running. Queuing matched
+        // the chat id and the user id and asked the ACL nothing, so they went on writing into a
+        // transcript they could not open.
+        const chat = await chats.create(owner.id, {});
+        const turnId = await turnRow(chat.containerId, guest.id);
+        const { turns } = instance(new ScriptedProvider([{ text: "Hello." }]));
+
+        await expect(
+            turns.steer({
+                userId: guest.id,
+                chatId: chat.containerId,
+                userNodeId: uuidv7(),
+                agentNodeId: uuidv7(),
+                parentId: null,
+                text: "keep going",
+                context: []
+            })
+        ).rejects.toThrow();
+        expect(await steeringOf(turnId)).toEqual([]);
+        await db.delete(chatTurns).where(eq(chatTurns.id, turnId));
+    });
+
+    it("takes what a person can type and refuses the queue past its bound", async () => {
+        const chat = await chats.create(owner.id, {});
+        const turnId = await turnRow(chat.containerId, owner.id);
+        const { turns } = instance(new ScriptedProvider([{ text: "Hello." }]));
+        const write = (text: string) =>
+            turns.steer({
+                userId: owner.id,
+                chatId: chat.containerId,
+                userNodeId: uuidv7(),
+                agentNodeId: uuidv7(),
+                parentId: null,
+                text,
+                context: []
+            });
+
+        for (let index = 0; index < 16; index++) {
+            await write(`message ${index}`);
+        }
+        expect(await steeringOf(turnId)).toHaveLength(16);
+        // Refused, and said so: a message that went nowhere silently is the failure this path exists
+        // to avoid, and it must not start a second turn either.
+        await expect(write("one too many")).rejects.toThrow(/as much waiting for it/);
+        expect(await steeringOf(turnId)).toHaveLength(16);
+
+        // The same bound in bytes, which is what actually protects the next round: one frame may
+        // carry a hundred thousand characters.
+        await db
+            .update(chatTurns)
+            .set({ steering: [{ id: uuidv7(), text: "x".repeat(1024 * 1024) }] })
+            .where(eq(chatTurns.id, turnId));
+        await expect(write("and one more")).rejects.toThrow(/as much waiting for it/);
+        expect(await steeringOf(turnId)).toHaveLength(1);
+        await db.delete(chatTurns).where(eq(chatTurns.id, turnId));
     });
 });
 

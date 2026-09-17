@@ -419,6 +419,34 @@ export function renderableDocument(
     border-left: 2px solid currentColor;
     opacity: 0.7;
   }
+  /*
+   * The quoted trail of a reply, folded away (\`lib/quoted.ts\`). \`!important\` because the sender's own
+   * stylesheet is in this document too, and a \`div { display: block }\` in it would otherwise beat the
+   * user agent's rule for [hidden] and unfold every quote in the mailbox.
+   *
+   * The attribute is the state: \`MailHtmlView.vue\` adds and removes it from out here, because nothing
+   * in this document runs — it has no \`allow-scripts\` and must not — and because the panel's Ctrl+F
+   * skips what carries \`hidden\`, so a folded quote is out of the search as well as off the page.
+   */
+  [data-note-quoted][hidden] { display: none !important; }
+  /* The control that unfolds it, styled as the ellipsis every mail client draws for this. */
+  button[data-note-quote-toggle] {
+    display: inline-block;
+    margin: 0.35rem 0;
+    padding: 0 0.5rem;
+    font: inherit;
+    font-size: 0.875em;
+    line-height: 1.35;
+    letter-spacing: 0.1em;
+    color: inherit;
+    cursor: pointer;
+    background: color-mix(in oklab, currentColor 14%, transparent);
+    border: 1px solid color-mix(in oklab, currentColor 22%, transparent);
+    border-radius: 9999px;
+    opacity: 0.65;
+  }
+  button[data-note-quote-toggle]:hover { opacity: 1; }
+  button[data-note-quote-toggle]:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 </style>
 </head>
 <body>${body}</body>

@@ -1,0 +1,407 @@
+/**
+ * The part of a reply that is the conversation, folded away.
+ *
+ * Every mail client quotes what it answers, at the bottom, in full — so the third message of a thread
+ * carries the second inside it, which carries the first. A reading pane that draws all of it draws the
+ * same exchange `n(n+1)/2` times, and the two lines somebody actually wrote sit on top of a page and a
+ * half of what the reader has already read immediately above, in the thread (ADR 0090). The words are
+ * not wrong, they are simply already on screen.
+ *
+ * So the trail is hidden and a control is left where it starts, which is what every mail client does.
+ * Hidden rather than dropped: a quote is sometimes the only copy of a message this mailbox never
+ * received — a reply to a mail sent from a phone, a thread somebody was added to halfway through — and
+ * a client that deletes it is a client that loses mail.
+ *
+ * **Two render paths, because a mail has two** (`MailBody.vue`). A mail with HTML is drawn as the
+ * sender's own document in a frame, and its quote is markup: a `blockquote`, or one of the wrappers
+ * the big clients wrap theirs in. A plain-text mail is drawn from the markdown the service converted
+ * it into, and its quote is lines behind `>`. {@link foldQuotedHtml} does the first, {@link splitQuoted}
+ * the second, and they agree about what a quote is: a marker, everything after it, and the attribution
+ * line above it.
+ *
+ * ## What is *not* folded
+ *
+ * A message that is nothing but quotes — a bare forward, "see below" — keeps all of it. Folding there
+ * is a mail that renders as one button, which is the same judgement `previewOf` makes when it falls
+ * back to quoted lines rather than showing an empty row.
+ */
+
+/**
+ * The wrappers the major clients put their quoted trail in, most specific first.
+ *
+ * Each of these is the client saying, in its own markup, "the conversation starts here" — far better
+ * evidence than anything that can be inferred from a `blockquote`, which is also how somebody quotes a
+ * paragraph of a book. `id^=` for the two Outlook writes as an id with a suffix on it when a message is
+ * edited and re-sent.
+ *
+ * `#appendonsend` is deliberately **not** in the list. It is the empty marker Outlook leaves where its
+ * own text ends, and it leaves one in a mail that quotes nothing at all — so as a marker of its own it
+ * would fold a signature away. {@link furnitureBefore} picks it up instead, which takes it only when a
+ * quote has already been found directly under it.
+ */
+const CLIENT_MARKERS = [
+    "blockquote[type='cite']",
+    ".gmail_quote",
+    ".gmail_quote_container",
+    ".moz-cite-prefix",
+    ".protonmail_quote",
+    ".yahoo_quoted",
+    "[id^='yahoo_quoted']",
+    "[id^='divRplyFwdMsg']",
+    ".OutlookMessageHeader"
+].join(",");
+
+/**
+ * An attribution line: the sentence a client writes above what it quotes.
+ *
+ * Anchored at the end of a line, because that is the shape of all of them — "On Tuesday, Bob Fischer
+ * <bob@note.test> wrote:" — and an unanchored "wrote:" matches prose. Four languages' worth, and the
+ * separators (`-----Original Message-----`) which are what Outlook and every corporate signature block
+ * use instead of a sentence. German and French are here because the mailboxes this is read in are, and
+ * a rule that only knows English folds half a thread.
+ */
+const ATTRIBUTION =
+    /(^|\n)[ \t>*_]*(?:(?:on|am|le|el)\b[^\n]{0,240}?\b(?:wrote|schrieb|écrit|escribió)\s*:|[-_]{2,}\s*(?:original message|forwarded message|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine)\s*[-_]{2,})[ \t]*$/i;
+
+/** The header lines of a quoted original, which stand under an attribution separator or on their own. */
+const QUOTED_HEADER = /^[ \t>]*(?:\*\*)?(?:from|to|cc|bcc|date|sent|subject|von|an|datum|betreff)(?:\*\*)?\s*:/i;
+
+/** A markdown horizontal rule, which is what `compose.ts` draws between a message and what it quotes. */
+const RULE = /^\s*(?:[-*_]\s*){3,}$/;
+
+/** The cheap pre-test for {@link ATTRIBUTION}: no clone, no line rebuilding, no match. */
+const MENTIONS_QUOTING =
+    /wrote\s*:|schrieb\s*:|écrit\s*:|escribió\s*:|original message|forwarded message|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine/i;
+
+/** Whether an element's text says anything at all. Whitespace and a `<br>` say nothing. */
+function hasWords(node: Node): boolean {
+    return (node.textContent ?? "").trim().length > 0;
+}
+
+/**
+ * The deepest element whose own text ends in an attribution line.
+ *
+ * Deepest, because the shallow ones match too — a `<div>` wrapping the whole mail contains the
+ * attribution as surely as the `<p>` that is it — and folding from the shallow one would take the
+ * reply with it. The walk goes in document order and keeps the last element that both matches and
+ * contains no matching child, which is the one the sentence is actually written in.
+ */
+function attributionMarker(body: HTMLElement): Element | undefined {
+    for (const element of body.querySelectorAll<HTMLElement>("*")) {
+        // The cheap half of the test first. Rebuilding an element's lines means cloning it, and this
+        // runs over every element of a newsletter; `textContent` rejects all but a handful of them
+        // without allocating anything.
+        if (!MENTIONS_QUOTING.test(element.textContent ?? "") || !ATTRIBUTION.test(lines(element))) {
+            continue;
+        }
+        // The deepest match, which is the element the sentence is actually written in. A wrapper
+        // holding the reply *and* the attribution under it ends with the attribution too — a `<br>`
+        // is all it takes — and folding from that one would hide the reply with the quote.
+        const deeper = Array.from(element.children).some(
+            (child) => MENTIONS_QUOTING.test(child.textContent ?? "") && ATTRIBUTION.test(lines(child))
+        );
+        if (!deeper) {
+            return element;
+        }
+    }
+    return undefined;
+}
+
+/** An element's text with its `<br>`s as newlines, so a line-anchored rule can be asked about it. */
+function lines(element: Element): string {
+    const clone = element.cloneNode(true) as Element;
+    for (const br of clone.querySelectorAll("br")) {
+        br.replaceWith(clone.ownerDocument.createTextNode("\n"));
+    }
+    return (clone.textContent ?? "").replace(/\r/g, "");
+}
+
+/**
+ * A `blockquote` at the very end of the message, with nothing but more of them after it.
+ *
+ * The weakest of the three rules and the one that needs the guard: a `blockquote` in the middle of a
+ * mail is an ordinary quotation — a newsletter quoting an author, a release note quoting an issue —
+ * and folding from it would hide the rest of the article. At the end of a message, after something
+ * somebody wrote, it is the conversation; that is where a reply puts it and it is where nothing else
+ * does. Our own thread seeds (`scripts/seed-mail.mjs`) and every client that quotes without writing an
+ * attribution land here.
+ */
+function trailingQuote(body: HTMLElement): Element | undefined {
+    const children = Array.from(columnOf(body).children).filter((child) => child.tagName !== "STYLE");
+    let found: Element | undefined;
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = children[index];
+        if (child.tagName === "BLOCKQUOTE") {
+            found = child;
+            continue;
+        }
+        // Whitespace, a `<br>`, an empty `<div>`: the padding clients leave under a quote. Anything
+        // with words in it ends the trail — including a signature, which is why this stops here and
+        // does not keep looking further up.
+        if (hasWords(child)) {
+            break;
+        }
+    }
+    return found;
+}
+
+/**
+ * The element whose children are the message's blocks, which is not always the body.
+ *
+ * Gmail writes `<div dir="ltr">` around everything it sends and Outlook a `<div class="WordSection1">`,
+ * so a rule that reads the body's own children reads one element and learns nothing. Only a lone
+ * `<div>` is descended through: a body whose single child is a `<table>` is a newsletter's layout, and
+ * the rows of a layout table are not a message's blocks.
+ */
+function columnOf(body: HTMLElement): HTMLElement {
+    let node = body;
+    for (;;) {
+        const children = Array.from(node.children).filter((child) => child.tagName !== "STYLE");
+        if (children.length !== 1 || children[0].tagName !== "DIV") {
+            return node;
+        }
+        node = children[0] as HTMLElement;
+    }
+}
+
+/** The earlier of two elements in document order, either of which may be missing. */
+function earlier(one: Element | undefined, other: Element | undefined): Element | undefined {
+    if (!one || !other) {
+        return one ?? other;
+    }
+    return one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING ? other : one;
+}
+
+/**
+ * Where the conversation starts in this message, or nothing.
+ *
+ * The three rules are asked together rather than in order, and the **earliest** answer wins: a Gmail
+ * reply has a `.gmail_quote` around an attribution around a `blockquote`, and all three rules fire on
+ * the same trail. Taking the earliest is what makes the attribution fold with what it introduces
+ * rather than being left as a dangling "On Tuesday, Bob wrote:" above a button.
+ */
+function quoteMarker(body: HTMLElement): Element | undefined {
+    const client = body.querySelector(CLIENT_MARKERS) ?? undefined;
+    return earlier(earlier(client, attributionMarker(body)), trailingQuote(body));
+}
+
+/**
+ * Everything from `marker` to the end of the message, wrapped so it can be hidden as one thing.
+ *
+ * A quote is a *suffix* of the document and not a subtree of it: Thunderbird's attribution is a
+ * sibling of the `blockquote` it introduces, Outlook's header block is a sibling of the original body
+ * below it, and in both the marker's parent has more of the trail after it. So the wrapping climbs:
+ * the marker and its following siblings at its own level, then each ancestor's following siblings, up
+ * to the body. One wrapper per level, all carrying the same attribute, all hidden and shown together.
+ *
+ * Text nodes are moved with the elements. A mail that ends `</blockquote>\n-- \nBob` keeps the stray
+ * text where it was, rather than leaving it behind as the one line of the quote still on screen.
+ */
+function wrapToEnd(marker: Element, document: Document): HTMLElement[] {
+    const wrappers: HTMLElement[] = [];
+    let node: Element = marker;
+    let from: ChildNode | null = marker;
+    while (node.parentElement) {
+        const parent = node.parentElement;
+        const moved: ChildNode[] = [];
+        for (let sibling = from; sibling; sibling = sibling.nextSibling) {
+            moved.push(sibling);
+        }
+        if (moved.some((child) => hasWords(child))) {
+            // A `<div>` inside a `<p>` is markup the parser undoes — this is serialised back to a
+            // string and re-parsed by the frame (`srcdoc`), so a wrapper the parser moves is a wrapper
+            // that folds the wrong nodes. Inside phrasing content the wrapper is a `<span>`, which
+            // holds whatever it is given and is hidden by the same rule.
+            const wrapper = document.createElement(PHRASING.has(parent.tagName) ? "span" : "div");
+            wrapper.setAttribute("data-note-quoted", "");
+            wrapper.setAttribute("hidden", "");
+            parent.insertBefore(wrapper, moved[0]);
+            wrapper.append(...moved);
+            wrappers.push(wrapper);
+        }
+        if (parent === document.body) {
+            break;
+        }
+        node = parent;
+        from = parent.nextSibling;
+    }
+    return wrappers;
+}
+
+/**
+ * The marker, moved up over what a client puts directly above its quote.
+ *
+ * A horizontal rule, `<div id="appendonsend"></div>`, an empty paragraph: none of them says anything,
+ * all of them belong to the quote below rather than to the message above, and leaving them behind
+ * gives a folded mail a rule across it with a button underneath — which looks like the fold failed.
+ */
+function furnitureBefore(marker: Element): Element {
+    let start = marker;
+    for (let previous = start.previousElementSibling; previous; previous = start.previousElementSibling) {
+        // Wordless is not the same as empty: a signature's logo, a screenshot, a layout table say
+        // nothing and are still the message. Only a rule and a genuinely empty element are furniture.
+        if (previous.tagName !== "HR" && (hasWords(previous) || previous.querySelector("img, picture, table"))) {
+            break;
+        }
+        start = previous;
+    }
+    return start;
+}
+
+/** Elements whose content model is phrasing, so a block wrapper inside one would be re-parsed out. */
+const PHRASING = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "SPAN", "A", "B", "I", "EM", "STRONG", "SMALL"]);
+
+/**
+ * Whether the message says anything of its own above the quote.
+ *
+ * A range rather than a walk, because "before this element" spans whatever depth the marker sits at
+ * and the DOM already knows how to answer that. The sender's stylesheets are dropped first: they are
+ * carried in the body here (`sanitiseMailHtml`), and a mail whose every word is quoted would otherwise
+ * look like it had something to say because of a `<style>` block above it.
+ */
+function wordsBefore(marker: Element, body: HTMLElement): boolean {
+    const range = body.ownerDocument.createRange();
+    range.selectNodeContents(body);
+    range.setEndBefore(marker);
+    const before = range.cloneContents();
+    for (const style of before.querySelectorAll("style")) {
+        style.remove();
+    }
+    return (before.textContent ?? "").trim().length > 0;
+}
+
+/** What a folded body carries back: the markup, and whether there was anything to fold. */
+export interface FoldedHtml {
+    html: string;
+    /** Whether a quoted trail was found, wrapped and hidden. */
+    quoted: boolean;
+}
+
+/**
+ * A sanitised mail body with its quoted trail hidden and a control left in its place.
+ *
+ * Run **after** `sanitiseMailHtml` and never instead of part of it: this adds markup of ours to a
+ * document written by a stranger, and doing that before the stranger's own has been cleaned would mean
+ * the sanitiser walking over ours.
+ *
+ * The state is the `hidden` attribute, and that is a decision with two reasons behind it. The frame
+ * this ends up in runs no script — it cannot be given `allow-scripts` and stay a safe place to draw a
+ * stranger's document (`MailHtmlView.vue`) — so whatever hides the trail has to be something the host
+ * can toggle from outside, and an attribute is. And the panel's `Ctrl+F` skips elements carrying
+ * `hidden` (`@note/ui/lib/find-text`), so a folded quote is out of the search the same way it is out
+ * of the page: a reader who searches a mail and is told about four matches they cannot see is worse
+ * off than one who is told about the one they can.
+ *
+ * The button is markup rather than a host control because the trail is not always at the bottom of
+ * the frame — somebody who answers between the paragraphs of what they quote leaves it in the middle —
+ * and a control for something in the document belongs in the document, where it moves with it.
+ */
+export function foldQuotedHtml(html: string): FoldedHtml {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const found = quoteMarker(parsed.body);
+    if (!found) {
+        return { html, quoted: false };
+    }
+    const marker = furnitureBefore(found);
+    // What would be left to read. A message that is nothing but the quote keeps all of it: folding
+    // there leaves a mail that is one button, which tells the reader less than the quote does.
+    if (!wordsBefore(marker, parsed.body)) {
+        return { html, quoted: false };
+    }
+
+    const wrappers = wrapToEnd(marker, parsed);
+    if (wrappers.length === 0) {
+        return { html, quoted: false };
+    }
+
+    const toggle = parsed.createElement("button");
+    toggle.setAttribute("type", "button");
+    toggle.setAttribute("data-note-quote-toggle", "");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", "Show the quoted messages");
+    toggle.setAttribute("title", "Show the quoted messages");
+    toggle.textContent = "•••";
+    wrappers[0].parentNode?.insertBefore(toggle, wrappers[0]);
+
+    const headStyles = Array.from(parsed.head.querySelectorAll("style"))
+        .map((style) => style.outerHTML)
+        .join("");
+    return { html: headStyles + parsed.body.innerHTML, quoted: true };
+}
+
+/** A markdown body split into what this message says and what it quotes of the ones before it. */
+export interface SplitBody {
+    /** What was written now. The whole body when there is no quoted trail, or when it is all there is. */
+    said: string;
+    /** The quoted trail, or an empty string. */
+    quoted: string;
+}
+
+/** A markdown line that is quoted text. The same test `previewOf` skips a list row's quotes by. */
+function isQuote(line: string): boolean {
+    return line.trimStart().startsWith(">");
+}
+
+/**
+ * What a plain-text mail says, and what it quotes.
+ *
+ * The markdown path's half of the fold. A plain-text reply has no markup to look for, so the trail is
+ * found from the end: the run of quoted lines that closes the message, and then the attribution above
+ * it — "On Tuesday, Bob wrote:", `-----Original Message-----`, or the `From:`/`Subject:` block that
+ * this plugin's own forward writes (`compose.ts`, `quote`). Without the attribution the fold would
+ * leave that line hanging over a button, which is how a reader learns that the button is a mail
+ * client's ellipsis rather than a broken heading.
+ *
+ * From the end and not from the first quoted line, because quoting *inline* — answering between the
+ * lines of what you are replying to — is a real thing people do, and the answers in between are the
+ * message. Only the tail that nothing follows is the conversation.
+ */
+export function splitQuoted(markdown: string): SplitBody {
+    const all = markdown.split("\n");
+    let start = all.length;
+    // Trailing blank lines belong to whichever side ends up above them; they are not the trail.
+    while (start > 0 && all[start - 1].trim() === "") {
+        start -= 1;
+    }
+    if (start === 0 || !isQuote(all[start - 1])) {
+        return { said: markdown, quoted: "" };
+    }
+    while (start > 0 && (isQuote(all[start - 1]) || all[start - 1].trim() === "")) {
+        start -= 1;
+    }
+
+    // What stands above the quoted lines and belongs to them: the attribution, the header block of a
+    // forwarded original, and the rule this plugin's own forward draws over the pair (`compose.ts`).
+    // Taken one at a time, in whatever order a client wrote them, and across the blank lines between —
+    // a loop rather than a sequence of `if`s, because there is no fixed order to follow.
+    for (;;) {
+        let head = start;
+        while (head > 0 && all[head - 1].trim() === "") {
+            head -= 1;
+        }
+        if (head === 0) {
+            break;
+        }
+        const line = all[head - 1];
+        if (QUOTED_HEADER.test(line) || RULE.test(line)) {
+            start = head - 1;
+            continue;
+        }
+        // An attribution a client wrapped over two lines — a long date and a long address — is one
+        // sentence, and the half of it above must not be left standing over the button.
+        const attribution = ATTRIBUTION.test(line)
+            ? head - 1
+            : head > 1 && ATTRIBUTION.test(`${all[head - 2].trim()} ${line}`)
+              ? head - 2
+              : undefined;
+        if (attribution === undefined) {
+            break;
+        }
+        start = attribution;
+    }
+
+    const said = all.slice(0, start).join("\n");
+    const quoted = all.slice(start).join("\n");
+    // Nothing left to read: a bare forward is its quote, and is shown as one.
+    return said.trim().length > 0 && quoted.trim().length > 0 ? { said, quoted } : { said: markdown, quoted: "" };
+}

@@ -9,6 +9,7 @@ import {
     invitationAttachments,
     type DetectedEvent
 } from "../lib/invitation";
+import { splitQuoted } from "../lib/quoted";
 import { text, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -72,6 +73,28 @@ const htmlFailure = ref("");
 watch(html, (markup) => emit("sender-document", markup.length > 0), { immediate: true });
 
 const htmlBlobId = computed(() => text(props.container, "htmlBlobId"));
+
+/**
+ * The markdown body split into what this message says and the conversation it quotes underneath
+ * (`lib/quoted.ts`).
+ *
+ * The second half of the fold: a mail with HTML has its trail folded inside the frame, where the
+ * markup is, and a plain-text one has it folded here, where the markdown is. Same reason in both — a
+ * reply carries the whole exchange at the bottom, and the exchange is already on the page above it,
+ * as the thread (ADR 0090).
+ *
+ * A second `MarkdownView` rather than one view over the whole body: the quoted half has to be
+ * *removable*, and removing it from the DOM is what keeps it out of the panel's `Ctrl+F` as well as
+ * off the page — the same thing `hidden` does for the framed mail.
+ */
+const split = computed(() => splitQuoted(body.value));
+const quotedShown = ref(false);
+
+// The reader's decision is about this message's quote. A body that arrives later — the mirror writes
+// it after creating the message — or a different mail in the same slot starts folded again.
+watch(body, () => {
+    quotedShown.value = false;
+});
 
 /**
  * What the sender attached — which is not the same set as the message's files.
@@ -321,7 +344,25 @@ watch(
         <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground select-none">
             Loading…
         </p>
-        <MarkdownView v-else :source="body" :embed="embed" />
+        <template v-else>
+            <MarkdownView :source="split.said" :embed="embed" />
+            <!-- The ellipsis every mail client draws for this, and the same one the framed mail draws
+                 inside its own document (`lib/html.ts`). Between the two halves, because that is where
+                 the conversation starts. -->
+            <button
+                v-if="split.quoted"
+                type="button"
+                class="my-1 cursor-pointer rounded-full border border-border bg-muted px-2 text-[0.875rem] leading-[1.35] tracking-[0.1em] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                :aria-expanded="quotedShown"
+                :aria-label="quotedShown ? 'Hide the quoted messages' : 'Show the quoted messages'"
+                :data-tip="quotedShown ? 'Hide the quoted messages' : 'Show the quoted messages'"
+                data-testid="mail-quoted-toggle"
+                @click="quotedShown = !quotedShown"
+            >
+                •••
+            </button>
+            <MarkdownView v-if="split.quoted && quotedShown" :source="split.quoted" :embed="embed" />
+        </template>
 
         <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
 

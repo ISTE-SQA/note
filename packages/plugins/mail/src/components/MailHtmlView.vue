@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { adaptDocument, declaresDarkSupport } from "../lib/dark";
 import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../lib/html";
+import { foldQuotedHtml } from "../lib/quoted";
 import { text } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -230,14 +231,16 @@ function onFrameLoad(): void {
         return;
     }
     // Before the first measurement: adapting writes colours only, but a mail whose look changes is a
-    // mail whose height is best read afterwards.
+    // mail whose height is best read afterwards. The fold changes the height outright.
     adaptColours(document);
+    applyFold(document);
     measure();
     if (document.body) {
         observer = new ResizeObserver(() => measure());
         observer.observe(document.body);
     }
     watchForPictures(document);
+    watchForQuotes(document);
 }
 
 /**
@@ -251,6 +254,59 @@ function onFrameLoad(): void {
  *
  * Re-attached on every load because a new `srcdoc` is a new document. The listener dies with it.
  */
+/**
+ * Whether the quoted trail of this reply is unfolded — the message's, not the reader's.
+ *
+ * A mail client folds the conversation away in every message and asks per message, because the reason
+ * to open one is a sentence somebody half-remembers in *that* quote. It lasts as long as the mail is
+ * on screen, like the paper switch above it (`MailEntry.vue`), and is reset by a new body rather than
+ * carried into it.
+ */
+const quotedShown = ref(false);
+
+/**
+ * The fold, applied to the document in the frame.
+ *
+ * Written from out here because nothing in that document runs: it carries no `allow-scripts` and must
+ * not, so a control drawn inside it can be clicked but cannot act, and this is what acts for it. The
+ * same one-directional access `measure()` and the picture viewer already use.
+ *
+ * Run on every load as well as on every click, because `draw()` builds a fresh document from markup
+ * that always carries the trail folded — a mail whose images have just been loaded, or that has been
+ * put on paper, must not quietly re-fold a quote the reader opened.
+ */
+function applyFold(frameDocument: Document): void {
+    for (const section of frameDocument.querySelectorAll("[data-note-quoted]")) {
+        section.toggleAttribute("hidden", !quotedShown.value);
+    }
+    const label = quotedShown.value ? "Hide the quoted messages" : "Show the quoted messages";
+    for (const toggle of frameDocument.querySelectorAll("[data-note-quote-toggle]")) {
+        toggle.setAttribute("aria-expanded", String(quotedShown.value));
+        toggle.setAttribute("aria-label", label);
+        toggle.setAttribute("title", label);
+    }
+}
+
+/**
+ * The click on that control, heard from outside the frame.
+ *
+ * A `<button>` in a document with no script still takes focus and still fires a click — from the
+ * pointer and from Enter and Space, which the browser synthesises for it — so the control is a real
+ * one for a keyboard as well. All it is missing is somebody to listen, which is this.
+ */
+function watchForQuotes(frameDocument: Document): void {
+    frameDocument.addEventListener("click", (event) => {
+        if (!(event.target as Element | null)?.closest?.("[data-note-quote-toggle]")) {
+            return;
+        }
+        quotedShown.value = !quotedShown.value;
+        applyFold(frameDocument);
+        // The observer would catch this a frame later; measuring now is what keeps the page from
+        // jumping when a quote three screens long appears under the pointer.
+        measure();
+    });
+}
+
 function watchForPictures(frameDocument: Document): void {
     frameDocument.addEventListener("click", (event) => {
         const image = (event.target as Element | null)?.closest?.("img");
@@ -277,9 +333,16 @@ function watchForPictures(frameDocument: Document): void {
 
 function parse(): void {
     const result = sanitiseMailHtml(props.source);
-    cleaned.value = result.html;
-    shown.value = result.html;
+    // After the sanitiser and never as part of it: this puts markup of *ours* into the document — a
+    // wrapper around the quoted trail and the control that unfolds it — and adding it before the
+    // stranger's markup has been cleaned would mean the sanitiser walking over our own.
+    const folded = foldQuotedHtml(result.html);
+    cleaned.value = folded.html;
+    shown.value = folded.html;
     blocked.value = result.blocked;
+    // A new body is a new decision about the trail: the reader unfolded *that* mail's quote, not the
+    // one that replaced it.
+    quotedShown.value = false;
     // A fresh body is a fresh measurement: keeping the old one leaves a long mail's height around a
     // short one until the observer catches up, which reads as a box that shrinks after it is drawn.
     contentHeight.value = 0;

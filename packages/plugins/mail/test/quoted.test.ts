@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+//
+// The HTML half of this parses a stranger's markup with `DOMParser`, for the same reason `html.test.ts`
+// does: what has to be right is where the *parser* puts things, and a string check would agree with a
+// string implementation and prove nothing. The cases below are the markup the four clients that send
+// most of the world's mail actually emit.
+
+import { foldQuotedHtml, splitQuoted } from "../src/lib/quoted";
+import { describe, expect, it } from "vitest";
+
+/** The body of a folded document, so a test can ask what is in the wrapper and what is above it. */
+function bodyOf(html: string): HTMLElement {
+    return new DOMParser().parseFromString(html, "text/html").body;
+}
+
+/** What the reader sees: everything the fold did not hide, and not the control that unhides it. */
+function shown(html: string): string {
+    const body = bodyOf(html);
+    for (const hidden of body.querySelectorAll("[data-note-quoted], [data-note-quote-toggle]")) {
+        hidden.remove();
+    }
+    return (body.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** What is behind the control. */
+function folded(html: string): string {
+    const body = bodyOf(html);
+    return Array.from(body.querySelectorAll("[data-note-quoted]"))
+        .map((element) => element.textContent ?? "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+describe("foldQuotedHtml", () => {
+    it("folds a Gmail reply's quote and leaves the answer", () => {
+        const result = foldQuotedHtml(
+            '<div dir="ltr">Thursday works for me.</div>' +
+                '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Tue, 3 Jun 2026 at 10:02, Bob ' +
+                '&lt;bob@note.test&gt; wrote:<br></div><blockquote class="gmail_quote"><div dir="ltr">Could we ' +
+                "move the review to Thursday?</div></blockquote></div>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("Thursday works for me.");
+        expect(folded(result.html)).toContain("Could we move the review to Thursday?");
+        // The sentence that introduces the quote belongs to the quote, not to the answer.
+        expect(folded(result.html)).toContain("wrote:");
+    });
+
+    it("folds Thunderbird's attribution together with the blockquote it introduces", () => {
+        const result = foldQuotedHtml(
+            "<p>No objection.</p>" +
+                '<div class="moz-cite-prefix">Am 03.06.26 um 10:02 schrieb Bob:</div>' +
+                '<blockquote type="cite"><p>Ich würde den Termin gern verschieben.</p></blockquote>'
+        );
+        expect(shown(result.html)).toBe("No objection.");
+        expect(folded(result.html)).toContain("schrieb Bob:");
+        expect(folded(result.html)).toContain("verschieben");
+    });
+
+    it("folds an Outlook reply from its own marker, rule and header block", () => {
+        const result = foldQuotedHtml(
+            '<div class="WordSection1"><p>Approved.</p></div>' +
+                '<div id="appendonsend"></div><hr>' +
+                '<div id="divRplyFwdMsg"><b>From:</b> Bob &lt;bob@note.test&gt;<br><b>Sent:</b> 3 June 2026 10:02' +
+                "<br><b>Subject:</b> Budget</div><br><div><p>Can you approve the budget?</p></div>"
+        );
+        expect(shown(result.html)).toBe("Approved.");
+        expect(folded(result.html)).toContain("Can you approve the budget?");
+    });
+
+    it("folds a bare trailing blockquote, which is what a client that writes no attribution leaves", () => {
+        // The shape `scripts/seed-mail.mjs` sends, and what this plugin's own thread seeds look like.
+        const result = foldQuotedHtml(
+            "<p>Agreed, with one condition: the render service stays the only thing that owns a browser.</p>" +
+                '<blockquote style="border-left:2px solid #ccc"><p>The current one renders each container ' +
+                "separately.</p></blockquote>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe(
+            "Agreed, with one condition: the render service stays the only thing that owns a browser."
+        );
+        expect(folded(result.html)).toContain("renders each container separately");
+    });
+
+    it("leaves a quotation that is not a reply's trail alone", () => {
+        // A blockquote in the middle of an article is somebody being quoted, and everything after it is
+        // the article. Folding from there would hide the half of a newsletter nobody quoted.
+        const result = foldQuotedHtml(
+            "<p>She opened with this:</p><blockquote><p>Nothing is as permanent as a temporary fix.</p>" +
+                "</blockquote><p>Which is the whole of the talk, really.</p>"
+        );
+        expect(result.quoted).toBe(false);
+        expect(result.html).not.toContain("data-note-quoted");
+    });
+
+    it("leaves a mail that is nothing but a quote alone", () => {
+        const result = foldQuotedHtml('<blockquote type="cite"><p>The invoice is attached.</p></blockquote>');
+        expect(result.quoted).toBe(false);
+        expect(result.html).not.toContain("data-note-quoted");
+    });
+
+    it("hides the trail with `hidden`, which is also what takes it out of Ctrl+F", () => {
+        const result = foldQuotedHtml(
+            "<p>Yes.</p><p>On Tue, Bob wrote:</p><blockquote><p>Shall we say 12:30?</p></blockquote>"
+        );
+        const wrapper = bodyOf(result.html).querySelector("[data-note-quoted]");
+        expect(wrapper?.hasAttribute("hidden")).toBe(true);
+    });
+
+    it("leaves a control where the quote starts, ahead of what it folded", () => {
+        const result = foldQuotedHtml(
+            "<p>Yes.</p><p>On Tue, Bob wrote:</p><blockquote><p>Shall we say 12:30?</p></blockquote>"
+        );
+        const toggle = bodyOf(result.html).querySelector("[data-note-quote-toggle]");
+        expect(toggle?.tagName).toBe("BUTTON");
+        expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+        expect(toggle?.nextElementSibling?.hasAttribute("data-note-quoted")).toBe(true);
+    });
+
+    it("keeps the sender's stylesheets, which travel in the body here", () => {
+        const result = foldQuotedHtml(
+            "<style>.a{color:red}</style><p>Yes.</p><p>On Tue, Bob wrote:</p><blockquote><p>12:30?</p></blockquote>"
+        );
+        expect(result.html).toContain(".a{color:red}");
+    });
+
+    it("folds what follows the quote's own level, not only the quote", () => {
+        // Outlook's original body is a *sibling* of the header block, not inside it: a fold that stopped
+        // at the marker's own subtree would hide the header and leave the mail under it.
+        const result = foldQuotedHtml(
+            "<div><p>Approved.</p><p>-----Original Message-----</p></div><div><p>Can you approve it?</p></div>"
+        );
+        expect(shown(result.html)).toBe("Approved.");
+        expect(folded(result.html)).toContain("Can you approve it?");
+    });
+
+    it("wraps with a span inside a paragraph, where the parser would move a div", () => {
+        const result = foldQuotedHtml(
+            "<p>Yes.</p><p><span>On Tue, Bob wrote:</span></p><blockquote><p>Shall we say 12:30?</p></blockquote>"
+        );
+        // Re-parsed, because that is what the frame does with this string: a `<div>` opened inside a
+        // `<p>` closes it, which would take the wrapper out from around what it folds.
+        const wrapper = bodyOf(result.html).querySelector("p [data-note-quoted]");
+        expect(wrapper?.tagName).toBe("SPAN");
+        expect(shown(result.html)).toBe("Yes.");
+    });
+});
+
+describe("splitQuoted", () => {
+    it("splits a plain-text reply at its attribution line", () => {
+        const { said, quoted } = splitQuoted(
+            [
+                "Yes, that works for me.",
+                "",
+                "On Tuesday, Bob wrote:",
+                "> Shall we say 12:30 at the usual?",
+                "> Bob"
+            ].join("\n")
+        );
+        expect(said.trim()).toBe("Yes, that works for me.");
+        expect(quoted).toContain("On Tuesday, Bob wrote:");
+        expect(quoted).toContain("12:30");
+    });
+
+    it("splits what this plugin's own forward writes", () => {
+        // `compose.ts` writes a rule, a header block and then the body behind `>`.
+        const { said, quoted } = splitQuoted(
+            [
+                "Passing this on.",
+                "",
+                "---",
+                "",
+                "**From:** Bob Fischer <bob@note.test>",
+                "**Subject:** Budget",
+                "",
+                "> Can you approve the budget?",
+                ""
+            ].join("\n")
+        );
+        expect(said.trim()).toBe("Passing this on.");
+        expect(quoted).toContain("**From:**");
+        expect(quoted).toContain("Can you approve the budget?");
+    });
+
+    it("keeps an answer written between the quoted lines", () => {
+        // Inline replies are a real style, and the lines in between are the message. Only the tail that
+        // nothing follows is the conversation.
+        const { said, quoted } = splitQuoted(
+            ["> Shall we say 12:30?", "", "Yes.", "", "> And the room?", "", "The small one.", "", "> Bob"].join("\n")
+        );
+        expect(said).toContain("Yes.");
+        expect(said).toContain("The small one.");
+        expect(said).toContain("> And the room?");
+        expect(quoted.trim()).toBe("> Bob");
+    });
+
+    it("leaves a message with no quote whole", () => {
+        const { said, quoted } = splitQuoted("Just the one line.");
+        expect(said).toBe("Just the one line.");
+        expect(quoted).toBe("");
+    });
+
+    it("leaves a message that is nothing but quotes whole", () => {
+        const body = ["> Shall we say 12:30?", "> Bob"].join("\n");
+        expect(splitQuoted(body)).toEqual({ said: body, quoted: "" });
+    });
+
+    it("takes an attribution a client wrapped over two lines with the quote", () => {
+        const { said, quoted } = splitQuoted(
+            [
+                "Works for me.",
+                "",
+                "On Tue, 3 Jun 2026 at 10:02, Bob Fischer",
+                "<bob@note.test> wrote:",
+                "> Shall we say 12:30?"
+            ].join("\n")
+        );
+        expect(said.trim()).toBe("Works for me.");
+        expect(quoted).toContain("On Tue, 3 Jun 2026");
+    });
+});

@@ -1,6 +1,7 @@
 import { graphToText, readChatTranscript, readGraph } from "@note/container-model";
 import { toPlainText } from "@note/editor-model";
 import { and, eq } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
 import type { BlobService } from "../blobs/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
@@ -215,8 +216,17 @@ export interface TextProjectionDeps {
 
 export class TextProjectionService {
     private readonly cache = new Map<string, CacheEntry>();
-    private readonly tickets = new Map<string, Walk>();
-    private nextTicket = 0;
+    /**
+     * The walks a plugin service may spend from, by ticket, and which plugin each was handed to.
+     *
+     * The ticket used to be `pt_<counter>_<first eight hex of the container id>` and was bound to
+     * nothing but the walk (7 September audit, M1). Both halves were guessable — the counter from one
+     * ticket of one's own, the prefix from any container id the plugin can see — and any service with
+     * any token could redeem one during somebody else's projection and read text at the walk's
+     * reader's authority, outside its own declared types. So the ticket is random bytes, and it is
+     * the plugin it was issued to that may spend it.
+     */
+    private readonly tickets = new Map<string, { walk: Walk; pluginId: string }>();
 
     constructor(private readonly deps: TextProjectionDeps) {}
 
@@ -357,10 +367,16 @@ export class TextProjectionService {
      * be holding the bound, which is exactly what the ticket exists to prevent.
      */
     async projectForService(pluginId: string, containerId: string, ticket: string): Promise<Projection> {
-        const walk = this.tickets.get(ticket);
-        if (!walk || walk.expiresAt < Date.now()) {
+        const issued = this.tickets.get(ticket);
+        /*
+         * One refusal for "no such ticket", "expired" and "issued to another plugin". A service that
+         * could tell them apart could use the door as an oracle for what other services are doing,
+         * which is half of what the guessable ticket was worth.
+         */
+        if (!issued || issued.pluginId !== pluginId || issued.walk.expiresAt < Date.now()) {
             throw badRequest("That projection ticket is not valid any more");
         }
+        const walk = issued.walk;
         if (walk.depth <= 0) {
             throw badRequest("This projection is already as deep as it goes");
         }
@@ -596,8 +612,9 @@ export class TextProjectionService {
         if (!pluginId || pluginId === "note.core") {
             return undefined;
         }
-        const ticket = `pt_${(this.nextTicket += 1)}_${containerId.slice(0, 8)}`;
-        this.tickets.set(ticket, { ...walk, expiresAt: Date.now() + ticketLifetimeMs });
+        // 128 bits from the kernel, and the only copy of them goes to the one service being asked.
+        const ticket = `pt_${randomBytes(16).toString("hex")}`;
+        this.tickets.set(ticket, { walk: { ...walk, expiresAt: Date.now() + ticketLifetimeMs }, pluginId });
         try {
             const result = await this.deps.plugins.callBackend(pluginId, {
                 containerId,

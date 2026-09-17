@@ -146,7 +146,7 @@ export class BlobService {
      */
     async receiveUpload(actor: Actor, blobId: string, containerId: string, body: Readable): Promise<Blob> {
         await this.acl.requireActor(actor, containerId, "edit");
-        const row = await this.row(blobId);
+        let row = await this.row(blobId);
 
         // The ticket. `requestUpload` wrote it, which means this container asked for these bytes and
         // this is the role it asked for them in. Bytes for a blob no ticket was issued for are refused
@@ -175,7 +175,38 @@ export class BlobService {
         // nothing was ever written. The uploader holds the file, the digest is verified below while
         // it streams, and the row is already the right one, so the honest answer is to store what
         // they sent and say so in the log.
-        const stored = row.status === "ready" ? await this.storage.head(row.storageKey) : undefined;
+        //
+        // **Under the plain key, as the file it is** (security review 2026-09-17, L6). A compacted row
+        // names `<key>.zst` and says `zstd`, and this path used to write the uploaded bytes to that key
+        // and leave the row saying so: every read then failed in the decompressor, and every later
+        // upload of the file was refused as different from the object. What is written here is the
+        // file, so the row is made to say that — the key its digest names, `identity`, no stored size
+        // — and the sweep may compact it again later.
+        //
+        // And not at all, when the object compaction replaced is still there. Within its grace period
+        // the original sits under the plain key, verified long ago, and pointing the row back at it is
+        // both cheaper than an upload and safer: writing over it would put unverified bytes over the
+        // only good copy, and a digest that then failed to match would delete it.
+        const canonical = BlobStorage.key(row.sha256);
+        let stored = row.status === "ready" ? await this.storage.head(row.storageKey) : undefined;
+        if (row.status === "ready" && !stored && row.storageKey !== canonical) {
+            const original = await this.storage.head(canonical);
+            if (original && original.size === row.size) {
+                const [restored] = await this.db
+                    .update(blobs)
+                    .set({ ...asPlainObject(canonical), updatedAt: new Date() })
+                    .where(and(eq(blobs.id, row.id), eq(blobs.storageKey, row.storageKey)))
+                    .returning();
+                if (restored) {
+                    this.log.warn(
+                        { blobId, lost: row.storageKey, storageKey: canonical },
+                        "the stored object of a ready blob is missing; pointed it back at the original"
+                    );
+                    row = restored;
+                    stored = original;
+                }
+            }
+        }
         if (row.status === "ready" && !stored) {
             this.log.warn(
                 { blobId, sha256: row.sha256, storageKey: row.storageKey },
@@ -230,7 +261,7 @@ export class BlobService {
         );
 
         try {
-            await this.storage.write(row.storageKey, digesting, row.contentType, row.size);
+            await this.storage.write(canonical, digesting, row.contentType, row.size);
         } catch (error) {
             // A length that does not match the ticket lands here, as does a store that refused the
             // write. Either way nothing usable exists, and the pending row is left for the collector.
@@ -244,7 +275,7 @@ export class BlobService {
             // pointing at them: the object goes, and the pending row goes with its references. That a
             // second uploader of the same file has to start over is the right trade — the alternative
             // is serving them somebody else's content under their own file's address.
-            await this.storage.delete(row.storageKey).catch((error: unknown) => {
+            await this.storage.delete(canonical).catch((error: unknown) => {
                 this.log.warn({ err: error, blobId }, "could not delete the object of a mismatched upload");
             });
             await this.db.delete(blobs).where(and(eq(blobs.id, blobId), eq(blobs.status, "pending")));
@@ -264,6 +295,9 @@ export class BlobService {
                     // record the measurement, not the promise.
                     size: received,
                     refcount: referenceCount(blobId),
+                    // What was just written. For a pending row these are the values it already had;
+                    // for a ready row whose object was lost they are the correction L6 is about.
+                    ...asPlainObject(canonical),
                     updatedAt: new Date()
                 })
                 .where(eq(blobs.id, blobId))
@@ -887,7 +921,14 @@ export class BlobService {
 
         // Asked before the object is read, because reading it is the expensive part and the answer
         // for a JPEG is already known. Anything under the floor is left alone for the same reason.
-        if (row.encoding !== "identity" || !worthAttempting(row.contentType) || row.size < compactionFloor) {
+        // Above the ceiling it is stamped and left, for the reason the floor is: the answer does not
+        // change from one sweep to the next, and asking again would read the object again.
+        if (
+            row.encoding !== "identity" ||
+            !worthAttempting(row.contentType) ||
+            row.size < compactionFloor ||
+            row.size > compactionCeiling
+        ) {
             await this.db.update(blobs).set(stamped).where(eq(blobs.id, row.id));
             return undefined;
         }
@@ -911,12 +952,34 @@ export class BlobService {
                 supersededKey: row.storageKey
             })
             // Only if nothing else has moved this row in the meantime — a re-upload that repointed it,
-            // or another instance's sweep that got here first. Losing that race means the object just
-            // written is the debris, and it goes now rather than being left in the bucket unnamed.
+            // or another compactor that got here first.
             .where(and(eq(blobs.id, row.id), eq(blobs.storageKey, row.storageKey), eq(blobs.encoding, "identity")))
             .returning({ id: blobs.id });
         if (repointed.length === 0) {
-            await this.storage.delete(key).catch(() => undefined);
+            /*
+             * Losing the race usually means the object just written is debris, and it goes now rather
+             * than being left in the bucket unnamed. **Unless the winner was another compactor**: the
+             * key is derived from the row, so two compactors write the same key, and the one that
+             * lost used to delete the object the winner had just made live — after which the row
+             * named nothing and the collector took the original a day later (security review
+             * 2026-09-17, M5). So the row is read again and the key is deleted only if it names it
+             * neither as its object nor as the debris the collector is due to take.
+             *
+             * A re-read rather than an advisory lock around read, compress and repoint. The lock would
+             * have to be held across two object-store round trips and a compression, on a pooled
+             * connection, by a sweep that runs beside ordinary requests; and it would only exclude
+             * compactors that take it, where the re-read also covers anything else that repoints the
+             * row. It cannot race the other way either: the update above lost because the row had
+             * already been changed and committed, so the winner's key is in the row this reads.
+             */
+            const [now] = await this.db
+                .select({ storageKey: blobs.storageKey, supersededKey: blobs.supersededKey })
+                .from(blobs)
+                .where(eq(blobs.id, row.id))
+                .limit(1);
+            if (now?.storageKey !== key && now?.supersededKey !== key) {
+                await this.storage.delete(key).catch(() => undefined);
+            }
             return undefined;
         }
 
@@ -980,8 +1043,17 @@ export class BlobService {
             // The original is gone — collected once its grace period was up. The file is still
             // recoverable because the compressed object *is* the file, and the key it belongs under
             // is a pure function of the digest that has been verified all along.
-            const plain = Buffer.from(await this.readAll(row));
-            await this.storage.put(canonical, plain, row.contentType);
+            //
+            // Streamed through the decompressor rather than read into memory: unlike compaction, the
+            // length of what is written is known before it starts — it is `size` — so there is no
+            // reason to hold the file, and a large one would otherwise cost this process all of it
+            // (security review 2026-09-17, L7).
+            const { body } = await this.openStored(row);
+            try {
+                await this.storage.write(canonical, body, row.contentType, row.size);
+            } finally {
+                body.destroy();
+            }
         }
 
         await this.db
@@ -1450,6 +1522,18 @@ const compactionBatchSize = 200;
 const compactionFloor = 4096;
 
 /**
+ * The largest file compaction will read (security review 2026-09-17, L7).
+ *
+ * Compaction holds the file in memory and its compressed form beside it, because `BlobStorage.put`
+ * needs a length and the compressed length is not known until the compression has finished. That is
+ * bounded only by the upload limit otherwise — 256 MiB, twice, on a pod with 2 GiB. 64 MiB is the
+ * same ceiling text extraction already keeps (`EXTRACT_MAX_BYTES`, which reads the whole file for the
+ * same reason), and above it the saving is not worth a process being killed for: a file that large is
+ * almost always a video or an archive, which the content-type policy declines anyway.
+ */
+const compactionCeiling = 64 * 1024 * 1024;
+
+/**
  * The refcount recomputed from the reference rows. Used only where a blob's status changes, never in
  * the collector's scan — that is the whole reason the column exists (ADR 0005).
  */
@@ -1526,6 +1610,23 @@ function encodingOf(
     // Stamped as compacted on the way past: this path has already made the decision the sweep
     // exists to make, and leaving it null would have the sweep read the object back to repeat it.
     return { encoding: written.encoding, storedSize: written.bytes.byteLength, compactedAt: new Date() };
+}
+
+/**
+ * The encoding columns for a row whose object is the plain file under `key`.
+ *
+ * `compacted_at` goes back to null because the object it described is not the one there now, and
+ * `superseded_key` is cleared only if it names `key`: the collector would otherwise delete the object
+ * this row has just been pointed at, and any other debris it names is still debris.
+ */
+function asPlainObject(key: string) {
+    return {
+        storageKey: key,
+        encoding: "identity" as const,
+        storedSize: null,
+        compactedAt: null,
+        supersededKey: sql<string | null>`nullif(${blobs.supersededKey}, ${key})`
+    };
 }
 
 export function toDto(row: BlobRow): Blob {

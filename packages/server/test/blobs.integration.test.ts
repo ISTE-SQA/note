@@ -937,6 +937,117 @@ describe("compaction", () => {
         expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes))).toBe(true);
     });
 
+    it("keeps the object the compactor that won made live, when a second one loses the race", async () => {
+        /*
+         * Two compactors on one blob (security review 2026-09-17, M5). The key is derived from the
+         * row, so both write the same object; the second's conditional repoint fails, and it used to
+         * delete that object — which by then was the one the winner's row named. The row then pointed
+         * at nothing and the collector took the original a day later.
+         *
+         * Run as two calls with the *same* row rather than two concurrent sweeps, which is the same
+         * interleaving without the race: the loser is by definition working from the row as it was
+         * before the winner repointed it. `compactOne` is private because a sweep is the only caller
+         * in the product; this is the one place the two halves of the race can be told apart.
+         */
+        const bytes = compressible(`race-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        const before = (await blobRow(blob.id))!;
+        const service = app.server.blobService as unknown as {
+            compactOne(row: typeof before): Promise<number | undefined>;
+        };
+
+        expect(await service.compactOne(before)).toBeGreaterThan(0);
+        const won = (await blobRow(blob.id))!;
+        expect(won.encoding).toBe("zstd");
+        // The loser, carrying the row it read before the winner committed.
+        expect(await service.compactOne(before)).toBeUndefined();
+
+        expect(await app.server.blobStorage.head(won.storageKey), "the live object survived").toBeDefined();
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes))).toBe(true);
+    });
+
+    it("leaves a file above the compaction ceiling unread, and stamps it", async () => {
+        // The ceiling is 64 MiB, which is not a file worth uploading in a test — so the row is made to
+        // claim one. Everything the sweep decides before it reads the object is decided from the row.
+        const bytes = compressible(`huge-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await db
+            .update(blobs)
+            .set({ size: 65 * 1024 * 1024, compactedAt: null })
+            .where(eq(blobs.id, blob.id));
+
+        await app.server.blobService.compact();
+
+        const after = await blobRow(blob.id);
+        expect(after?.encoding).toBe("identity");
+        // Stamped, so the next sweep does not consider it again for the rest of the instance's life.
+        expect(after?.compactedAt).not.toBeNull();
+        await db.update(blobs).set({ size: bytes.byteLength }).where(eq(blobs.id, blob.id));
+    });
+
+    it("stores a re-upload of a compacted file as the file, when both its objects are gone", async () => {
+        /*
+         * What M5 leaves behind, and what L6 is about: a compacted row whose object is missing. The
+         * bytes used to be written to the `.zst` key with `encoding` left at `zstd`, so every read of
+         * the file came out of the decompressor as an error and every later upload was a 409.
+         */
+        const bytes = compressible(`relost-${prefix}`);
+        const first = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        const compacted = (await blobRow(first.id))!;
+        expect(compacted.encoding).toBe("zstd");
+        await app.server.blobStorage.delete(compacted.storageKey);
+        await app.server.blobStorage.delete(compacted.supersededKey!);
+
+        const ticketResponse = await requestTicket(owner.token, folderB, bytes, "text/plain");
+        const ticket = ticketResponse.json() as UploadTicket;
+        expect(ticket.upload).not.toBeNull();
+        expect((await putBytes(ticket, folderB, owner.token, bytes)).statusCode).toBe(200);
+
+        const after = (await blobRow(first.id))!;
+        expect(after.storageKey).toBe(BlobStorage.key(first.sha256));
+        expect(after.encoding).toBe("identity");
+        expect(after.storedSize).toBeNull();
+        // The key it now names is not debris, and the collector must not be told to take it.
+        expect(after.supersededKey).toBeNull();
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${first.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes))).toBe(true);
+    });
+
+    it("points a compacted row back at the original when only the compressed object is gone", async () => {
+        // The cheaper half of the same repair: within the grace period the file compaction replaced is
+        // still in the bucket, so the upload is deduplicated against it rather than written again.
+        const bytes = compressible(`repoint-${prefix}`);
+        const first = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        const compacted = (await blobRow(first.id))!;
+        await app.server.blobStorage.delete(compacted.storageKey);
+
+        const second = await upload(owner.token, folderB, bytes, "text/plain");
+        expect(second.id).toBe(first.id);
+
+        const after = (await blobRow(first.id))!;
+        expect(after.storageKey).toBe(compacted.supersededKey);
+        expect(after.encoding).toBe("identity");
+        expect(after.supersededKey).toBeNull();
+    });
+
     it("compresses what the platform itself writes, at the moment it writes it", async () => {
         // `store` is holding the whole file already, so it does not wait for a sweep: there is no
         // length to discover and nothing to buffer.

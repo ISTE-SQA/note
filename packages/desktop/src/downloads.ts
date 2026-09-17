@@ -69,8 +69,13 @@ export interface DownloadsOptions {
     /** Opens a file with the application the operating system would use. Resolves `""` or an error. */
     openPath: (path: string) => Promise<string>;
     showInFolder: (path: string) => void;
-    /** Asks the person, natively, whether to run a program. The page cannot click a native dialog. */
-    confirmRun: (filename: string) => Promise<boolean>;
+    /**
+     * Asks the person, natively, whether to open a file. The page cannot click a native dialog. Only
+     * an `unknown` format offers to stop asking; a `program` always asks.
+     */
+    confirmOpen: (filename: string, risk: Exclude<OpenRisk, "known">) => Promise<OpenAnswer>;
+    /** Where the extensions somebody said not to ask about again are written. */
+    trustFile: string;
     /** The list changed. Coalesced: a download reports progress far more often than a person reads it. */
     onChanged: (entries: DownloadEntry[]) => void;
     now?: () => number;
@@ -81,53 +86,181 @@ export interface DownloadsOptions {
 export const rememberedDownloads = 100;
 
 /**
- * Files the operating system will *run* rather than show.
+ * How much opening a file can do, which decides whether opening it asks first (ADR 0194).
  *
  * Opening a download is one call from the page, and plugin code is in the page. A plugin that could
- * write a file into Downloads and then open it would be running a program on this machine. So opening
- * one of these asks first, in a dialog the page cannot reach — which is also what a browser does.
+ * write a file into Downloads and then open it would be doing whatever that file does when it is
+ * opened. So the answer is decided here, by the name on disk, in three parts:
+ *
+ * - **`program`** — something the operating system *runs*, or hands to something that runs what is in
+ *   it: executables, installers, scripts, shortcuts, disk images, macro-enabled Office files. Always
+ *   asks, and cannot be told to stop. So does a file with no extension at all, which on Linux and macOS
+ *   is what a program usually looks like.
+ * - **`known`** — a fixed list of formats that open in a viewer: documents, pictures, audio, video,
+ *   archives. Never asks; a dialog before every PDF teaches people to click through dialogs.
+ * - **`unknown`** — everything else. Asks, with "don't ask again for these files", remembered per
+ *   extension on this machine.
+ *
+ * The dialog is native, so the page cannot answer it.
  */
-const runnable = new Set([
-    ".app",
-    ".appimage",
-    ".bat",
-    ".cmd",
-    ".com",
-    ".command",
-    ".cpl",
-    ".deb",
-    ".desktop",
-    ".dmg",
+export type OpenRisk = "program" | "known" | "unknown";
+
+const programs = new Set([
+    // Windows executables, installers and the things that run one.
     ".exe",
-    ".hta",
-    ".jar",
-    ".js",
-    ".jse",
-    ".lnk",
+    ".com",
+    ".scr",
+    ".pif",
+    ".cpl",
     ".msc",
     ".msi",
     ".msix",
+    ".msixbundle",
     ".msp",
-    ".pif",
-    ".pkg",
-    ".ps1",
-    ".py",
+    ".msu",
+    ".appx",
+    ".appxbundle",
+    ".application",
+    ".gadget",
+    ".hta",
+    ".inf",
+    ".lnk",
     ".reg",
-    ".rpm",
-    ".run",
-    ".scr",
-    ".sh",
+    ".scf",
     ".url",
+    ".website",
+    ".settingcontent-ms",
+    ".diagcab",
+    ".appref-ms",
+    // Scripts, wherever an interpreter is associated with them.
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".psm1",
+    ".psd1",
     ".vb",
     ".vbe",
     ".vbs",
+    ".js",
+    ".jse",
+    ".mjs",
+    ".cjs",
     ".ws",
     ".wsf",
-    ".wsh"
+    ".wsh",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".csh",
+    ".command",
+    ".py",
+    ".pyw",
+    ".pl",
+    ".rb",
+    ".php",
+    ".jar",
+    ".jnlp",
+    // Linux and macOS packages and launchers.
+    ".app",
+    ".appimage",
+    ".run",
+    ".desktop",
+    ".deb",
+    ".rpm",
+    ".pkg",
+    ".mpkg",
+    ".dmg",
+    ".workflow",
+    // Disk images, which mount and can carry any of the above.
+    ".iso",
+    ".img",
+    ".vhd",
+    ".vhdx",
+    // Office files that carry macros.
+    ".docm",
+    ".dotm",
+    ".xlsm",
+    ".xltm",
+    ".xlam",
+    ".pptm",
+    ".potm",
+    ".ppam",
+    ".ppsm",
+    ".sldm"
 ]);
 
-export function isRunnable(filename: string): boolean {
-    return runnable.has(extname(filename).toLowerCase());
+const known = new Set([
+    // Text and documents.
+    ".pdf",
+    ".txt",
+    ".md",
+    ".csv",
+    ".tsv",
+    ".log",
+    ".rtf",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+    ".odt",
+    ".ods",
+    ".odp",
+    ".epub",
+    // Pictures.
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".tif",
+    ".tiff",
+    ".heic",
+    ".heif",
+    ".avif",
+    ".ico",
+    // Audio and video.
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".m4a",
+    ".aac",
+    ".mp4",
+    ".m4v",
+    ".mov",
+    ".mkv",
+    ".webm",
+    ".avi",
+    // Archives, which open to show what is in them.
+    ".zip",
+    ".7z",
+    ".rar",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bz2",
+    ".xz"
+]);
+
+/** The extension a remembered answer is filed under: lower case, with the dot. `""` for none. */
+export function extensionOf(filename: string): string {
+    return extname(filename).toLowerCase();
+}
+
+export function openRisk(filename: string): OpenRisk {
+    const extension = extensionOf(filename);
+    if (extension === "" || programs.has(extension)) {
+        return "program";
+    }
+    return known.has(extension) ? "known" : "unknown";
+}
+
+/** What the person answered: whether to open, and — for an unknown format only — to stop asking. */
+export interface OpenAnswer {
+    open: boolean;
+    remember: boolean;
 }
 
 export class Downloads {
@@ -138,11 +271,14 @@ export class Downloads {
     private timer: ReturnType<typeof setTimeout> | undefined;
     private readonly now: () => number;
     private readonly exists: (path: string) => boolean;
+    /** Unknown extensions the person said to stop asking about. Never consulted for a `program`. */
+    private readonly trusted = new Set<string>();
 
     constructor(private readonly options: DownloadsOptions) {
         this.now = options.now ?? Date.now;
         this.exists = options.exists ?? existsSync;
         this.load();
+        this.loadTrusted();
     }
 
     /**
@@ -221,7 +357,7 @@ export class Downloads {
                 if (entry.state !== "completed" || !this.exists(entry.path)) {
                     break;
                 }
-                if (isRunnable(entry.filename) && !(await this.options.confirmRun(entry.filename))) {
+                if (!(await this.mayOpen(entry.filename))) {
                     break;
                 }
                 const failure = await this.options.openPath(entry.path);
@@ -274,6 +410,47 @@ export class Downloads {
             if (!this.claimed.has(candidate) && !this.exists(candidate)) {
                 return candidate;
             }
+        }
+    }
+
+    private async mayOpen(filename: string): Promise<boolean> {
+        const risk = openRisk(filename);
+        if (risk === "known" || (risk === "unknown" && this.trusted.has(extensionOf(filename)))) {
+            return true;
+        }
+        const answer = await this.options.confirmOpen(filename, risk);
+        if (answer.open && answer.remember && risk === "unknown") {
+            this.trusted.add(extensionOf(filename));
+            this.saveTrusted();
+        }
+        return answer.open;
+    }
+
+    private loadTrusted(): void {
+        try {
+            const parsed = JSON.parse(readFileSync(this.options.trustFile, "utf8")) as { open?: unknown };
+            for (const extension of Array.isArray(parsed.open) ? parsed.open : []) {
+                // Checked again on the way in: a program's extension written into the file by hand, or
+                // by an older build, still asks.
+                if (typeof extension === "string" && openRisk(`file${extension}`) === "unknown") {
+                    this.trusted.add(extension.toLowerCase());
+                }
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                this.options.log.warn({ err: error }, "could not read which downloads open without asking");
+            }
+        }
+    }
+
+    private saveTrusted(): void {
+        try {
+            mkdirSync(dirname(this.options.trustFile), { recursive: true });
+            const temporary = `${this.options.trustFile}.tmp`;
+            writeFileSync(temporary, JSON.stringify({ open: [...this.trusted].sort() }));
+            renameSync(temporary, this.options.trustFile);
+        } catch (error) {
+            this.options.log.warn({ err: error }, "could not write which downloads open without asking");
         }
     }
 

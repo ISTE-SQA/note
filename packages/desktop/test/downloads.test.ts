@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Downloads, isRunnable, safeFilename, type DownloadItemLike, type DownloadsOptions } from "../src/downloads.js";
+import { Downloads, openRisk, safeFilename, type DownloadItemLike, type DownloadsOptions } from "../src/downloads.js";
 
 /**
  * The download list behind the button beside the window controls (ADR 0194).
@@ -63,7 +63,8 @@ function make(overrides: Partial<DownloadsOptions> = {}): { downloads: Downloads
         folder: () => join(root, "Downloads"),
         openPath: vi.fn(async () => ""),
         showInFolder: vi.fn(),
-        confirmRun: vi.fn(async () => false),
+        confirmOpen: vi.fn(async () => ({ open: false, remember: false })),
+        trustFile: join(root, "state", "download-trust.json"),
         onChanged: vi.fn(),
         now: () => 1_000,
         exists: (path) => onDisk.has(path),
@@ -149,21 +150,78 @@ describe("what the page may do to one", () => {
         expect(options.showInFolder).toHaveBeenCalledWith(item.savePath);
     });
 
-    it("runs a program only when the person says yes in a native dialog", async () => {
-        const confirmRun = vi.fn(async () => false);
-        const { downloads, options } = make({ confirmRun });
-        const item = new FakeItem("setup.EXE");
+    /** A finished download of `name`, on disk, and its id. */
+    function finished(downloads: Downloads, name: string): { id: string; item: FakeItem } {
+        const item = new FakeItem(name);
         const id = downloads.track(item);
         item.emit("done", "completed");
         onDisk.add(item.savePath);
+        return { id, item };
+    }
+
+    it("runs a program only when the person says yes, and asks every time", async () => {
+        const confirmOpen = vi.fn(async () => ({ open: false, remember: true }));
+        const { downloads, options } = make({ confirmOpen });
+        const { id, item } = finished(downloads, "setup.EXE");
 
         await downloads.command({ action: "open", id });
-        expect(confirmRun).toHaveBeenCalledWith("setup.EXE");
+        expect(confirmOpen).toHaveBeenCalledWith("setup.EXE", "program");
         expect(options.openPath).not.toHaveBeenCalled();
 
-        confirmRun.mockResolvedValueOnce(true);
+        // "Remember" is not something a program's dialog offers, and is ignored if it comes back anyway.
+        confirmOpen.mockResolvedValue({ open: true, remember: true });
         await downloads.command({ action: "open", id });
+        await downloads.command({ action: "open", id });
+        expect(confirmOpen).toHaveBeenCalledTimes(3);
+        expect(options.openPath).toHaveBeenCalledTimes(2);
         expect(options.openPath).toHaveBeenCalledWith(item.savePath);
+    });
+
+    it("opens a known format without asking", async () => {
+        const { downloads, options } = make();
+        const { id } = finished(downloads, "Report.PDF");
+
+        await downloads.command({ action: "open", id });
+        expect(options.confirmOpen).not.toHaveBeenCalled();
+        expect(options.openPath).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks about an unknown format until told not to, and remembers that across a restart", async () => {
+        const confirmOpen = vi.fn(async () => ({ open: true, remember: false }));
+        const first = make({ confirmOpen });
+        const one = finished(first.downloads, "model.stl");
+
+        await first.downloads.command({ action: "open", id: one.id });
+        await first.downloads.command({ action: "open", id: one.id });
+        expect(confirmOpen).toHaveBeenCalledTimes(2);
+        expect(confirmOpen).toHaveBeenLastCalledWith("model.stl", "unknown");
+
+        // Cancelled with the box ticked is not permission.
+        confirmOpen.mockResolvedValueOnce({ open: false, remember: true });
+        await first.downloads.command({ action: "open", id: one.id });
+        confirmOpen.mockResolvedValueOnce({ open: true, remember: true });
+        await first.downloads.command({ action: "open", id: one.id });
+        expect(confirmOpen).toHaveBeenCalledTimes(4);
+
+        await first.downloads.command({ action: "open", id: one.id });
+        expect(confirmOpen).toHaveBeenCalledTimes(4);
+        expect(first.options.openPath).toHaveBeenCalledTimes(4);
+
+        const second = make({ confirmOpen });
+        const other = finished(second.downloads, "other.STL");
+        await second.downloads.command({ action: "open", id: other.id });
+        expect(confirmOpen).toHaveBeenCalledTimes(4);
+        expect(second.options.openPath).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps asking about a program even if the remembered list names it", async () => {
+        mkdirSync(join(root, "state"));
+        writeFileSync(join(root, "state", "download-trust.json"), JSON.stringify({ open: [".exe", ".stl"] }));
+        const { downloads, options } = make();
+        const { id } = finished(downloads, "tool.exe");
+
+        await downloads.command({ action: "open", id });
+        expect(options.confirmOpen).toHaveBeenCalledWith("tool.exe", "program");
     });
 
     it("cancels a download that is cleared while it is still arriving", async () => {
@@ -224,9 +282,15 @@ describe("names", () => {
         expect(safeFilename("..")).toBe("download");
     });
 
-    it("knows a program when it sees one", () => {
-        expect(isRunnable("Setup.MSI")).toBe(true);
-        expect(isRunnable("script.ps1")).toBe(true);
-        expect(isRunnable("report.pdf")).toBe(false);
+    it("sorts a file into what opening it can do", () => {
+        expect(openRisk("Setup.MSI")).toBe("program");
+        expect(openRisk("script.ps1")).toBe("program");
+        expect(openRisk("budget.xlsm")).toBe("program");
+        expect(openRisk("report.pdf.exe")).toBe("program");
+        expect(openRisk("no-extension")).toBe("program");
+        expect(openRisk("report.pdf")).toBe("known");
+        expect(openRisk("photo.JPEG")).toBe("known");
+        expect(openRisk("page.html")).toBe("unknown");
+        expect(openRisk("model.stl")).toBe("unknown");
     });
 });

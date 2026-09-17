@@ -42,7 +42,7 @@ import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { Updater } from "./updater.js";
 import { appUserModelId, NativeNotifications, type NativeNotificationRequest } from "./notifications.js";
-import { Downloads, type DownloadCommand } from "./downloads.js";
+import { Downloads, extensionOf, type DownloadCommand } from "./downloads.js";
 import { forgetContainer as forgetOne } from "./store/forget.js";
 import { createWindow, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
@@ -263,18 +263,32 @@ async function start(): Promise<void> {
         folder: () => app.getPath("downloads"),
         openPath: (path) => shell.openPath(path),
         showInFolder: (path) => shell.showItemInFolder(path),
-        confirmRun: async (filename) => {
+        trustFile: join(app.getPath("userData"), "download-trust.json"),
+        confirmOpen: async (filename, risk) => {
             const parent = primaryWindow();
-            const options = {
-                type: "warning" as const,
-                buttons: ["Open", "Cancel"],
-                defaultId: 1,
-                cancelId: 1,
-                message: `“${filename}” is a program.`,
-                detail: "Opening it runs it on this computer. Only open it if you trust where it came from."
-            };
+            const extension = extensionOf(filename);
+            const options: Electron.MessageBoxOptions =
+                risk === "program"
+                    ? {
+                          type: "warning",
+                          buttons: ["Open", "Cancel"],
+                          defaultId: 1,
+                          cancelId: 1,
+                          message: `“${filename}” can run on this computer.`,
+                          detail: "Opening it may run a program. Only open it if you trust where it came from."
+                      }
+                    : {
+                          type: "question",
+                          buttons: ["Open", "Cancel"],
+                          defaultId: 0,
+                          cancelId: 1,
+                          message: `Open “${filename}”?`,
+                          detail: `Note does not know what a ${extension} file does when it is opened.`,
+                          checkboxLabel: `Don’t ask again for ${extension} files`,
+                          checkboxChecked: false
+                      };
             const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-            return answer.response === 0;
+            return { open: answer.response === 0, remember: answer.checkboxChecked };
         },
         onChanged: (entries) => broadcast("note:downloads-changed", entries)
     });

@@ -21,9 +21,16 @@ straight into Downloads, and a button in the toolbar lists what arrived.
 2. **The page never sees a path.** A row carries a file name, and every action names a row by id:
    `note.downloads({action})` with `open`, `reveal`, `cancel`, `clear` or `clearAll`. Plugin code runs
    in the page, and a path says what the account on the machine is called.
-3. **Opening a program asks first, natively.** A plugin can start a download and then ask to open it,
-   and that would be running a program on the machine. So opening a file with a runnable extension
-   (`.exe`, `.msi`, `.sh`, `.ps1`, … in `isRunnable`) shows a message box the page cannot click.
+3. **Whether opening asks first depends on what the file can do** (`openRisk`). A plugin can start a
+   download and then ask to open it, so the question is asked in a native message box the page cannot
+   click. There are three answers:
+   - **Programs always ask**, and cannot be told to stop. These are executables, installers, scripts,
+     shortcuts, disk images, macro-enabled Office files, and files with no extension (what a program
+     looks like on Linux and macOS).
+   - **Known formats never ask.** A fixed list of documents, pictures, audio, video and archives.
+   - **Everything else asks, with "Don't ask again for .ext files".** The answer is remembered per
+     extension in `download-trust.json` under the user data directory. It only counts when the file
+     was also opened, and it is never applied to a program's extension, even one written into the file.
 4. **The button sits beside the window controls, and exists only while there is something in it.** It
    is fixed to the window's top right edge, left of the platform's buttons where they are on the right,
    and the tab strip under it makes room through `besideControls` in `lib/window-controls.ts`. This is

@@ -85,10 +85,20 @@ const initial = computed(() => [...displayName.value][0]?.toUpperCase() ?? "?");
 
 /**
  * The group's colour, as an inline `color`. A token per name per theme, so the one choice reads in
- * both; the active tile is left alone because it is already inverted against the rail.
+ * both.
  */
-const tint = computed(() =>
-    props.group.color && !isCurrent.value ? { color: `var(--note-label-${props.group.color})` } : undefined
+const tint = computed(() => (props.group.color ? { color: `var(--note-label-${props.group.color})` } : undefined));
+
+/**
+ * The current tile's highlight, in the group's own colour when it has one.
+ *
+ * It used to turn every current tile brand blue, so a red workspace became a blue one the moment it
+ * was opened — and the colour was the thing that said which one it was. The tint is the same mix the
+ * blue is (`bg-brand/20`, `/30` in dark), taken of the group's colour through `--tile-color`, which
+ * keeps the class names literal so Tailwind emits them.
+ */
+const currentStyle = computed(() =>
+    isCurrent.value && props.group.color ? { "--tile-color": `var(--note-label-${props.group.color})` } : undefined
 );
 
 /**
@@ -303,17 +313,20 @@ function chooseIcon(name: string | null): void {
                     cn(
                         'relative flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
                         'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                        isCurrent
-                            ? 'bg-brand/20 text-brand dark:bg-brand/30'
-                            : group.open
-                              ? 'bg-accent text-accent-foreground'
-                              : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground',
+                        isCurrent && group.color
+                            ? 'bg-[color-mix(in_oklab,var(--tile-color)_20%,transparent)] text-(--tile-color) dark:bg-[color-mix(in_oklab,var(--tile-color)_30%,transparent)]'
+                            : isCurrent
+                              ? 'bg-brand/20 text-brand dark:bg-brand/30'
+                              : group.open
+                                ? 'bg-accent text-accent-foreground'
+                                : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground',
                         lifted && 'opacity-40',
                         // Dropped *on* rather than beside: these two become a folder, and the tile says
                         // so before the mouse comes up.
                         side === 'on' && 'ring-2 ring-brand'
                     )
                 "
+                :style="currentStyle"
                 :aria-label="`${displayName} (${stateLabel})`"
                 :aria-current="isCurrent ? 'true' : undefined"
                 data-testid="rail-view-group"
@@ -339,8 +352,7 @@ function chooseIcon(name: string | null): void {
                     :gap="RAIL_GAP"
                 />
                 <!-- The colour rides on the glyph, or on the letter when there is no glyph — which
-                     is the case it helps most, since every untitled-icon tile is otherwise grey. It
-                     is skipped on the current tile, whose own background already carries a colour. -->
+                     is the case it helps most, since every untitled-icon tile is otherwise grey. -->
                 <component :is="icon" v-if="icon" class="size-5" :style="tint" />
                 <span v-else aria-hidden="true" :style="tint">{{ initial }}</span>
                 <!-- Something arranged here that the account has not been told about. A dot rather

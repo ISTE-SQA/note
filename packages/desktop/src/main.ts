@@ -27,7 +27,7 @@ import { byType, type LocalStorageReport } from "./store/usage.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
 import { Backfill, type BackfillProgress } from "./store/backfill.js";
-import { pushSince, rememberPush } from "./store/watermarks.js";
+import { pushedPosition, pushSince, rememberPush } from "./store/watermarks.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
@@ -158,6 +158,8 @@ function forgetContainer(containerId: string): void {
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let backfill: Backfill | undefined;
+/** The reconnect's access sweep (ADR 0195). Built with the copy, and asked at every welcome. */
+let accessSweep: AccessSweep | undefined;
 let backfilling: ReturnType<typeof setInterval> | undefined;
 let pluginAssets: PluginAssets | undefined;
 let copyingPlugins: ReturnType<typeof setInterval> | undefined;
@@ -593,7 +595,19 @@ function openCopy(account: { id: string; email: string }): void {
         // The window's socket ends in this process, so it is open whether or not there is a
         // server and the shell cannot tell the difference from where it stands. This is the only
         // way it ever finds out.
-        onChange: (online) => broadcast("note:server-changed", online),
+        onChange: (online) => {
+            broadcast("note:server-changed", online);
+            if (online) {
+                /*
+                 * A welcome is the one moment this machine knows it has been away, and a revoke or a
+                 * move made while it was away is pushed to nobody (ADR 0195). Not awaited, and bounded
+                 * inside — see `store/access-sweep.ts` for what it costs.
+                 */
+                void accessSweep?.connected().catch((error: unknown) => {
+                    log.warn({ err: error }, "could not check what this account may still read");
+                });
+            }
+        },
         // The live half of ADR 0124: a container deleted while this app is running leaves the copy
         // now, rather than at whatever full pass next happens to notice it is gone.
         onContainerGone: (containerId) => forgetContainer(containerId),
@@ -658,7 +672,8 @@ function openCopy(account: { id: string; email: string }): void {
                  * Its rows, removals and unreadable ids are applied above like any other frame. Only
                  * the position is not this frame's to give.
                  */
-                if (batch.live) {
+                const position = pushedPosition(batch);
+                if (!position) {
                     return;
                 }
                 /*
@@ -670,8 +685,8 @@ function openCopy(account: { id: string; email: string }): void {
                  * operation above is idempotent, and the copy would rather do a batch twice than
                  * never.
                  */
-                rememberPush(openedStore, batch.watermark);
-                if (batch.complete) {
+                rememberPush(openedStore, position.watermark);
+                if (position.complete) {
                     /*
                      * Level with the server, so every level this copy holds is known in full — the
                      * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
@@ -779,6 +794,18 @@ function openCopy(account: { id: string; email: string }): void {
                 log.info({ ...progress }, "the local copy's pass ended");
             }
         }
+    });
+    /*
+     * And what no frame can carry: a share withdrawn, or a container moved out of one, while this
+     * machine was not connected (ADR 0195). In every mode that keeps rows, because every one of them
+     * now keeps pushed rows — "Everything" is about bodies, not about who may read what.
+     */
+    accessSweep = new AccessSweep({
+        wanted: () => held.policy().mode !== "nothing",
+        shares: async () => backfill?.reconcileSharesNow(),
+        held: async () => (copyAccount ? ((await model?.notOwnedBy(copyAccount.id)) ?? []) : []),
+        verify: async (ids) => (await permissionRefresh.verify(ids)) ?? false,
+        log
     });
     const consider = (): void => {
         if (held.policy().mode !== "all") {

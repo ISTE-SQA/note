@@ -1,3 +1,4 @@
+import type { SyncContainers } from "@note/protocol";
 import { watermarkKey } from "./backfill.js";
 
 /**
@@ -53,4 +54,26 @@ export function pushSince(store: Meta): number {
  */
 export function rememberPush(store: Meta, watermark: number): void {
     store.setMeta(pushWatermarkKey, String(watermark));
+}
+
+/**
+ * What a pushed frame says about where this copy stands — **nothing at all, when it is live**
+ * (ADR 0195).
+ *
+ * A frame the server sends because somebody changed a container goes to every connected reader
+ * whatever it asked for, so its `watermark` and `complete` describe no position in this copy. They are
+ * `0` and `true` on the wire because an app built before `live` existed reads both fields
+ * unconditionally — which is exactly why a receiver that does the same reset its mark to zero on every
+ * change and marked every level listed on the strength of one row. Its rows, removals and unreadable
+ * ids are applied like any other frame's; only the position is not its to give.
+ *
+ * `undefined` is therefore "apply it, and stand where you stood".
+ */
+export function pushedPosition(
+    batch: Pick<SyncContainers, "watermark" | "complete" | "live">
+): { watermark: number; complete: boolean } | undefined {
+    if (batch.live) {
+        return undefined;
+    }
+    return { watermark: batch.watermark, complete: batch.complete };
 }

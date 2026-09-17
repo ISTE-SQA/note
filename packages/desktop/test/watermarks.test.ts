@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { watermarkKey } from "../src/store/backfill.js";
-import { pushSince, pushWatermarkKey, rememberPush } from "../src/store/watermarks.js";
+import { pushedPosition, pushSince, pushWatermarkKey, rememberPush } from "../src/store/watermarks.js";
 
 /**
  * Two watermarks, because "the rows are here" and "the bodies are here" are different claims.
@@ -52,5 +52,27 @@ describe("the copy's two watermarks", () => {
         // and would silently mean the same thing by accident.
         expect(pushSince(store({ [watermarkKey]: "", [pushWatermarkKey]: "not-a-number" }))).toBe(0);
         expect(pushSince(store({ [pushWatermarkKey]: "-5" }))).toBe(0);
+    });
+});
+
+/**
+ * A live frame's watermark is not a position (L5, the 2026-09-17 review; ADR 0195).
+ *
+ * The server sends `watermark: 0, complete: true` on every announce, because an app built before
+ * `live` existed reads both fields whatever the frame is. A receiver that did the same reset its mark
+ * to zero every time anybody changed anything — a full ACL-scoped copy on the next reconnect — and
+ * claimed every level was listed on the strength of one row.
+ */
+describe("what a pushed frame says about where the copy stands", () => {
+    it("gives no position for a frame that is somebody's change arriving", () => {
+        expect(pushedPosition({ watermark: 0, complete: true, live: true })).toBeUndefined();
+    });
+
+    it("gives the position on a frame answering this connection's own question", () => {
+        expect(pushedPosition({ watermark: 4_211, complete: false })).toEqual({
+            watermark: 4_211,
+            complete: false
+        });
+        expect(pushedPosition({ watermark: 4_211, complete: true })).toEqual({ watermark: 4_211, complete: true });
     });
 });

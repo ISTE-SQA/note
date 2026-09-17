@@ -1254,6 +1254,51 @@ describe("the local copy's clock", () => {
     });
 
     /**
+     * The same diff, off a reconnect rather than off a pass (ADR 0195).
+     *
+     * The pass runs in "Everything" and at most every six hours; a revoke made while this machine was
+     * closed should not wait that long on a copy that keeps rows in any mode. So a welcome runs the
+     * diff on its own — forgetting what is no longer shared, and deliberately **not** walking what has
+     * newly been shared, which is the pass's work and is left for it to find.
+     */
+    it("reconciles shares on a reconnect, without walking anything", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        it_.meta.set(sharesKey, JSON.stringify(["theirs"]));
+        it_.known.add("theirs");
+        it_.known.add("theirs/inside");
+        const rows = server();
+        rows.set("/api/containers/shares", {
+            byMe: [],
+            // One share gone, one that has appeared since.
+            withMe: [{ id: "another", type: "directory", hasChildren: true }],
+            users: []
+        });
+
+        const backfill = it_.make({ rows });
+        await backfill.reconcileSharesNow();
+
+        expect(it_.forgotten).toEqual(["theirs", "theirs/inside"]);
+        // Nothing was walked: no listing of the share that appeared, and no progress claimed for it.
+        expect(it_.asked).toEqual(["/api/containers/shares"]);
+        // And it is not recorded, so the next "Everything" pass still sees it as newly shared.
+        expect(it_.meta.get(sharesKey)).toBe("[]");
+    });
+
+    it("leaves the reconnect's diff alone when the server does not answer it", async () => {
+        const it_ = harness();
+        it_.meta.set(sharesKey, JSON.stringify(["theirs"]));
+        it_.known.add("theirs");
+        const backfill = it_.make({ status: () => 503 });
+        await backfill.reconcileSharesNow();
+
+        // A share list that did not come back is not a share list that is empty.
+        expect(it_.forgotten).toEqual([]);
+        expect(it_.meta.get(sharesKey)).toBe(JSON.stringify(["theirs"]));
+    });
+
+    /**
      * And the other direction: a subtree that has just become readable is walked.
      *
      * No feed page can carry it. The rows were changed while this account could not read them, so the

@@ -36,24 +36,40 @@ function container(n: number, permission: Container["permission"], parentId: str
     };
 }
 
-function harness(options: { held?: Map<string, string | null>; beneath?: string[]; status?: number } = {}) {
+function harness(
+    options: {
+        held?: Map<string, string | null>;
+        beneath?: string[];
+        status?: number;
+        /** Ids the server answers for. Anything asked about and not in here is left out, as a refusal is. */
+        readable?: (id: string) => boolean;
+        throws?: boolean;
+    } = {}
+) {
     const asked: string[] = [];
     const applied: Container[] = [];
+    const forgotten: string[] = [];
     const refresh = new PermissionRefresh({
         held: async (ids) => new Map([...(options.held ?? new Map())].filter(([key]) => ids.includes(key))),
         descendants: async (containerId) => [containerId, ...(options.beneath ?? [])],
         fetch: async (path) => {
             asked.push(path);
+            if (options.throws) {
+                throw new Error("the network went away");
+            }
             const ids = decodeURIComponent(new URL(path, "http://x").searchParams.get("ids") ?? "").split(",");
-            const items = ids.map((each) => ({ ...container(1, "edit"), id: each }));
+            const items = ids
+                .filter((each) => options.readable?.(each) ?? true)
+                .map((each) => ({ ...container(1, "edit"), id: each }));
             return { status: options.status ?? 200, body: Buffer.from(JSON.stringify({ items })) };
         },
         apply: async (rows) => {
             applied.push(...rows);
         },
+        forget: (containerId) => forgotten.push(containerId),
         log
     });
-    return { refresh, asked, applied };
+    return { refresh, asked, applied, forgotten };
 }
 
 describe("reading a shared subtree again", () => {
@@ -85,5 +101,73 @@ describe("reading a shared subtree again", () => {
         const { refresh, applied } = harness({ beneath: [id(5)], status: 503 });
         await refresh.refresh([id(1)]);
         expect(applied).toEqual([]);
+    });
+});
+
+/**
+ * A container this account may no longer read at all (M7, the 2026-09-17 review; ADR 0195).
+ *
+ * The server names it — a move, or a share withdrawn — because nothing else ever will: the row is
+ * still there, in somebody else's tree, so no removal and no feed page mentions it.
+ */
+describe("a container the server says is no longer readable", () => {
+    it("forgets it and everything held beneath it, and keeps what is still readable another way", async () => {
+        const stillShared = id(201);
+        const { refresh, applied, forgotten } = harness({
+            beneath: [id(200), stillShared],
+            // The descendant is shared in its own right, so the batch read answers for it.
+            readable: (each) => each === stillShared
+        });
+
+        await refresh.withdraw([id(1)]);
+
+        // The container itself, on the server's word, and the descendant the answer left out.
+        expect(forgotten).toEqual([id(1), id(200)]);
+        expect(applied.map((row) => row.id)).toEqual([stillShared]);
+    });
+
+    it("forgets nothing beneath it when the read does not get an answer", async () => {
+        for (const failing of [{ status: 503 }, { throws: true }]) {
+            const { refresh, applied, forgotten } = harness({ beneath: [id(200), id(201)], ...failing });
+            await refresh.withdraw([id(1)]);
+            // Only the id the server named. A request that failed says nothing about who may read what,
+            // and the reconnect sweep asks again.
+            expect(forgotten).toEqual([id(1)]);
+            expect(applied).toEqual([]);
+        }
+    });
+
+    it("costs no request for an id this copy never held", async () => {
+        // The server cannot know who held it, so it tells every reader who cannot read it (ADR 0125).
+        const { refresh, asked, forgotten } = harness({ beneath: [] });
+        await refresh.withdraw([id(9)]);
+        expect(asked).toEqual([]);
+        expect(forgotten).toEqual([id(9)]);
+    });
+});
+
+/**
+ * The reconnect sweep's half (ADR 0195): held rows this account does not own, asked about in batches.
+ */
+describe("verifying rows this account does not own", () => {
+    it("keeps what the answer carries, forgets what it leaves out, and says it was answered", async () => {
+        const { refresh, applied, forgotten } = harness({ readable: (each) => each === id(300) });
+        const answered = await refresh.verify([id(300), id(301)]);
+        expect(answered).toBe(true);
+        expect(applied.map((row) => row.id)).toEqual([id(300)]);
+        expect(forgotten).toEqual([id(301)]);
+    });
+
+    it("forgets nothing, and says so, when the server does not answer", async () => {
+        const { refresh, forgotten } = harness({ status: 500 });
+        expect(await refresh.verify([id(300), id(301)])).toBe(false);
+        expect(forgotten).toEqual([]);
+    });
+
+    it("asks in batches the route accepts", async () => {
+        const ids = Array.from({ length: CONTENTS_LIMIT + 1 }, (_, index) => id(400 + index));
+        const { refresh, asked } = harness({});
+        await refresh.verify(ids);
+        expect(asked).toHaveLength(2);
     });
 });

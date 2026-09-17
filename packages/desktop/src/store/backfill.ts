@@ -495,6 +495,39 @@ export class Backfill {
     }
 
     /**
+     * The share reconcile on its own, for a reconnect (ADR 0195) — in every mode that keeps rows, not
+     * only the "Everything" the walk runs in.
+     *
+     * Withdrawn shares are forgotten with their subtrees, exactly as a pass forgets them. A share that
+     * appeared is **not** walked here: the push already carries its rows, and walking is the pass's
+     * business, with the pass's pacing and progress. It is left unrecorded so that the next
+     * "Everything" pass still sees it as gained.
+     *
+     * Asks with `peek` directly rather than through the pass's request path, which reports progress
+     * and stands a pass down on a failure — neither of which a sweep outside a pass should touch. Only
+     * a 200 is an answer; anything else leaves the recorded shares where they are. Stands down while a
+     * pass is running, because a pass reconciles shares at its end and two diffs of one `meta` line
+     * would race.
+     */
+    async reconcileSharesNow(): Promise<void> {
+        if (this.running) {
+            return;
+        }
+        const answer = await this.options.peek(url("containerShares"));
+        if (answer?.status !== 200) {
+            return;
+        }
+        const parsed = this.parse<{ withMe?: WalkedContainer[] }>(answer.body);
+        if (!parsed || !Array.isArray(parsed.withMe)) {
+            return;
+        }
+        const shares = await this.settleShares(parsed.withMe, false);
+        if (shares.gained > 0 || shares.lost > 0) {
+            this.options.log.info({ ...shares }, "reconciled shares after reconnecting");
+        }
+    }
+
+    /**
      * Starts a pass, unless one is already running.
      *
      * Returns immediately: this is a background copy, and the caller — the settings handler, or the
@@ -823,13 +856,22 @@ export class Backfill {
         if (!answer) {
             return { gained: 0, lost: 0 };
         }
-        const now = (answer.withMe ?? []).map((container) => container.id);
+        return this.settleShares(answer.withMe ?? [], true);
+    }
+
+    /** The diff itself, against the share list an answer carried. See {@link reconcileShares}. */
+    private async settleShares(
+        withMe: readonly WalkedContainer[],
+        walkGained: boolean
+    ): Promise<{ gained: number; lost: number }> {
+        const now = withMe.map((container) => container.id);
         const before = new Set(this.parseShares(this.options.store.meta(sharesKey)));
         const current = new Set(now);
 
         const lost = [...before].filter((id) => !current.has(id));
         for (const id of lost) {
-            if (this.cancelled) {
+            // `cancelled` is a pass's to read; a sweep outside one is not something `stop` ends.
+            if (walkGained && this.cancelled) {
                 return { gained: 0, lost: 0 };
             }
             // Deepest first is not needed — `forget` is per id and order-free — but the subtree has to
@@ -840,7 +882,17 @@ export class Backfill {
             }
         }
 
-        const gained = (answer.withMe ?? []).filter((container) => !before.has(container.id));
+        const gained = withMe.filter((container) => !before.has(container.id));
+        if (!walkGained) {
+            /*
+             * A reconnect's sweep in a mode that does not walk (ADR 0195). What it records is what it
+             * *checked*: the shares that are still there. A share that appeared is left unrecorded, so a
+             * later "Everything" pass still sees it as gained and walks it — recording it here would
+             * be claiming a subtree nothing copied.
+             */
+            this.options.store.setMeta(sharesKey, JSON.stringify([...before].filter((id) => current.has(id))));
+            return { gained: gained.length, lost: lost.length };
+        }
         if (gained.length > 0) {
             this.rows(gained);
             await this.walkFrom(gained);

@@ -30,6 +30,8 @@ let service: ContainerService;
 let trash: TrashService;
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test` };
+/** Somebody the owner shares one folder with, and nothing above it. */
+const guest = { id: uuidv7(), email: `${prefix}-guest@example.test` };
 
 async function folder(parentId: string, title: string) {
     return service.create(owner.id, { type: "directory", parentId, title, icon: null, config: null });
@@ -75,6 +77,14 @@ beforeAll(async () => {
         passwordHash: await hashPassword(password)
     });
     await db.insert(identities).values({ id: uuidv7(), userId: owner.id, provider: "local", subject: owner.id });
+    await db.insert(users).values({
+        id: guest.id,
+        email: guest.email,
+        displayName: guest.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: guest.id, provider: "local", subject: guest.id });
 });
 
 afterAll(async () => {
@@ -574,6 +584,52 @@ describe("the listing and the sweep", () => {
 
         await trash.collect();
         expect(await row(child.id)).toBeUndefined();
+    });
+});
+
+/**
+ * What the panel says about a tree the reader was only ever shown part of (security review
+ * 2026-09-17, L4).
+ */
+describe("a trash listing is cut to what its reader may see", () => {
+    it("shows the shared folder above a deleted page and nothing above that", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const private_ = await folder(root.id, `private ${uuidv7()}`);
+        const shared = await folder(private_.id, `shared ${uuidv7()}`);
+        const deleted = await page(shared.id, "a page the guest trashed");
+        await app.server.aclService.replaceGrants(shared.id, owner.id, [
+            { subjectType: "user", subjectId: guest.id, level: "edit" }
+        ]);
+
+        await service.remove(guest.id, deleted.id);
+        const listed = await trash.list(guest.id, { limit: 100 });
+        const entry = listed.items.find((item) => item.container.id === deleted.id);
+
+        expect(entry).toBeDefined();
+        // The one folder they were given, and not the owner's private one above it or the root above
+        // that: the path is a hint about where something was, not a way to learn a tree.
+        expect(entry!.path).toEqual([shared.title]);
+        expect(entry!.container.permission).toBe("edit");
+    });
+
+    it("drops the entry once the grant it was deleted under is gone", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await folder(root.id, `revoked ${uuidv7()}`);
+        const deleted = await page(shared.id, "a page trashed before the revoke");
+        await app.server.aclService.replaceGrants(shared.id, owner.id, [
+            { subjectType: "user", subjectId: guest.id, level: "edit" }
+        ]);
+        await service.remove(guest.id, deleted.id);
+        expect(
+            (await trash.list(guest.id, { limit: 100 })).items.some((item) => item.container.id === deleted.id)
+        ).toBe(true);
+
+        await app.server.aclService.replaceGrants(shared.id, owner.id, []);
+
+        // Not "visible but not restorable": the title, the type and the config were all in that entry,
+        // and `restore` refuses it anyway.
+        const listed = await trash.list(guest.id, { limit: 100 });
+        expect(listed.items.some((item) => item.container.id === deleted.id)).toBe(false);
     });
 });
 

@@ -113,14 +113,19 @@ export class TrashService {
         const page = rows.slice(0, options.limit);
         const items: TrashEntry[] = [];
         for (const row of page) {
-            // Resolved rather than assumed. Everything here is something this account deleted, so
-            // `edit` is the floor — but an owner sees `admin`, and the panel's actions are drawn from
-            // this the same way the sidebar's are.
-            const permission = (await this.deps.acl.resolve(userId, row.id)) ?? "edit";
+            // Resolved, and the answer is the entry's own existence. An account that deleted something
+            // and then lost its grant on it — the share taken back, the grant it came through moved
+            // away — may not restore it, and this used to hand them the title, the type and the
+            // config anyway and call it `edit` (security review 2026-09-17, L4). Absence is how every
+            // other read in the platform answers that.
+            const permission = await this.deps.acl.resolve(userId, row.id);
+            if (!permission) {
+                continue;
+            }
             items.push({
                 container: toDto(row, permission),
                 contained: await this.contained(row.id),
-                path: await this.pathTo(row.parentId),
+                path: await this.pathTo(userId, row.parentId),
                 deletedAt: row.deletedAt!.toISOString(),
                 purgeAt: new Date(row.deletedAt!.getTime() + this.retentionDays * 86_400_000).toISOString()
             });
@@ -247,17 +252,23 @@ export class TrashService {
     }
 
     /**
-     * The titles from the root down to a container, for the "where it was" column.
+     * The titles from the highest readable ancestor down to a container, for the "where it was" column.
      *
      * A hint and never a route. An ancestor that has itself been purged is simply absent, so a short
      * path means the tree above it is gone rather than that it was near the top — which is why the
      * restore reads the parent chain itself instead of anything computed here.
+     *
+     * **Cut where the reader's sight stops**, exactly as a search hit's path is (`search/service.ts`).
+     * Somebody who was given `view` on one folder and trashed a page inside it used to be shown the
+     * titles of every private folder above the share, up to the owner's root (security review
+     * 2026-09-17, L4). Permission is inherited downwards, so what a reader may see is a suffix of the
+     * chain: the walk keeps the deepest run of readable ancestors and drops everything above it.
      */
-    private async pathTo(parentId: string | null): Promise<string[]> {
+    private async pathTo(userId: string, parentId: string | null): Promise<string[]> {
         if (parentId === null) {
             return [];
         }
-        const rows = await this.deps.db.execute<{ title: string; depth: number }>(sql`
+        const rows = await this.deps.db.execute<{ id: string; title: string; depth: number }>(sql`
             with recursive chain as (
                 select id, parent_id, title, 0 as depth from ${containers} where id = ${parentId}
                 union all
@@ -265,8 +276,19 @@ export class TrashService {
                 from ${containers} c join chain on c.id = chain.parent_id
                 where chain.depth < 16
             )
-            select title, depth from chain order by depth desc
+            select id, title, depth from chain order by depth desc
         `);
-        return rows.map((row) => row.title).filter((title) => title.length > 0);
+        const readable = await this.deps.acl.filterReadable(
+            userId,
+            rows.map((row) => row.id)
+        );
+        let cut = rows.length;
+        while (cut > 0 && readable.has(rows[cut - 1]!.id)) {
+            cut -= 1;
+        }
+        return rows
+            .slice(cut)
+            .map((row) => row.title)
+            .filter((title) => title.length > 0);
     }
 }

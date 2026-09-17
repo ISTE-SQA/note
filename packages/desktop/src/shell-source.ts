@@ -592,7 +592,8 @@ export class ShellSource {
         }
         const file = join(dir, key.replaceAll("/", sep));
         try {
-            mkdirSync(dirname(file), { recursive: true });
+            // Private to this account, as the rest of what this app keeps under its profile directory is.
+            mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
             writeFileSync(file, bytes);
             const known = this.types(dir);
             if (known[key] !== type) {
@@ -645,7 +646,7 @@ export class ShellSource {
             return;
         }
         try {
-            mkdirSync(dir, { recursive: true });
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
             writeFileSync(join(dir, stampName), JSON.stringify({ build }));
         } catch (error) {
             this.options.log.warn({ err: error }, "could not record which shell build the cache holds");

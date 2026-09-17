@@ -439,7 +439,7 @@ function adoptLegacyCopy(userData: string, target: string): void {
     if (!entries.some((entry) => /^(store|outbox)\.sqlite|^index\.pglite/.test(entry))) {
         return;
     }
-    mkdirSync(target, { recursive: true });
+    mkdirSync(target, { recursive: true, mode: 0o700 });
     for (const entry of entries) {
         try {
             renameSync(join(local, entry), join(target, entry));
@@ -471,7 +471,9 @@ function openCopy(account: { id: string; email: string }): void {
     const userData = app.getPath("userData");
     const dir = copyDirectory(userData, account.id);
     adoptLegacyCopy(userData, dir);
-    mkdirSync(dir, { recursive: true });
+    // This account's only, like the session file: the copy is sealed, but the directory names say which
+    // accounts have used this machine. `local/` and `accounts/` are made here too when they are new.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     copyAccount = account;
     const held = session;
     const key = sealer;

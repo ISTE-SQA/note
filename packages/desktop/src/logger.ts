@@ -5,7 +5,7 @@
  * one job for its log — a file the user can send when something goes wrong, and a console when a
  * developer is watching. Structured, because a message with a container id in it is worth grepping.
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 export type Level = "debug" | "info" | "warn" | "error";
@@ -20,8 +20,20 @@ export interface Logger {
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export function createLogger(options: { level: Level; file?: string; console?: boolean }): Logger {
+    /*
+     * Readable by this account only, as `session.json` is. The log carries the account's email, paths
+     * under the person's profile and the server's address, and on a shared machine the default mode
+     * hands all of it to every other account. A log written by an older build is tightened here, once,
+     * because the mode given to `appendFileSync` applies only to a file it creates.
+     */
     if (options.file) {
-        mkdirSync(dirname(options.file), { recursive: true });
+        mkdirSync(dirname(options.file), { recursive: true, mode: 0o700 });
+        try {
+            chmodSync(dirname(options.file), 0o700);
+            chmodSync(options.file, 0o600);
+        } catch {
+            // No log yet, which the first line will make; or a filesystem with no modes to set.
+        }
     }
 
     const write = (level: Level, fields: Record<string, unknown> | string, message?: string): void => {
@@ -35,7 +47,7 @@ export function createLogger(options: { level: Level; file?: string; console?: b
         const line = JSON.stringify(payload);
         if (options.file) {
             try {
-                appendFileSync(options.file, `${line}\n`);
+                appendFileSync(options.file, `${line}\n`, { mode: 0o600 });
             } catch {
                 // A log that cannot be written is not a reason to stop the application.
             }

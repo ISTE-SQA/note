@@ -2,7 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-17 (latest) — chat, paste, rail, sleep, wiki embeds and read-when-opened notifications.**
+**2026-09-17 (latest) — a security review of everything since 11 September. Nothing was changed.**
+
+`docs/security-review-2026-09-17.md`: 244 commits since the last review, read from the 7 September
+audit's base and de-duplicated against all three earlier reports. No high. Seven mediums, each re-read
+in the code: the calendar's server-side export reads a `config.notesId` of anybody's with the
+service's authority (a cross-user read, ADR 0171); an `edit` grantee on a shared mailbox can expunge
+the owner's mail upstream through the undeclared actions of ADR 0164; an account on STARTTLS sends
+its password in the clear when none is offered; any pong acknowledges a push, so a client that stops
+reading pins server memory; two blob compactors on one row delete the live object; writes made under
+the desktop's invented offline token are refused with a message that says they were queued (ADR
+0175), which is edits lost today; and a revoked share staying in the desktop copy, recorded twice
+before and still open. Twenty-three lows. **None of it is fixed**; the report ends with an order of
+work.
+
+**2026-09-17 — chat, paste, rail, sleep, wiki embeds and read-when-opened notifications.**
 
 Not deployed, and **the server half needs a release**: migration `0006_notification_read_when_opened`
 adds a column, and `readWhenOpened` only exists on notifications a new server stores. Everything else

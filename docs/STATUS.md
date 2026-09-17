@@ -2,7 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — desktop 1.0.16 published.**
+**2026-09-17 (latest) — chat, paste, rail, sleep, wiki embeds and read-when-opened notifications.**
+
+Not deployed, and **the server half needs a release**: migration `0006_notification_read_when_opened`
+adds a column, and `readWhenOpened` only exists on notifications a new server stores. Everything else
+is shell or plugin code and reaches the desktop app with the shell (ADR 0039); nothing needs an
+installer.
+
+- RocketChat: the open conversation follows people's status (it only listened to its room before);
+  a message is not announced to workflows when it was said before the previous pass or has been
+  edited — a display-name change made `chat.syncMessages` return every old message the person wrote,
+  and the one-hour delivery dedupe had forgotten them; the pending row stops saying "Sending…" the
+  moment the service names the upstream message; a reaction on the newest message keeps the room at
+  its end.
+- Paste: html that is only coloured text (VS Code, including a plain-text file) loses to `text/plain`,
+  so markdown arrives unescaped in every editor.
+- Side rail: the current workspace tile is tinted in its own colour, not brand blue.
+- Desktop after sleep: a catch-up (`containers` frames with a watermark) now reaches plugin views as
+  nudges, and the app's server socket returning fires `shell.reconnected`. Plugin views had missed
+  everything that changed while the machine slept.
+- Wiki page embeds: `OutlineFrame` is `flex: 1 1 0%`, not `0`; embedded pages were drawn 0px high since
+  `84d1027674`.
+- ADR 0192: the notify step's "Mark read when opened", `ctx.ui.showing`, and no desktop notification
+  for something on screen in a window in front.
+
+Verified in a browser against the dev stack and the test RocketChat (probe scripts, not specs). **Not
+verified against the original bugs** for the three RocketChat view fixes: reverting them to watch the
+probe fail was refused as a destructive local action. The rename notification fix has a unit test that
+fails without it; the running `chat-svc` is plain `tsx` and was not restarted, so the dev stack still
+runs the old mirror until it is.
+
+**2026-09-16 — desktop 1.0.16 published.**
 
 Carries `d2a04c44` (a quit that has closed the copy exits, whatever else objects) on top of 1.0.15.
 Same procedure as the entry below: built in Docker for `https://note.cluster6.internal`, the package

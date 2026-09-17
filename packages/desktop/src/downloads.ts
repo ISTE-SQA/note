@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Logger } from "./logger.js";
@@ -97,7 +97,9 @@ export const rememberedDownloads = 100;
  *   asks, and cannot be told to stop. So does a file with no extension at all, which on Linux and macOS
  *   is what a program usually looks like.
  * - **`known`** — a fixed list of formats that open in a viewer: documents, pictures, audio, video,
- *   archives. Never asks; a dialog before every PDF teaches people to click through dialogs.
+ *   archives. Never asks; a dialog before every PDF teaches people to click through dialogs. RTF, EPUB,
+ *   TIFF and ICO are deliberately not on it: their parsers have a long record of exploitable bugs and
+ *   they are rare enough in a workspace that asking once, rememberably, costs nothing.
  * - **`unknown`** — everything else. Asks, with "don't ask again for these files", remembered per
  *   extension on this machine.
  *
@@ -132,12 +134,48 @@ const programs = new Set([
     ".settingcontent-ms",
     ".diagcab",
     ".appref-ms",
+    ".appinstaller",
+    ".cab",
+    ".dll",
+    ".ocx",
+    ".sys",
+    ".xll",
+    ".ade",
+    ".adp",
+    ".accde",
+    ".mde",
+    ".mda",
+    ".mst",
+    ".wsb",
+    ".rdp",
+    ".chm",
+    ".hlp",
+    ".xbap",
+    // Windows files that are not programs but make Explorer, Excel or the shell reach for one: a help
+    // file runs script, a web query and a symbolic-link spreadsheet fetch and evaluate, a library or
+    // search connector points Explorer at a remote share, a theme loads a cursor and a wallpaper from
+    // wherever it names, and a scriptlet is a COM object.
+    ".iqy",
+    ".rqy",
+    ".dqy",
+    ".oqy",
+    ".slk",
+    ".library-ms",
+    ".search-ms",
+    ".searchconnector-ms",
+    ".theme",
+    ".themepack",
+    ".deskthemepack",
+    ".wsc",
+    ".sct",
     // Scripts, wherever an interpreter is associated with them.
     ".bat",
     ".cmd",
     ".ps1",
     ".psm1",
     ".psd1",
+    ".ps1xml",
+    ".psc1",
     ".vb",
     ".vbe",
     ".vbs",
@@ -160,6 +198,9 @@ const programs = new Set([
     ".php",
     ".jar",
     ".jnlp",
+    ".scpt",
+    ".scptd",
+    ".applescript",
     // Linux and macOS packages and launchers.
     ".app",
     ".appimage",
@@ -171,11 +212,38 @@ const programs = new Set([
     ".mpkg",
     ".dmg",
     ".workflow",
+    ".action",
+    ".terminal",
+    ".tool",
+    ".webloc",
+    ".inetloc",
+    ".fileloc",
+    ".mobileconfig",
+    ".prefpane",
+    ".kext",
+    ".plugin",
+    ".snap",
+    ".flatpak",
+    ".flatpakref",
+    // A page opened from Downloads is opened by the browser at a `file:` origin, where its script can
+    // read other local files in some browsers and can dress itself up as anything in all of them. An
+    // SVG is a page for this purpose.
+    ".html",
+    ".htm",
+    ".xhtml",
+    ".xht",
+    ".shtml",
+    ".mht",
+    ".mhtml",
+    ".svg",
+    ".svgz",
     // Disk images, which mount and can carry any of the above.
     ".iso",
     ".img",
     ".vhd",
     ".vhdx",
+    ".sparseimage",
+    ".sparsebundle",
     // Office files that carry macros.
     ".docm",
     ".dotm",
@@ -197,14 +265,12 @@ const known = new Set([
     ".csv",
     ".tsv",
     ".log",
-    ".rtf",
     ".docx",
     ".xlsx",
     ".pptx",
     ".odt",
     ".ods",
     ".odp",
-    ".epub",
     // Pictures.
     ".png",
     ".jpg",
@@ -212,12 +278,9 @@ const known = new Set([
     ".gif",
     ".webp",
     ".bmp",
-    ".tif",
-    ".tiff",
     ".heic",
     ".heif",
     ".avif",
-    ".ico",
     // Audio and video.
     ".mp3",
     ".wav",
@@ -445,9 +508,9 @@ export class Downloads {
 
     private saveTrusted(): void {
         try {
-            mkdirSync(dirname(this.options.trustFile), { recursive: true });
+            mkdirSync(dirname(this.options.trustFile), { recursive: true, mode: 0o700 });
             const temporary = `${this.options.trustFile}.tmp`;
-            writeFileSync(temporary, JSON.stringify({ open: [...this.trusted].sort() }));
+            writePrivate(temporary, JSON.stringify({ open: [...this.trusted].sort() }));
             renameSync(temporary, this.options.trustFile);
         } catch (error) {
             this.options.log.warn({ err: error }, "could not write which downloads open without asking");
@@ -512,14 +575,26 @@ export class Downloads {
 
     private save(): void {
         try {
-            mkdirSync(dirname(this.options.file), { recursive: true });
+            mkdirSync(dirname(this.options.file), { recursive: true, mode: 0o700 });
             const temporary = `${this.options.file}.tmp`;
-            writeFileSync(temporary, JSON.stringify(this.entries));
+            writePrivate(temporary, JSON.stringify(this.entries));
             renameSync(temporary, this.options.file);
         } catch (error) {
             this.options.log.warn({ err: error }, "could not write the download list");
         }
     }
+}
+
+/**
+ * A file only this account can read, as `session.json` is. The download list names files and folders
+ * under the person's profile, which says what the account is called and what they have been reading.
+ *
+ * The mode is given on create and set again afterwards, because `writeFileSync` applies it only to a
+ * file it makes, and a `.tmp` left behind by an older build keeps whatever mode it had.
+ */
+function writePrivate(path: string, data: string): void {
+    writeFileSync(path, data, { mode: 0o600 });
+    chmodSync(path, 0o600);
 }
 
 /**
@@ -529,6 +604,11 @@ export class Downloads {
  */
 export function safeFilename(suggested: string): string {
     const cleaned = basename(suggested.replaceAll("\\", "/"))
+        // Format characters — the bidirectional overrides and isolates, zero-width joiners and the
+        // like — are invisible and change how the rest reads: `report\u202Efdp.exe` is drawn as
+        // `reportexe.pdf` in the list and in the dialog that asks before opening it. Nothing with an
+        // honest name needs one.
+        .replace(/\p{Cf}/gu, "")
         // eslint-disable-next-line no-control-regex
         .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
         .replace(/[. ]+$/, "")

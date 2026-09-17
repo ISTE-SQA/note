@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +224,32 @@ describe("what the page may do to one", () => {
         expect(options.confirmOpen).toHaveBeenCalledWith("tool.exe", "program");
     });
 
+    /**
+     * A name that reads as one thing and is another. The override is removed before the name is used
+     * anywhere, so the dialog shows what the operating system will see — and that is still a program.
+     */
+    it("asks about a program whose name was turned around by a bidirectional override", async () => {
+        const { downloads, options } = make();
+        const { id, item } = finished(downloads, "report\u202Efdp.exe");
+
+        expect(item.savePath).toBe(join(root, "Downloads", "reportfdp.exe"));
+        await downloads.command({ action: "open", id });
+        expect(options.confirmOpen).toHaveBeenCalledWith("reportfdp.exe", "program");
+        expect(options.openPath).not.toHaveBeenCalled();
+    });
+
+    it("asks once about the formats whose viewers have a record, and can be told to stop", async () => {
+        const confirmOpen = vi.fn(async () => ({ open: true, remember: true }));
+        const { downloads, options } = make({ confirmOpen });
+        for (const name of ["letter.rtf", "book.epub", "scan.tif", "scan.tiff", "favicon.ico"]) {
+            const { id } = finished(downloads, name);
+            await downloads.command({ action: "open", id });
+            await downloads.command({ action: "open", id });
+        }
+        expect(confirmOpen).toHaveBeenCalledTimes(5);
+        expect(options.openPath).toHaveBeenCalledTimes(10);
+    });
+
     it("cancels a download that is cleared while it is still arriving", async () => {
         const { downloads } = make();
         const item = new FakeItem("big.zip");
@@ -274,6 +300,22 @@ describe("the list across a restart", () => {
     });
 });
 
+describe("the files it writes", () => {
+    it.skipIf(process.platform === "win32")("are readable by this account only", async () => {
+        const confirmOpen = vi.fn(async () => ({ open: true, remember: true }));
+        const { downloads } = make({ confirmOpen });
+        const item = new FakeItem("model.stl");
+        const id = downloads.track(item);
+        item.emit("done", "completed");
+        onDisk.add(item.savePath);
+        await downloads.command({ action: "open", id });
+
+        expect(statSync(join(root, "state")).mode & 0o777).toBe(0o700);
+        expect(statSync(join(root, "state", "downloads.json")).mode & 0o777).toBe(0o600);
+        expect(statSync(join(root, "state", "download-trust.json")).mode & 0o777).toBe(0o600);
+    });
+});
+
 describe("names", () => {
     it("keeps a name a name", () => {
         expect(safeFilename("..\\..\\evil.exe")).toBe("evil.exe");
@@ -290,7 +332,54 @@ describe("names", () => {
         expect(openRisk("no-extension")).toBe("program");
         expect(openRisk("report.pdf")).toBe("known");
         expect(openRisk("photo.JPEG")).toBe("known");
-        expect(openRisk("page.html")).toBe("unknown");
         expect(openRisk("model.stl")).toBe("unknown");
+        for (const format of [".rtf", ".epub", ".tif", ".tiff", ".ico"]) {
+            expect(openRisk(`file${format}`)).toBe("unknown");
+        }
+    });
+
+    it("counts the files that make something else run as programs", () => {
+        const launchable = [
+            ".chm",
+            ".iqy",
+            ".slk",
+            ".appinstaller",
+            ".appx",
+            ".msix",
+            ".rdp",
+            ".library-ms",
+            ".search-ms",
+            ".searchconnector-ms",
+            ".theme",
+            ".themepack",
+            ".deskthemepack",
+            ".mst",
+            ".wsc",
+            ".sct",
+            ".xbap",
+            ".terminal",
+            ".tool",
+            ".webloc",
+            ".inetloc",
+            ".mobileconfig",
+            ".settingcontent-ms",
+            // Pages, which a browser opens at a `file:` origin.
+            ".html",
+            ".htm",
+            ".xhtml",
+            ".mht",
+            ".mhtml",
+            ".svg"
+        ];
+        for (const extension of launchable) {
+            expect(openRisk(`file${extension.toUpperCase()}`), extension).toBe("program");
+        }
+    });
+
+    it("takes out the invisible characters that change how a name reads", () => {
+        expect(safeFilename("report\u202Efdp.exe")).toBe("reportfdp.exe");
+        expect(safeFilename("in\u2066voice\u2069.pdf")).toBe("invoice.pdf");
+        expect(safeFilename("zero\u200Bwidth\uFEFF.txt")).toBe("zerowidth.txt");
+        expect(openRisk(safeFilename("photo\u202Egpj.js"))).toBe("program");
     });
 });

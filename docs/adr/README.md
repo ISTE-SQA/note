@@ -227,4 +227,5 @@ Nothing outstanding.
 | [0191](0191-an-incoming-message-does-not-wait-for-a-pass.md)                   | An incoming chat message does not wait for a pass                                                        | accepted   |
 | [0192](0192-a-notification-can-be-read-by-looking.md)                          | A notification can be read by looking at what it is about                                                | accepted   |
 | [0193](0193-a-search-reads-the-path-and-marks-the-name.md)                     | A search reads the path, and marks the name                                                              | accepted   |
+| [0195](0195-a-revoked-container-is-pushed-as-unreadable.md)                    | A revoked container is pushed as unreadable, and a copy forgets it                                       | accepted   |
 | [0196](0196-deleting-mail-for-good-is-the-owners.md)                           | Deleting mail for good is the account owner's                                                            | accepted   |

@@ -210,6 +210,56 @@ const allowedHosts = (process.env.MEDIAWIKI_ALLOWED_HOSTS ?? "")
 /** MediaWiki asks callers to say who they are, and a wiki that rate-limits by agent counts on it. */
 const USER_AGENT = "Note/0.1 (mirror; +https://github.com/note)";
 
+/**
+ * The largest picture this mirrors, and how many hops it will follow to reach one.
+ *
+ * 64 MiB is well past any illustration and well short of what a pass can hold in memory beside
+ * everything else it is doing; a wiki's video of a lecture is not something a page needs a copy of.
+ * The hop count is a browser's patience, for a wiki that serves its uploads through one or two
+ * internal redirects — and a bound rather than "follow them all", because a redirect loop with an
+ * authorisation header on it is a loop this service pays for.
+ */
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const MAX_FILE_REDIRECTS = 5;
+
+/**
+ * The body, read in chunks and given up on the moment it passes `limit`.
+ *
+ * `arrayBuffer()` would hold whatever arrives, however much that is — a `content-length` is what the
+ * server chose to say, not a promise, and a server that is hostile or merely wrong can send more. So
+ * the bytes are counted as they come and the connection is dropped when the count passes the bound.
+ */
+async function readBounded(response: Response, limit: number, name: string): Promise<Uint8Array> {
+    const reader = response.body?.getReader();
+    if (!reader) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength > limit) {
+            throw new Error(`${name} is larger than the ${limit} bytes this mirrors`);
+        }
+        return bytes;
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        total += value.byteLength;
+        if (total > limit) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(`${name} is larger than the ${limit} bytes this mirrors`);
+        }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, at);
+        at += chunk.byteLength;
+    }
+    return bytes;
+}
 /** Which half of the credential to name in "you did not give me one". */
 function credentialWord(settings: WikiSiteSettings): string {
     return settings.username ? "password" : "username";
@@ -901,20 +951,52 @@ export class MediaWikiSource implements WikiSource {
         if (this.cookies) {
             headers.cookie = this.cookies;
         }
+        // **A picture the wiki says is enormous is not fetched at all.** `imageinfo` gives the size
+        // before anything is dialled, and a mirror pass that pulls a 3 GB video into memory to store it
+        // is a pass that takes the service down with it. Past the ceiling the page keeps its link to
+        // the wiki, which is what a picture that could not be mirrored has always drawn as.
+        if (file.size > MAX_FILE_BYTES) {
+            throw new Error(`${file.name} is ${file.size} bytes, past the ${MAX_FILE_BYTES} this mirrors`);
+        }
+        const endpoint = await this.endpoint();
         // **`file.url` came out of the wiki's API, not out of our configuration**, and this request
         // carries the wiki's credentials. A wiki that named `http://169.254.169.254/…` — because it is
         // hostile, or because somebody pointed a mirror at a server they control — would have this
         // service fetch it *and hand over the authorisation header on the way*. So the address is held
         // to the origin the endpoint was actually discovered at: a file lives on the wiki it belongs
         // to, and anywhere else is not a file.
-        assertSameOrigin(file.url, await this.endpoint());
-
-        // Not `this.call`: a file is bytes on the wiki's own file path, not a JSON API answer.
-        const response = await fetch(file.url, { headers });
-        if (!response.ok) {
-            throw new Error(`${file.url} answered ${response.status} ${response.statusText}`);
+        //
+        // **Every hop is held to it, not only the first.** `fetch`'s own redirect following would undo
+        // the check the moment the wiki answered `302` with an address of somebody else's — the exact
+        // shape `safePublicFetch` walks by hand for a public address (ADR 0034). The rule here is
+        // stricter than that one, because a wiki's uploads are on the wiki.
+        let current = file.url;
+        let response: Response | undefined;
+        for (let hop = 0; hop <= MAX_FILE_REDIRECTS; hop += 1) {
+            assertSameOrigin(current, endpoint);
+            // Not `this.call`: a file is bytes on the wiki's own file path, not a JSON API answer.
+            const hopped = await fetch(current, { headers, redirect: "manual" });
+            const location = hopped.headers.get("location");
+            if (hopped.status >= 300 && hopped.status < 400 && location) {
+                current = new URL(location, current).toString();
+                continue;
+            }
+            response = hopped;
+            break;
         }
-        return new Uint8Array(await response.arrayBuffer());
+        if (!response) {
+            throw new Error(`${file.url} redirects more than ${MAX_FILE_REDIRECTS} times`);
+        }
+        if (!response.ok) {
+            throw new Error(`${current} answered ${response.status} ${response.statusText}`);
+        }
+        // What the server says it is about to send, before a byte of it is held. A server that says
+        // nothing, or lies, is caught by the reader below counting what actually arrives.
+        const declared = Number(response.headers.get("content-length") ?? "");
+        if (Number.isFinite(declared) && declared > MAX_FILE_BYTES) {
+            throw new Error(`${file.name} is ${declared} bytes, past the ${MAX_FILE_BYTES} this mirrors`);
+        }
+        return await readBounded(response, MAX_FILE_BYTES, file.name);
     }
 
     async close(): Promise<void> {

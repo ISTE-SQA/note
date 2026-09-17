@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-17 — a workflow can be exported, and a wiki page embedded in a document is boxed.**
+
+Two bugs reported by eye, both one declaration deep.
+
+- **A workflow had no `toExportable`**, so every export of one failed with "the container type
+  `workflow` cannot be exported" — while the menu offered a PDF and a picture, because a type that
+  declares no formats offers whatever the render service can make of its projection. `WorkflowExport.vue`
+  is the canvas with the chrome taken off, cut to the graph's own rectangle (`data-export-page="fit"`),
+  and the node/edge mapping moved to `packages/plugins/workflow/src/lib/canvas.ts` so the editor and the
+  picture cannot drift apart. Verified against the dev stack: a PNG at 1296×408 and a one-page PDF with
+  a 973×307pt MediaBox for a four-step reminder workflow.
+- **A wiki page embedded in a document asked for no card** (`embedChrome: "none"`), so it was prose
+  appearing mid-document with nothing to say whose wiki it was or how to reach it. It is `"card"` now,
+  at the page's width, which is `EmbeddedContainer`'s own rule applied: a card is for a container that
+  lives somewhere else, and a mirrored page is exactly that.
+
+One thing seen while verifying and **not** chased, because it is older than both and not the report:
+every export and every headless screenshot on this box renders with visibly wide word spacing — the
+same in a PDF, a PNG and a probe's browser — which looks like the sans fallback this machine's Chromium
+picks rather than anything in the stylesheets. It is worth a look before anybody sends an export to a
+person.
+
 **2026-09-17 (latest) — the security review's findings fixed: every medium and twenty of twenty-three lows.**
 
 Twenty-four commits, unpushed, each with a test that was seen failing without its fix. The whole

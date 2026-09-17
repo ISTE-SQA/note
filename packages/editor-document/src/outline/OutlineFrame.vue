@@ -308,10 +308,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/*
+ * `0%` and not `0`: in a pane the two are the same, but a page embedded in a document has a parent
+ * with no height, and against that a percentage basis falls back to the content while `0` is 0px —
+ * which drew every embedded wiki page into nothing.
+ */
 .note-outline-frame {
     container-type: inline-size;
     display: flex;
-    flex: 1 1 0;
+    flex: 1 1 0%;
     min-width: 0;
     min-height: 0;
 }

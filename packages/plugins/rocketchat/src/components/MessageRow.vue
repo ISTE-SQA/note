@@ -66,8 +66,9 @@ const props = defineProps<{
      * Sent from here and not a message yet (ADR 0190): the container is the draft and the body what was
      * written. Nothing can be done to it upstream — there is no upstream message to react to or thread
      * under — so the actions give way to where it is, and to Retry and Edit when it did not go.
+     * `sent` is RocketChat having it while Note is still filing it: said no more, and no longer dimmed.
      */
-    pending?: { state: "sending" | "queued" | "failed"; error?: string };
+    pending?: { state: "sending" | "queued" | "sent" | "failed"; error?: string };
 }>();
 
 const emit = defineEmits<{
@@ -87,6 +88,8 @@ const emit = defineEmits<{
     menu: [{ x: number; y: number }];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
     person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
+    /** A reaction on this message was just asked for: the chip it adds has to come into sight. */
+    reacted: [];
     /** A message that did not go: send it again. */
     retry: [];
     /** A message that did not go: back into the box it was written in. */
@@ -178,6 +181,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
         return;
     }
     busy.value = emoji;
+    emit("reacted");
     try {
         await props.ctx.rpc({
             containerId: props.container.id,
@@ -468,7 +472,7 @@ const GLYPH = "size-[15px]";
                     >edited</span
                 >
                 <span
-                    v-if="pending && pending.state !== 'failed'"
+                    v-if="pending && (pending.state === 'sending' || pending.state === 'queued')"
                     class="inline-flex items-center gap-[0.3rem] text-[0.75rem] text-muted-foreground select-none"
                     data-testid="message-pending"
                 >
@@ -483,7 +487,7 @@ const GLYPH = "size-[15px]";
                 :container="container"
                 :body="body"
                 :has-file="info.hasFile"
-                :class="pending && pending.state !== 'failed' && 'opacity-70'"
+                :class="pending && (pending.state === 'sending' || pending.state === 'queued') && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"
             />

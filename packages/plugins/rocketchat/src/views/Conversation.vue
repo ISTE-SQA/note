@@ -280,12 +280,31 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
         );
         siblings.value = pages.flat().filter((entry) => entry.type === "rocketchat-channel");
 
-        if (!folder) {
-            people.value = new Map();
-            return;
-        }
+        peopleFolder.value = folder?.id ?? "";
+        await loadPeople();
+    } catch {
+        // A face without a dot is the same face. Nothing here is worth failing a conversation for.
+        people.value = new Map();
+        siblings.value = [];
+    }
+}
+
+/**
+ * The server's people folder, once `loadServerParts` has found it — so a status moving in it redraws
+ * the dots in this conversation. The rail beside it always listened for that and this did not, so a
+ * person going offline showed in the room list and stayed green in the open room.
+ */
+const peopleFolder = ref("");
+
+async function loadPeople(): Promise<void> {
+    const folderId = peopleFolder.value;
+    if (!folderId) {
+        people.value = new Map();
+        return;
+    }
+    try {
         const found = new Map<string, { containerId: string; status: string }>();
-        for (const person of await everyChild(props.ctx.containers, folder.id, partsAgain)) {
+        for (const person of await everyChild(props.ctx.containers, folderId, { onUpdate: peopleChanged })) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             const username = typeof config.username === "string" ? config.username : "";
             if (username) {
@@ -295,13 +314,21 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
                 });
             }
         }
-        people.value = found;
+        if (peopleFolder.value === folderId) {
+            people.value = found;
+        }
     } catch {
-        // A face without a dot is the same face. Nothing here is worth failing a conversation for.
-        people.value = new Map();
-        siblings.value = [];
+        // A face without a dot is the same face.
     }
 }
+
+/** A burst of status changes — a pass refreshing everybody — is one re-read of the people. */
+let peopleSoon: ReturnType<typeof setTimeout> | undefined;
+function peopleChanged(): void {
+    clearTimeout(peopleSoon);
+    peopleSoon = setTimeout(() => void loadPeople(), 250);
+}
+props.ctx.onDispose(() => clearTimeout(peopleSoon));
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
 const self = computed(() => readSelf(server.value));
 
@@ -402,8 +429,18 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
     };
 }
 
-/** What the row says about where the message is. `stalled` is a sending nobody here is running any more. */
-function outgoingState(entry: Outgoing): { state: "sending" | "queued" | "failed"; error?: string } {
+/**
+ * What the row says about where the message is. `stalled` is a sending nobody here is running any more.
+ *
+ * **Sent the moment RocketChat names the message**, which the service writes onto the draft before it
+ * reads the room back and files the message. That filing is seconds on a busy server, and a row that
+ * went on saying "Sending…" through it contradicted RocketChat's own client, which already showed the
+ * message delivered.
+ */
+function outgoingState(entry: Outgoing): { state: "sending" | "queued" | "sent" | "failed"; error?: string } {
+    if ((entry.sending.messageIds?.length ?? 0) > 0) {
+        return { state: "sent" };
+    }
     if (stalled(entry, now.value)) {
         return { state: "failed", error: "This window stopped before it was sent." };
     }
@@ -2015,6 +2052,21 @@ async function stickToBottom(force = false): Promise<void> {
 }
 
 /**
+ * A reaction put on the **newest** message keeps the room at its end, so the chip it adds is seen.
+ *
+ * The chip arrives seconds later, when the mirror has read the reaction back, and grows the last row
+ * below the fold. Opening the palette is a press inside the transcript, which counts as the reader
+ * being present, so a scroll during it could give up the pin. The reader then saw nothing change.
+ * Reacting to the last thing said means looking at the end, so the pin is taken back here.
+ */
+function reactedTo(containerId: string): void {
+    const last = transcript.value.at(-1);
+    if (last && last.container.id === containerId && atNewest.value) {
+        void stickToBottom(true);
+    }
+}
+
+/**
  * The transcript's height, watched.
  *
  * On the **reel** rather than on the scroller: a `ResizeObserver` reports an element's own box, and
@@ -2142,6 +2194,10 @@ onMounted(() => {
      * editing policy, where one read for the burst is exactly right.
      */
     const stop = props.ctx.containers.onChanged((event) => {
+        if (peopleFolder.value && event.parentId === peopleFolder.value) {
+            peopleChanged();
+            return;
+        }
         if (event.parentId === roomId.value) {
             // An import is rewriting the room, a message at a time; it is read again once it is done.
             if (importRun.value) {
@@ -2619,6 +2675,7 @@ defineExpose({
                                     @person="card = $event"
                                     @open-thread="openThread"
                                     @shown="stickToBottom()"
+                                    @reacted="reactedTo(entry.container.id)"
                                     @menu="!entry.sent && openMessageMenu(entry, $event, 'room')"
                                     @quote="quote($event, 'room')"
                                     @jump="jumpTo"

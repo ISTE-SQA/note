@@ -18,8 +18,36 @@ import type { Container } from "@note/protocol";
 export interface ExportReader {
     /** Every child of a container. */
     children(containerId: string): Promise<Container[]>;
-    /** The markdown of a prose document — "" for one that will not open, which reads the same. */
-    notes(containerId: string): Promise<string>;
+    /**
+     * The markdown of an event's notes document — "" for one that will not open, which reads the same.
+     * `eventId` is the event whose `notesId` named it, so a reader that cannot trust the id can check
+     * where the document lives (see {@link notesUnder}).
+     */
+    notes(notesId: string, eventId: string): Promise<string>;
+}
+
+/**
+ * A notes reader that only reads a document filed under the event that names it.
+ *
+ * The service reads with its type-wide authority rather than as the person asking for the file, and
+ * `notesId` is a string in the event's config that anybody who can edit the event can set. Read
+ * through that id as given, an export is a way to print somebody else's document into your own
+ * `DESCRIPTION`. Notes are created as a child of their event (ADR 0024), so resolving the id among
+ * that event's children keeps every real event's notes and turns every other id into "no notes".
+ */
+export function notesUnder(
+    children: ExportReader["children"],
+    text: (containerId: string) => Promise<string>
+): ExportReader["notes"] {
+    return async (notesId, eventId) => {
+        let under: Container[];
+        try {
+            under = await children(eventId);
+        } catch {
+            return "";
+        }
+        return under.some((child) => child.id === notesId) ? await text(notesId) : "";
+    };
 }
 
 /** Whose calendar this is written from, when the event does not name an organiser of its own. */
@@ -58,7 +86,7 @@ export async function exceptionsFrom(read: ExportReader, seriesId: string): Prom
         }
         // The notes too: an exception is usually the occurrence that had something to say about
         // itself, and "moved to Friday, see the agenda" without the agenda is the half nobody needed.
-        const notes = fields.notesId ? await read.notes(fields.notesId) : "";
+        const notes = fields.notesId ? await read.notes(fields.notesId, child.id) : "";
         out.push({
             title: child.title || "Untitled event",
             fields,
@@ -86,7 +114,7 @@ export async function exceptionsFrom(read: ExportReader, seriesId: string): Prom
  */
 export async function eventAsIcs(container: Container, read: ExportReader, user: ExportUser): Promise<string> {
     const entry = toEntry(container);
-    const notes = entry.fields.notesId ? await read.notes(entry.fields.notesId) : "";
+    const notes = entry.fields.notesId ? await read.notes(entry.fields.notesId, container.id) : "";
     const organizer = entry.fields.organizer ?? { name: user.displayName, address: user.email };
     const exceptions = entry.fields.recurrence ? await exceptionsFrom(read, container.id) : [];
     const fields = entry.fields.recurrenceId ? { ...entry.fields, recurrenceId: "" } : entry.fields;

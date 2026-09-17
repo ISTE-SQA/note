@@ -1,7 +1,7 @@
 import { serveTextProjection, type Logger, type TextProjectionService } from "@note/plugin-sdk-server";
 import { TEXT_CALENDAR, containerExportRequestSchema, exportAction } from "@note/protocol";
 import type { Container } from "@note/protocol";
-import { eventAsIcs, type ExportReader } from "../src/lib/export.js";
+import { eventAsIcs, notesUnder, type ExportReader } from "../src/lib/export.js";
 import { eventToText, formatWhen, readEvent } from "../src/lib/model.js";
 import { startReminders } from "./reminders.js";
 
@@ -74,16 +74,22 @@ const service: TextProjectionService = serveTextProjection({
                 throw new Error(`the calendar writes events as ${TEXT_CALENDAR}, not ${request.mimeType}`);
             }
             const client = service.client;
+            const children: ExportReader["children"] = async (containerId) => {
+                const all: Container[] = [];
+                for await (const child of client.iterateChildren(containerId)) {
+                    all.push(child);
+                }
+                return all;
+            };
+            // Only notes filed under the event: this client reads as the service, not as whoever
+            // asked for the file, so an id taken from the config as given would read any document.
             const read: ExportReader = {
-                async children(containerId) {
-                    const all: Container[] = [];
-                    for await (const child of client.iterateChildren(containerId)) {
-                        all.push(child);
-                    }
-                    return all;
-                },
-                notes: async (containerId) =>
-                    (await client.getContainerText(containerId).catch(() => undefined))?.text ?? ""
+                children,
+                notes: notesUnder(
+                    children,
+                    async (containerId) =>
+                        (await client.getContainerText(containerId).catch(() => undefined))?.text ?? ""
+                )
             };
             const container = await client.getContainer(envelope.containerId);
             const ics = await eventAsIcs(container, read, request.requestedBy);

@@ -27,12 +27,19 @@
  */
 
 /**
- * The wrappers the major clients put their quoted trail in, most specific first.
+ * The wrappers the major clients put their quoted trail in — a shortcut, and not the mechanism.
  *
- * Each of these is the client saying, in its own markup, "the conversation starts here" — far better
- * evidence than anything that can be inferred from a `blockquote`, which is also how somebody quotes a
- * paragraph of a book. `id^=` for the two Outlook writes as an id with a suffix on it when a message is
- * edited and re-sent.
+ * Each of these is a client saying, in its own markup, "the conversation starts here", which is better
+ * evidence than anything inferred from a `blockquote` — that is also how somebody quotes a paragraph of
+ * a book. But a list of other people's class names is a list that rots, so **nothing here is load
+ * bearing**: `test/quoted.test.ts` folds each client's shape a second time with these selectors
+ * stripped out of the fixture, and the general rules — the attribution line, the header block, the
+ * trailing quote — have to carry it on their own. They did not, at first, and this list was what hid
+ * that (see {@link isAttribution}).
+ *
+ * What they buy is precision where they are present: a marker names the *start* of the trail, so the
+ * attribution above a quote is folded with it rather than left standing over the button.
+ * `id^=` for the two Outlook writes as an id with a suffix on it when a message is edited and re-sent.
  *
  * `#appendonsend` is deliberately **not** in the list. It is the empty marker Outlook leaves where its
  * own text ends, and it leaves one in a mail that quotes nothing at all — so as a marker of its own it
@@ -52,16 +59,39 @@ const CLIENT_MARKERS = [
 ].join(",");
 
 /**
- * An attribution line: the sentence a client writes above what it quotes.
+ * The attribution line — the sentence a client writes above what it quotes — as three rules rather
+ * than one expression.
  *
- * Anchored at the end of a line, because that is the shape of all of them — "On Tuesday, Bob Fischer
- * <bob@note.test> wrote:" — and an unanchored "wrote:" matches prose. Four languages' worth, and the
- * separators (`-----Original Message-----`) which are what Outlook and every corporate signature block
- * use instead of a sentence. German and French are here because the mailboxes this is read in are, and
- * a rule that only knows English folds half a thread.
+ * It was one regular expression, and the expression was wrong in two ways that the client-specific
+ * selectors below hid: Gmail's line ends in a `<br>`, and German puts the name *after* the verb ("Am
+ * 03.06.26 um 10:02 schrieb Bob:"), so three of the four shapes in front of it did not match and were
+ * folded only because `.gmail_quote` and `.moz-cite-prefix` were found first. Written out, each rule
+ * can be read and argued with on its own:
+ *
+ * - it **ends in a colon**, which is what keeps "wrote:" from matching prose about writing;
+ * - it **opens with a date**, as a word in one of the languages this mailbox sees or as a bare number
+ *   ("2026-06-03 10:02, Bob wrote:", which is what several clients emit);
+ * - and it says somebody **wrote**, with or without their name between the verb and the colon.
+ *
+ * Or it is a separator, which is what Outlook and most corporate templates use instead of a sentence.
  */
-const ATTRIBUTION =
-    /(^|\n)[ \t>*_]*(?:(?:on|am|le|el)\b[^\n]{0,240}?\b(?:wrote|schrieb|écrit|escribió)\s*:|[-_]{2,}\s*(?:original message|forwarded message|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine)\s*[-_]{2,})[ \t]*$/i;
+const SEPARATOR =
+    /^[-_=]{2,}\s*(?:original message|forwarded message|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine|mensaje original|oorspronkelijk bericht)\s*[-_=]{2,}$/i;
+const OPENER = /^(?:on|am|le|el|op|den|il|w dniu|dnia)\b|^\d/i;
+/**
+ * `\p{L}` and the `u` flag rather than `\b`, which is the whole reason this needs saying: `\b` is
+ * defined against `\w`, which is ASCII, so `\bécrit\b` matches **nothing** — there is no word boundary
+ * before a letter JavaScript does not think is a letter. "Le 3 juin 2026, Bob a écrit :" went unfolded
+ * for exactly that, and so would every accented language in the list.
+ */
+const WROTE =
+    /(?:^|[^\p{L}])(?:wrote|schrieb|schreef|écrit|escribió|escreveu|skrev|napisał|ha scritto|scrisse)(?![\p{L}])/iu;
+
+/** Whether one line is an attribution. See {@link SEPARATOR}. */
+function isAttribution(line: string): boolean {
+    const text = line.trim().replace(/^[>*_\s]+/, "").trimEnd();
+    return SEPARATOR.test(text) || (text.endsWith(":") && OPENER.test(text) && WROTE.test(text));
+}
 
 /** The header lines of a quoted original, which stand under an attribution separator or on their own. */
 const QUOTED_HEADER = /^[ \t>]*(?:\*\*)?(?:from|to|cc|bcc|date|sent|subject|von|an|datum|betreff)(?:\*\*)?\s*:/i;
@@ -69,9 +99,8 @@ const QUOTED_HEADER = /^[ \t>]*(?:\*\*)?(?:from|to|cc|bcc|date|sent|subject|von|
 /** A markdown horizontal rule, which is what `compose.ts` draws between a message and what it quotes. */
 const RULE = /^\s*(?:[-*_]\s*){3,}$/;
 
-/** The cheap pre-test for {@link ATTRIBUTION}: no clone, no line rebuilding, no match. */
-const MENTIONS_QUOTING =
-    /wrote\s*:|schrieb\s*:|écrit\s*:|escribió\s*:|original message|forwarded message|ursprüngliche nachricht|weitergeleitete nachricht|message d'origine/i;
+/** The cheap pre-test for {@link isAttribution}: no clone, no line rebuilding, no match. */
+const MENTIONS_QUOTING = new RegExp(`${WROTE.source}|original message|forwarded message|nachricht|bericht`, "iu");
 
 /** Whether an element's text says anything at all. Whitespace and a `<br>` say nothing. */
 function hasWords(node: Node): boolean {
@@ -87,20 +116,56 @@ function hasWords(node: Node): boolean {
  * contains no matching child, which is the one the sentence is actually written in.
  */
 function attributionMarker(body: HTMLElement): Element | undefined {
-    for (const element of body.querySelectorAll<HTMLElement>("*")) {
-        // The cheap half of the test first. Rebuilding an element's lines means cloning it, and this
-        // runs over every element of a newsletter; `textContent` rejects all but a handful of them
-        // without allocating anything.
-        if (!MENTIONS_QUOTING.test(element.textContent ?? "") || !ATTRIBUTION.test(lines(element))) {
-            continue;
+    return deepest(body, endsWithAttribution);
+}
+
+/** Whether an element's text *ends* in an attribution, which is where a quote's introduction sits. */
+function endsWithAttribution(element: Element): boolean {
+    // The cheap half of the test first. Rebuilding an element's lines means cloning it, and this runs
+    // over every element of a newsletter; `textContent` rejects all but a handful without allocating.
+    if (!MENTIONS_QUOTING.test(element.textContent ?? "")) {
+        return false;
+    }
+    const rows = lines(element).trimEnd().split("\n");
+    return isAttribution(rows[rows.length - 1] ?? "");
+}
+
+/**
+ * A block of the headers of a quoted original — `From:`, `Sent:`, `To:`, `Subject:` — which is what
+ * Outlook and most corporate templates write where other clients write a sentence.
+ *
+ * This is the rule that makes the client list below redundancy rather than machinery. An Outlook reply
+ * has **no `blockquote` anywhere in it**: the original is plain `<div>`s under a header block, so
+ * without either this or `#divRplyFwdMsg` there is nothing structural to find. Three keys are required
+ * and one of them must be `From:`, because two would match any mail that merely mentions a `Subject:`
+ * — a bug report, an abuse complaint, a message about a message.
+ */
+function headerBlockMarker(body: HTMLElement): Element | undefined {
+    return deepest(body, isHeaderBlock);
+}
+
+function isHeaderBlock(element: Element): boolean {
+    const keys = new Set<string>();
+    for (const row of lines(element).split("\n")) {
+        const key = QUOTED_HEADER.exec(row)?.[0];
+        if (key) {
+            keys.add(key.trim().replace(/[*>\s:]/g, "").toLowerCase());
         }
-        // The deepest match, which is the element the sentence is actually written in. A wrapper
-        // holding the reply *and* the attribution under it ends with the attribution too — a `<br>`
-        // is all it takes — and folding from that one would hide the reply with the quote.
-        const deeper = Array.from(element.children).some(
-            (child) => MENTIONS_QUOTING.test(child.textContent ?? "") && ATTRIBUTION.test(lines(child))
-        );
-        if (!deeper) {
+    }
+    return keys.size >= 3 && (keys.has("from") || keys.has("von"));
+}
+
+/**
+ * The deepest element a rule matches — the one the sentence or the block is actually written in.
+ *
+ * The shallow ones match too: a `<div>` wrapping the whole mail contains the attribution as surely as
+ * the `<p>` that is it, because a `<br>` is all it takes to put the attribution on that wrapper's last
+ * line as well. Folding from the wrapper would hide the reply along with the quote, so the walk goes in
+ * document order and takes the first element that matches and has no matching child.
+ */
+function deepest(body: HTMLElement, matches: (element: Element) => boolean): Element | undefined {
+    for (const element of body.querySelectorAll("*")) {
+        if (matches(element) && !Array.from(element.children).some(matches)) {
             return element;
         }
     }
@@ -182,7 +247,8 @@ function earlier(one: Element | undefined, other: Element | undefined): Element 
  */
 function quoteMarker(body: HTMLElement): Element | undefined {
     const client = body.querySelector(CLIENT_MARKERS) ?? undefined;
-    return earlier(earlier(client, attributionMarker(body)), trailingQuote(body));
+    const general = earlier(earlier(attributionMarker(body), headerBlockMarker(body)), trailingQuote(body));
+    return earlier(client, general);
 }
 
 /**
@@ -389,9 +455,9 @@ export function splitQuoted(markdown: string): SplitBody {
         }
         // An attribution a client wrapped over two lines — a long date and a long address — is one
         // sentence, and the half of it above must not be left standing over the button.
-        const attribution = ATTRIBUTION.test(line)
+        const attribution = isAttribution(line)
             ? head - 1
-            : head > 1 && ATTRIBUTION.test(`${all[head - 2].trim()} ${line}`)
+            : head > 1 && isAttribution(`${all[head - 2].trim()} ${line}`)
               ? head - 2
               : undefined;
         if (attribution === undefined) {

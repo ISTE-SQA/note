@@ -147,6 +147,68 @@ describe("foldQuotedHtml", () => {
     });
 });
 
+/**
+ * The same three shapes with every client-specific hook taken out of them — no `gmail_quote`, no
+ * `moz-cite-prefix`, no `divRplyFwdMsg` — so that what folds them is the general rules alone.
+ *
+ * This suite is the answer to "how much of this is a list of other people's class names?". The list is
+ * a shortcut; these are the mechanism, and when the shortcut was written first the mechanism was
+ * quietly broken in two places (a trailing `<br>` after "wrote:", and German word order).
+ */
+describe("foldQuotedHtml without any client's own markup", () => {
+    it("folds on an attribution that ends in a line break, as Gmail writes it", () => {
+        const result = foldQuotedHtml(
+            "<div>Thursday works for me.</div>" +
+                "<div><div>On Tue, 3 Jun 2026 at 10:02, Bob Fischer &lt;bob@note.test&gt; wrote:<br></div>" +
+                "<blockquote><div>Could we move the review to Thursday?</div></blockquote></div>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("Thursday works for me.");
+        expect(folded(result.html)).toContain("wrote:");
+    });
+
+    it("folds a German attribution, where the name comes after the verb", () => {
+        const result = foldQuotedHtml(
+            "<p>Kein Einwand.</p><div>Am 03.06.26 um 10:02 schrieb Bob Fischer:</div>" +
+                "<blockquote><p>Ich würde den Termin gern verschieben.</p></blockquote>"
+        );
+        expect(shown(result.html)).toBe("Kein Einwand.");
+        expect(folded(result.html)).toContain("schrieb Bob Fischer:");
+    });
+
+    it("folds a French one, and one that opens with a bare date", () => {
+        for (const attribution of [
+            "Le 3 juin 2026 à 10:02, Bob a écrit :",
+            "2026-06-03 10:02, Bob Fischer a écrit :"
+        ]) {
+            const result = foldQuotedHtml(
+                `<p>D'accord.</p><div>${attribution}</div><blockquote><p>Jeudi ?</p></blockquote>`
+            );
+            expect(shown(result.html), attribution).toBe("D'accord.");
+        }
+    });
+
+    it("folds an Outlook reply by its header block, with no id to go on", () => {
+        // An Outlook reply has no `blockquote` anywhere in it — the original is plain divs under the
+        // headers — so this rule is the only structural thing there is to find.
+        const result = foldQuotedHtml(
+            "<div><p>Approved.</p></div><div><b>From:</b> Bob &lt;bob@note.test&gt;<br>" +
+                "<b>Sent:</b> 03 June 2026 10:02<br><b>To:</b> Alice<br><b>Subject:</b> Budget</div>" +
+                "<div><p>Can you approve the budget?</p></div>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("Approved.");
+        expect(folded(result.html)).toContain("Can you approve the budget?");
+    });
+
+    it("does not take a mail that merely mentions a subject line for a quoted original", () => {
+        const result = foldQuotedHtml(
+            "<p>The bounce says:</p><p>Subject: Budget for the offsite</p><p>Could you resend it?</p>"
+        );
+        expect(result.quoted).toBe(false);
+    });
+});
+
 describe("splitQuoted", () => {
     it("splits a plain-text reply at its attribution line", () => {
         const { said, quoted } = splitQuoted(

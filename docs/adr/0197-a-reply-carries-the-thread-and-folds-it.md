@@ -23,12 +23,23 @@ reading pane had no equivalent.
 holds both halves of it, because a mail is drawn two ways (`MailBody.vue`):
 
 - **`foldQuotedHtml`** runs after `sanitiseMailHtml` on the sender's own document. It finds where the
-  conversation starts — a client's own wrapper (`.gmail_quote`, `.moz-cite-prefix`,
-  `blockquote[type=cite]`, `#divRplyFwdMsg`, the Yahoo and Proton ones), an attribution line ("On …
-  wrote:", "Am … schrieb:", `-----Original Message-----`), or a `blockquote` at the very end of the
-  message — wraps everything from there to the end of the document, and hides it.
+  conversation starts, wraps everything from there to the end of the document, and hides it.
 - **`splitQuoted`** does the same to the markdown a plain-text mail is drawn from, working backwards
   from the end over `>` lines and taking the attribution, header block and rule above them with it.
+
+**Where the conversation starts is decided by three general rules**, in whichever fires earliest: an
+**attribution line** (ends in a colon, opens with a date, says somebody wrote — eleven languages'
+worth of verb, plus `-----Original Message-----`), a **block of quoted headers** (three or more of
+`From:`/`Sent:`/`To:`/`Subject:`, which is the only structural thing an Outlook reply has — it
+contains no `blockquote` at all), and a **`blockquote` at the very end** of the message.
+
+A list of client-specific wrappers (`.gmail_quote`, `.moz-cite-prefix`, `blockquote[type=cite]`,
+`#divRplyFwdMsg`, the Yahoo and Proton ones) is consulted first, but **nothing in it is load-bearing**,
+and the test suite folds every client's shape a second time with that markup stripped out of the
+fixture to keep it that way. This is not decoration: the list was written first, and it hid two faults
+in the general rules — Gmail's attribution ends in a `<br>`, and German puts the name after the verb
+("Am … schrieb Bob:") — so three of four real attribution lines matched nothing and folded only by
+brand. A list of other people's class names rots; the rules under it must stand up alone.
 
 Three things about the shape this takes:
 
@@ -59,3 +70,33 @@ it to be last.
 - A mail whose attribution sits mid-paragraph, between `<br>`s, is not folded on the HTML path. That
   shape is what a plain-text mail looks like once converted, and the markdown path handles it — the
   same mail with a real HTML body is rare enough to leave.
+
+## What was considered instead
+
+**Matching the tail against the thread we already have.** Note holds the earlier messages (ADR 0090),
+so in principle a reply's quoted trail could be found by comparing its text against its ancestors
+rather than by recognising anybody's markup — no class names, no languages. It is not the mechanism
+here, and the reason is the mirror: `recent` defaults to 50 messages per folder, a thread joined
+halfway has no ancestor in this mailbox at all, and a forward quotes a message that was never
+addressed to us. Matching would therefore work exactly when the quote is least confusing (the whole
+exchange is on screen anyway) and fail when it is most (a reply carrying a chain from elsewhere). It
+would also need its own fuzzy comparison, of text that has been re-wrapped, `>`-prefixed and converted
+from HTML — heuristics of a different shape rather than fewer of them.
+
+It remains the natural way to make the fold _more_ confident where it applies — a trail that matches an
+ancestor is a quote beyond argument — and would be worth having if the general rules turn out to miss
+in practice. Nothing here is in its way.
+
+## How other clients do this
+
+Worth recording, since the rules above look arbitrary until you see that everybody's are:
+
+- **Thunderbird does not fold at all.** It marks its own quotes (`blockquote[type=cite]`,
+  `.moz-cite-prefix`) and, when reading, styles them with a coloured bar. Collapsing has been the job
+  of add-ons — QuoteCollapse, Quote Colors & Collapse — for twenty years.
+- **Gmail and Outlook's web client fold**, behind the same `•••` affordance this now has, using their
+  own markers plus a comparison against the thread they hold server-side.
+- **Mailgun's `talon`**, the library most support desks use for this, is the same two mechanisms and
+  nothing cleverer: a list of client selectors (`gmail_quote`, `yahoo_quoted`, `OLK_SRC_BODY_SECTION`,
+  Outlook's divider styles) for HTML, and about eleven languages of `On … wrote:` regex plus `^>` for
+  text. GitHub's `email_reply_parser` is the same again, text only.

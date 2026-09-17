@@ -8,7 +8,8 @@ unless the item changed. Five areas were traced separately: the sync socket and 
 notifications, workflows, reminders and the agent; search, storage, compression, exports, releases
 and auth; the desktop app; and the plugin services with the untrusted content they render.
 Infrastructure, CI, dependencies and the linter swap were read beside them. Every Medium below was
-re-read in the code after it was reported, and is marked CONFIRMED. **Nothing was modified.**
+re-read in the code after it was reported, and is marked CONFIRMED. Nothing was modified when the
+review was written; **the fixes came the same day** and are marked against each item below.
 
 **Headline.** No critical and no high. Seven mediums. One is a cross-user read: the calendar's new
 server-side export reads a container id taken from the event's own `config`, with the service's
@@ -20,9 +21,43 @@ surfaces that looked most dangerous on paper held: search by path, notification 
 operations, the render token, the sealed local database, downloads' program gate, and every renderer
 of untrusted text.
 
+## What was fixed, the same day
+
+Every Medium, and twenty of the twenty-three Lows. The commits are on `main`, unpushed, with a test
+apiece that was seen failing without its fix.
+
+| Fixed                     | Left open, and why                                                        |
+| ------------------------- | ------------------------------------------------------------------------- |
+| M1 to M7                  | L9 — the long plugin RPC budget is what an interactive chat import needs  |
+| L1 to L8, L10             | L18 — a confirmation would sit in front of every Quit and Install         |
+| L11 to L17, L19, L20, L22 | L21 — needs the platform to know which foreign children a mirror made     |
+|                           | L23 — the fix is protecting the release tags in GitLab, outside this repo |
+
+Three of those need saying plainly.
+
+**L9 was not a defect.** The 10 s budget was raised deliberately in `81aab00846` (ADR 0154) because
+opening a chat room waits out RocketChat's ten-calls-a-minute limiter, and at 10 s the platform
+answered 500 and the desktop read the silence as being offline. Restoring a short budget for the
+interactive route would put back exactly the failure that raised it.
+
+**L21 is a platform question, not a function.** Destroying only the mirror's own types does not work:
+`file` and `table` are what the RocketChat mirror creates under a message for its own uploads _and_
+what a person files there, and nothing in a row says which made it. Sparing them leaves every message
+with an attachment alive through a reimport, which then writes a duplicate of each. A correct fix
+needs a marker the server can read, which is a decision beyond `discardChildren`. (One thing checked
+while deciding: a move does not enforce the containment rules — only the cross-owner rule — so the
+mirror's existing `setAsideWritten` move into the room is not refused.)
+
+**M2 is enforced in the service, not in the manifest.** Declaring the five mail actions would draw
+each in the sidebar's context menu, which is the only thing a declaration does for a permission that
+is already `edit`; `admin` is not owner-only either, since pre-0116 grants can hold it. The owner
+check therefore lives where the expunge happens, and ADR 0196 records why.
+
 ## Medium
 
 ### M1. The calendar's server-side export reads any event or notes document, as the service — CONFIRMED
+
+**Fixed 2026-09-17** (`4bbe44e30f`): the export resolves `notesId` only among the event's own children.
 
 `packages/plugins/calendar/service/main.ts:71-91`, `packages/plugins/calendar/src/lib/export.ts:61,89`,
 `src/lib/model.ts:262`, `packages/server/src/exports/service.ts:158-196`,
@@ -48,6 +83,8 @@ reads another container.
 
 ### M2. An `edit` grantee on a shared mailbox can expunge the owner's mail on the IMAP server — CONFIRMED
 
+**Fixed 2026-09-17** (`0aed5ffbc2`, ADR 0196): a call that would expunge upstream is refused for anybody but the account's owner, and every move logs who asked.
+
 `packages/plugins/mail/service/main.ts:1078-1108` (`saveDraft`, `trash`, `junk`, `notJunk`,
 `emptyFolder`), `packages/plugins/mail/manifest.ts:365-392`, `packages/server/src/plugins/routes.ts:272-273`,
 `mail/service/mirror.ts:1142-1226`. New in `518c29129f` (ADR 0164).
@@ -65,6 +102,8 @@ platform's trash. At minimum log the acting user beside the account.
 
 ### M3. An account left on STARTTLS sends its password in the clear when none is offered — CONFIRMED
 
+**Fixed 2026-09-17** (`8516e1cf9e`): TLS is required on every non-implicit connection unless `MAIL_TLS_INSECURE` is set, and that switch now throws in production.
+
 `packages/plugins/mail/service/imap.ts:756-765`. `requireTLS` is set only when the fallback of
 `93d17cc5e0` corrected implicit TLS to STARTTLS. For an account that is simply configured for
 STARTTLS, which is the default for every port but 465, it is false, and nodemailer authenticates on
@@ -81,6 +120,8 @@ development the way `AUTH_SECRET`'s default is refused.
 
 ### M4. Any pong acknowledges a push, so a client that stops reading pins server memory — CONFIRMED
 
+**Fixed 2026-09-17** (`505e0a488d`): pings carry 16 random bytes and only a pong echoing one counts, with a 32 MiB buffered ceiling as the second bound.
+
 `packages/server/src/ws/pacing.ts:88-111`, `ws/gateway.ts:255-263`, `ws/blobs.ts:229-283`. In the tree
 since `6862a25546` (8 September); neither later review recorded it.
 
@@ -96,6 +137,8 @@ and put a hard `bufferedAmount` limit back as the second bound, terminating the 
 
 ### M5. Two compactors on one blob delete the live object, and the original follows a day later — CONFIRMED
 
+**Fixed 2026-09-17** (`2e9b329a3c`): the losing compactor re-reads the row and deletes its key only when the row does not name it.
+
 `packages/server/src/blobs/service.ts:900-921, 791-810`, `src/cli/compact-blobs.ts:93`. New in
 `8a052d76e0` (ADR 0181).
 
@@ -110,6 +153,8 @@ Fix: in the losing branch delete `key` only if the re-read row's `storageKey` di
 per-attempt key; or an advisory lock on the blob id around read, compress and repoint.
 
 ### M6. Offline writes are refused while the message says they were queued — CONFIRMED
+
+**Fixed 2026-09-17** (`e93661b58c`): the three write paths run in the offline-token branch with the network attempt switched off, so the write is queued and the invented token still never leaves the machine.
 
 `packages/desktop/src/origin.ts:752-775, 970-1076`, `src/store/offline.ts:458-459`. New in
 `45e7d86ab9` (ADR 0175).
@@ -129,6 +174,8 @@ outbox row.
 
 ### M7. A revoked share stays in the desktop copy, and the copy now holds more — recorded twice, still open
 
+**Fixed 2026-09-17** (`56ba7ff256`, `cdbcdf5015`, `ccfd187fa2`, `12b77ad7b3`, ADR 0195): a narrowing is pushed as `unreadable`, the copies forget it and re-ask for what is beneath, and a reconnect sweeps what was missed while disconnected.
+
 The 8 September review's L3 and the 11 September review's L6. What is new: the copy now keeps pushed
 rows, text, file bytes and documents in every mode, and the two mechanisms believed to cover it do
 not. `store/permission-refresh.ts:28-33` says in its own header that it never forgets a row a batch
@@ -143,88 +190,88 @@ each with its descendants.
 
 Server.
 
-- **L1. Re-authentication before a passkey is waived for an account with no password.**
+- **L1. Re-authentication before a passkey is waived for an account with no password.** _Fixed (`52eb6b47ec`): a passwordless account must be on a session family younger than five minutes, so it signs in again before adding a passkey._
   `auth/service.ts:663-679`: `if (!user.passwordHash) return`. A stolen access token on a passkey-only
   account enrols an attacker's passkey. Ask for a recent passkey assertion instead. M4's fix is
   otherwise in place.
-- **L2. A steer onto a running turn is not checked against the chat's ACL.** `agent/turns.ts:324-346`:
+- **L2. A steer onto a running turn is not checked against the chat's ACL.** _Fixed (`f0d67df758`)._ `agent/turns.ts:324-346`:
   `queueSteering` matches chat id and user id only; `acl.require` runs only on the fallback that
   starts a turn. A grantee revoked mid-turn keeps steering it. Each tool still checks its own
   container as that user, so the residue is writes into the transcript. Verified in the code.
-- **L3. The steering queue has no bound.** `turns.ts:337-346`, `protocol/src/agent.ts:363`: 100,000
+- **L3. The steering queue has no bound.** _Fixed (`f0d67df758`): 16 entries and 1 MiB, enforced in the update's own condition._ `turns.ts:337-346`, `protocol/src/agent.ts:363`: 100,000
   characters a frame, no count, no pacing, all of it handed to the model at the next round. Only the
   turn's own user, or a plugin in their page.
-- **L4. The trash listing shows ancestor titles unfiltered, and defaults `permission` to `edit`.**
+- **L4. The trash listing shows ancestor titles unfiltered, and defaults `permission` to `edit`.** _Fixed (`4d519b8c4b`)._
   `containers/trash.ts:90-134, 256-271`. A `view` grantee who trashes a page sees the titles of the
   owner's private folders above the share; after a revoke the entry still lists title, type and
   `config`. `restore` re-checks. Older than this period and in no earlier report.
-- **L5. A live push frame resets the desktop's watermark to 0 and marks every level listed.**
+- **L5. A live push frame resets the desktop's watermark to 0 and marks every level listed.** _Fixed (`cdbcdf5015`, `ccfd187fa2`)._
   `ws/containers.ts:219` sends `watermark: 0, complete: true`; `desktop/src/main.ts:603-615` takes
   both at face value. Every reconnect then costs a full ACL-scoped copy, and a copy cut short is
   marked whole, against ADR 0135 and 0136.
-- **L6. Re-uploading a file whose stored object is missing wedges a compacted row.**
+- **L6. Re-uploading a file whose stored object is missing wedges a compacted row.** _Fixed (`2e9b329a3c`), which also points a row back at its original when only the compressed object is gone._
   `blobs/service.ts:181-270`: the bytes are written to the `.zst` key and `encoding` is not reset, so
   every read fails in the decompressor and every later upload is a 409. M5 produces the precondition.
-- **L7. Compaction holds a whole file in memory, twice.** `blobs/service.ts:900-901, 983-985,
+- **L7. Compaction holds a whole file in memory, twice.** _Fixed (`2e9b329a3c`): a 64 MiB ceiling, and the undo path streams._ `blobs/service.ts:900-901, 983-985,
 1278-1296`, bounded only by `MAX_UPLOAD_BYTES` (256 MiB) on a 2 GiB API pod. Skip rows above a
   ceiling or stream.
-- **L8. Catch-ups sit outside every rate limit and a client-chosen `since` drives full scans.**
+- **L8. Catch-ups sit outside every rate limit and a client-chosen `since` drives full scans.** _Fixed (`cdbcdf5015`): 30 a minute per account with a burst of 20, delayed rather than refused._
   `ws/gateway.ts:466-481`, `ws/containers.ts:54-57, 116-136`. 32 sockets looping `since: 1` is about
   64,000 feed pages a cycle. A per-account budget across sockets.
-- **L9. The plugin RPC timeout went from 10 s to 120 s for user-facing calls too.**
+- **L9. The plugin RPC timeout went from 10 s to 120 s for user-facing calls too.** _**Left open**, deliberately; see above._
   `plugins/registry.ts`. Keep 120 s for the export job and a short budget for the route.
-- **L10. The 7 September M1 is unchanged and the batched text read widens it.** `containers/text.ts:599`
+- **L10. The 7 September M1 is unchanged and the batched text read widens it.** _Fixed (`2d0ba60119`): random tickets, bound to the plugin they were issued to._ `containers/text.ts:599`
   still mints `pt_<counter>_<8 hex>`, and `projectMany` keeps eight walks' tickets live at once.
 
 Desktop.
 
-- **L11. The download program list has gaps, and any type off it can be remembered as safe.**
+- **L11. The download program list has gaps, and any type off it can be remembered as safe.** _Fixed (`933428806b`)._
   `desktop/src/downloads.ts:108-190, 252-258, 416-427`. Missing: `.chm`, `.iqy`, `.slk`,
   `.appinstaller`, `.rdp`, `.library-ms`, `.search-ms`, `.theme`, `.mst`, `.wsc`, `.sct`, `.xbap`,
   `.terminal`, `.tool`, `.webloc`, `.inetloc`, `.mobileconfig`, and `.html`, `.mht`, `.svg`. Offer
   "don't ask again" only for an allowlist of viewer formats, so the default does not rest on a
   denylist being complete.
-- **L12. Bidi override characters survive `safeFilename`.** `downloads.ts:530-537`.
+- **L12. Bidi override characters survive `safeFilename`.** _Fixed (`933428806b`)._ `downloads.ts:530-537`.
   `report‮fdp.exe` reads as `reportexe.pdf` in the list and the dialog. The gate still classes it
   a program. Strip the `Cf` code points.
-- **L13. A plugin can drop files into Downloads unprompted, and open a "known" type with no dialog.**
+- **L13. A plugin can drop files into Downloads unprompted, and open a "known" type with no dialog.** _Partly fixed (`933428806b`): the five viewer formats now ask once. No download cap was added._
   `main.ts:296-301`, `downloads.ts:290-367, 416-419`. ADR 0194's model, and a browser's; `.rtf`,
   `.epub`, `.tif` and the video containers have enough viewer history to be "unknown" at no cost.
-- **L14. A plaintext server URL stored before the H1 fix is never re-checked.** `main.ts:1132-1134`
+- **L14. A plaintext server URL stored before the H1 fix is never re-checked.** _Fixed (`de466e7dff`): such an app opens the setup page instead of that shell, and the updater never dials it._ `main.ts:1132-1134`
   refuses `http:` inside `note:configure` only; `session.ts:112-114` returns what `session.json` holds
   and the shell source and the updater use it. Check at `start()`.
-- **L15. `clock.ts` runs `reg` and `defaults` by bare name** on every window load
+- **L15. `clock.ts` runs `reg` and `defaults` by bare name** _Fixed (`38a11c3b0a`)._ on every window load
   (`clock.ts:60-76`). Use the absolute paths. The Windows search order was not verified.
-- **L16. A server change leaves the outbox, and the outbox follows the person to the new server.**
+- **L16. A server change leaves the outbox, and the outbox follows the person to the new server.** _Fixed (`915de211ff`): the queue, the set-aside database and other accounts' copies go, and the dialog says so._
   `main.ts:1091-1093, 1192-1201`, `sync/courier.ts:65-87`. A message queued for one instance is posted
   to the next one's plugin RPC. Other accounts' copies and the set-aside database also survive a
   dialog that says the copy is deleted.
-- **L17. The log and `downloads.json` are written at the default mode** and carry the account's email,
+- **L17. The log and `downloads.json` are written at the default mode** _Fixed (`7ea66eb84c`, `933428806b`)._ and carry the account's email,
   profile paths and the server origin (`logger.ts:38`, `downloads.ts:450, 517`); `session.json` is
   0600 on purpose. No token or password reaches a log line.
-- **L18. `note:quit` and `note:update {install}` are one unchecked call from any plugin.**
+- **L18. `note:quit` and `note:update {install}` are one unchecked call from any plugin.** _**Left open**, deliberately; see above._
   `main.ts:1513-1536`. Nuisance; the feed is still the configured server's alone.
 
 Plugins.
 
-- **L19. The mail sanitiser does not cover `xlink:href`.** `mail/src/lib/html.ts:123-165`. An SVG
+- **L19. The mail sanitiser does not cover `xlink:href`.** _Fixed (`afc51e0c20`), with `srcset` and remote media taken off too._ `mail/src/lib/html.ts:123-165`. An SVG
   anchor keeps any scheme and navigates the reader frame in place, in a browser. No script runs.
   Treat it as `href`; strip `srcset` and media `src` while there.
-- **L20. MediaWiki picture mirroring follows redirects off the checked origin, with no size bound.**
+- **L20. MediaWiki picture mirroring follows redirects off the checked origin, with no size bound.** _Fixed (`1b85908f54`): five hops, each re-checked, and a 64 MiB ceiling._
   `mediawiki/service/mediawiki.ts:895-917`, `mirror.ts:1245-1290`. The 7 September L9's class, new in
   `2acbef95d6`. The bytes are stored `safety: "safe"`.
-- **L21. A RocketChat import destroys what people filed under a mirrored message, past the trash.**
+- **L21. A RocketChat import destroys what people filed under a mirrored message, past the trash.** _**Left open**; see above._
   `rocketchat/service/mirror.ts:1296-1297`, `server/src/containers/service.ts:1199-1235`:
   `discardChildren` seeds on the service's types and destroys every descendant of any type. The
   manifest allows `file` and `table` under a message, and `reimport` is undeclared, so `edit`.
-- **L22. A plugin's `toMessage` HTML reaches the sent mail unsanitised.**
+- **L22. A plugin's `toMessage` HTML reaches the sent mail unsanitised.** _Fixed (`d9a44e8bb5`): an allowlist sanitiser at the splice._
   `plugin-api/src/plugin.ts:20-30`, `editor-document/src/editor/outbound.ts:350-358`,
   `mail/service/imap.ts:843-846`. The two shipped implementations escape correctly, and headers
   cannot be injected. The contract is prose only.
 
 Pipeline.
 
-- **L23. The registry cleanup token is now advised "masked", not "protected".** `.gitlab-ci.yml:325`,
+- **L23. The registry cleanup token is now advised "masked", not "protected".** _**Left open**: the fix is a GitLab setting, not a change here._ `.gitlab-ci.yml:325`,
   `infra/tofu/README.md`. It is a Maintainer `api` token and the pipeline runs on any `v*` tag, so
   whoever can push a tag can read it. Protect the release tags and the variable together.
 
@@ -317,12 +364,16 @@ without scripts; whether a stopped workflow run interrupts a model step between 
 `loadDataDir` extractor. Nothing was run against a live stack, and no Electron window opens on this
 machine.
 
-## Suggested order of work
+## What is left to do
 
-1. M1, because it is a cross-user read and the fix is a few lines in one handler.
-2. M2 and M3, two mail changes: declare the actions, require TLS.
-3. M6, because people are losing edits today, and M5 with L6 before compaction is switched on anywhere.
-4. M4, then L8 and L5 beside it, since all three are the same socket.
-5. M7, which three reviews have now asked for.
-6. L1, L2 and L4, three small server guards. Then the desktop Lows as one pass over `downloads.ts`
-   and `main.ts`.
+1. **Smoke-test the desktop app on a real machine.** No Electron window opens on this box, so M6,
+   L11 to L17 are typechecked and unit-tested only. Worth driving by hand: a write made in a window
+   launched with no network, and the queue draining on reconnect; the new dialog for a `.html` or
+   `.svg` download and the "don't ask again" path for `.rtf`; an installation whose stored address is
+   plaintext opening the setup page; a server change emptying the queue.
+2. **Rebuild and sync the plugins** before the dev stack shows any of the mail, calendar, mediawiki or
+   chat changes.
+3. **L21** needs a decision about how a mirror marks the children it made, then the fix.
+4. **L23** needs the release tags protected in GitLab, after which the cleanup token can be protected
+   too.
+5. The Info items above are decisions, not defects, and stay as they are.

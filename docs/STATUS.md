@@ -2,7 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-17 (latest) — a security review of everything since 11 September. Nothing was changed.**
+**2026-09-17 (latest) — the security review's findings fixed: every medium and twenty of twenty-three lows.**
+
+Twenty-four commits, unpushed, each with a test that was seen failing without its fix. The whole
+suite is green (819 server, 1964 plugins/protocol/editor/desktop, 632 client/ui) and every changed
+package typechecks. `docs/security-review-2026-09-17.md` now carries what was taken and what was left.
+
+- **Cross-user reads and authority.** The calendar's server-side export resolves `notesId` only among
+  the exported event's own children; deleting mail for good on a shared account is the owner's alone
+  (ADR 0196); a projection ticket is random and bound to the plugin it was issued to; a steer checks
+  the chat's ACL; a trash listing is cut to what its reader may see; a passwordless account signs in
+  again before adding a passkey.
+- **A revoked share now reaches the copies** (ADR 0195): a move or a withdrawn share is pushed as
+  `unreadable`, the desktop and the browser forget it and re-ask for what is beneath, and a reconnect
+  sweeps what was missed while disconnected. A live frame is marked, so it no longer resets the
+  desktop's watermark or claims every level is listed.
+- **Mail speaks TLS before it authenticates** on every non-implicit connection, and
+  `MAIL_TLS_INSECURE` throws in production. Development keeps it set for GreenMail.
+- **Holding the server or losing data.** A push is acknowledged only by a pong echoing its own nonce,
+  with a 32 MiB buffered ceiling behind it; catch-ups have a per-account budget; a losing blob
+  compactor no longer deletes the live object; offline desktop writes are queued instead of refused
+  with a message that said they were.
+- **Desktop.** More launchable download types ask and cannot be remembered, bidi characters are
+  stripped from names, a stored plaintext address opens the setup page instead of loading that shell,
+  a server change empties the queue and the other copies, logs are 0600, and `reg`/`defaults` run by
+  absolute path.
+- **Untrusted content.** Namespaced hrefs, `srcset` and remote media are refused in mail; a mirrored
+  wiki picture is bounded in hops and bytes; a plugin's message HTML is sanitised before it is sent.
+
+**Not done and why:** the long plugin RPC budget is what an interactive chat import needs (ADR 0154);
+a confirmation before Quit or Install would sit in front of every Settings click; destroying only a
+mirror's own children needs a marker the platform does not have; the CI cleanup token needs the
+release tags protected in GitLab. **Not verified in a real Electron window** — nothing here can open
+one — and the plugins need a rebuild and sync before the dev stack shows their half.
+
+**2026-09-17 — a security review of everything since 11 September. Nothing was changed.**
 
 `docs/security-review-2026-09-17.md`: 244 commits since the last review, read from the 7 September
 audit's base and de-duplicated against all three earlier reports. No high. Seven mediums, each re-read

@@ -69,9 +69,18 @@ function container(id: string, parentId: string | null): Container {
 }
 
 /** One pushed batch, exactly as the gateway relays it. */
-function push(rows: Container[], removed: string[] = []): void {
+function push(rows: Container[], removed: string[] = [], unreadable?: string[]): void {
     for (const listener of listeners) {
-        listener({ channel: "sync", type: "containers", rows, removed, documents: [], watermark: 1, complete: true });
+        listener({
+            channel: "sync",
+            type: "containers",
+            rows,
+            removed,
+            ...(unreadable && { unreadable }),
+            documents: [],
+            watermark: 1,
+            complete: true
+        });
     }
 }
 
@@ -197,5 +206,33 @@ describe("a burst of pushed rows", () => {
 
         expect(childrenOf("here")).toHaveLength(0);
         expect(childrenOf("there").map((child) => child.id)).toEqual(["wanderer"]);
+    });
+});
+
+/**
+ * A container this account may no longer read (M7 and the 11 September review's L6; ADR 0195).
+ *
+ * A revoke destroys nothing, so no `removed` id and no later row ever mentions it — and since
+ * ADR 0141 the window answers its reads from what it holds, so the revoked subtree stayed navigable
+ * in open panes until somebody reloaded.
+ */
+describe("a container the server says is no longer readable", () => {
+    it("drops it and the level beneath it, as a destroyed row is dropped", async () => {
+        adopt([container("folder", null)]);
+        await ensureChildren("folder");
+        push([container("inside", "folder")]);
+        expect(containersById.has("inside")).toBe(true);
+
+        push([], [], ["folder"]);
+
+        expect(containersById.has("folder")).toBe(false);
+        expect(containersById.has("inside")).toBe(false);
+    });
+
+    it("ignores an id it does not hold", () => {
+        // Unfiltered by the server, which cannot know who held it — the same rule `removed` follows.
+        adopt([container("mine", null)]);
+        push([], [], ["somebody-elses"]);
+        expect(containersById.has("mine")).toBe(true);
     });
 });

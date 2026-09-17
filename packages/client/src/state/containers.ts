@@ -1117,6 +1117,25 @@ function applyPushed(batch: SyncContainers): void {
             forget(id);
         }
     }
+    /*
+     * Containers a move or a withdrawn share took out of what this account reads (ADR 0195).
+     *
+     * They still exist — in somebody else's tree, exactly as they were — so nothing else will ever
+     * mention them to this window: the feed's `removed` is tombstones only, and a row this reader may
+     * not read is simply no longer sent. Since ADR 0141 every read is answered from what is held, so
+     * without this the revoked subtree stayed navigable in open panes until a reload.
+     *
+     * Handled exactly as a removal is, and for the same reasons: unfiltered by the server, so a window
+     * acts on the ids it holds and ignores the rest; and `forget` takes the descendants with it and
+     * tells the plugins, which is what closes what was drawn from them. A descendant that is still
+     * readable through a share of its own comes back the next time its level is listed, which is the
+     * same path a container shared mid-session already arrives by.
+     */
+    for (const id of batch.unreadable ?? []) {
+        if (containersById.has(id)) {
+            forget(id);
+        }
+    }
 }
 
 /**

@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import type { WebSocket } from "ws";
 import type { Connection } from "./gateway.js";
 import type { Logger } from "../logger.js";
 
@@ -52,6 +54,141 @@ const ackTimeoutMs = 10_000;
  */
 const drainGiveUpMs = 60_000;
 
+/**
+ * The most this process will hold queued for one socket before it gives up on the peer.
+ *
+ * {@link acknowledged} is the bound a push lives by, and the module comment explains why
+ * `bufferedAmount` could not be that bound: it reads zero while megabytes sit in the kernel. That is
+ * an argument about a *lower* bound, and it says nothing against using the same number as an upper
+ * one. Anything counted here is memory in this process, and a count this large means the kernel
+ * buffer is full and the peer has stopped taking bytes — whatever its pongs say.
+ *
+ * It is the second bound, for the case the first cannot see: a peer that answers pings without
+ * reading, or live frames that are not paced at all piling up behind one that has stopped. Before the
+ * pings carried a payload, a client that wrote unsolicited pongs and never read was never paced and
+ * never timed out, and the only ceiling left was the process's heap (security review 2026-09-17, M4).
+ *
+ * 32 MiB is far above anything an honest peer can make this process hold. A paced push leaves at most
+ * one frame unacknowledged while the peer keeps up, and against a peer that is only slow it sends one
+ * more per {@link ackTimeoutMs} until {@link drainGiveUpMs}: about seven frames of the blob push's
+ * 256 KiB, and seven of the container push's 200-row pages, which together are a few megabytes. Live
+ * frames are CRDT updates and presence, each bounded by the socket's 8 MiB `maxPayload` on the way in
+ * and ordinarily a few hundred bytes. Four whole maximal frames still fit beneath this with room, and
+ * only a socket that has stopped reading entirely gets near it.
+ */
+export const maxBufferedBytes = 32 * 1024 * 1024;
+
+/**
+ * Terminates a socket that has passed {@link maxBufferedBytes}, answering whether it did.
+ *
+ * Terminated rather than closed: a close handshake is a frame queued behind the 32 MiB this socket has
+ * already not read, so it would never arrive, and the whole point is to give the memory back now.
+ */
+export function overfull(socket: WebSocket, log: Logger, userId: string | undefined): boolean {
+    if (socket.bufferedAmount <= maxBufferedBytes) {
+        return false;
+    }
+    log.warn({ userId, buffered: socket.bufferedAmount }, "a socket stopped reading; terminating it");
+    socket.terminate();
+    return true;
+}
+
+/**
+ * How many pings to one socket are remembered while unanswered. Far above what an honest peer can
+ * leave outstanding (a push waits on one at a time and gives up after {@link drainGiveUpMs}, the
+ * heartbeat sends one per interval), and small enough that a peer answering none costs nothing.
+ */
+const outstandingPingsPerSocket = 64;
+
+/**
+ * The pings this server has sent one socket, and which of them the peer has answered.
+ *
+ * **A pong counts only if it carries a payload this server sent.** RFC 6455 lets a peer send a pong
+ * nobody asked for, and before this every pong was taken as an acknowledgement: a client that stopped
+ * reading and wrote a pong every few milliseconds was never paced and never timed out (security review
+ * 2026-09-17, M4). A ping's payload is random bytes, and the only way to learn them is to read the
+ * stream up to that ping — which is exactly the thing being asked. A counter would not do: it can be
+ * predicted without reading anything.
+ *
+ * Browsers and the `ws` package echo the payload, as the RFC requires, so no client changes.
+ *
+ * **An answer to one ping answers every ping sent before it.** Pings are read in order, and the RFC
+ * allows a peer that is behind to answer only the latest of several — so waiting for each nonce
+ * individually would leave the earlier waiters hanging on pongs that are never coming.
+ *
+ * One per socket, shared by the heartbeat and both pushes, so that each counts the others' answers:
+ * any of them is proof the peer has read that far.
+ */
+export class Pings {
+    /** Hex nonce to whatever is waiting on it, oldest first. */
+    private readonly outstanding = new Map<string, (() => void)[]>();
+    /** Whether any ping has been answered since the heartbeat last asked. */
+    private heard = true;
+
+    constructor(private readonly socket: WebSocket) {
+        socket.on("pong", (data: Buffer) => this.answered(data));
+    }
+
+    /** Pings with a fresh nonce, calling `onAnswer` once the peer has answered it or a later one. */
+    send(onAnswer?: () => void): void {
+        const nonce = randomBytes(16);
+        const key = nonce.toString("hex");
+        if (this.outstanding.size >= outstandingPingsPerSocket) {
+            // The oldest is forgotten. Whoever waits on it times out, which is what a peer this far
+            // behind deserves anyway.
+            const oldest = this.outstanding.keys().next().value;
+            if (oldest !== undefined) {
+                this.outstanding.delete(oldest);
+            }
+        }
+        this.outstanding.set(key, onAnswer ? [onAnswer] : []);
+        this.socket.ping(nonce);
+    }
+
+    /**
+     * The heartbeat's question: has the peer answered anything since last time? Asks again either way,
+     * so the next beat has something to be answered.
+     */
+    beat(): boolean {
+        if (!this.heard) {
+            return false;
+        }
+        this.heard = false;
+        this.send();
+        return true;
+    }
+
+    private answered(data: Buffer): void {
+        const key = Buffer.isBuffer(data) ? data.toString("hex") : "";
+        if (!this.outstanding.has(key)) {
+            // Unsolicited, or a nonce already settled. Proof of nothing.
+            return;
+        }
+        this.heard = true;
+        for (const [pending, waiters] of this.outstanding) {
+            this.outstanding.delete(pending);
+            for (const waiter of waiters) {
+                waiter();
+            }
+            if (pending === key) {
+                break;
+            }
+        }
+    }
+}
+
+const pingsBySocket = new WeakMap<WebSocket, Pings>();
+
+/** The one {@link Pings} for this socket. */
+export function pingsOf(socket: WebSocket): Pings {
+    let pings = pingsBySocket.get(socket);
+    if (!pings) {
+        pings = new Pings(socket);
+        pingsBySocket.set(socket, pings);
+    }
+    return pings;
+}
+
 /** How long one peer has been silent, carried across the frames of one push. Start it at `{ since: 0 }`. */
 export interface Quiet {
     since: number;
@@ -60,7 +197,7 @@ export interface Quiet {
 /**
  * Waits for the peer to say it has read what was sent, or says it has given up.
  *
- * **A WebSocket ping, and the pong is the acknowledgement.** A pong is returned only after the peer
+ * **A WebSocket ping, and the pong carrying its payload is the acknowledgement.** A pong is returned only after the peer
  * has read the ping, and a ping is read only after everything sent before it — so a pong is proof
  * that the previous frame has left the wire and been taken in. Nothing in this repository can learn
  * that any other way; see the module comment for what the alternative cost.
@@ -71,11 +208,17 @@ export interface Quiet {
  *
  * Returns false when the socket has closed or has not answered for {@link drainGiveUpMs}, and the
  * caller stops pushing rather than closing the socket: what the client has applied is still good, and
- * asking again is one frame.
+ * asking again is one frame. Also false, with the socket terminated, when it holds more than
+ * {@link maxBufferedBytes} — that is not a slow peer but one that has stopped reading.
  */
 export async function acknowledged(connection: Connection, quiet: Quiet, log: Logger, what: string): Promise<boolean> {
     const socket = connection.socket;
     if (socket.readyState !== socket.OPEN) {
+        return false;
+    }
+    // Checked before asking rather than after: the question is whether the frame just sent has made
+    // this socket too expensive to keep, and a peer this far behind is not going to answer in time.
+    if (overfull(socket, log, connection.principal.userId)) {
         return false;
     }
 
@@ -87,22 +230,18 @@ export async function acknowledged(connection: Connection, quiet: Quiet, log: Lo
             }
             settled = true;
             clearTimeout(timer);
-            socket.off("pong", onPong);
             socket.off("close", onClose);
             resolve(value);
         };
-        const onPong = () => done(true);
         const onClose = () => done(false);
-        /*
-         * The gateway's heartbeat pings this socket too, and its pongs land here as well — which is
-         * harmless and slightly helpful: either way the peer has read up to that point, which is the
-         * only thing being asked. Listening rather than owning the ping is what keeps the two
-         * mechanisms from having to know about each other.
-         */
         const timer = setTimeout(() => done(false), ackTimeoutMs);
-        socket.on("pong", onPong);
         socket.on("close", onClose);
-        socket.ping();
+        /*
+         * Resolved by an answer to *this* ping or to a later one, and by nothing else — see {@link
+         * Pings}. The heartbeat's pings share the tracker, so a heartbeat ping sent after this one and
+         * answered first settles it too, which is right: the peer has read past this point either way.
+         */
+        pingsOf(socket).send(() => done(true));
     });
 
     if (answered) {

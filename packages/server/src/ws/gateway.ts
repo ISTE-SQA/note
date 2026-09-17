@@ -7,6 +7,7 @@ import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
 import type { BlobPush } from "./blobs.js";
 import type { ContainerPush } from "./containers.js";
+import { overfull, pingsOf } from "./pacing.js";
 import { SocketRequests } from "./requests.js";
 
 /**
@@ -187,7 +188,6 @@ export async function registerWebSocketGateway(
         const log = request.log.child({ scope: "ws" });
         let connection: Connection | undefined;
         let service: ServiceConnection | undefined;
-        let alive = true;
         let requests: SocketRequests | undefined;
 
         /**
@@ -214,13 +214,18 @@ export async function registerWebSocketGateway(
             });
         };
 
+        /*
+         * Every frame this socket is sent passes the buffer ceiling first. The pushes check it between
+         * frames as well, but live frames are not paced at all, and a peer that has stopped reading
+         * must not be able to make this process hold everybody's typing for it indefinitely.
+         */
         const sendRaw = (message: unknown) => {
-            if (socket.readyState === socket.OPEN) {
+            if (socket.readyState === socket.OPEN && !overfull(socket, log, connection?.principal.userId)) {
                 socket.send(JSON.stringify(message));
             }
         };
         const sendBinary = (frame: Uint8Array) => {
-            if (socket.readyState === socket.OPEN) {
+            if (socket.readyState === socket.OPEN && !overfull(socket, log, connection?.principal.userId)) {
                 socket.send(frame, { binary: true });
             }
         };
@@ -249,18 +254,17 @@ export async function registerWebSocketGateway(
                 connection.close(wsCloseCodes.unauthorized, "Access token expired");
                 return;
             }
-            if (!alive) {
-                log.debug({ userId: connection?.principal.userId }, "closing socket: heartbeat missed");
-                socket.terminate();
+            if (overfull(socket, log, connection?.principal.userId)) {
                 return;
             }
-            alive = false;
-            socket.ping();
+            // Alive means a pong carrying a nonce this server sent since the last beat — the
+            // heartbeat's own or a push's. An unsolicited pong proves nothing and counts for nothing
+            // (security review 2026-09-17, M4); see `Pings` in `pacing.ts`.
+            if (!pingsOf(socket).beat()) {
+                log.debug({ userId: connection?.principal.userId }, "closing socket: heartbeat missed");
+                socket.terminate();
+            }
         }, heartbeatIntervalMs);
-
-        socket.on("pong", () => {
-            alive = true;
-        });
 
         socket.on("message", (raw, isBinary) => {
             if (isBinary) {

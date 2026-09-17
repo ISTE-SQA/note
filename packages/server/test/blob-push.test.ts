@@ -35,17 +35,20 @@ function blob(id: string, size = 5): Blob {
 function peer() {
     const json: Record<string, unknown>[] = [];
     const binary: Uint8Array[] = [];
-    const pongs = new Set<() => void>();
+    const pongs = new Set<(data: Buffer) => void>();
     const socket = {
         readyState: 1,
         OPEN: 1,
-        ping: () => queueMicrotask(() => [...pongs].forEach((listener) => listener())),
-        on: (event: string, listener: () => void) => {
+        bufferedAmount: 0,
+        // Echoes the payload, as a browser and the `ws` package do: a pong that does not carry it is
+        // not an acknowledgement (security review 2026-09-17, M4).
+        ping: (data: Buffer) => queueMicrotask(() => [...pongs].forEach((listener) => listener(data))),
+        on: (event: string, listener: (data: Buffer) => void) => {
             if (event === "pong") {
                 pongs.add(listener);
             }
         },
-        off: (_event: string, listener: () => void) => pongs.delete(listener)
+        off: (_event: string, listener: (data: Buffer) => void) => pongs.delete(listener)
     };
     const connection = {
         socket,

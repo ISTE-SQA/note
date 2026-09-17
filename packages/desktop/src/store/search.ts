@@ -7,7 +7,9 @@ import {
     nameContainsSql,
     nameTierSql,
     parseSearchWords,
+    rankOrderSql,
     rankSql,
+    searchMatchSql,
     searchTextConfig,
     snippetSql,
     type SearchWords
@@ -176,13 +178,17 @@ export class LocalSearch {
             // A name is also matched as a run of characters, and every name hit ranks above every body
             // hit — the server's rule, from `@note/search-sql`, so the two lists are the same list.
             const pattern = nameContainsPattern(words);
+            // The folders above a thing count towards finding it, always: the platform allows that only
+            // inside the searcher's own trees, and this copy holds nothing the server did not already
+            // show this person, names of folders included.
+            const textMatch = searchMatchSql("sd.tsv", "query.tsq", "true");
             const matches = alike
                 ? `${alike} >= ${fuzzyThreshold}`
                 : words === ""
                   ? "true"
                   : pattern === ""
-                    ? "sd.tsv @@ query.tsq"
-                    : `(sd.tsv @@ query.tsq or ${nameContainsSql("sd.title", `${bind(pattern)}::text`)})`;
+                    ? textMatch
+                    : `(${textMatch} or ${nameContainsSql("sd.title", `${bind(pattern)}::text`)})`;
             // With no words there is nothing to rank by, so the only order that means anything is the
             // most recently changed first — the server's rule, for the server's reason. A correction
             // ranks by how close the title is: nothing matched the text, so there is no cover density
@@ -191,8 +197,8 @@ export class LocalSearch {
                 ? `${alike} desc, sd.shown_updated_at desc, sd.container_id desc`
                 : words === ""
                   ? "sd.shown_updated_at desc, sd.container_id desc"
-                  : `${nameTierSql("sd.title", "query.needle", "query.tsq")} asc, ` +
-                    `${rankSql("sd.tsv", "query.tsq")} desc, sd.shown_updated_at desc, sd.container_id desc`;
+                  : `${nameTierSql("sd.title", "query.needle", "query.tsq", { vectorColumn: "sd.tsv", allowedSql: "true" })} asc, ` +
+                    `${rankOrderSql("sd.tsv", "query.tsq")} desc, sd.shown_updated_at desc, sd.container_id desc`;
             const marked = words !== "" && alike === undefined;
             const rank = marked ? rankSql("sd.tsv", "query.tsq") : "0";
             const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", marked);

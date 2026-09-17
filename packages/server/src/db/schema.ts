@@ -766,6 +766,12 @@ export const searchDocuments = pgTable(
         type: text("type").notNull(),
         title: text("title").notNull().default(""),
         body: text("body").notNull().default(""),
+        /**
+         * The names of the folders above it, root first — so a note in a folder called Test is found
+         * by `test note`. Kept by `SearchService` (`refreshPathsSql`): a rename or a move rewrites the
+         * paths of everything beneath the container that changed.
+         */
+        path: text("path").notNull().default(""),
         // From `@note/search-sql`, because the desktop app's PGlite index generates the same column
         // and a different weighting there would rank the same containers differently offline.
         tsv: tsvector("tsv").generatedAlwaysAs(sql.raw(searchVectorSql())),

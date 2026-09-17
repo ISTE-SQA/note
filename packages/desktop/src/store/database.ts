@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { fuzzyExtensionSql, fuzzyIndexSql, searchVectorSql } from "@note/search-sql";
+import { fuzzyExtensionSql, fuzzyIndexSql, refreshPathsSql, searchVectorSql } from "@note/search-sql";
 import { SealedFilesystem, sealedDatabaseExists } from "./sealed-fs.js";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
@@ -112,6 +112,25 @@ update search_document sd
  where c.id = sd.container_id and sd.shown_updated_at is null;
 update search_document set shown_created_at = updated_at, shown_updated_at = updated_at
  where shown_updated_at is null;
+
+-- The names of the folders above a row, searchable (\`searchVectorSql\` in @note/search-sql). The vector
+-- is a generated column, and a generated column's expression cannot be altered — so it is dropped and
+-- made again, once, and \`meta\` remembers that it was. The paths are filled in between, so the table is
+-- rewritten for the paths and once more for the vector, not a third time for a vector about to go.
+alter table search_document add column if not exists path text not null default '';
+do $$
+begin
+    if not exists (select 1 from meta where key = 'search_vector' and value = 'path') then
+        drop index if exists search_document_tsv_idx;
+        alter table search_document drop column tsv;
+        ${refreshPathsSql("array(select container_id from search_document)", false)};
+        alter table search_document add column tsv tsvector generated always as (${searchVectorSql()}) stored;
+        create index search_document_tsv_idx on search_document using gin (tsv);
+        insert into meta (key, value) values ('search_vector', 'path')
+            on conflict (key) do update set value = excluded.value;
+    end if;
+end
+$$;
 `;
 
 /**
@@ -215,6 +234,7 @@ create table if not exists search_document (
     type text not null,
     title text not null default '',
     body text not null default '',
+    path text not null default '',
     tsv tsvector generated always as (${searchVectorSql()}) stored,
     updated_at timestamptz not null default '-infinity'
 );

@@ -46,16 +46,62 @@ export const searchTextConfig = "simple";
 
 /**
  * The stored `tsvector`: the title weighted above the body, so a container whose *name* matches ranks
- * above one that merely mentions the word.
+ * above one that merely mentions the word — and the **path**, the names of the folders above it, below
+ * both.
+ *
+ * The path is there so that a note in a folder called "Test" is found by `test note`: people remember
+ * where they put a thing as part of what it is called. It is weight `C` so that it can be told apart
+ * and filtered out again (`ts_filter`) wherever it must not count — ranking, and a row from a tree the
+ * searcher may only partly read. See {@link searchMatchSql}.
  *
  * Written as a generated column on both sides, so no code path can write text and forget to reindex
- * it. `coalesce` because either half may be empty — a folder has no body, and a file whose text
- * extraction has not run yet has no body *yet*.
+ * it. `coalesce` because any part may be empty — a folder has no body, a root has no path, and a file
+ * whose text extraction has not run yet has no body *yet*.
  */
-export function searchVectorSql(titleColumn = "title", bodyColumn = "body"): string {
+export function searchVectorSql(titleColumn = "title", bodyColumn = "body", pathColumn = "path"): string {
     return (
         `setweight(to_tsvector('${searchTextConfig}', coalesce(${titleColumn}, '')), 'A') || ` +
-        `setweight(to_tsvector('${searchTextConfig}', coalesce(${bodyColumn}, '')), 'B')`
+        `setweight(to_tsvector('${searchTextConfig}', coalesce(${bodyColumn}, '')), 'B') || ` +
+        `setweight(to_tsvector('${searchTextConfig}', coalesce(${pathColumn}, '')), 'C')`
+    );
+}
+
+/** The stored vector without its path: what a row says about itself. */
+export function ownWordsSql(vectorColumn: string): string {
+    return `ts_filter(${vectorColumn}, '{a,b}')`;
+}
+
+/**
+ * The same query with every `and` turned into `or`: "does this row hold **any** of the words".
+ *
+ * `querytree` is the query as the index sees it, negations already taken out, and a query that was
+ * nothing but negations comes back as `T` — for that one the query itself is used, since a path is
+ * no help to it anyway.
+ */
+export function anyWordSql(queryColumn: string): string {
+    return `case when querytree(${queryColumn}) = 'T' then ${queryColumn} else replace(querytree(${queryColumn}), ' & ', ' | ')::tsquery end`;
+}
+
+/**
+ * Whether a row matches the words, with its path helping and not deciding.
+ *
+ * The row's own words — title and body — must match the whole query, **or** match at least one of the
+ * words while the path supplies the rest. The second half is what finds `test note`; requiring one word
+ * of the row's own is what keeps `test` from answering with everything inside a folder called Test.
+ *
+ * `pathAllowedSql` is where the path may count at all. The platform passes "this row is in a tree the
+ * searcher owns", because the names of folders above something shared with you were not shared with
+ * you, and finding a thing by them would say what they are called. The desktop copy passes `true`: it
+ * only ever holds what the server already showed this person.
+ *
+ * The leading `@@` against the stored vector is what lets the GIN index answer; the rest re-checks the
+ * rows it found.
+ */
+export function searchMatchSql(vectorColumn: string, queryColumn: string, pathAllowedSql: string): string {
+    const own = ownWordsSql(vectorColumn);
+    return (
+        `(${vectorColumn} @@ ${queryColumn} and (${own} @@ ${queryColumn} or ` +
+        `((${pathAllowedSql}) and ${own} @@ (${anyWordSql(queryColumn)}))))`
     );
 }
 
@@ -90,7 +136,21 @@ export function escapeHtmlSql(column: string): string {
  * must use the same one or a hit ranks differently depending on whether the network was up.
  */
 export function rankSql(vectorColumn: string, queryColumn: string): string {
-    return `ts_rank_cd(${vectorColumn}, ${queryColumn})`;
+    return `ts_rank_cd(${ownWordsSql(vectorColumn)}, ${queryColumn})`;
+}
+
+/**
+ * {@link rankSql} as it is **ordered by**: rounded to a tenth, so that recency decides between hits
+ * whose text matched about equally well.
+ *
+ * Unrounded, a page that says the word four times beat one that says it three times however old it
+ * was, and recency — the next key — decided almost nothing, because two `ts_rank_cd` values are rarely
+ * equal. What the reader means by "equally good" is coarser than that, and between two of those the
+ * one that happened more recently is the one they are looking for. The path is not part of the rank:
+ * where a thing is filed says nothing about how well its text matched.
+ */
+export function rankOrderSql(vectorColumn: string, queryColumn: string): string {
+    return `round(${rankSql(vectorColumn, queryColumn)}::numeric, 1)`;
 }
 
 /**
@@ -99,7 +159,9 @@ export function rankSql(vectorColumn: string, queryColumn: string): string {
  * - `0` — the name *is* the query, ignoring case and a file extension: `readme` against `README.md`;
  * - `1` — the name starts with it;
  * - `2` — the query appears somewhere in the name, as its words or as a run of characters;
- * - `3` — only the body matched.
+ * - `3` — the name and the path together hold the query, the name at least one word of it: `test note`
+ *   against a note in a folder called Test;
+ * - `4` — only the body matched.
  *
  * A tier and not a weight, because a weight is a multiplier and a body adds up. `ts_rank_cd` scores a
  * title hit 1.0 and every body mention 0.4, so any page that says a word three times outranked the file
@@ -111,17 +173,62 @@ export function rankSql(vectorColumn: string, queryColumn: string): string {
  * `needleColumn` holds the query already lowercased and trimmed; `titleColumn` and `queryColumn` are the
  * row's title and the `tsquery`. All three are column references, so nothing is interpolated here.
  */
-export function nameTierSql(titleColumn: string, needleColumn: string, queryColumn: string): string {
+export function nameTierSql(
+    titleColumn: string,
+    needleColumn: string,
+    queryColumn: string,
+    path: { vectorColumn: string; allowedSql: string }
+): string {
     const name = `lower(${titleColumn})`;
     // An extension of one to eight letters or digits, so `v1.2` keeps its dot and `notes.md` loses its.
     const bare = `regexp_replace(${name}, '\\.[a-z0-9]{1,8}$', '')`;
+    const vector = path.vectorColumn;
     return (
         `case ` +
         `when ${name} = ${needleColumn} or ${bare} = ${needleColumn} then 0 ` +
         `when starts_with(${name}, ${needleColumn}) then 1 ` +
         `when strpos(${name}, ${needleColumn}) > 0 ` +
         `or to_tsvector('${searchTextConfig}', coalesce(${titleColumn}, '')) @@ ${queryColumn} then 2 ` +
-        `else 3 end`
+        `when (${path.allowedSql}) and ts_filter(${vector}, '{a,c}') @@ ${queryColumn} ` +
+        `and ts_filter(${vector}, '{a}') @@ (${anyWordSql(queryColumn)}) then 3 ` +
+        `else 4 end`
+    );
+}
+
+/**
+ * Rewrites `search_document.path` for some containers — and, with `descendants`, for everything
+ * beneath them — from the names of their ancestors, root first, joined by ` / `.
+ *
+ * A path is a fact about other rows, so it goes stale when one of *them* changes: a folder renamed or
+ * moved changes the path of everything inside it and nothing inside it is touched. Each side therefore
+ * calls this for a container whose own name or place changed, with `descendants`; and for a new or
+ * reindexed row without, which costs one short walk up.
+ *
+ * `idsExpression` is the caller's bound `uuid[]`; the tables are named because the platform's and the
+ * copy's are named the same but reached differently. Only rows whose path actually differs are written,
+ * so a refresh that finds nothing to do writes nothing — which matters on the copy, where a write is a
+ * new heap tuple in every index.
+ */
+export function refreshPathsSql(
+    idsExpression: string,
+    descendants: boolean,
+    tables: { containers: string; documents: string } = { containers: "container", documents: "search_document" }
+): string {
+    const { containers, documents } = tables;
+    const scope = descendants
+        ? `scope as (select id from ${containers} where id = any(${idsExpression}) ` +
+          `union select child.id from ${containers} child join scope on child.parent_id = scope.id), `
+        : `scope as (select unnest(${idsExpression}) as id), `;
+    return (
+        `with recursive ${scope}` +
+        `up as (select s.id as origin, c.parent_id as next, ''::text as path, 0 as depth ` +
+        `from scope s join ${containers} c on c.id = s.id ` +
+        `union all select up.origin, p.parent_id, ` +
+        `case when up.path = '' then p.title else p.title || ' / ' || up.path end, up.depth + 1 ` +
+        `from up join ${containers} p on p.id = up.next where up.depth < 64), ` +
+        `paths as (select distinct on (origin) origin, path from up order by origin, depth desc) ` +
+        `update ${documents} sd set path = paths.path from paths ` +
+        `where sd.container_id = paths.origin and sd.path is distinct from paths.path`
     );
 }
 

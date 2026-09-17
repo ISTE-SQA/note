@@ -16,6 +16,10 @@ import {
     nameContainsSql,
     nameTierSql,
     parseSearchWords,
+    rankOrderSql,
+    rankSql,
+    refreshPathsSql,
+    searchMatchSql,
     searchTextConfig,
     snippetSql,
     type SearchWords
@@ -274,16 +278,26 @@ export class SearchService {
         // A name is also matched as a run of characters (`notes` in `meeting-notes.md`), and any name
         // hit ranks above every body hit: `nameTierSql` has the measurement that made that a tier.
         const pattern = nameContainsPattern(words);
+        // A folder's name counts towards finding what is in it (`test note`), but only inside a tree
+        // this person owns: the names of the folders above something shared with them were not shared
+        // with them (`searchMatchSql`). `owner.owned` is the lateral join in the scan below.
+        const pathAllowed = "owner.owned";
+        const textMatch = sql.raw(searchMatchSql("sd.tsv", "query.tsq", pathAllowed));
         const matches =
             words === ""
                 ? sql`true`
                 : pattern === ""
-                  ? sql`sd.tsv @@ query.tsq`
-                  : sql`(sd.tsv @@ query.tsq or ${bound(nameContainsSql("sd.title", "\u0000"), pattern)})`;
+                  ? textMatch
+                  : sql`(${textMatch} or ${bound(nameContainsSql("sd.title", "\u0000"), pattern)})`;
+        const tier = nameTierSql("sd.title", "query.needle", "query.tsq", {
+            vectorColumn: "sd.tsv",
+            allowedSql: pathAllowed
+        });
+        // A name first, then text that matched about as well, then what happened most recently.
         const ranking =
             words === ""
                 ? sql`sd.shown_updated_at desc, sd.container_id desc`
-                : sql`${sql.raw(nameTierSql("sd.title", "query.needle", "query.tsq"))} asc, ts_rank_cd(sd.tsv, query.tsq) desc, sd.shown_updated_at desc, sd.container_id desc`;
+                : sql`${sql.raw(tier)} asc, ${sql.raw(rankOrderSql("sd.tsv", "query.tsq"))} desc, sd.shown_updated_at desc, sd.container_id desc`;
 
         // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
         // page that survives, and the ACL filter needs nothing but the ids.
@@ -300,7 +314,7 @@ export class SearchService {
         const scan = async (tsq: SQL, fuzzy?: string): Promise<{ readableIds: string[]; exhausted: boolean }> => {
             // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
             // harmless when the subtree walk is absent — which it is for a root scope and for none.
-            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle)`;
+            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle, ${userId}::uuid as searcher)`;
             const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
             const readableIds: string[] = [];
             let scanned = 0;
@@ -318,6 +332,11 @@ export class SearchService {
                     from ${searchDocuments} sd
                     join ${containers} c on c.id = sd.container_id
                     cross join query
+                    cross join lateral (
+                        select exists (
+                            select 1 from ${containers} r where r.id = sd.root_id and r.owner_id = query.searcher
+                        ) as owned
+                    ) owner
                     where ${where}
                         -- A container in the trash keeps its row until a sweep notices; hiding it here
                         -- as well means the trash never leaks into a result set even for that window.
@@ -466,6 +485,11 @@ export class SearchService {
             // point of leaving it alone rather than replacing it with a plausible blank.
             return;
         }
+        const [before] = await this.db
+            .select({ title: searchDocuments.title, path: searchDocuments.path })
+            .from(searchDocuments)
+            .where(eq(searchDocuments.containerId, row.id))
+            .limit(1);
         const values = {
             containerId: row.id,
             rootId: row.rootId,
@@ -486,6 +510,32 @@ export class SearchService {
             .insert(searchDocuments)
             .values(values)
             .onConflictDoUpdate({ target: searchDocuments.containerId, set: values });
+        await this.refreshPaths([row.id], false);
+
+        /*
+         * Everything beneath a container whose name or place changed has a stale path. Only then:
+         * a mirror rewrites a room's unread count far more often than anybody renames it, and walking
+         * eight thousand messages for each of those writes would be the index's whole budget.
+         */
+        const [after] = await this.db
+            .select({ path: searchDocuments.path })
+            .from(searchDocuments)
+            .where(eq(searchDocuments.containerId, row.id))
+            .limit(1);
+        if (before && (before.title !== row.title || before.path !== after?.path)) {
+            await this.refreshPaths([row.id], true);
+        }
+    }
+
+    /** `search_document.path` for these containers, and everything beneath them with `descendants`. */
+    private async refreshPaths(ids: readonly string[], descendants: boolean): Promise<void> {
+        const idArray = sql`array[${sql.join(
+            ids.map((id) => sql`${id}::uuid`),
+            sql`, `
+        )}]::uuid[]`;
+        // The shared text with its one placeholder replaced by the bound array, as `bound` does for text.
+        const [head, tail] = refreshPathsSql("\u0000", descendants).split("\u0000");
+        await this.db.execute(sql`${sql.raw(head ?? "")}${idArray}${sql.raw(tail ?? "")}`);
     }
 
     /** Queues a reindex, debounced by container id. */
@@ -637,7 +687,7 @@ export class SearchService {
         // it is taken plainly — escaped exactly as the highlighted one is, since the client renders a
         // snippet as markup either way.
         const snippet = sql.raw(snippetSql(escapeHtmlSql("sd.body"), "query.tsq", hasWords));
-        const rank = hasWords ? sql`ts_rank_cd(sd.tsv, query.tsq)` : sql`0`;
+        const rank = hasWords ? sql.raw(rankSql("sd.tsv", "query.tsq")) : sql`0`;
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `

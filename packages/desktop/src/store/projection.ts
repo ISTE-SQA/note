@@ -1,4 +1,5 @@
 import { blobSchema, containerSchema, containerTextSchema, match, type Container } from "@note/protocol";
+import { refreshPathsSql } from "@note/search-sql";
 import type { LocalDatabase } from "./database.js";
 import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
@@ -987,6 +988,41 @@ export class Projection {
         if (containers.length === 0) {
             return;
         }
+        const ids = containers.map((container) => container.id);
+        const before = await this.db.query<{ container_id: string; title: string; path: string }>(
+            "select container_id, title, path from search_document where container_id = any($1::uuid[])",
+            [ids]
+        );
+        await this.writeSearchable(containers);
+
+        /*
+         * The paths (`search_document.path`, `refreshPathsSql`). Each row's own, from the tree as it now
+         * stands — `container` is written before this runs — and then, for a row whose name or place
+         * changed, everything beneath it. Only then: a room's unread count is re-sent far more often
+         * than the room is renamed, and walking its messages each time would be most of the copy's work.
+         */
+        await this.db.write(refreshPathsSql("$1::uuid[]", false), [ids]);
+        if (before.length === 0) {
+            return;
+        }
+        const after = new Map(
+            (
+                await this.db.query<{ container_id: string; path: string }>(
+                    "select container_id, path from search_document where container_id = any($1::uuid[])",
+                    [before.map((row) => row.container_id)]
+                )
+            ).map((row) => [row.container_id, row.path])
+        );
+        const titles = new Map(containers.map((container) => [container.id, container.title]));
+        const changed = before
+            .filter((row) => row.title !== titles.get(row.container_id) || row.path !== after.get(row.container_id))
+            .map((row) => row.container_id);
+        if (changed.length > 0) {
+            await this.db.write(refreshPathsSql("$1::uuid[]", true), [changed]);
+        }
+    }
+
+    private async writeSearchable(containers: readonly Harvested[]): Promise<void> {
         const params: unknown[] = [];
         const tuples = containers.map((container) => {
             const at = params.length;

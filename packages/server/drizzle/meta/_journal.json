@@ -50,6 +50,13 @@
       "when": 1789657223043,
       "tag": "0006_notification_read_when_opened",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1789659787200,
+      "tag": "0007_search_path",
+      "breakpoints": true
     }
   ]
 }

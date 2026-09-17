@@ -328,6 +328,12 @@ describe("searching with no server", () => {
     });
 
     /** Text arriving after the listing must reach the row the listing made, rather than replacing it. */
+    it("finds a container by its name and the folder it is in, exactly as the server does", async () => {
+        expect((await find("q=kitchen%20bread")).body.hits.map((hit) => hit.containerId)).toEqual([recipe]);
+        // And a folder's name alone is the folder, not everything inside it.
+        expect((await find("q=kitchen")).body.hits.map((hit) => hit.containerId)).toEqual([folder]);
+    });
+
     it("indexes a document whose text arrives later", async () => {
         expect((await find("q=sourdough")).body.hits).toHaveLength(0);
 
@@ -381,6 +387,38 @@ describe("across a restart", () => {
         await second.close();
 
         restartStore.close();
+    });
+
+    /**
+     * A copy written before paths were searchable: its vector has no path in it and nothing has filled
+     * the column. Opening it once rebuilds both, and a second open leaves them alone.
+     */
+    it("fills the paths of a copy that predates them, once", async () => {
+        const upgradeDir = tempDir("note-search-upgrade-");
+        const upgradeSession = new Session(join(upgradeDir, "session.json"), box, log);
+        const sealer = loadKey(box, upgradeSession.storeKey(), (value) => upgradeSession.rememberStoreKey(value))!;
+        const upgradeStore = new LocalStore(join(upgradeDir, "store.sqlite"), sealer, log);
+        upgradeStore.put("/api/containers/01a0-root/children", {
+            status: 200,
+            contentType: "application/json",
+            body: listing()
+        });
+
+        const first = new LocalDatabase(upgradeDir, sealer, log);
+        await first.open();
+        await new Projection(first, upgradeStore, new LocalDocuments(upgradeStore, log), log).rebuild();
+        // What an older copy looks like: no paths, and no record of the vector having been rebuilt.
+        await first.write("update search_document set path = ''");
+        await first.write("delete from meta where key = 'search_vector'");
+        await first.close();
+
+        const second = new LocalDatabase(upgradeDir, sealer, log);
+        await second.open();
+        const found = await new LocalSearch(second).search({ q: "kitchen bread", type: [], limit: 10, offset: 0 });
+        expect(found.hits.map((hit) => hit.containerId)).toEqual([recipe]);
+        await second.close();
+
+        upgradeStore.close();
     });
 
     /**

@@ -591,6 +591,83 @@ describe("snippets", () => {
     });
 });
 
+/**
+ * The names of the folders above a thing are part of how it is found: `test note` finds the note in
+ * the folder called Test. Words are nonce-suffixed, because `simple` matches whole tokens and this
+ * database is shared with every other suite.
+ */
+describe("paths", () => {
+    const folderWord = `folder${nonce}`;
+    const noteWord = `note${nonce}`;
+    let folder: string;
+    let note: string;
+    let elsewhere: string;
+
+    beforeAll(async () => {
+        folder = await newContainer("directory", `${folderWord}`);
+        note = await newContainer("directory", `${noteWord}`, folder);
+        elsewhere = await newContainer("directory", `${noteWord} elsewhere`);
+        for (const id of [folder, note, elsewhere]) {
+            await app.server.searchService.index(id);
+        }
+    });
+
+    it("finds a thing by its name and the folder it is in", async () => {
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`${folderWord} ${noteWord}`)}`);
+        expect(idsOf(hits)).toEqual([note]);
+    });
+
+    it("does not answer a folder's name with everything inside it", async () => {
+        const { hits } = await search(owner.token, `q=${folderWord}`);
+        expect(idsOf(hits)).toEqual([folder]);
+    });
+
+    it("ranks a match through the path above one in a body", async () => {
+        const mentions = await newContainer("document", `Mentions ${prefix}`);
+        await writeDocument(mentions, 71, `Both words: ${folderWord} and ${noteWord}.`);
+
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`${folderWord} ${noteWord}`)}`);
+        expect(idsOf(hits)).toEqual([note, mentions]);
+    });
+
+    it("follows a folder that is renamed, for everything inside it", async () => {
+        const renamed = `renamed${nonce}`;
+        const response = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${folder}`,
+            headers: auth(owner.token),
+            payload: { title: renamed }
+        });
+        expect(response.statusCode).toBe(200);
+        await app.server.jobs.idle();
+
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`${renamed} ${noteWord}`)}`);
+        expect(idsOf(hits)).toEqual([note]);
+
+        await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${folder}`,
+            headers: auth(owner.token),
+            payload: { title: folderWord }
+        });
+        await app.server.jobs.idle();
+    });
+
+    it("does not find a shared thing by the names of folders that were not shared", async () => {
+        await acl.replaceGrants(note, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "view" }]);
+
+        // The exclusion is there to turn the spelling correction off (`fuzzyCandidate`), which would
+        // otherwise find the note by its own name alone — a different answer, and no leak.
+        const query = `q=${encodeURIComponent(`${folderWord} ${noteWord} -absent${nonce}`)}`;
+        expect(idsOf((await search(owner.token, query)).hits)).toContain(note);
+        expect(idsOf((await search(stranger.token, query)).hits)).not.toContain(note);
+        const byName = await search(stranger.token, `q=${noteWord}`);
+        expect(idsOf(byName.hits)).toContain(note);
+
+        await acl.replaceGrants(note, owner.id, []);
+    });
+});
+
 describe("breadcrumbs", () => {
     it("names only the ancestors the searcher can open", async () => {
         // The ordinary shape of sharing: one container out of the middle of somebody's tree. The

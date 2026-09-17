@@ -1420,23 +1420,54 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
 /*
  * Read and unread, which is the one distinction a folder listing exists to make.
  *
- * Drawn the way Gmail draws it, because it is the shape everyone already reads: an **unread** row is
- * on the paper the list is printed on, in full-strength type at 600; a **read** one recedes into a
- * faint band with its sender and subject in the muted colour. Weight alone — which is what this had —
- * is not enough at this size in a dense list, and a folder where everything is the same near-black is
- * a folder with no unread state at all.
+ * **Neither state is filled.** A read row used to be a faint band, and in a folder where most mail has
+ * been read that is a wall of grey with a few holes punched in it: the state that matters was drawn as
+ * the *absence* of a colour rather than the presence of one. The band also had to be mixed down to a
+ * third strength, because it came from `--muted`, which is the same token as `--accent` — at full
+ * strength every read row looked permanently hovered, and hovering one said nothing.
  *
- * The tint is deliberately about a third of `--muted`. That token is also `--accent`, so a read row
- * drawn at full strength would be a row that looks permanently hovered, and hovering one would say
- * nothing. At this strength the three states are ordered: plain, faint, accent.
+ * So the paper is the same under every row, and **unread** is what gets drawn: a dot in the leading
+ * gutter in `--primary`, sender and subject at full strength, the line at 600. Three signals on the
+ * few rows asking for attention instead of one smeared across the many that are not — and `--accent`
+ * is left to mean only "under the pointer" or "open beside the list".
  */
 
 .mail-row {
-    background: color-mix(in oklab, var(--muted) 35%, transparent);
+    background: transparent;
 }
 
-.mail-row[data-unread] {
-    background: transparent;
+/*
+ * The dot rides the avatar, rather than sitting in a gutter of its own.
+ *
+ * It had a `mark` column first, and in the wide layout that was fine. Stacked it was not: the row is
+ * three lines tall there, so a 7px dot sat alone in the top-left corner of a 100px-tall column that
+ * stayed empty all the way down, six pixels above the centre of the circle beside it — two circles of
+ * different sizes, nearly but not quite aligned, marking a row neither of them touched.
+ *
+ * On the avatar it is attached to something, in both layouts, with no column to align down and no
+ * width taken from the columns that have text in them. The ring is what keeps it legible against the
+ * sender's colour, and it is the row's own paper: `--mail-row-paper` follows the row's background, or
+ * a badge on a hovered row is drawn with a two-pixel halo of the wrong colour around it.
+ */
+
+.mail-row {
+    --mail-row-paper: var(--background);
+}
+
+.mail-avatar {
+    position: relative;
+}
+
+.mail-row[data-unread] .mail-avatar::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    background: var(--primary);
+    box-shadow: 0 0 0 2px var(--mail-row-paper);
 }
 
 .mail-row .mail-row-from,
@@ -1455,6 +1486,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
 .mail-row[data-selected] {
     background: var(--accent);
     color: var(--accent-foreground);
+    --mail-row-paper: var(--accent);
 }
 
 /*

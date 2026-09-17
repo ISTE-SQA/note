@@ -1,4 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage, type Tray } from "electron";
+import {
+    app,
+    BrowserWindow,
+    dialog,
+    ipcMain,
+    powerMonitor,
+    safeStorage,
+    session as sessions,
+    shell,
+    type Tray
+} from "electron";
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "./clock.js";
@@ -32,6 +42,7 @@ import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { Updater } from "./updater.js";
 import { appUserModelId, NativeNotifications, type NativeNotificationRequest } from "./notifications.js";
+import { Downloads, type DownloadCommand } from "./downloads.js";
 import { forgetContainer as forgetOne } from "./store/forget.js";
 import { createWindow, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
@@ -118,6 +129,7 @@ let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
 let updater: Updater | undefined;
 let notifications: NativeNotifications | undefined;
+let downloads: Downloads | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
@@ -238,6 +250,40 @@ async function start(): Promise<void> {
         // container can be opened already lives. Only the window `reveal` just brought forward: every
         // window opening the same container at once is not what a click asked for.
         onActivate: (id) => primaryWindow()?.webContents.send("note:notification-activated", id)
+    });
+
+    /*
+     * Downloads land in the Downloads folder without a dialog, and are listed in the shell (ADR 0194).
+     * Every window shares the default session, so one listener covers all of them; the window that
+     * started a download is the one whose list opens to show it.
+     */
+    downloads = new Downloads({
+        log,
+        file: join(app.getPath("userData"), "downloads.json"),
+        folder: () => app.getPath("downloads"),
+        openPath: (path) => shell.openPath(path),
+        showInFolder: (path) => shell.showItemInFolder(path),
+        confirmRun: async (filename) => {
+            const parent = primaryWindow();
+            const options = {
+                type: "warning" as const,
+                buttons: ["Open", "Cancel"],
+                defaultId: 1,
+                cancelId: 1,
+                message: `“${filename}” is a program.`,
+                detail: "Opening it runs it on this computer. Only open it if you trust where it came from."
+            };
+            const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+            return answer.response === 0;
+        },
+        onChanged: (entries) => broadcast("note:downloads-changed", entries)
+    });
+    const tracking = downloads;
+    sessions.defaultSession.on("will-download", (_event, item, contents) => {
+        const id = tracking.track(item);
+        if (!contents.isDestroyed()) {
+            contents.send("note:download-started", id);
+        }
     });
 
     watchPower();
@@ -1552,6 +1598,26 @@ function registerHandlers(): void {
         return notifications.show(request);
     });
 
+    /**
+     * The download list and what can be done to a row (ADR 0194). The page names a row by its id and
+     * never by a path: what a path is, and whether a file may be run, is decided here.
+     */
+    ipcMain.handle("note:downloads", (_event, value: unknown) => {
+        if (!downloads) {
+            return [];
+        }
+        const input = (value ?? {}) as Record<string, unknown>;
+        const id = typeof input.id === "string" ? input.id : "";
+        const action = input.action;
+        const command: DownloadCommand =
+            action === "open" || action === "reveal" || action === "cancel" || action === "clear"
+                ? { action, id }
+                : action === "clearAll"
+                  ? { action }
+                  : { action: "list" };
+        return downloads.command(command);
+    });
+
     ipcMain.handle("note:controls-rect", () => {
         if (process.platform === "darwin") {
             // Traffic lights, on the left, at the position `createWindow` puts them.
@@ -1640,6 +1706,7 @@ app.on("will-quit", (event) => {
     }
     shuttingDown = true;
     clearInterval(enforcing);
+    downloads?.flush();
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is
     // what makes the gateway free the session now rather than when it times out.
     vpn?.stop();

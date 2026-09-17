@@ -31,6 +31,21 @@ const none: ControlsInset = { side: "right", width: 0, height: 0 };
 
 export const controlsInset: Ref<ControlsInset> = ref(none);
 
+/**
+ * How wide the shell's own buttons beside the window controls are, in CSS pixels (ADR 0194).
+ *
+ * The downloads button sits in the same corner as the platform's buttons and is kept clear of the
+ * same way: the strip underneath pads itself by both. Zero while there is nothing there — the
+ * downloads button only exists while something has been downloaded — and, unlike the controls, it
+ * can be non-zero in a browser, so the strips that make room read this rather than `isDesktop`.
+ */
+export const besideControls: Ref<number> = ref(0);
+
+export function reserveBesideControls(width: number): void {
+    besideControls.value = width;
+    document.documentElement.style.setProperty("--note-beside-controls", `${width}px`);
+}
+
 /** Whether the shell is running inside the desktop app at all. Read by the drag regions. */
 export const isDesktop: Ref<boolean> = ref(false);
 

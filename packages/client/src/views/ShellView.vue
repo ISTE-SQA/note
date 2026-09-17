@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CornerDock from "@/components/CornerDock.vue";
+import DownloadsButton from "@/components/layout/DownloadsButton.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
@@ -14,6 +15,7 @@ import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { watchReachability } from "@/state/probe";
 import { watchDesktopServer } from "@/lib/desktop-server";
 import { watchNativeNotifications } from "@/lib/desktop-notifications";
+import { watchDownloads } from "@/state/downloads";
 import { readWhenOpened } from "@/state/notification-attention";
 import { activateNotification } from "@/state/notifications";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
@@ -49,6 +51,7 @@ let stopWatchingServer: (() => void) | undefined;
 let stopWatchingNotifications: (() => void) | undefined;
 /** Notifications a workflow marked read-when-opened, read as they come on screen. */
 let stopReadingWhenOpened: (() => void) | undefined;
+let stopWatchingDownloads: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -67,6 +70,7 @@ onMounted(() => {
     stopWatchingServer = watchDesktopServer();
     stopWatchingNotifications = watchNativeNotifications((id) => void activateNotification(id));
     stopReadingWhenOpened = readWhenOpened();
+    stopWatchingDownloads = watchDownloads();
     void openDeepLink();
 });
 
@@ -76,6 +80,7 @@ onBeforeUnmount(() => {
     stopWatchingServer?.();
     stopWatchingNotifications?.();
     stopReadingWhenOpened?.();
+    stopWatchingDownloads?.();
 });
 
 /**
@@ -246,6 +251,10 @@ watch(
                 <CornerDock :bottom="cornerBottom" />
             </div>
         </div>
+
+        <!-- Beside the window controls (ADR 0194). Fixed to the window's corner, so where it is in
+             this tree only decides that it exists while the shell does. -->
+        <DownloadsButton />
 
         <SettingsDialog />
         <!-- One of it, mounted here rather than on a row: the doors are many (a tree row, a shared

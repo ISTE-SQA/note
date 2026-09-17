@@ -34,7 +34,7 @@ import {
     promoteTab
 } from "@/state/layout";
 import { scrollSideways } from "@/lib/wheel";
-import { controlsInset, isDesktop } from "@/lib/window-controls";
+import { besideControls, controlsInset, isDesktop } from "@/lib/window-controls";
 import { topRightLeaf } from "@/lib/layout-tree";
 import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
@@ -105,15 +105,28 @@ const carryingSomething = computed(() => activeDrag.value !== undefined || dragg
 
 const holdsControls = computed(() => {
     const layout = activeLayout.value;
-    return isDesktop.value && layout !== undefined && topRightLeaf(layout)?.id === props.pane.id;
+    return (
+        (isDesktop.value || besideControls.value > 0) &&
+        layout !== undefined &&
+        topRightLeaf(layout)?.id === props.pane.id
+    );
 });
 
+/**
+ * The window's buttons on whichever side they are, and the shell's own beside them — the downloads
+ * button (ADR 0194), which is always at the right edge, left of the controls where those are there too.
+ */
 const controlsPadding = computed(() => {
     if (!holdsControls.value) {
         return undefined;
     }
-    const side = controlsInset.value.side === "left" ? "paddingLeft" : "paddingRight";
-    return { [side]: `${controlsInset.value.width}px` };
+    const { side, width } = controlsInset.value;
+    const left = side === "left" ? width : 0;
+    const right = (side === "right" ? width : 0) + besideControls.value;
+    return {
+        ...(left > 0 && { paddingLeft: `${left}px` }),
+        ...(right > 0 && { paddingRight: `${right}px` })
+    };
 });
 
 // --- titles -----------------------------------------------------------------------------------

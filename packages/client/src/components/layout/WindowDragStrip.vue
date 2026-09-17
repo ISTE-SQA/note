@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { isDesktop } from "@/lib/window-controls";
+import { besideControls, isDesktop } from "@/lib/window-controls";
 import { activeDrag, endDrag, isContainerDrag } from "@/state/drag";
 import { openInLayout } from "@/state/layout";
 
@@ -28,6 +28,8 @@ import { openInLayout } from "@/state/layout";
  * carried — nobody moves a window mid-drag — and has it back the moment the drag ends.
  *
  * Nothing at all in a browser, which is what `isDesktop` is for; the drop works there either way.
+ * Except while the downloads button is drawn (ADR 0194), which can be in a browser too: it floats in
+ * this corner, and without the strip it would sit on top of the start page's own content.
  */
 const props = defineProps<{
     /** The pane a drop should open in. Absent on the start page, where there is no pane yet. */
@@ -65,9 +67,9 @@ function onDrop(event: DragEvent): void {
 
 <template>
     <div
-        v-if="isDesktop"
+        v-if="isDesktop || besideControls > 0"
         class="h-10 shrink-0"
-        :class="carrying ? 'app-no-drag' : 'app-drag'"
+        :class="isDesktop && (carrying ? 'app-no-drag' : 'app-drag')"
         data-testid="layout-drag-strip"
         @dragenter="onDragOver"
         @dragover="onDragOver"

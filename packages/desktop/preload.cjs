@@ -124,6 +124,30 @@ contextBridge.exposeInMainWorld("note", {
         return () => ipcRenderer.off("note:notification-activated", wrapped);
     },
 
+    /**
+     * What this app has downloaded, and what to do about one (ADR 0194).
+     *
+     * Called with nothing it lists them, newest first; with `{action:"open"|"reveal"|"cancel"|"clear",
+     * id}` it acts on one, and with `{action:"clearAll"}` it forgets everything finished. Each answers
+     * the list as it is afterwards. A row carries a file name and never a path. Not a contract raise:
+     * the shell feature-detects it, and an app without it simply has no downloads button.
+     */
+    downloads: (command) => ipcRenderer.invoke("note:downloads", command),
+
+    /** Runs `listener` with the whole list whenever it changes. Returns an unsubscribe. */
+    onDownloadsChanged: (listener) => {
+        const wrapped = (_event, entries) => listener(Array.isArray(entries) ? entries : []);
+        ipcRenderer.on("note:downloads-changed", wrapped);
+        return () => ipcRenderer.off("note:downloads-changed", wrapped);
+    },
+
+    /** Runs `listener` with the id of a download this window just started. Returns an unsubscribe. */
+    onDownloadStarted: (listener) => {
+        const wrapped = (_event, id) => listener(String(id ?? ""));
+        ipcRenderer.on("note:download-started", wrapped);
+        return () => ipcRenderer.off("note:download-started", wrapped);
+    },
+
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
 

@@ -90,6 +90,39 @@ describe("sanitiseMailHtml", () => {
         expect(html).toContain('rel="noreferrer noopener"');
     });
 
+    it("reads xlink:href by the same rule as href, and rewrites an SVG anchor too", () => {
+        const { html } = sanitiseMailHtml(
+            [
+                '<svg><a xlink:href="javascript:steal()"><text>a</text></a></svg>',
+                '<svg><a xlink:href="https://example.test/x"><text>b</text></a></svg>'
+            ].join("")
+        );
+        expect(html).not.toContain("javascript:");
+        expect(html).toContain("https://example.test/x");
+        expect(html).toContain('target="_blank"');
+        expect(html).toContain('rel="noreferrer noopener"');
+    });
+
+    it("removes a srcset, which would fetch the picture its src was held back for", () => {
+        const { html } = sanitiseMailHtml(
+            '<img src="https://tracker.test/p.gif" srcset="https://tracker.test/p2.gif 2x">'
+        );
+        expect(html).not.toContain("srcset");
+        expect(html).not.toContain("p2.gif");
+    });
+
+    it("takes the source off remote media, which a mail fetches as readily as an image", () => {
+        const { html } = sanitiseMailHtml(
+            [
+                '<video src="https://tracker.test/v.mp4" poster="https://tracker.test/p.jpg"></video>',
+                '<audio><source src="https://tracker.test/a.mp3"></audio>',
+                '<video><track src="https://tracker.test/s.vtt"></video>'
+            ].join("")
+        );
+        expect(html).not.toContain("tracker.test");
+        expect(html).toContain("<video");
+    });
+
     it("holds back remote images and reports them", () => {
         const { html, blocked } = sanitiseMailHtml(
             '<img src="https://tracker.test/pixel.gif"><img src="cid:logo@mail"><img src="data:image/gif;base64,AAA">'

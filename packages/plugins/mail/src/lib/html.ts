@@ -43,6 +43,17 @@ const FORBIDDEN = ["script", "iframe", "frame", "frameset", "object", "embed", "
 /** Attributes that execute or navigate. `on*` is handled separately, by prefix. */
 const FORBIDDEN_ATTRIBUTES = ["srcdoc", "formaction", "ping", "http-equiv"];
 
+/**
+ * Elements that fetch media the way an `img` fetches a picture, and are held back the same way.
+ *
+ * A `video`, its `poster`, an `audio`, a `track` of subtitles and a `source` inside any of them are
+ * each a request to the sender's server the moment the mail is opened — a read receipt with a
+ * different content type. There is no placeholder that keeps the layout for them the way the
+ * transparent GIF does for an image, and a mail is not a place to play a video from a stranger, so a
+ * remote one simply loses its source and draws as the empty player it is.
+ */
+const MEDIA_ELEMENTS = ["video", "audio", "track", "source"];
+
 /** A URL that leaves this machine. `cid:` is a mail's own attachment; `data:` is already inline. */
 function isRemote(url: string): boolean {
     return /^(https?:)?\/\//i.test(url.trim());
@@ -77,6 +88,26 @@ const ALLOWED_SCHEMES: Record<string, RegExp> = {
 };
 
 /**
+ * Which rule a URL-bearing attribute is read by, or `undefined` for one that names no URL.
+ *
+ * **A namespaced `href` is an `href`.** `xlink:href` on an SVG anchor is how an SVG links, and the
+ * browser follows it exactly as it follows the plain attribute — so a mail with an inline SVG in it
+ * kept every scheme this file exists to refuse (security review 2026-09-17, L19). The suffix is
+ * matched rather than the one name, because `xlink` is a prefix a document chooses: `xl:href` is the
+ * same attribute under another name, and a rule that spelled out `xlink:href` would be a rule about
+ * the fashionable spelling of it.
+ */
+function urlRuleFor(name: string): "href" | "src" | "action" | undefined {
+    if (name === "href" || name.endsWith(":href")) {
+        return "href";
+    }
+    if (name === "src" || name.endsWith(":src")) {
+        return "src";
+    }
+    return name === "action" ? "action" : undefined;
+}
+
+/**
  * Whether a URL-bearing attribute may keep its value.
  *
  * Control characters come out before the scheme is read, because `java\nscript:` is a URL a
@@ -86,7 +117,10 @@ const ALLOWED_SCHEMES: Record<string, RegExp> = {
  */
 function schemeAllowed(attribute: "href" | "src" | "action", value: string): boolean {
     // eslint-disable-next-line no-control-regex
-    const normalised = value.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase();
+    const normalised = value
+        .replace(/[\u0000-\u001f\u007f]/g, "")
+        .trim()
+        .toLowerCase();
     if (!/^[a-z][a-z0-9+.-]*:/.test(normalised)) {
         return true;
     }
@@ -133,10 +167,15 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
             // What a URL-bearing attribute may address. The attribute is removed rather than
             // rewritten, so a refused link draws as dead text rather than silently doing nothing
             // when it is clicked.
-            if (
-                (name === "href" || name === "src" || name === "action") &&
-                !schemeAllowed(name, attribute.value)
-            ) {
+            const rule = urlRuleFor(name);
+            if (rule && !schemeAllowed(rule, attribute.value)) {
+                element.removeAttribute(attribute.name);
+            }
+            // A `srcset` is a second source for the same picture, chosen by the browser for the
+            // screen it is drawing on, and nothing below reads it — so an image held back by its
+            // `src` would be fetched through this one instead. It carries no content this side
+            // needs, so it goes rather than being blocked and put back.
+            if (name === "srcset" || name === "imagesrcset") {
                 element.removeAttribute(attribute.name);
             }
         }
@@ -158,8 +197,22 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
         image.setAttribute("alt", image.getAttribute("alt") || "Image not loaded");
     }
 
-    // Every link opens away from here, and tells the far end nothing about where it was clicked.
-    for (const link of parsed.querySelectorAll("a[href]")) {
+    // Media the mail would fetch on its own: see {@link MEDIA_ELEMENTS}. `poster` is a picture and is
+    // exactly an `img` in a video's clothing.
+    for (const element of parsed.querySelectorAll(MEDIA_ELEMENTS.join(","))) {
+        for (const name of ["src", "poster"]) {
+            if (isRemote(element.getAttribute(name) ?? "")) {
+                element.removeAttribute(name);
+            }
+        }
+    }
+
+    // Every link opens away from here, and tells the far end nothing about where it was clicked —
+    // an SVG anchor included, which links through `xlink:href` and is an `a` like any other.
+    for (const link of parsed.querySelectorAll("a")) {
+        if (!Array.from(link.attributes).some((attribute) => urlRuleFor(attribute.name.toLowerCase()) === "href")) {
+            continue;
+        }
         link.setAttribute("target", "_blank");
         link.setAttribute("rel", "noreferrer noopener");
     }

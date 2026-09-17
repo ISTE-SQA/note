@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { app } from "electron";
 
 /**
@@ -55,14 +56,24 @@ export function hourCycleOf(pattern: string): SystemClock["hourCycle"] {
     return /h/.test(pattern) ? "h12" : undefined;
 }
 
-/** `sShortTime` under the user's International settings — what the taskbar clock is drawn with. */
+/**
+ * `sShortTime` under the user's International settings — what the taskbar clock is drawn with.
+ *
+ * Both tools here are named by absolute path. A bare name is looked up on `PATH` and, on Windows, in
+ * the current directory first — and this runs on every window load, so a `reg.exe` dropped beside
+ * wherever the app was started from would be run with the person's rights.
+ */
 function windowsShortTime(): string {
     const out = attempt(() =>
-        execFileSync("reg", ["query", "HKCU\\Control Panel\\International", "/v", "sShortTime"], {
-            encoding: "utf8",
-            timeout: 2000,
-            windowsHide: true
-        })
+        execFileSync(
+            join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe"),
+            ["query", "HKCU\\Control Panel\\International", "/v", "sShortTime"],
+            {
+                encoding: "utf8",
+                timeout: 2000,
+                windowsHide: true
+            }
+        )
     );
     return /sShortTime\s+REG_SZ\s+(.+)/.exec(out)?.[1]?.trim() ?? "";
 }
@@ -70,7 +81,10 @@ function windowsShortTime(): string {
 /** System Settings' "24-hour time" switch, which macOS stores apart from the region. */
 function macHourCycle(): SystemClock["hourCycle"] {
     const forced = attempt(() =>
-        execFileSync("defaults", ["read", "-g", "AppleICUForce24HourTime"], { encoding: "utf8", timeout: 2000 })
+        execFileSync("/usr/bin/defaults", ["read", "-g", "AppleICUForce24HourTime"], {
+            encoding: "utf8",
+            timeout: 2000
+        })
     ).trim();
     return forced === "1" ? "h23" : undefined;
 }

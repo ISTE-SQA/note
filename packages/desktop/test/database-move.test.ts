@@ -56,7 +56,8 @@ async function currentSchema(): Promise<string> {
  * copy** — `bringUp` treats a database it cannot bring up to date as unusable and starts again, which
  * is right for a real installation and silently turns this test into one about an empty database. So
  * the columns those statements name are here, minimal but present, exactly as a real checkpoint has
- * them (ADR 0184 added the source dates to that list).
+ * them (ADR 0184 added the source dates to that list, and ADR 0193 the vector it rebuilds with the path,
+ * which needs the parent and the old vector to be there to walk and drop).
  */
 async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer> {
     const old = new PGlite({ extensions: { pg_trgm } });
@@ -65,12 +66,16 @@ async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer
         create table meta (key text primary key, value text not null);
         create table container (
             id uuid primary key,
+            parent_id uuid,
             title text not null default '',
             created_at timestamptz not null default now(),
             updated_at timestamptz not null default now()
         );
         create table search_document (
             container_id uuid primary key,
+            title text not null default '',
+            body text not null default '',
+            tsv tsvector generated always as (to_tsvector('simple', title || ' ' || body)) stored,
             updated_at timestamptz not null default '-infinity'
         );
     `);

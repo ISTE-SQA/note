@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeFeed } from "../src/containers/changes.js";
 import type { Logger } from "../src/logger.js";
 import { ContainerPush } from "../src/ws/containers.js";
@@ -265,5 +265,156 @@ describe("a first copy, before its scan", () => {
         };
         await push(failing).catchUp(peer(sent), 0);
         expect(sent.map((frame: { complete: boolean }) => frame.complete)).toEqual([true]);
+    });
+});
+
+/**
+ * What an announce says to a reader who cannot read the container (M7, the 2026-09-17 review; ADR
+ * 0195), and that every announce is marked live (L5). The socket-level half, with a real share and a
+ * real move, is in `container-push.integration.test.ts`.
+ */
+describe("an announce to readers", () => {
+    function announcer(readable: Set<string>, sent: Map<string, any[]>): ContainerPush {
+        const sockets = ["reader", "stranger"].map((userId) => {
+            sent.set(userId, []);
+            return {
+                principal: { userId },
+                socket: { readyState: 1, OPEN: 1 },
+                sendRaw: (frame: unknown) => sent.get(userId)!.push(frame)
+            } as unknown as Connection;
+        });
+        const containers = {
+            get: async (userId: string, id: string) => {
+                if (!readable.has(userId)) {
+                    throw new Error("not found");
+                }
+                return { id, parentId: null };
+            }
+        } as unknown as Containers;
+        const feed = { forgetCopySets: () => {} } as unknown as ChangeFeed;
+        return new ContainerPush({ all: () => sockets } as never, feed, containers, {} as never, log);
+    }
+
+    it("names the container as unreadable to whoever cannot read it after a move or a grant change", async () => {
+        for (const change of ["moved", "aclChanged"] as const) {
+            const sent = new Map<string, any[]>();
+            await announcer(new Set(["reader"]), sent).announce({ containerId: "c", parentId: null, change });
+
+            expect(sent.get("stranger")).toEqual([
+                expect.objectContaining({ rows: [], unreadable: ["c"], live: true, watermark: 0, complete: true })
+            ]);
+            // The reader who still reads it is sent the row, and no id.
+            expect(sent.get("reader")).toHaveLength(1);
+            expect(sent.get("reader")![0].unreadable).toBeUndefined();
+            expect(sent.get("reader")![0].rows.map((row: { id: string }) => row.id)).toEqual(["c"]);
+        }
+    });
+
+    it("says nothing to a reader who cannot read an ordinary change", async () => {
+        for (const change of ["created", "updated", "deleted", "restored"] as const) {
+            const sent = new Map<string, any[]>();
+            await announcer(new Set(["reader"]), sent).announce({ containerId: "c", parentId: null, change });
+            expect(sent.get("stranger")).toEqual([]);
+        }
+    });
+
+    it("marks every row it sends as live, and keeps the fields an installed app reads", async () => {
+        const sent = new Map<string, any[]>();
+        await announcer(new Set(["reader", "stranger"]), sent).announce({
+            containerId: "c",
+            parentId: null,
+            change: "updated"
+        });
+        for (const frames of sent.values()) {
+            expect(frames).toEqual([expect.objectContaining({ live: true, watermark: 0, complete: true })]);
+            expect("unreadable" in frames[0]).toBe(false);
+        }
+    });
+
+    it("does not mark a catch-up's own frames live", async () => {
+        const sent: any[] = [];
+        const feed = {
+            firstCopy: async () => ({ rows: [], nextCursor: null, now: 3 }),
+            since: async () => ({ rows: [], removed: [], documents: [], watermark: 3, now: 3, complete: true })
+        } as unknown as ChangeFeed;
+        const peer = {
+            principal: { userId: "019f0000-0000-7000-8000-0000000000fe" },
+            socket: { readyState: 1, OPEN: 1 },
+            sendRaw: (frame: unknown) => sent.push(frame)
+        } as unknown as Connection;
+        await new ContainerPush({} as never, feed, rooted, {} as never, log).catchUp(peer, 2);
+        expect(sent).toHaveLength(1);
+        expect("live" in sent[0]).toBe(false);
+    });
+});
+
+/**
+ * The catch-up budget (L8, the 2026-09-17 review): per account, across that account's sockets.
+ *
+ * `running` already holds one connection to one catch-up at a time; what it cannot see is a second
+ * socket, or the same socket asking again the moment the last answer finished.
+ */
+describe("an account that asks to be caught up in a loop", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function counting(asked: string[]): ChangeFeed {
+        return {
+            since: async (userId: string, watermark: number) => {
+                asked.push(userId);
+                return { rows: [], removed: [], documents: [], watermark, now: 1, complete: true };
+            }
+        } as unknown as ChangeFeed;
+    }
+
+    function socketOf(userId: string): Connection {
+        return {
+            principal: { userId },
+            socket: { readyState: 1, OPEN: 1 },
+            sendRaw: () => {}
+        } as unknown as Connection;
+    }
+
+    it("runs a person's worth at once, then waits for the budget, across every socket the account has", async () => {
+        vi.useFakeTimers();
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, counting(asked), rooted, {} as never, log);
+        const account = "budget-account";
+
+        // Twenty sockets reconnecting at once — a network drop under a busy person — all answered.
+        for (let socket = 0; socket < 20; socket += 1) {
+            await push.catchUp(socketOf(account), 5);
+        }
+        expect(asked.filter((userId) => userId === account)).toHaveLength(20);
+
+        // The twenty-first, on yet another socket, waits for a token rather than running.
+        const late = push.catchUp(socketOf(account), 5);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(asked.filter((userId) => userId === account)).toHaveLength(20);
+
+        // Another account is not held up by this one.
+        await push.catchUp(socketOf("budget-other"), 5);
+        expect(asked).toContain("budget-other");
+
+        await vi.advanceTimersByTimeAsync(1_500);
+        await late;
+        expect(asked.filter((userId) => userId === account)).toHaveLength(21);
+    });
+
+    it("drops what it was waiting for when the socket closes meanwhile", async () => {
+        vi.useFakeTimers();
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, counting(asked), rooted, {} as never, log);
+        const account = "budget-closing";
+        for (let socket = 0; socket < 20; socket += 1) {
+            await push.catchUp(socketOf(account), 5);
+        }
+        const closing = { ...socketOf(account), socket: { readyState: 1, OPEN: 1 } } as unknown as Connection;
+        const late = push.catchUp(closing, 5);
+        (closing.socket as unknown as { readyState: number }).readyState = 3;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await late;
+        expect(asked).toHaveLength(20);
     });
 });

@@ -64,6 +64,58 @@ const maxRounds = 2_000;
 const topRoots = 50;
 const topChildren = 500;
 
+/**
+ * **A catch-up budget per account, shared by every socket that account has open** (L8, the
+ * 2026-09-17 review).
+ *
+ * {@link ContainerPush.running} bounds one connection to one catch-up at a time, and the gateway
+ * bounds an account to 32 sockets, but nothing bounded how *often*. A catch-up leaves the HTTP rate
+ * limiter behind on purpose, and a client chooses its own `since`: 32 sockets each asking for
+ * `since: 1` the moment the last answer finished was a full feed scan per socket per round, for as
+ * long as the loop ran.
+ *
+ * A token bucket: {@link catchUpBurst} at once, refilled at {@link catchUpsPerMinute}. A person never
+ * meets it — a reconnect asks once per window, a desktop app once per connection, and a network that
+ * drops takes every one of those with it at the same moment, which is what the burst is sized for.
+ *
+ * **Past it, a catch-up is delayed rather than refused.** Every client already treats a catch-up as
+ * something that arrives when it arrives, and a refusal would be a frame none of them knows how to
+ * answer except by asking again. The delay is a reservation — the bucket goes into debt and each
+ * waiter sleeps until its own token would have been there — and the debt is bounded by the one
+ * catch-up per connection the running set allows, so at most 32 of them, about a minute of waiting
+ * for a client that has earned it.
+ *
+ * Per process: an account whose sockets are spread over several API instances has one budget on each.
+ * That is a constant factor on a bound whose purpose is to stop a loop, not to meter a person.
+ *
+ * Module state rather than a field, so that a second `ContainerPush` — the tests make many — cannot
+ * become a second budget for the same account.
+ */
+const catchUpsPerMinute = 30;
+const catchUpBurst = 20;
+const catchUpBudgets = new Map<string, { tokens: number; at: number }>();
+let budgetsSweptAt = 0;
+
+/** Takes one catch-up from an account's budget, and says how long to wait before running it. */
+function reserveCatchUp(userId: string, now: number): number {
+    const perMs = catchUpsPerMinute / 60_000;
+    // An entry that has refilled to the brim says nothing absence does not, so it is dropped. Swept at
+    // most once a minute, which keeps the map to the accounts that asked recently.
+    if (now - budgetsSweptAt >= 60_000) {
+        budgetsSweptAt = now;
+        for (const [key, entry] of catchUpBudgets) {
+            if (entry.tokens + (now - entry.at) * perMs >= catchUpBurst) {
+                catchUpBudgets.delete(key);
+            }
+        }
+    }
+    const entry = catchUpBudgets.get(userId) ?? { tokens: catchUpBurst, at: now };
+    entry.tokens = Math.min(catchUpBurst, entry.tokens + (now - entry.at) * perMs) - 1;
+    entry.at = now;
+    catchUpBudgets.set(userId, entry);
+    return entry.tokens >= 0 ? 0 : Math.ceil(-entry.tokens / perMs);
+}
+
 export class ContainerPush {
     /**
      * Connections that asked for the files as well as the rows (ADR 0140).
@@ -138,6 +190,16 @@ export class ContainerPush {
     /** One catch-up, from the frame that asked for it. Bounded by {@link catchUp}, never called raw. */
     private async run(connection: Connection, since: number, blobs: boolean): Promise<void> {
         const userId = connection.principal.userId;
+        const wait = reserveCatchUp(userId, Date.now());
+        if (wait > 0) {
+            // Still in the running set while it sleeps, so a frame sent meanwhile supersedes the one
+            // waiting rather than taking a second reservation. See `catchUpBudgets`.
+            this.log.info({ userId, waitMs: wait }, "an account asked to be caught up faster than its budget");
+            await new Promise((resolve) => setTimeout(resolve, wait));
+            if (connection.socket.readyState !== connection.socket.OPEN) {
+                return;
+            }
+        }
         const started = Date.now();
         let sent: number;
 
@@ -207,16 +269,54 @@ export class ContainerPush {
             }
         }
 
+        /*
+         * The two changes that can take a container out of what somebody reads without destroying it
+         * (M7, the 2026-09-17 review; ADR 0195). A delete has its tombstone in `removed`; a withdrawn
+         * share or a move out of a shared folder has nothing, because every row is still there.
+         */
+        const narrows = event.change === "moved" || event.change === "aclChanged";
+
         for (const [userId, sockets] of byUser) {
             let row: Container | undefined;
             try {
                 row = await this.containers.get(userId, event.containerId);
             } catch {
-                // Not readable by this account, or gone. Either way there is no row to send, and a
-                // reader that holds one finds out it is gone from the removals on its next catch-up.
+                /*
+                 * Not readable by this account, or gone. For an ordinary change there is nothing to
+                 * say: a reader that holds a deleted row finds out from the removals.
+                 *
+                 * For a move or a grant change this may be the moment the reader *lost* it, and no
+                 * later frame would ever say so — so it is told the id, and its copy forgets the
+                 * container and asks again, through the ACL, for what it holds beneath it (ADR 0195).
+                 *
+                 * **Sent to every connected reader who cannot read it, including those who never
+                 * held it.** Who held it before the change is not knowable here — the grant or the
+                 * parent it was reached through is already gone — and asking is exactly the check
+                 * that just failed. That is the reasoning `removed` already rests on, unfiltered by
+                 * design (ADR 0125): an id with no row says nothing about what the container is, and
+                 * a receiver acts only on the ids it holds.
+                 */
+                if (narrows) {
+                    const frame = this.frame({
+                        rows: [],
+                        unreadable: [event.containerId],
+                        watermark: 0,
+                        complete: true,
+                        live: true
+                    });
+                    for (const socket of sockets) {
+                        socket.sendRaw(frame);
+                    }
+                }
                 continue;
             }
-            const frame = this.frame({ rows: [row], watermark: 0, complete: true });
+            /*
+             * `live` (L5): this is somebody's change, not a page of this reader's catch-up, so its
+             * watermark and `complete` are not a position. They stay `0` and `true` because an app
+             * built before `live` existed parses them, and changing what it reads is not this
+             * frame's business.
+             */
+            const frame = this.frame({ rows: [row], watermark: 0, complete: true, live: true });
             for (const socket of sockets) {
                 socket.sendRaw(frame);
                 /*
@@ -428,19 +528,25 @@ export class ContainerPush {
         rows: Container[];
         removed?: string[];
         documents?: { containerId: string; kind: "content" | "tree" }[];
+        unreadable?: string[];
         watermark: number;
         complete: boolean;
+        live?: true;
     }): SyncContainers {
         return {
             channel: "sync",
             type: "containers",
             rows: parts.rows,
             removed: parts.removed ?? [],
+            // Absent rather than empty, as the schema asks, so a frame that has none is byte for byte
+            // what an installed app has always been sent.
+            ...(parts.unreadable && parts.unreadable.length > 0 && { unreadable: parts.unreadable }),
             documents: parts.documents ?? [],
             // Always empty since ADR 0170; the field stays because installed apps' schema requires it.
             references: [],
             watermark: parts.watermark,
-            complete: parts.complete
+            complete: parts.complete,
+            ...(parts.live && { live: true as const })
         };
     }
 }

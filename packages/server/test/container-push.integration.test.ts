@@ -387,6 +387,11 @@ describe("containers pushed over the socket", () => {
             );
             expect(client.rows().length).toBeGreaterThan(before);
             expect(client.rows().find((row) => row.id === late.id)?.title).toBe("arrived by itself");
+            // Somebody's change arriving, not a page of this reader's catch-up (L5): a receiver must
+            // not take its watermark or its `complete` as where it stands.
+            const announced = client.batches.find((batch) => batch.rows.some((row) => row.id === late.id))!;
+            expect(announced.live).toBe(true);
+            expect(client.batches.filter((batch) => batch.complete && !batch.live)).not.toHaveLength(0);
         } finally {
             client.close();
         }
@@ -562,6 +567,121 @@ describe("containers pushed over the socket", () => {
             expect(second.rows().map((row) => row.id)).not.toContain(early.id);
         } finally {
             second.close();
+        }
+    });
+});
+
+/**
+ * A reader who loses a container without it being destroyed (M7, the 2026-09-17 review; ADR 0195).
+ *
+ * A delete has a tombstone, and `removed` carries it. A withdrawn share, or a document moved out of
+ * the shared folder, destroys nothing: every row is still in the owner's tree, so no feed page and no
+ * removal will ever mention it to the person who lost it. The push is the one moment the platform
+ * knows, and these assert that it says so — to the socket that is already open, unasked.
+ */
+describe("a container taken out of what somebody reads", () => {
+    it("is named as unreadable to a grantee whose share is withdrawn", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "shared, then not",
+            icon: null,
+            config: null
+        });
+        await app.server.sharing.share(owner.id, folder.id, [{ subjectId: other.id, level: "view" }]);
+        const theirs = await connect(other.token);
+        try {
+            await copied(theirs);
+            expect(theirs.rows().some((row) => row.id === folder.id)).toBe(true);
+
+            // Through the route, because the route is what raises `aclChanged`.
+            const withdrawn = await app.server.inject({
+                method: "PUT",
+                url: `/api/containers/${folder.id}/acl`,
+                headers: { authorization: `Bearer ${owner.token}` },
+                payload: { grants: [] }
+            });
+            expect(withdrawn.statusCode).toBe(204);
+
+            await theirs.waitFor(
+                (batches) => batches.some((batch) => batch.unreadable?.includes(folder.id)),
+                "the withdrawn folder to be named unreadable"
+            );
+            const frame = theirs.batches.find((batch) => batch.unreadable?.includes(folder.id))!;
+            // Ids only: there is no row this reader may be sent.
+            expect(frame.rows).toEqual([]);
+            expect(frame.live).toBe(true);
+        } finally {
+            theirs.close();
+        }
+    });
+
+    it("is named as unreadable to a grantee when it is moved out of the shared folder", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "shared folder",
+            icon: null,
+            config: null
+        });
+        const page = await containers.create(owner.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "moved out of it",
+            icon: null,
+            config: null
+        });
+        await app.server.sharing.share(owner.id, folder.id, [{ subjectId: other.id, level: "view" }]);
+        const theirs = await connect(other.token);
+        const mine = await connect(owner.token);
+        try {
+            await copied(theirs);
+            await copied(mine);
+            expect(theirs.rows().some((row) => row.id === page.id)).toBe(true);
+
+            await containers.move(owner.id, page.id, { parentId: rootId });
+
+            await theirs.waitFor(
+                (batches) => batches.some((batch) => batch.unreadable?.includes(page.id)),
+                "the moved page to be named unreadable"
+            );
+            // The owner can still read it, so the owner is sent the row and not the id.
+            await mine.waitFor(
+                (batches) => batches.some((batch) => batch.live && batch.rows.some((row) => row.id === page.id)),
+                "the owner to be sent the moved row"
+            );
+            expect(mine.batches.some((batch) => batch.unreadable?.includes(page.id))).toBe(false);
+        } finally {
+            theirs.close();
+            mine.close();
+        }
+    });
+
+    it("says nothing to a reader who cannot read an ordinary change", async () => {
+        // A rename in somebody else's tree is not a narrowing, and it names nothing to anyone.
+        const theirs = await connect(other.token);
+        const mine = await connect(owner.token);
+        try {
+            await copied(theirs);
+            await copied(mine);
+            const privately = await containers.create(owner.id, {
+                type: "directory",
+                parentId: rootId,
+                title: "private",
+                icon: null,
+                config: null
+            });
+            await containers.update(owner.id, privately.id, { title: "private, renamed" });
+            await mine.waitFor(
+                (batches) => batches.some((batch) => batch.rows.some((row) => row.title === "private, renamed")),
+                "the rename to reach the owner"
+            );
+            // The fan-out to the two readers is one loop; a moment is enough for the other half of it.
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(theirs.batches.some((batch) => batch.unreadable?.includes(privately.id))).toBe(false);
+        } finally {
+            theirs.close();
+            mine.close();
         }
     });
 });

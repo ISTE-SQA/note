@@ -514,6 +514,21 @@ export class LocalDatabase {
         rmSync(this.data, { recursive: true, force: true, maxRetries: 3 });
     }
 
+    /**
+     * Throws away the generation kept beside the live datadir, without waiting for the next open.
+     *
+     * For a change of server: the set-aside copy is the previous instance's rows, and one that is kept
+     * "until a database opens" would otherwise sit there under the new one for as long as nothing goes
+     * wrong. See {@link setAside}.
+     */
+    forgetSetAside(): void {
+        try {
+            this.dropSetAside();
+        } catch (error) {
+            this.log.warn({ err: error }, "could not remove the database that was set aside");
+        }
+    }
+
     private dropSetAside(): void {
         const aside = `${this.data}${setAsideSuffix}`;
         if (existsSync(aside)) {

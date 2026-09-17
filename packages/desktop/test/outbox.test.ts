@@ -254,6 +254,32 @@ describe("when there is a network again", () => {
  * was in the table the whole time; the main process sent the raw row, and the shell's type named a
  * field that has never existed. This is the shape the window is actually given.
  */
+/**
+ * A queue belongs to the instance it was written for (audit L16). `main.ts` empties it when the app is
+ * pointed at a different server, because the courier posts what is waiting to whichever server is
+ * configured when it drains — which would be this machine sending somebody's message to a room on an
+ * instance it was never written for.
+ */
+describe("a queue the server changed under", () => {
+    it("is emptied, and nothing that was waiting is sent to the next server", async () => {
+        const port = await reservePort();
+        session.setServerUrl("http://127.0.0.1:1");
+        await rpc("dev.note.mail", { containerId: "01a0-account", action: "send", payload: { to: "x@y.test" } });
+        await rpc("dev.note.mail", { containerId: "01a0-account", action: "send", payload: { to: "z@y.test" } });
+        expect(outbox.count().waiting).toBe(2);
+
+        // What `note:configure` does on a change of server, with the new server up and answering.
+        outbox.clear();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        await startServer(port);
+        await courier.drain();
+
+        expect(calls).toHaveLength(0);
+        expect(outbox.all()).toEqual([]);
+        expect(outbox.count()).toEqual({ waiting: 0, failed: 0 });
+    });
+});
+
 describe("what the window is told is waiting", () => {
     it("carries the label somebody would read, and the call it will make", async () => {
         session.setServerUrl("http://127.0.0.1:1");

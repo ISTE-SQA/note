@@ -9,7 +9,7 @@ import {
     shell,
     type Tray
 } from "electron";
-import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "./clock.js";
 import { createLogger } from "./logger.js";
@@ -457,6 +457,35 @@ function adoptLegacyCopy(userData: string, target: string): void {
         }
     }
     log.info({ target, entries: entries.length }, "adopted the local copy made before copies were per account");
+}
+
+/**
+ * Throws away every account's copy but the open one.
+ *
+ * Only on a change of server. A copy belongs to an account and holds one *instance's* rows, and
+ * nothing in its directory name says which instance — so a copy made against the old server would be
+ * opened as the new server's copy the next time that person signs in here. The open account's own
+ * copy is not touched here: it is emptied in place, because it is open.
+ */
+function removeOtherCopies(userData: string): void {
+    const accounts = join(userData, "local", "accounts");
+    let entries: string[];
+    try {
+        entries = readdirSync(accounts);
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (entry === copyAccount?.id) {
+            continue;
+        }
+        try {
+            rmSync(join(accounts, entry), { recursive: true, force: true, maxRetries: 3 });
+            log.info({ account: entry }, "removed another account's copy of the server this app has left");
+        } catch (error) {
+            log.warn({ err: error, account: entry }, "could not remove another account's copy");
+        }
+    }
 }
 
 /** How many accounts other than the open one keep a copy on this machine. They are kept, closed. */
@@ -1159,7 +1188,8 @@ async function confirmServerChange(from: string, to: string, parent: BrowserWind
         detail:
             `It is connected to ${from}. This app loads its interface, its plugins and its own updates ` +
             `from whichever server it is connected to, so a server you did not choose can replace the app ` +
-            `itself. Connecting also deletes the copy of ${from} kept on this machine.`
+            `itself. Connecting deletes everything this machine keeps of ${from}: the copy of your work, ` +
+            `anything still waiting to be sent to it, and the copies kept here for any other accounts.`
     };
     // On the window that asked, so the question sits on the page it is about rather than another one.
     const window = parent && !parent.isDestroyed() ? parent : primaryWindow();
@@ -1267,6 +1297,20 @@ function registerHandlers(): void {
             // And the projection of it. A row that outlives the responses it was harvested from is a
             // search hit pointing at another instance's container.
             void database?.clear();
+            // Including the generation a database that would not open left beside the live one
+            // (ADR 0189), which is the previous instance's rows kept against a bug of ours.
+            database?.forgetSetAside();
+            /*
+             * **And the queue**, which is the one piece of the old copy that does something by itself.
+             * The courier posts whatever is waiting to whichever server is configured when it drains,
+             * so a message written offline for one instance would be sent to the next one's plugin RPC
+             * under whatever account answers there (audit L16).
+             */
+            outbox?.clear();
+            // The other accounts' copies, for the same reason and one worse: the copy is keyed by
+            // account, not by server, so the next time one of those people signs in here their old
+            // instance's rows would be opened as this instance's copy.
+            removeOtherCopies(app.getPath("userData"));
         }
         // The server may have moved to or from somewhere the VPN is needed for, and the tunnel's
         // list of what it may dial is built from the address that was just saved.

@@ -62,6 +62,8 @@ export class Courier {
             return;
         }
         const token = this.options.token();
+        // Whichever server is configured **now**, which is why a change of server empties the queue
+        // rather than leaving it to be posted somewhere it was never meant for (`main.ts`, configure).
         const server = this.options.session.serverUrl();
         if (!token || !server) {
             return;

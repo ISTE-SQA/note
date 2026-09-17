@@ -172,6 +172,20 @@ export class Outbox {
         return { waiting: of("waiting") + of("sending"), failed: of("failed") };
     }
 
+    /**
+     * Everything, gone.
+     *
+     * For a change of server, and for nothing else. A queued call names a container and an action on
+     * one instance — `POST /api/plugins/dev.note.rocketchat/rpc` with a message in it — and the
+     * courier posts whatever is waiting to whichever server is configured *when it drains*. So a queue
+     * carried across a change is this machine sending somebody's message to a room on a different
+     * instance, under an account that happens to answer there.
+     */
+    clear(): void {
+        const { changes } = this.db.prepare("delete from outbox").run();
+        this.log.info({ removed: Number(changes) }, "emptied the outbox");
+    }
+
     /** Gone, because it was sent — or because a person threw it away. */
     remove(id: string): void {
         this.db.prepare("delete from outbox where id = ?").run(id);

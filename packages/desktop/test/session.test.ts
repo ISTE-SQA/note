@@ -39,6 +39,33 @@ const user = {
     createdAt: new Date("2026-01-01T00:00:00.000Z").toISOString()
 };
 
+/**
+ * A server saved before plaintext was refused (audit H1, L14). The address stays in the file — it is
+ * what the first-run page explains and prefills — and nothing that asks this for a server gets it, so
+ * no shell is loaded from it, no update is checked against it and no socket dials it.
+ */
+describe("a saved server this app would no longer accept", () => {
+    function saved(address: string): Session {
+        const file = fresh();
+        const session = new Session(file, box(), log);
+        session.setServerUrl(address);
+        return new Session(file, box(), log);
+    }
+
+    it("is not handed out, and is reported as refused", () => {
+        const session = saved("http://note.example.org");
+        expect(session.serverUrl()).toBeUndefined();
+        expect(session.refusedServerUrl()).toBe("http://note.example.org");
+    });
+
+    it("leaves https and this machine's own address alone", () => {
+        expect(saved("https://note.example.org").serverUrl()).toBe("https://note.example.org");
+        expect(saved("http://localhost:4242").serverUrl()).toBe("http://localhost:4242");
+        expect(saved("http://127.0.0.1:8080").serverUrl()).toBe("http://127.0.0.1:8080");
+        expect(saved("https://note.example.org").refusedServerUrl()).toBeUndefined();
+    });
+});
+
 describe("the session store", () => {
     it("keeps the refresh cookie encrypted, and hands it back", () => {
         const file = fresh();

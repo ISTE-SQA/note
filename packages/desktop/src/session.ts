@@ -109,8 +109,25 @@ export class Session {
         this.load();
     }
 
+    /**
+     * The server, **unless it is one this app would no longer agree to connect to**.
+     *
+     * `note:configure` refuses a plaintext address that is not on this machine (audit H1), because the
+     * shell, every plugin and the next installer all come from it. An address saved before that
+     * refusal existed was never checked again: the shell source, the updater, the proxy and the socket
+     * all read it from here and used it. So it is checked here, where every one of them asks, and an
+     * app holding one behaves as an app with no server — the first-run page — until somebody gives it
+     * an address it can trust. The address itself stays in the file; see {@link refusedServerUrl}.
+     */
     serverUrl(): string | undefined {
-        return this.state.serverUrl;
+        const stored = this.state.serverUrl;
+        return stored && plaintextRefused(stored) ? undefined : stored;
+    }
+
+    /** The saved server {@link serverUrl} will not hand out, so the first-run page can say why it is showing. */
+    refusedServerUrl(): string | undefined {
+        const stored = this.state.serverUrl;
+        return stored && plaintextRefused(stored) ? stored : undefined;
     }
 
     /**
@@ -468,6 +485,26 @@ export class Session {
             this.log.error({ err: error }, "could not write the session file");
         }
     }
+}
+
+/** An address on this machine, where plaintext costs nothing because nothing is on a wire. */
+export function loopback(hostname: string): boolean {
+    const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/**
+ * Whether a server address is one this app refuses: anything but `https:`, unless it is on this
+ * machine. The development instance is `http://localhost:4242`, which is why loopback is allowed.
+ */
+export function plaintextRefused(address: string | URL): boolean {
+    let url: URL;
+    try {
+        url = typeof address === "string" ? new URL(address) : address;
+    } catch {
+        return true;
+    }
+    return url.protocol !== "https:" && !loopback(url.hostname);
 }
 
 export const sessionFileName = "session.json";

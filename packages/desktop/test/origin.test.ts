@@ -291,6 +291,35 @@ describe("the first-run page, built for an instance", () => {
     });
 });
 
+/**
+ * The page an app with a refused server opens on (audit L14). The defaults are read per request
+ * rather than at construction, because an app that is given a good address stops being one with a
+ * refused one.
+ */
+describe("the first-run page, for a server this app refuses", () => {
+    it("says why it is showing, and offers the same address over https", async () => {
+        let defaults: SetupDefaults = {};
+        const built = new LocalOrigin({ session, shell, log, setup: () => defaults });
+        const there = await built.start();
+        try {
+            const page = async (): Promise<string> =>
+                await (
+                    await fetch(`http://127.0.0.1:${there.port}/__setup`, {
+                        headers: { [launchHeader]: there.secret }
+                    })
+                ).text();
+
+            expect(await page()).not.toContain("plain http");
+            defaults = { url: "https://note.example.org", notice: "This app was connected over plain http." };
+            const html = await page();
+            expect(html).toContain("This app was connected over plain http.");
+            expect(html).toContain('value="https://note.example.org"');
+        } finally {
+            await built.stop();
+        }
+    });
+});
+
 describe("the API proxy", () => {
     it("forwards a request to the configured server", async () => {
         const response = await withSecret("/api/containers/roots");

@@ -101,8 +101,11 @@ export interface OriginOptions {
      *
      * Absent in a checkout and in an installer built without `--server`, which is the state the page
      * has always been in: it asks, and nothing is prefilled.
+     *
+     * A function as well, because what the page should say can change while the app runs: a saved
+     * address this app refuses is explained on the page only for as long as it is still the saved one.
      */
-    setup?: SetupDefaults;
+    setup?: SetupDefaults | (() => SetupDefaults);
     /**
      * Where a stored response is turned into rows (ADR 0061).
      *
@@ -509,7 +512,8 @@ export class LocalOrigin {
                 "content-type": "text/html; charset=utf-8",
                 "content-security-policy": setupPolicy
             });
-            response.end(setupHtml(this.options.setup));
+            const setup = this.options.setup;
+            response.end(setupHtml(typeof setup === "function" ? setup() : setup));
             return;
         }
         if (url.pathname === "/__setup.js") {

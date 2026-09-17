@@ -49,9 +49,16 @@ export interface SetupDefaults {
      * home being told "could not reach a Note server at that address" with the reason folded away.
      */
     vpnRequired?: boolean;
+    /**
+     * Why this page is showing on an app that already had a server, in the error line under the
+     * button. Set only when the saved address is one this app no longer connects to (see
+     * `Session.serverUrl`), so that the page is not a mystery to somebody who was using the app
+     * yesterday.
+     */
+    notice?: string;
 }
 
-/** For an HTML attribute, because a baked-in URL is still a string going into markup. */
+/** For an HTML attribute or text, because a baked-in URL is still a string going into markup. */
 function attr(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -59,6 +66,7 @@ function attr(value: string): string {
 export function setupHtml(defaults: SetupDefaults = {}): string {
     const url = defaults.url ? ` value="${attr(defaults.url)}"` : "";
     const vpn = defaults.vpnRequired === true;
+    const notice = defaults.notice ? attr(defaults.notice) : "";
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -247,7 +255,7 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
       <button id="go" type="button">Connect</button>
       <div class="status">
         <span class="note" id="note"></span>
-        <span class="error" id="error"></span>
+        <span class="error" id="error">${notice}</span>
       </div>
     </form>
   </div>

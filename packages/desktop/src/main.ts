@@ -17,8 +17,9 @@ import { trustSystemCertificates } from "./system-ca.js";
 import { verifiedConnector } from "./tls/verify.js";
 import { Agent, setGlobalDispatcher } from "undici";
 import { buildDefaults } from "./build-defaults.js";
+import type { SetupDefaults } from "./setup-page.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
-import { Session, sessionFile } from "./session.js";
+import { plaintextRefused, Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
@@ -32,6 +33,7 @@ import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { ContainerModel } from "./store/model.js";
 import { PermissionRefresh } from "./store/permission-refresh.js";
+import { AccessSweep } from "./store/access-sweep.js";
 import { BlobCopy } from "./store/blob-copy.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
@@ -198,6 +200,13 @@ function sinceLaunch(): number {
 async function start(): Promise<void> {
     log.info({ sinceLaunchMs: sinceLaunch() }, "the app is ready; starting");
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
+    const refusedServer = session.refusedServerUrl();
+    if (refusedServer) {
+        // Nothing below will load a shell from it, ask it for an update or dial it: `serverUrl()`
+        // answers undefined while it is saved, so the app starts as one with no server and the window
+        // opens on the first-run page with the reason on it (audit L14).
+        log.warn({ server: refusedServer }, "the saved server is plain http; not connecting to it");
+    }
 
     // Before anything reaches for the network. Where the server is inside a university network this
     // is the only way to it, and `auto` will have decided within a few seconds whether it is needed
@@ -223,7 +232,7 @@ async function start(): Promise<void> {
         session,
         log
     });
-    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn, setup: buildDefaults() });
+    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn, setup: setupDefaults(session) });
 
     updater = new Updater({
         session,
@@ -526,6 +535,9 @@ function openCopy(account: { id: string; email: string }): void {
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [],
         fetch: async (path) => origin?.peek(path),
         apply: async (rows) => projection?.apply(rows),
+        // What a batch answer leaves out is not readable any more (ADR 0146, 0195), and a row this
+        // copy holds that is not readable any more is one it must not keep.
+        forget: forgetContainer,
         log
     });
     /*
@@ -590,8 +602,35 @@ function openCopy(account: { id: string; email: string }): void {
                 for (const id of batch.removed) {
                     forgetContainer(id);
                 }
+                /*
+                 * Containers a move or a withdrawn share took out of what this account reads
+                 * (ADR 0195). Not `removed`: they still exist, and something beneath one may still be
+                 * readable through another grant — so the id is forgotten and what was held beneath it
+                 * is asked about again, through the ACL. Ids this copy never held cost nothing.
+                 *
+                 * Not awaited: it is a request, and the batch in front of it must not wait on one.
+                 */
+                if (batch.unreadable && batch.unreadable.length > 0) {
+                    void permissionRefresh.withdraw(batch.unreadable).catch((error: unknown) => {
+                        log.warn({ err: error }, "could not apply what this account may no longer read");
+                    });
+                }
                 for (const document of batch.documents) {
                     gateway?.adopt(document.containerId, document.kind);
+                }
+                /*
+                 * **A live frame is somebody's change, and says nothing about where this copy stands**
+                 * (ADR 0195). It is sent to every connected reader the moment a container changes,
+                 * with `watermark: 0` and `complete: true` for the installed apps that read those two
+                 * fields unconditionally — so taking them at face value reset this copy's mark to
+                 * zero, which cost a full ACL-scoped copy on every reconnect, and marked every level
+                 * listed on the strength of one row.
+                 *
+                 * Its rows, removals and unreadable ids are applied above like any other frame. Only
+                 * the position is not this frame's to give.
+                 */
+                if (batch.live) {
+                    return;
                 }
                 /*
                  * **The push's watermark last, and only what was actually applied.**
@@ -1054,6 +1093,40 @@ function saveVpn(input: Record<string, unknown>): { ok: boolean; message?: strin
     return session.setVpn(settings, carried);
 }
 
+/**
+ * What the first-run page knows: the build's defaults, and — while the saved server is one this app
+ * refuses — why the page is showing at all, with the same address over https already in the field.
+ *
+ * A plaintext address saved before `note:configure` refused them is never loaded, updated from or
+ * dialled (`Session.serverUrl`). Somebody who was using the app yesterday is owed a sentence saying so
+ * rather than a first-run page that looks as though their settings were lost.
+ */
+function setupDefaults(held: Session): () => SetupDefaults {
+    return () => {
+        const built = buildDefaults();
+        const refused = held.refusedServerUrl();
+        if (!refused) {
+            return built;
+        }
+        let secure: string | undefined;
+        try {
+            const url = new URL(refused);
+            url.protocol = "https:";
+            secure = url.origin;
+        } catch {
+            secure = undefined;
+        }
+        return {
+            ...built,
+            ...(secure && { url: secure }),
+            notice:
+                `This app was connected to ${refused} over plain http, which anyone on the network could ` +
+                `rewrite, and it loads its interface, plugins and updates from that server. Enter an https ` +
+                `address to continue.`
+        };
+    };
+}
+
 /** Whether a window is showing the first-run page rather than the shell. */
 function onSetupPage(window: BrowserWindow): boolean {
     try {
@@ -1061,12 +1134,6 @@ function onSetupPage(window: BrowserWindow): boolean {
     } catch {
         return false;
     }
-}
-
-/** An address on this machine, where plaintext costs nothing because nothing is on a wire. */
-function loopback(hostname: string): boolean {
-    const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
 }
 
 /**
@@ -1131,7 +1198,7 @@ function registerHandlers(): void {
         // and the installer all come from it — and the update is downloaded and installed without
         // anybody watching (ADR 0104). The development instance is `http://localhost:4242`, which is
         // why loopback stays allowed and why this is not simply "https only".
-        if (url.protocol !== "https:" && !loopback(url.hostname)) {
+        if (plaintextRefused(url)) {
             return { ok: false, message: "A Note server has to be reached over https." };
         }
 

@@ -1,0 +1,33 @@
+# The ignore list for Dockerfile.check, which BuildKit reads in preference to the root
+# `.dockerignore` because it is named after the Dockerfile.
+#
+# It is the root list minus `docs/`, `*.md` and `e2e/`: the gate runs prettier over markdown and
+# typechecks the e2e suites, so a context without them is a gate that passes on files nobody checked.
+
+**/node_modules
+**/dist
+**/.tmp
+**/*.tsbuildinfo
+
+.git
+.env
+.env.*
+!.env.example
+
+packages/desktop/out
+packages/desktop/shell
+dist
+
+test-results
+**/test-results
+playwright-report
+
+infra/tofu/.terraform
+infra/tofu/*.tfstate*
+# Credentials, and the real certificate's key and passphrase. Nothing copies them anywhere, but a
+# build context is not the place for them either.
+infra/tofu/terraform.tfvars
+infra/tofu/*.auto.tfvars
+infra/tofu/*.pem
+infra/tofu/pass.txt
+packages/desktop/tunnel/bin

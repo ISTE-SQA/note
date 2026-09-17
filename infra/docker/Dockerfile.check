@@ -1,0 +1,49 @@
+# The gate, in a container (2026-09-18).
+#
+# `npm run check` is the only gate this repository has, and this file exists so that it never has to
+# run on a workstation. On the Windows box this is worked on, npm is 11.7.0 — below the 11.10.0
+# `engines` names — so `min-release-age` is silently not in force, and an `npm install` there rewrites
+# `package-lock.json` by stripping the `libc` fields from the optional platform packages. The images
+# build from that lockfile.
+#
+# **What it runs**: `typecheck`, `lint:check`, `format:check`, and `test` in the `test` target.
+# **What it does not**: `test:e2e`, `test:desktop` and `test:offline`, each of which needs a browser
+# and a running stack, and `deps:audit`, which verifies a constraint on *resolution* that `npm ci`
+# from a committed lockfile never exercises. Those stay where they were — see CLAUDE.md §6.
+#
+# The context is the repository root, and `Dockerfile.check.dockerignore` beside this file is the
+# ignore list BuildKit reads in preference to the root one. That matters: the root `.dockerignore`
+# drops `docs/` and every `*.md`, which are exactly the files `format:check` runs prettier over.
+#
+# `npm ci` is one layer over a `COPY . .`, so any source change re-runs it — about a minute. The
+# alternative is the thirty-line manifest-by-manifest COPY the image Dockerfile uses to keep that
+# layer cached, duplicated here, and drifting the first time a package is added.
+
+ARG NODE_IMAGE=node:24-bookworm-slim
+
+# ---------------------------------------------------------------------------------------------
+# check — the three static gates. Separate RUN lines so a failure names itself.
+# ---------------------------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS check
+WORKDIR /app
+
+COPY . .
+
+# The container's own npm may be older than `engines` asks for, which is why it prints
+# "Unknown project config min-release-age" here. It is harmless for `ci`: a lockfile install resolves
+# nothing, so the cooldown has nothing to constrain.
+RUN npm ci --no-audit --no-fund
+
+RUN npm run typecheck
+RUN npm run lint:check
+RUN npm run format:check
+
+# ---------------------------------------------------------------------------------------------
+# test — the unit suites, on top of the static gates.
+# ---------------------------------------------------------------------------------------------
+# Its own target because `vitest run` over the whole workspace is what ADR 0129 kept out of CI: it is
+# OOM-killed on the machines this is worked on, and a container inherits whatever the Docker VM was
+# given rather than escaping it. Run it when the VM has the memory; the static gates above do not
+# need it.
+FROM check AS test
+RUN npm test

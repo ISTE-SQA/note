@@ -171,6 +171,35 @@ npm run check                # everything above except test:desktop; the stand-i
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
 
+### None of that runs on the Windows workstation — the gate is a container (2026-09-18)
+
+`scripts/check-in-docker.sh` is how the gate runs, and `--test` adds the unit suites:
+
+```
+scripts/check-in-docker.sh           # typecheck, lint:check, format:check, in a container
+scripts/check-in-docker.sh --test    # the above, then npm test
+docker build -f infra/docker/Dockerfile.check --target check .    # the same thing, spelled out
+```
+
+**Do not run npm on the workstation this repository is worked on.** Its npm is **11.7.0** and
+`engines` asks for 11.10.0, which has two consequences, both silent. `min-release-age` is not a
+config that npm understands there — it prints `Unknown project config` and installs whatever was
+published minutes ago — so the cooldown the `.npmrc` exists to enforce has never been in force in
+that shell. And `npm install` **rewrites `package-lock.json`**, stripping the `libc` fields from the
+optional platform packages, which is the file the twelve images build from.
+
+The desktop installer never needed it either: `npm run desktop:build` is a wrapper around one
+`docker build -f infra/docker/Dockerfile.desktop --target artifacts`, and that command is the thing
+to run.
+
+What the container gate does **not** cover, and where those still live: `test:e2e`, `test:desktop`
+and `test:offline` need a browser and a running stack, and `deps:audit` verifies a constraint on
+*resolution* that a `npm ci` from a committed lockfile never exercises. §6 is unchanged for them.
+
+One thing this rests on: `.gitattributes` makes the working tree LF everywhere. Without it a Windows
+checkout is CRLF on disk, `oxfmt --check` reports every file in the repository as unformatted, and
+git shows a clean tree throughout — a gate failing for a reason nothing in the repository can see.
+
 ### The linter is oxlint and the formatter is oxfmt (2026-09-16)
 
 ESLint took **two minutes sixteen seconds** over this repo and prettier another seventeen, so the two

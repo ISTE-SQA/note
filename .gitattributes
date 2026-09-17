@@ -1,0 +1,10 @@
+# Every text file is LF in the repository and LF in the working tree, on every platform.
+#
+# Git's `core.autocrlf=true` — the default a Windows installer sets, and what this checkout had —
+# writes CRLF to disk and normalises back to LF on commit. Git is then perfectly happy while
+# `oxfmt --check .` reports all 996 files as unformatted, because oxfmt reads the disk and wants LF.
+# The gate fails for a reason nothing in the repository can see, and running the formatter to "fix"
+# it produces a diff git says does not exist.
+#
+# `text=auto` still leaves binary files alone: git detects them and never touches their bytes.
+* text=auto eol=lf

@@ -710,6 +710,56 @@ function renderBlocks(nodes: readonly HtmlNode[]): string[] {
     return blocks;
 }
 
+/**
+ * Elements that say something plain text cannot: html that has one of them was formatted, and html
+ * that has none is only text in a box. Paragraphs, `div`, `br` and `span` are not among them, because
+ * those are exactly what a code editor wraps its plain text in to colour it.
+ */
+const FORMATTING_TAGS: ReadonlySet<string> = new Set([
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "s",
+    "del",
+    "strike",
+    "u",
+    "code",
+    "pre",
+    "a",
+    "img",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "table",
+    "hr",
+    "input"
+]);
+
+/**
+ * Whether pasted html carries formatting of its own, rather than being plain text wrapped in markup.
+ *
+ * VS Code, a terminal, and most code editors put their text on the clipboard as html too: a `div` per
+ * line and a coloured `span` per token. Markdown copied from one of them was converted from that html,
+ * which knows nothing of markdown, so every `**`, `#` and `|` arrived escaped. See `readFragment`.
+ */
+export function htmlCarriesFormatting(html: string): boolean {
+    const visit = (nodes: readonly HtmlNode[]): boolean =>
+        nodes.some(
+            (node) =>
+                node.type === "element" &&
+                (FORMATTING_TAGS.has(node.tag) || node.attrs["data-note-embed"] !== undefined || visit(node.children))
+        );
+    return visit(parseHtml(html));
+}
+
 /** Turns pasted html into our markdown source. Never throws; unrecognised markup keeps its text. */
 export function htmlToMarkdown(html: string): string {
     return renderBlocks(parseHtml(html)).join("\n\n");

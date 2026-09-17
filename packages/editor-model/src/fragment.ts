@@ -1,7 +1,7 @@
 import { toAst } from "./ast.js";
 import type { EmbedRef } from "./embeds.js";
 import { findEmbeds } from "./embeds.js";
-import { astToHtml, htmlToMarkdown } from "./html.js";
+import { astToHtml, htmlCarriesFormatting, htmlToMarkdown } from "./html.js";
 
 /**
  * The canonical clipboard payload (§7.1). Copy/paste fidelity is a first-class requirement, and the
@@ -104,8 +104,13 @@ export function readFragment(data: { [mime: string]: string }): string {
         }
     }
     const html = data["text/html"];
-    if (html !== undefined && html.trim() !== "") {
+    const plain = data["text/plain"];
+    // Markdown copied from a code editor comes with html that is the same text, coloured — VS Code
+    // does this for a plain-text file as well as a markdown one. Converting that html escapes every
+    // `**`, `#` and `|` in it, so when the html says nothing the plain text does not, the plain text
+    // is what was copied.
+    if (html !== undefined && html.trim() !== "" && !(plain && !htmlCarriesFormatting(html))) {
         return htmlToMarkdown(html);
     }
-    return data["text/plain"] ?? "";
+    return plain ?? "";
 }

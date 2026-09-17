@@ -89,6 +89,25 @@ describe("readFragment", () => {
         expect(readFragment({ "text/plain": "- a\n- b" })).toBe("- a\n- b");
     });
 
+    it("takes the plain text when the html is only that text, coloured by a code editor", () => {
+        // What VS Code puts on the clipboard: a div per line and a styled span per token.
+        const plain = "# Plan\n\n- **one**\n- `two`\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+        const html =
+            `<meta charset='utf-8'><div style="color: #cccccc;background-color: #1f1f1f;white-space: pre;">` +
+            plain
+                .split("\n")
+                .map((line) =>
+                    line === "" ? "<br>" : `<div><span style="color: #569cd6;font-weight: bold;">${line}</span></div>`
+                )
+                .join("") +
+            "</div>";
+        expect(readFragment({ "text/html": html, "text/plain": plain })).toBe(plain);
+    });
+
+    it("still converts html that is formatted", () => {
+        expect(readFragment({ "text/html": "<p>a <strong>b</strong></p>", "text/plain": "a b" })).toBe("a **b**");
+    });
+
     it("is empty for an empty clipboard", () => {
         expect(readFragment({})).toBe("");
     });

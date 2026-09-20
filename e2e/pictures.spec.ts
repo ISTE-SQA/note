@@ -188,6 +188,59 @@ test.describe("a picture in a page", () => {
     });
 
     /**
+     * **A heading is a container, and the picture under it is still on the page** (ADR 0011).
+     *
+     * `DocumentProjection` files an embed written under a heading beneath that heading's
+     * `document.section`, so a picture pasted two headings deep is two levels down in the tree while
+     * being one string of text on one page. Comparing its parent with the container being drawn
+     * therefore said "this lives somewhere else" and gave it the card back — reported 2026-09-21
+     * about a picture in a document with sections in it, which is most documents.
+     */
+    test("is still a picture when it was pasted under a heading", async ({ page }) => {
+        const admin = await adminApi();
+        const id = await seedDocument(
+            admin,
+            `Sectioned ${Date.now()}`,
+            "# A page\n\n## A section\n\n### A subsection\n\nText under the subsection.\n\n"
+        );
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+
+        const read = async (path: string): Promise<Record<string, string>> => {
+            const response = await admin.api.get(`/api/containers/${path}`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return (await response.json()) as Record<string, string>;
+        };
+
+        /*
+         * The re-filing is the server's and lands after the paste, so it is waited for rather than
+         * assumed — and waited for *first*, because without it this test proves nothing: a picture
+         * still filed directly under the page would pass the assertions below for the wrong reason.
+         */
+        const source = (await read(`${id}/content`)).text;
+        const fileId = /!embed\[([0-9a-f-]+)\]/.exec(source)![1];
+        await expect.poll(async () => (await read(fileId)).parentId, { timeout: 30_000 }).not.toBe(id);
+        expect((await read((await read(fileId)).parentId)).type).toBe("document.section");
+        await admin.api.dispose();
+
+        // Reloaded, because what matters is what a reader opening the page later sees rather than
+        // what the tab that pasted it happened to keep.
+        await page.reload();
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+        const card = page.locator(".cm-note-embed-block > .cm-note-embed").first();
+        await expect(card).toHaveAttribute("data-note-embed-chrome", "none", { timeout: 20_000 });
+        await expect(card.locator(".note-embedded-head")).toHaveCount(0);
+    });
+
+    /**
      * Closing the viewer must not move the page.
      *
      * Reka hands the focus back to whatever had it, and what had it is `.cm-content` — one element as

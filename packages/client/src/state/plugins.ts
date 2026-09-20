@@ -36,6 +36,7 @@ import { createViewApi, registerPluginViews, releasePluginViewsOf } from "@/stat
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
+import { isDerived } from "@/state/container-types";
 import { openContainer } from "@/components/search/navigate";
 import {
     containersById,
@@ -1250,21 +1251,54 @@ type DrawnShape = { chrome: "card" | "none"; size: "natural" | "measure" | "page
 
 const CARD: DrawnShape = { chrome: "card", size: "measure", keepsAspect: false };
 
+/** A document five headings deep is a document; past that, whatever is up there is not this page. */
+const INSIDE_THE_PAGE = 8;
+
 /**
- * Whether the container drawn here is filed **under the one it is being drawn inside** — the
- * `contained` half of `ContainerTypeImpl.embedShape`.
+ * Whether the container drawn here is filed **anywhere inside the one it is being drawn inside** —
+ * the `contained` half of `ContainerTypeImpl.embedShape`.
  *
- * The same second half {@link isAPage} asks, and asked the same way and for the same reason: the type
- * says what a kind of thing can be, and where the instance is filed says whether this one is it. A
- * screenshot pasted into a page is a child of that page; the same picture embedded on a second page
- * is a file that lives elsewhere, and a card is how the reader is told so.
+ * The same second half {@link isAPage} asks, and asked for the same reason: the type says what a kind
+ * of thing can be, and where the instance is filed says whether this one is it. A screenshot pasted
+ * into a page is filed on that page; the same picture embedded on a second page is a file that lives
+ * elsewhere, and a card is how the reader is told so.
  *
- * `undefined` for an element that names no container above it — a mail body, a fragment the render
- * service is drawing on its own — which is `false`, the answer everything had before any of this.
+ * ## Inside, and not merely directly under
+ *
+ * This compared the parent with the host and nothing else, and that is wrong about the commonest
+ * document there is: **a document's headings are containers** (ADR 0011), so a picture pasted under a
+ * heading is filed under that heading's `document.section`, two or three levels down in a page whose
+ * text is one string. Reported 2026-09-21 — a picture in "New Document" wearing the card again, and
+ * it was two sections deep. Nothing about it is somewhere else; the tree simply has more joints in it
+ * than the text does.
+ *
+ * So the walk climbs, and **only through containers the platform derives from their parent's own
+ * content** (`derived`, the manifest flag): a document's sections and its code blocks are the whole
+ * of that list today, and each of them exists because of something written in the page above it. Any
+ * other ancestor is a place of its own — a directory, a mail folder, another document — and stops the
+ * walk, which is what keeps a picture that lives in a mail a card when a page quotes that mail. An
+ * unknown type stops it too, which is the safe direction: a card is what everything had before this.
+ *
+ * `false` for an element that names no container above it — a mail body, a fragment the render
+ * service is drawing on its own.
  */
-function containedIn(container: { id: string; parentId: string | null }, element: HTMLElement): boolean {
+async function containedIn(container: { id: string; parentId: string | null }, element: HTMLElement): Promise<boolean> {
     const host = containerChain(element).find((id) => id !== container.id);
-    return host !== undefined && host === container.parentId;
+    if (host === undefined) {
+        return false;
+    }
+    let parentId = container.parentId;
+    for (let step = 0; parentId !== null && step < INSIDE_THE_PAGE; step += 1) {
+        if (parentId === host) {
+            return true;
+        }
+        const parent = containersById.get(parentId) ?? (await findContainer(parentId));
+        if (!parent || !isDerived(parent.type)) {
+            return false;
+        }
+        parentId = parent.parentId;
+    }
+    return false;
 }
 
 async function embedShapeFor(containerId: string, element: HTMLElement | undefined): Promise<DrawnShape> {
@@ -1284,7 +1318,7 @@ async function embedShapeFor(containerId: string, element: HTMLElement | undefin
         // A file is the type this exists for: what it holds was decided by whoever uploaded into it.
         const refined = impl?.embedShape?.({
             container,
-            contained: element !== undefined && containedIn(container, element)
+            contained: element !== undefined && (await containedIn(container, element))
         });
         return refined ? { ...shape, ...refined } : shape;
     } catch {

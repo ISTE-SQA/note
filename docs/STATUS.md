@@ -2,6 +2,42 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-20 — cluster6 is back on `192.0.2.12`, and this box's state now says so.**
+
+An apply from the other workstation on 2026-09-18 at 19:15 CEST put the instance back on the
+hosts-file name. That is what is live: Gateway `note` at **192.0.2.12**, listeners on
+`note.cluster6.internal`, TLS out of `note-internal-tls` — the cert-manager `Issuer` `note-ca` and its
+`Certificate`, which ADR 0198's apply had destroyed, exist again and are 46h old — and the server's
+`PUBLIC_ORIGIN` is `https://note.cluster6.internal`. ADR 0198 is not withdrawn; it is simply not in
+effect on the cluster.
+
+**The real name now answers nothing.** `note.example.org` still resolves in DNS to
+192.0.2.51 and the HARICA certificate is still sitting untouched in the `note-tls` Secret, valid
+to 2027-04-03 — but no Service in the cluster claims .251 any more. So **desktop 1.0.18, the newest
+published installer, cannot reach the instance at all**: its baked address is the real name, and the
+entry above is right that an installed app's address cannot be changed from the server. Every machine
+that wants in is back on the hosts entry and the instance CA until this is decided one way or the
+other. Restoring the real name is the four values ADR 0198 names — `public_host`,
+`gateway_load_balancer_ip`, `tls_secret_name = "note-tls"`, `tls_ca_secret_name = ""` — and an apply.
+
+**The state files.** The other workstation had forked the state (same lineage, its serial 175 against
+the 244 this box held) and applied against its fork, so the `terraform.tfstate` here described a
+deployment that no longer existed. Its copies arrived beside ours as `terraform-nkc.*`, untracked.
+Those are now `terraform.tfstate`, `terraform.tfstate.backup` and `terraform.tfvars` — the fork is
+the accurate one, and `terraform plan` against the live cluster is **0 to change, 0 to destroy**. Its
+`kube_context` was `cluster6-context`, which is that box's name for the context; here it is
+`cluster6`. The five `kubernetes_job_v1` resources the plan always wants to add are the bootstrap
+Jobs, which carry `ttl_seconds_after_finished = 3600` and delete themselves an hour after they run;
+that diff is the steady state, not drift.
+
+`infra/tofu/.gitignore` now ignores `*.tfstate`, `*.tfstate.*` and `*.tfvars` rather than the two
+default filenames, because what showed up untracked was a state file with every credential in it.
+
+**The deployed version is current.** All twelve workloads run digests that match the registry's
+`v1.0.12` exactly, image for image; the registry holds only `latest`, `v1.0.12` and
+`v1.0.12-runner-test`, so there is nothing newer to deploy. `v1.0.12` was built from `ddf83688`. One
+commit on `main` is beyond it and unreleased: `7ec1a45b`, the settings dialog's `min-w-0`.
+
 **2026-09-18 — desktop 1.0.18 published, to the instance's new name.**
 
 The installer built on 2026-09-18 00:52 was still only on this disk; the newest release the instance

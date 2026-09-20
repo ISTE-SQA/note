@@ -1,11 +1,15 @@
 # Local state and credentials. The registry deploy token and auth secret live in tfvars.
 .terraform/
 .terraform.lock.hcl
-terraform.tfstate
-terraform.tfstate.backup
 errored.tfstate
 *.auto.tfvars
-terraform.tfvars
+# Any state or variables file, not just the two default names: a second workstation applying this
+# stack leaves its own copies beside them (`terraform-<box>.tfstate`), and those were untracked
+# rather than ignored — a state file full of secrets, one `git add .` from being committed.
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
 
 # The real TLS certificate, its key and the key's passphrase (2026-09-18).
 *.pem

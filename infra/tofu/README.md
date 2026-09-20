@@ -369,8 +369,14 @@ the operator's, so no Issuer and no Certificate are created, and the apply that 
 destroyed the pair that used to issue the self-signed one. The Secret holds the leaf **followed by its
 intermediate** — a leaf alone validates only where `GEANT TLS ECC 1` is already held.
 
-Nothing renews it. The section below is what an instance with no DNS name still does, and is how
-cluster6 was served until this date; it is no longer what cluster6 does.
+Nothing renews it.
+
+**As of 2026-09-20 this is the decision and not the deployment.** An apply from the other workstation
+on 2026-09-18 put cluster6 back on `192.0.2.12` and `note.cluster6.internal` — the section below,
+which was written as the answer for an instance with no DNS name, is once again what cluster6 itself
+does, and the values in `terraform.tfvars` here are those. The HARICA Secret is untouched in the
+cluster and DNS still points the real name at .251, which no Service claims; restoring the move is
+the four values in the paragraph above and an apply. `docs/STATUS.md` has the state of it.
 
 ### Serving on an address, with a CA of the instance's own
 

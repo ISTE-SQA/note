@@ -167,6 +167,27 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }
     }
 
+    /**
+     * The tray is opened: the list it shows is fetched again.
+     *
+     * `ensureLoaded` only ever retried a *failed* first load, so a centre opened an hour after the
+     * page was loaded drew whatever the socket had managed to deliver in between — and a frame
+     * missed without a reconnect to notice it left the list and the badge disagreeing until
+     * something else happened. One request, when somebody looks.
+     */
+    function openedCentre(): void {
+        if (!enabled()) {
+            return;
+        }
+        void (loadedOnce ? refresh() : ensureLoaded());
+    }
+
+    watch(centreOpen, (open) => {
+        if (open) {
+            openedCentre();
+        }
+    });
+
     function ensureLoaded(): Promise<void> {
         if (loadedOnce || !enabled()) {
             // The centre is mounted beside the other global dialogs, so it is alive over the login
@@ -445,6 +466,27 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }
     }
 
+    /**
+     * The number on the bell — the server's, **except when this tab holds the whole list**.
+     *
+     * The count is the server's on purpose: the list is paged, so a badge counted from the rows this
+     * tab happens to have would be wrong the moment somebody had more than a page of them. What that
+     * leaves is the case the count and the list can disagree in without either being wrong — and a
+     * badge saying three over a tray with nothing unread in it is not a distinction anybody is going
+     * to make on its behalf. So when there is no next page, the rows *are* the whole list and they
+     * are what the badge counts; with a page below, the server's number stands.
+     *
+     * Writable, because everything that has a count from the server assigns one. A write reaches the
+     * underlying ref and is read back through this, so an assignment made while the whole list is
+     * held shows as what the list says — which is the point.
+     */
+    const shownUnread = computed({
+        get: () => (cursor.value === null ? items.value.filter((item) => item.readAt === null).length : unread.value),
+        set: (value: number) => {
+            unread.value = value;
+        }
+    });
+
     // --- wiring -------------------------------------------------------------------------------------
 
     const unsubscribe =
@@ -467,6 +509,36 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }) ?? (() => {});
 
     /**
+     * The first load happens when there is somebody to load for, not when somebody asks.
+     *
+     * `ensureLoaded` refuses while nobody is signed in — the centre is mounted over the login view
+     * too, and asking there is a 401 and a toast on the login screen. The bell asks once, on mount,
+     * and on a reload it can easily mount inside the moment before the session has resolved: the
+     * refusal then stands for the life of the tab, because nothing asks again. The badge afterwards
+     * is whatever the socket has pushed since — so anything that arrived while the tab was away is
+     * not in it, and the number only becomes true when the tray is opened. That is the "sometimes
+     * the count is wrong" this is.
+     *
+     * The *transition* and not the state: a store built when somebody is already signed in is left
+     * alone, because the bell's own ask covers that, and fetching a list nobody has asked about is
+     * what this store deliberately does not do.
+     */
+    const stopWaiting = watch(
+        () => enabled(),
+        (on, was) => {
+            if (on) {
+                void ensureLoaded();
+            } else if (was) {
+                // Signed out. The next account's notifications are not this one's.
+                loadedOnce = false;
+                items.value = [];
+                cursor.value = null;
+                unread.value = 0;
+            }
+        }
+    );
+
+    /**
      * A reconnect means every `notify` frame in between was missed — including the count. The first
      * page is refetched, which also trims a list that had been paged out; anything below the first
      * page is a scroll away and was not on screen.
@@ -486,7 +558,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     return {
         notifications: computed(() => items.value),
-        unreadCount: unread,
+        unreadCount: shownUnread,
         centreOpen,
         takeFocusBack,
         loading,
@@ -507,6 +579,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         isMuted,
         dispose(): void {
             unsubscribe();
+            stopWaiting();
             stopWatching();
         }
     };

@@ -232,7 +232,9 @@ describe("what the socket pushes", () => {
 
 describe("marking read", () => {
     it("drops the badge before the server answers, then takes the server's number", async () => {
-        api.pages = [page([note(), note({ id: second, createdAt: "2026-08-12T11:00:00.000Z" })], 2)];
+        // With a page below this one the server's number is the authority — the badge cannot be
+        // counted from rows this tab holds, because it does not hold all of them.
+        api.pages = [page([note(), note({ id: second, createdAt: "2026-08-12T11:00:00.000Z" })], 2, "older")];
         await store.ensureLoaded();
 
         const gate = deferred<{ unreadCount: number }>();
@@ -251,13 +253,27 @@ describe("marking read", () => {
     });
 
     it("counts only the rows it holds and knows to be unread", async () => {
-        api.pages = [page([note({ readAt: "2026-08-12T10:30:00.000Z" })], 5)];
+        api.pages = [page([note({ readAt: "2026-08-12T10:30:00.000Z" })], 5, "older")];
         await store.ensureLoaded();
         api.answer = async () => ({ unreadCount: 5 });
 
         await store.markRead([first]);
 
         expect(store.unreadCount.value).toBe(5);
+    });
+
+    it("says what the list says once the whole list is held", async () => {
+        // The badge is the server's number while there is a page below — and when there is not, the
+        // rows *are* the list, and a badge saying three over a tray with nothing unread in it is not
+        // a distinction anybody will make on its behalf.
+        api.pages = [page([note(), note({ id: second, createdAt: "2026-08-12T11:00:00.000Z" })], 7)];
+        await store.ensureLoaded();
+        expect(store.unreadCount.value).toBe(2);
+
+        api.answer = async () => ({ unreadCount: 7 });
+        await store.markRead([first, second]);
+
+        expect(store.unreadCount.value).toBe(0);
     });
 
     it("puts the list back when the call fails", async () => {
@@ -526,7 +542,9 @@ describe("activating one by id", () => {
 
         await store.activate("");
 
-        expect(api.listCalls).toHaveLength(1);
+        // One for the first load and one for the open: an id it was not given sends it looking for
+        // nothing, and the list it puts in front of somebody is fetched because they are looking.
+        expect(api.listCalls).toHaveLength(2);
         expect(opened).toEqual([]);
         expect(store.centreOpen.value).toBe(true);
     });
@@ -538,7 +556,7 @@ describe("reconnecting", () => {
         await store.ensureLoaded();
         expect(api.listCalls).toHaveLength(1);
 
-        api.pages = [page([note({ id: second, createdAt: "2026-08-12T12:00:00.000Z" })], 3)];
+        api.pages = [page([note({ id: second, createdAt: "2026-08-12T12:00:00.000Z" })], 3, "older")];
         connectionState.value = "reconnecting";
         await nextTick();
         connectionState.value = "open";

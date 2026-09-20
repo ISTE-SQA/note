@@ -41,6 +41,14 @@ import type { Container } from "@note/protocol";
  * ids, and a page whose stored id still matches is not read again. On a wiki where nothing changed, a
  * pass is one request and no writes.
  *
+ * **It is asked twice, on two timescales, and that is deliberate.** The pass above is a sweep over the
+ * whole window every five minutes; `loadPage` asks the same question about the single page somebody
+ * just opened, before deciding whether to fetch it. Without the second one, a page's freshness was
+ * only ever as good as the last sweep — a page edited on the wiki a minute ago read as current, and
+ * opening it again did not help, because opening it consulted `config` and not the wiki. One page's
+ * revision id is a few hundred bytes, so the reader's copy is checked at the moment a reader is
+ * actually looking at it, and the sweep goes on catching everything nobody has open.
+ *
  * **What is stored is markdown** (`markdown.ts`), translated at fetch time. A page is then a document
  * like any other to everything downstream — sections, search, the agent, an embed in somebody's notes
  * — and none of that has to know what `{|` means.
@@ -902,6 +910,19 @@ export class WikiMirror {
      * own, once, with the pictures it embeds. Its links are *not* followed — a page's links are other
      * rows, which fetch themselves the same way when somebody goes there, and following them would
      * turn opening one page into crawling the wiki.
+     *
+     * **It asks the wiki what this page is at now, first**, and that is the part that changed. It used
+     * to answer from `config` alone: equal revision ids meant "nothing to do", and those ids were
+     * whatever the last listing pass had written — so a page edited upstream read as current for up to
+     * five minutes, and opening it, reopening it and pressing the button beside its title all agreed
+     * that it was. The listing pass is a five-thousand-page sweep on a timer and cannot be run per
+     * open; **this** question is one page and a few hundred bytes, which is the one that can.
+     *
+     * So the sequence is: ask (one small request), reconcile the row with the answer, and fetch only
+     * if the text is now behind. A page nobody edited still writes nothing and still fetches nothing —
+     * `ensureRow` compares before it writes — and the caller gets `upToDate` for it, exactly as before.
+     * What the reader sees meanwhile is the text that is already stored: nothing here takes a page away
+     * in order to find out whether it is the current one.
      */
     async loadPage(pageContainerId: string): Promise<{ fetched: boolean; upToDate: boolean }> {
         const container = await this.deps.client.getContainer(pageContainerId);
@@ -911,26 +932,58 @@ export class WikiMirror {
         }
         return this.serialize(siteId, async () => {
             // Read again inside the queue: a pass that ran while this was waiting may have fetched it.
-            const current = await this.deps.client.getContainer(pageContainerId);
-            // The format too, and only here: a page converted by an older parser is converted again
-            // when somebody opens it, rather than the listing pass re-reading every page on the wiki.
-            if (isCurrent(current) && hasFiles(current) && numberAt(current, "format") === PAGE_FORMAT) {
-                return { fetched: false, upToDate: true };
-            }
+            const stored = await this.deps.client.getContainer(pageContainerId);
             const { settings, source } = await this.open(siteId);
             try {
+                const current = await this.checkPage(siteId, source, stored);
+                // The format too, and only here: a page converted by an older parser is converted again
+                // when somebody opens it, rather than the listing pass re-reading every page on the wiki.
+                if (isCurrent(current) && hasFiles(current) && numberAt(current, "format") === PAGE_FORMAT) {
+                    return { fetched: false, upToDate: true };
+                }
                 const { media } = await this.readTree(siteId);
-                const stored = await this.fetchInto(
+                const written = await this.fetchInto(
                     source,
                     [{ container: current, title: titleOf(current) }],
                     settings,
                     this.filesFor(siteId, source, media)
                 );
-                return { fetched: stored > 0, upToDate: false };
+                return { fetched: written > 0, upToDate: false };
             } finally {
                 await source.close();
             }
         });
+    }
+
+    /**
+     * What the wiki says about one page right now, written onto its row: the update check, for one page.
+     *
+     * The same reconciliation the listing pass does — {@link ensureRow} is literally the same call — over
+     * a window of one, so a page that moved upstream has its `latestRevisionId` brought up to date here
+     * and {@link isCurrent} above tells the truth about it a moment later. Nothing is fetched and, for
+     * the page nobody edited, nothing is written either.
+     *
+     * **A failure here is not a failure to read the page.** The wiki being unreachable is a reason to
+     * show what is stored, not to replace a page somebody is reading with an error — so the answer is
+     * the row as it stands, and if that row has no text the fetch below fails loudly with the same
+     * problem. Three things it deliberately declines to reconcile, all of them the listing pass's:
+     *
+     * - a title the wiki no longer has (deleted or renamed), because a mirror does not delete rows;
+     * - a title that now belongs to a *different* page id, which is a row about something else;
+     * - a page that has become a `#REDIRECT`, which is a signpost and stops being a container at all.
+     */
+    private async checkPage(siteId: string, source: WikiSource, container: Container): Promise<Container> {
+        try {
+            const [stub] = await source.pageStubs([titleOf(container)]);
+            const knownId = numberAt(container, "pageId");
+            if (!stub || stub.redirect || (knownId !== undefined && stub.pageId !== knownId)) {
+                return container;
+            }
+            return await this.ensureRow(siteId, stub, container);
+        } catch (error) {
+            this.deps.logger.warn(`could not check ${titleOf(container)} on the wiki`, error);
+            return container;
+        }
     }
 
     /**

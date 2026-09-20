@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
-import { editedLabel, isMirrored, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
+import { editedLabel, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
 import { registerFinder } from "../lib/finder";
 import { OutlineFrame, documentText } from "@note/editor-document";
 import { maybeContainer } from "@note/plugin-api";
@@ -32,7 +32,13 @@ const source = ref("");
 const loading = ref(true);
 const failure = ref("");
 const refreshing = ref(false);
-/** This page's own text is on its way from the wiki, because opening it is what asks for it. */
+/**
+ * This page is being checked against the wiki, and read again if it has moved — what opening it does.
+ *
+ * One flag for both because they are one request and one wait. It spins the button beside the title,
+ * and only when there is nothing on screen yet does it become a sentence: a reader with a page in
+ * front of them does not need to be told it is being checked, and does need to keep reading it.
+ */
 const fetching = ref(false);
 const site = shallowRef<Container | undefined>(undefined);
 /** Sibling pages, so a link to `Export pipeline` can find the container mirroring it. */
@@ -129,38 +135,46 @@ async function refresh(): Promise<void> {
 }
 
 /**
- * Opening a page that has not been read yet fetches it — once, and only this one (ADR 0023).
+ * Opening a page checks it against the wiki, and fetches it when it is behind (ADR 0023).
  *
- * The tree's rows come from the wiki's page *list*, so most of them have no text until somebody
- * comes here; this is that moment. Nothing else is fetched with it: the links in the page are other
- * rows, and they do the same thing when somebody follows them, which is the difference between a
- * mirror and a crawler.
+ * Two things at once, and they are the same request because they are the same question. The tree's
+ * rows come from the wiki's page *list*, so most of them have no text until somebody comes here; this
+ * is that moment. And a page that *does* have text has it as of whenever it was last read, which is
+ * the other half: the service asks the wiki for this one page's current revision, and reads it again
+ * if somebody has edited it since. Nothing else is fetched either way — the links in the page are
+ * other rows, and they do the same thing when somebody follows them, which is the difference between
+ * a mirror and a crawler.
  *
- * A page whose stored revision is behind the wiki takes the same path, because it is the same
- * request. What this deliberately does *not* do is ask the wiki whether the revision moved — that is
- * the listing pass's job, on its own timer, for the whole site at once.
+ * It used to ask only when the row looked unfetched, from `config` the browser already had. That
+ * config is written by the listing pass, so "is this the current revision?" was answered with an
+ * answer up to five minutes old, and the reader had no way to ask for a newer one short of the button
+ * beside the title — which re-lists the whole site to answer a question about one page. Now the page
+ * on screen is the one the wiki has, and the sweep goes on being the thing that notices edits to
+ * pages nobody is looking at.
  *
- * **"Read yet" means the pictures too**, and it did not, which is the fault this comment is now half
- * about. `isMirrored` compared revision ids and nothing else, so a page whose text was current was
- * "mirrored" with none of its files here — and this is the only thing that ever asks, so those pages
- * never fetched them, on any open. The wiki's own "Fetch every page's text" is exactly that state
- * for a whole site. The service was always ready to answer (`WikiMirror.loadPage` refuses only when
- * the text *and* the files are current); the reader simply never asked. See `lib/config.ts`.
+ * **"Current" means the pictures and the conversion too**, which `isMirrored` is where to read about:
+ * a page whose text is the wiki's but whose files were never mirrored is fetched here as well, and so
+ * is one converted by an older parser (`lib/config.ts`). The service decides all of that — this asks.
  *
- * The page on screen is **not** taken away while that happens. A text-only page is a page somebody
- * can read, and replacing it with "Fetching this page from the wiki…" to go and get its pictures
- * would be a regression dressed as a fix — so the note below is shown only when there is nothing to
- * show, and so is a failure: pictures that could not be fetched leave the text exactly where it was.
+ * The page on screen is **not** taken away while any of it happens. A stored page is a page somebody
+ * can read, and replacing it with "Fetching this page from the wiki…" to go and check on it would be
+ * a regression dressed as a feature — so the note below is shown only when there is nothing to show,
+ * and so is a failure: a check that could not reach the wiki leaves the text exactly where it was.
+ * When the fetch does land, the document's own subscription in {@link load} is what puts it on the
+ * screen, so the words change under the reader without a reload and without them asking twice.
  */
-async function fetchIfMissing(): Promise<void> {
-    if (isMirrored(info.value)) {
-        return;
-    }
+async function syncWithWiki(): Promise<void> {
     fetching.value = true;
     try {
-        await props.ctx.rpc({ containerId: subject.value.id, action: "page" });
-        await load();
-        emit("changed");
+        const answer = (await props.ctx.rpc({ containerId: subject.value.id, action: "page" })) as {
+            fetched?: boolean;
+        };
+        // Only when something actually arrived: this runs on every open, and `changed` costs the host
+        // a re-read of the row (`SiteView`). A wiki nobody edited must be free to open.
+        if (answer?.fetched) {
+            await load();
+            emit("changed");
+        }
     } catch (error) {
         if (!source.value.trim()) {
             failure.value = error instanceof Error ? error.message : String(error);
@@ -180,7 +194,7 @@ async function fetchIfMissing(): Promise<void> {
 const bodyEl = useTemplateRef<HTMLElement>("bodyEl");
 
 onMounted(() => {
-    void load().then(fetchIfMissing);
+    void load().then(syncWithWiki);
     void loadNeighbours();
 
     props.ctx.onDispose(

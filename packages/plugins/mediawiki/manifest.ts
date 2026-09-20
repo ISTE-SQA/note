@@ -25,6 +25,11 @@ import type { PluginManifestInput } from "@note/protocol";
  * kept up to date only from then on. A company wiki has tens of thousands of pages and this is a
  * mirror, not a fork.
  *
+ * **Opening a page asks the wiki about that page**, which is the other half of the same sentence: one
+ * small request for its current revision id, and a fetch only if it moved. The five-minute pass sweeps
+ * the window for pages nobody has open; this is what makes the page in front of somebody the wiki's
+ * current one rather than the last sweep's.
+ *
  * **Wanting all of it is a menu item.** The two `fetch…` actions below are the way to say "keep this
  * whole wiki here", which is a real thing to want — the agent can only read what is mirrored — and
  * they are the only paths in the plugin that ask for everything. They run in the background, pace
@@ -284,11 +289,13 @@ mode, and not through any action here.`
                 },
                 {
                     id: "page",
-                    /** One page's text. What opening an unfetched page does by itself. */
+                    /** One page, checked against the wiki and read again if it moved. What an open does. */
                     risk: "write",
                     name: "Fetch this page's text",
                     icon: "download",
-                    description: "Reads this one page from the wiki. Opening a page that has none does this anyway.",
+                    description:
+                        "Asks the wiki what this page is at now and reads it if it has changed. " +
+                        "Opening a page does this anyway.",
                     permission: "view"
                 }
             ],

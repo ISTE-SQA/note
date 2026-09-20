@@ -189,11 +189,15 @@ const rpc = serveRpc({
         },
 
         /**
-         * The text of one page, because somebody opened it (ADR 0023).
+         * One page, checked against the wiki and read again if it moved (ADR 0023).
          *
-         * Called by the page view when the row it is drawing has no content yet — which, on a wiki
-         * nobody has bulk-fetched, is every row the first time it is opened. Its links are not
-         * followed: they are other rows, and they fetch themselves when somebody goes there.
+         * Called by the page view on every open. On a wiki nobody has bulk-fetched most rows have no
+         * text at all and this is what fills them; for a row that does have text it is one small
+         * request asking whether that text is still what the wiki has. Its links are not followed:
+         * they are other rows, and they fetch themselves when somebody goes there.
+         *
+         * The site-wide listing pass below (`refresh`, and the five-minute timer) is unchanged and
+         * still the thing that notices edits to pages nobody is looking at.
          */
         page: async (envelope: PluginRpcEnvelope) => {
             const container = await service.client.getContainer(envelope.containerId);

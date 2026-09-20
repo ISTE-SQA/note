@@ -154,6 +154,19 @@ export interface WikiSource {
      * instead of the whole wiki.
      */
     listPages(namespace: number, limit: number): Promise<WikiPageStub[]>;
+    /**
+     * What the wiki says about *these* pages right now — ids and revisions, no text.
+     *
+     * {@link listPages} asked about a window; this asks about a page somebody is looking at. Both
+     * answer the same question in the same currency, and the split is about who is waiting: the
+     * listing pass runs on a timer over a whole site, and a reader opening one page cannot be told to
+     * come back in five minutes to find out whether what they are reading is current.
+     *
+     * The cheap half of the pair on purpose. A page whose revision has not moved is answered in a few
+     * hundred bytes and nothing is fetched, which is what makes checking on every open affordable —
+     * the same bargain the listing pass has always made, for one page instead of five thousand.
+     */
+    pageStubs(titles: string[]): Promise<WikiPageStub[]>;
     /** The wikitext of specific pages, fetched in batches. Only ever called for pages that changed. */
     fetchPages(titles: string[]): Promise<WikiPageContent[]>;
     /**

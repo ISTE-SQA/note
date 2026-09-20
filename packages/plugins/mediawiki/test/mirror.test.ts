@@ -163,6 +163,8 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
     const describeCalls: string[][] = [];
     /** Every page asked when it was created, so a test can prove it is asked once and not per pass. */
     const firstEdits: string[] = [];
+    /** Every batch asked "what revision is this page at now?" — the check an open makes. */
+    const stubbed: string[][] = [];
     let listCalls = 0;
     const source: WikiSource = {
         async listFiles(names: string[]): Promise<WikiFileInfo[]> {
@@ -195,6 +197,19 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                 editedAt: editedAt ?? "2026-08-13T10:00:00Z",
                 redirect: redirect === true
             }));
+        },
+        /** The per-page update check: what these pages are at now, without their text. */
+        async pageStubs(titles: string[]): Promise<WikiPageStub[]> {
+            stubbed.push([...titles]);
+            return pages
+                .filter((page) => titles.includes(page.title))
+                .map(({ title, pageId, revisionId, redirect, editedAt }) => ({
+                    title,
+                    pageId,
+                    revisionId,
+                    editedAt: editedAt ?? "2026-08-13T10:00:00Z",
+                    redirect: redirect === true
+                }));
         },
         async fetchPages(titles: string[]): Promise<WikiPageContent[]> {
             fetched.push([...titles]);
@@ -275,6 +290,7 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
     return {
         source,
         fetched,
+        stubbed,
         searched,
         downloaded,
         memberCalls,
@@ -449,6 +465,101 @@ describe("the wiki mirror", () => {
         const second = await mirror.loadPage(glossary.id);
 
         expect(second).toEqual({ fetched: false, upToDate: true });
+        expect(wiki.fetched).toEqual([["Glossary"]]);
+        // Asked both times and read once, which is the bargain: the check is a revision id, and a
+        // page nobody edited costs that and nothing else.
+        expect(wiki.stubbed).toEqual([["Glossary"], ["Glossary"]]);
+    });
+
+    /**
+     * **Opening a page asks the wiki about that page**, which is the whole of this change.
+     *
+     * Before it, freshness was whatever the last listing pass had written: a page edited upstream
+     * read as current until the five-minute sweep came round, and opening it again did not help
+     * because opening it consulted `config` rather than the wiki. Note what this test does *not* do —
+     * there is no `syncSite` between the edit and the second open, so nothing but the open itself can
+     * have noticed.
+     */
+    it("reads a page again when the wiki has moved past it, without waiting for a listing pass", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+        await mirror.loadPage(glossary.id);
+        expect(platform.content.get(glossary.id)).toBe("## Terms\n");
+
+        // Somebody edits it on the wiki. The listing pass is not run.
+        wiki.pages[0]!.revisionId = 6;
+        wiki.pages[0]!.editedAt = "2026-09-21T09:00:00Z";
+        wiki.pages[0]!.wikitext = "== Terms ==\n\nA '''page''' is a page.";
+
+        const reopened = await mirror.loadPage(glossary.id);
+
+        expect(reopened).toEqual({ fetched: true, upToDate: false });
+        expect(platform.content.get(glossary.id)).toBe("## Terms\n\nA **page** is a page.\n");
+        expect(readPage(platform.containers.get(glossary.id)!)).toMatchObject({ revisionId: 6, latestRevisionId: 6 });
+        // The row carries the wiki's date for the new revision, not this instance's clock (ADR 0184).
+        expect(platform.containers.get(glossary.id)!.sourceUpdatedAt).toBe("2026-09-21T09:00:00Z");
+        expect(wiki.fetched).toEqual([["Glossary"], ["Glossary"]]);
+        // One page asked about, and no listing: an open is about the page somebody opened.
+        expect(wiki.stubbed).toEqual([["Glossary"], ["Glossary"]]);
+        expect(wiki.listCalls).toBe(1);
+    });
+
+    /**
+     * A wiki that cannot be reached is a reason to show what is stored, not to take a page away.
+     *
+     * The check is an extra request on a path that used to make none, so its failure mode is the part
+     * worth pinning down: a reader with a mirrored page in front of them gets the page, and the only
+     * trace is a line in the log.
+     */
+    it("keeps showing the stored page when the wiki cannot be checked", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+        await mirror.loadPage(glossary.id);
+
+        wiki.source.pageStubs = async () => {
+            throw new Error("the wiki is down");
+        };
+        const reopened = await mirror.loadPage(glossary.id);
+
+        expect(reopened).toEqual({ fetched: false, upToDate: true });
+        expect(platform.content.get(glossary.id)).toBe("## Terms\n");
+    });
+
+    /**
+     * A page that became a `#REDIRECT` is the listing pass's business, not an open's.
+     *
+     * A redirect never becomes a container — it is an entry in the site's `redirects` map — so the one
+     * thing an open must not do is fetch a signpost into the row that used to be the page. It leaves
+     * it alone and the next pass sorts it out.
+     */
+    it("leaves a page that has turned into a redirect to the listing pass", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+        await mirror.loadPage(glossary.id);
+
+        wiki.pages[0]!.revisionId = 6;
+        wiki.pages[0]!.redirect = true;
+        wiki.pages[0]!.wikitext = "#REDIRECT [[Terms]]";
+
+        const reopened = await mirror.loadPage(glossary.id);
+
+        expect(reopened).toEqual({ fetched: false, upToDate: true });
+        expect(platform.content.get(glossary.id)).toBe("## Terms\n");
         expect(wiki.fetched).toEqual([["Glossary"]]);
     });
 

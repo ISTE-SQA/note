@@ -229,3 +229,4 @@ Nothing outstanding.
 | [0193](0193-a-search-reads-the-path-and-marks-the-name.md)                     | A search reads the path, and marks the name                                                              | accepted   |
 | [0195](0195-a-revoked-container-is-pushed-as-unreadable.md)                    | A revoked container is pushed as unreadable, and a copy forgets it                                       | accepted   |
 | [0196](0196-deleting-mail-for-good-is-the-owners.md)                           | Deleting mail for good is the account owner's                                                            | accepted   |
+| [0199](0199-opening-a-wiki-page-checks-it.md)                                  | Opening a wiki page asks the wiki about that page                                                        | accepted   |

@@ -850,6 +850,55 @@ export class MediaWikiSource implements WikiSource {
             }));
     }
 
+    /**
+     * The current revision of named pages, without their text.
+     *
+     * `listPages` for one page instead of a namespace: same properties, same `prop=revisions|info`,
+     * and the answer is a few hundred bytes whatever the page weighs. That is the point of it — a
+     * reader opening a mirrored page asks this before deciding whether anything needs fetching, and
+     * an open that finds nothing changed has cost one small request and no writes.
+     *
+     * `prop=info` for `redirect` for the same reason `listPages` asks for it: a page that has become
+     * a signpost since it was mirrored must be recognisable without reading it.
+     *
+     * A title the wiki does not have comes back `missing` and is simply absent from the answer, which
+     * is how a caller learns that a page was deleted or renamed upstream.
+     */
+    async pageStubs(titles: string[]): Promise<WikiPageStub[]> {
+        if (titles.length === 0) {
+            return [];
+        }
+        await this.ensureLogin();
+        const out: WikiPageStub[] = [];
+        // Fifty per request, the API's batch limit, exactly as `fetchPages` below.
+        for (let start = 0; start < titles.length; start += 50) {
+            const batch = titles.slice(start, start + 50);
+            const response = await this.call({
+                action: "query",
+                titles: batch.join("|"),
+                prop: "revisions|info",
+                rvprop: "ids|timestamp"
+            });
+            for (const page of pagesOf(response)) {
+                const revision = page.revisions?.[0];
+                if (page.missing !== undefined || page.pageid === undefined || !page.title) {
+                    continue;
+                }
+                if (revision?.revid === undefined) {
+                    continue;
+                }
+                out.push({
+                    pageId: page.pageid,
+                    title: page.title,
+                    revisionId: revision.revid,
+                    editedAt: revision.timestamp ?? "",
+                    redirect: page.redirect !== undefined
+                });
+            }
+        }
+        return out;
+    }
+
     async fetchPages(titles: string[]): Promise<WikiPageContent[]> {
         await this.ensureLogin();
         const out: WikiPageContent[] = [];

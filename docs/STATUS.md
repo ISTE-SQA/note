@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — opening a wiki page checks that page against the wiki (ADR 0199).**
+
+Reported by eye: a page edited on the wiki still read as current when it was opened here, and
+opening it again did not help. Freshness was entirely the listing pass's — `latestRevisionId` is
+written by a five-thousand-title sweep every five minutes, and an open compared the stored revision
+to _that_ without ever asking the wiki. The only way to refresh one page was the button beside its
+title, which re-lists the whole site.
+
+`WikiSource` gained `pageStubs(titles)` — `listPages` over a window of one, `prop=revisions|info`,
+a few hundred bytes — and `WikiMirror.loadPage` asks it first: reconcile the row through the same
+`ensureRow` the pass uses, then fetch only if the text is behind, the pictures were never mirrored,
+or the markdown is an older conversion. `PageView` calls it on every open instead of only when the
+row looks empty, the stored text stays on screen while it runs, and the document subscription puts
+the new words up without a reload. Identity questions — a deleted page, a title that now belongs to
+another page id, a page turned into a `#REDIRECT` — are still the listing pass's alone.
+
+Verified against the dev stack and the test wiki in `note-test-mediawiki-1`: mirror a site, open
+`Glossary`, edit it through `maintenance/run.php edit`, open it again with **no** listing pass in
+between — `{fetched: true}`, and the new text in `GET /api/containers/:id/text`. Then the same thing
+in Chromium against 4242: revision 12 on screen, an edit on the wiki, reopen, revision 13 and the new
+paragraph, nothing pressed. An unchanged page writes nothing and fetches nothing, which the unit
+suite pins (`stubbed` twice, `fetched` once).
+
 **2026-09-21 — cluster6 on `v1.0.14`.**
 
 Applied from this box: 12 changed, 0 destroyed, and the plan touched only the twelve image digests

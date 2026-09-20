@@ -375,8 +375,10 @@ Nothing renews it.
 on 2026-09-18 put cluster6 back on `192.0.2.12` and `note.cluster6.internal` — the section below,
 which was written as the answer for an instance with no DNS name, is once again what cluster6 itself
 does, and the values in `terraform.tfvars` here are those. The HARICA Secret is untouched in the
-cluster and DNS still points the real name at .251, which no Service claims; restoring the move is
-the four values in the paragraph above and an apply. `docs/STATUS.md` has the state of it.
+cluster and DNS still points the real name at .251, which no Service claims — and which does not
+route at the moment, which is what the move back was for. The switch is wanted again in the week of
+2026-09-21; until then .212 is the address on purpose. Restoring it is the four values in the
+paragraph above and an apply. `docs/STATUS.md` has the state of it.
 
 ### Serving on an address, with a CA of the instance's own
 

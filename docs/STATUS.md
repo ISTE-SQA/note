@@ -11,14 +11,22 @@ hosts-file name. That is what is live: Gateway `note` at **192.0.2.12**, listene
 `PUBLIC_ORIGIN` is `https://note.cluster6.internal`. ADR 0198 is not withdrawn; it is simply not in
 effect on the cluster.
 
-**The real name now answers nothing.** `note.example.org` still resolves in DNS to
-192.0.2.51 and the HARICA certificate is still sitting untouched in the `note-tls` Secret, valid
-to 2027-04-03 — but no Service in the cluster claims .251 any more. So **desktop 1.0.18, the newest
-published installer, cannot reach the instance at all**: its baked address is the real name, and the
-entry above is right that an installed app's address cannot be changed from the server. Every machine
-that wants in is back on the hosts entry and the instance CA until this is decided one way or the
-other. Restoring the real name is the four values ADR 0198 names — `public_host`,
-`gateway_load_balancer_ip`, `tls_secret_name = "note-tls"`, `tls_ca_secret_name = ""` — and an apply.
+**This is deliberate for now, and .212 is where it stays this week.** The routing to
+192.0.2.51 is broken upstream of the cluster, which is what the move back was for; the switch to
+the real name is wanted again **in the week of 2026-09-21**, once that routing works. Do not restore
+it before then — it is four values and an apply, not a thing to get ahead of.
+
+`note.example.org` still resolves in DNS to 192.0.2.51 and the HARICA certificate
+is still sitting untouched in the `note-tls` Secret, valid to 2027-04-03 — but no Service in the
+cluster claims .251, and the address does not route anyway. So **desktop 1.0.18, the newest published
+installer, cannot reach the instance on its baked address**. That is known and is not blocking: the
+address can be set by hand on a first run, and has been. No 1.0.19 for `note.cluster6.internal` —
+building one would be an installer for an address that is meant to stop being used next week.
+
+When the switch happens, it is the four values ADR 0198 names — `public_host`,
+`gateway_load_balancer_ip`, `tls_secret_name = "note-tls"`, `tls_ca_secret_name = ""` — an apply, and
+then a desktop release, because ADR 0101's rule applies: the main process reaches nobody until an
+installer is built and published.
 
 **The state files.** The other workstation had forked the state (same lineage, its serial 175 against
 the 244 this box held) and applied against its fork, so the `terraform.tfstate` here described a

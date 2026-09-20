@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — cluster6 on `v1.0.14`.**
+
+Applied from this box: 12 changed, 0 destroyed, and the plan touched only the twelve image digests
+and the `note/revision` annotation — the Gateway, the TLS Secrets and the database were not in it.
+All twelve running digests were compared against the registry's `v1.0.14` afterwards and match;
+every pod is healthy with no restarts; `/api/health` is `ok` and the shell is 200 on
+`https://note.cluster6.internal`.
+
+**No migration came with it**, and that was checked rather than read off the log. The migrate Job
+prints `Migrations applied.` whether or not it applied anything, so the answer is in the database:
+`drizzle.__drizzle_migrations` still holds 8 rows with the newest at 2026-09-17 15:43, which is the
+`0000_init` + `0001`–`0007` this checkout knows about.
+
+**No desktop build, and here is the whole of the evidence for that.** The shell v1.0.14 serves still
+emits `"contract": 3` in `native-contract.json`, and the published 1.0.18's `preload.cjs` declares
+`contract = 5`, so 1.0.18 is not refused. What that does **not** prove is that the main process is
+unchanged — a fix in `main.ts` needs an installer whatever the contract says, and this box could not
+look, for the reason below.
+
+**The releases are cut on GitLab, and this checkout cannot see them.** `v1.0.14` is built from
+a commit that is in no ref here: `origin` is `github.com/nk-coding/note` and its `main` is at
+`0f1b5301`, the docs commit from the v1.0.13 deploy. The GitLab project is where the tags and the
+pipeline live, and the only credential in `terraform.tfvars` is the registry deploy token, which is
+registry-scoped — `git ls-remote` against the project answers **403, "You are not allowed to download
+code"**. So a deploy from this box can point the cluster at a tag whose source it cannot read. It
+worked here because the image labels carry `org.opencontainers.image.revision` and the cluster and
+the registry can both be interrogated, but "is a desktop build necessary" is only answerable from the
+contract number until this box can fetch from GitLab — a token with `read_repository`, or a push of
+GitLab's `main` to the GitHub remote, closes it.
+
 **2026-09-20 — cluster6 on `v1.0.13`.**
 
 Built by the pipeline from `07d2cd08` and applied from this box. All twelve running digests were

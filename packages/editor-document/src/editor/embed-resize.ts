@@ -30,6 +30,21 @@ import { decodeEmbed, encodeEmbed, encodeWidth, MIN_WIDTH, widthTail } from "@no
 /** The class on the handle. Restated from the shell's `.note-resizer` — see `style.css`. */
 const GRIP = "cm-note-size-grip";
 
+/**
+ * Which edge a handle is, and therefore what a drag of it means.
+ *
+ * `inline` is the trailing edge and the only one a *box* has: a table given more height is a table
+ * with more air under it, and a page of a PDF is as tall as the page, so there is nothing for a
+ * bottom edge to decide. A **picture** is the exception and the reason the other two exist — its two
+ * dimensions are one number, so dragging its bottom edge or its corner is as meaningful as dragging
+ * its side, and a picture that could only be resized sideways is one that reads as half-draggable.
+ *
+ * All three still write a **width**, because that is all the document stores (`EmbedRef.width`,
+ * `{width=…}`). The height follows from the picture, which is what `keepsAspect` promises; nothing
+ * here has to know what an aspect ratio is beyond the one it measures when the pointer goes down.
+ */
+export type GripEdge = "inline" | "block" | "corner";
+
 export interface SizeGripOptions {
     /** The element being sized, so a drag starts from the width it has rather than from a guess. */
     measure(): HTMLElement | null | undefined;
@@ -37,6 +52,27 @@ export interface SizeGripOptions {
     preview(width: number | undefined): void;
     /** The drag is over, or the handle was double-clicked: write it down. */
     commit(width: number | undefined): void;
+    /** Defaults to `inline`, which is the only handle anything but a picture gets. */
+    edge?: GripEdge;
+}
+
+/**
+ * How much wider the thing got, from how far the pointer moved.
+ *
+ * The side is the pointer's own horizontal travel. The bottom edge is the same question asked of the
+ * other axis and answered through the proportions measured when the drag began. The corner is the
+ * pointer's travel **projected onto the diagonal** it is dragging along — not the larger of the two
+ * axes, which snaps between them as the hand wobbles, and not their sum, which moves the picture at
+ * twice the speed of the hand along a 45° drag.
+ */
+function widthDelta(edge: GripEdge, dx: number, dy: number, width: number, height: number): number {
+    if (edge === "inline" || height <= 0) {
+        return dx;
+    }
+    if (edge === "block") {
+        return (dy * width) / height;
+    }
+    return ((dx * width + dy * height) * width) / (width * width + height * height);
 }
 
 /**
@@ -49,8 +85,11 @@ export interface SizeGripOptions {
  * to leave the four pixels it started on.
  */
 export function createSizeGrip(options: SizeGripOptions): HTMLElement {
+    const edge = options.edge ?? "inline";
     const grip = document.createElement("span");
-    grip.className = GRIP;
+    // The modifier is always there, including on the side handle, so the stylesheet says where each
+    // one stands in a rule of its own rather than one of them inheriting the shared rule's position.
+    grip.className = `${GRIP} ${GRIP}-${edge}`;
     grip.setAttribute("aria-hidden", "true");
     grip.setAttribute("data-tip", "Drag to resize · double-click to reset");
 
@@ -71,12 +110,18 @@ export function createSizeGrip(options: SizeGripOptions): HTMLElement {
         if (!element || frame <= 0) {
             return;
         }
-        const from = event.clientX;
-        const start = element.getBoundingClientRect().width;
+        const fromX = event.clientX;
+        const fromY = event.clientY;
+        // Measured once, at the top of the gesture. The proportions are read off what is on screen
+        // rather than declared, because the only thing that knows how tall a picture is at this width
+        // is the picture — and re-reading them mid-drag would feed the resize its own output.
+        const box = element.getBoundingClientRect();
+        const start = box.width;
         let chosen = percentOf(start, frame);
 
         const move = (moved: PointerEvent): void => {
-            chosen = percentOf(start + (moved.clientX - from), frame);
+            const delta = widthDelta(edge, moved.clientX - fromX, moved.clientY - fromY, box.width, box.height);
+            chosen = percentOf(start + delta, frame);
             options.preview(chosen);
         };
         const done = (): void => {
@@ -97,6 +142,19 @@ export function createSizeGrip(options: SizeGripOptions): HTMLElement {
 }
 
 /**
+ * All three handles for one resizable thing, in the order they are drawn.
+ *
+ * The corner last, so that where it overlaps the other two it is the one under the pointer — the
+ * diagonal is the gesture somebody aiming at a corner means, and the two edges are what they get if
+ * they miss. Whether the bottom edge and the corner are *visible* is the stylesheet's decision and
+ * the host's answer: only something that keeps its proportions has a height worth dragging, and it
+ * says so with `data-note-embed-aspect` (`EmbedShape.keepsAspect`).
+ */
+export function createSizeGrips(options: Omit<SizeGripOptions, "edge">): HTMLElement[] {
+    return (["inline", "block", "corner"] as const).map((edge) => createSizeGrip({ ...options, edge }));
+}
+
+/**
  * What 100% means: the width of the editor's content column.
  *
  * Asked of the element's own layout rather than of the view, because the same handle is used inside a
@@ -113,7 +171,22 @@ function percentOf(width: number, frame: number): number {
     return Math.min(100, Math.max(MIN_WIDTH, Math.round((width / frame) * 100)));
 }
 
-/** Applies a chosen width to an element, or takes it off again and lets the stylesheet decide. */
+/**
+ * Applies a chosen width to an element, or takes it off again and lets the stylesheet decide.
+ *
+ * ## And tells whatever is mounted inside that it has been given one
+ *
+ * `--note-embed-inline-size` is the third thing written here, and it is the half of a resize that
+ * happens on the other side of a shadow boundary. A container that sizes itself — a picture, which is
+ * the only one so far (`EmbedShape.keepsAspect`) — draws at its own width by default, which is right
+ * until somebody drags the handle: the card then got wider and the picture stayed where it was, so
+ * the handle on the picture's edge was a handle that did nothing in the direction that grows.
+ *
+ * A custom property, because that is the one thing that crosses a shadow root, and the same mechanism
+ * `--cm-note-embed-drawn-*` and `--cm-note-embed-menu-shown` already use. `100%` rather than the
+ * percentage itself: what the container is being told is *fill what you were given*, and it has been
+ * given the card, not the page.
+ */
 export function showWidth(element: HTMLElement | null | undefined, width: number | undefined): void {
     if (!element) {
         return;
@@ -123,6 +196,7 @@ export function showWidth(element: HTMLElement | null | undefined, width: number
     // back down. Somebody who drags a diagram out to the full page means the full page.
     element.style.inlineSize = width === undefined ? "" : `${width}%`;
     element.style.maxInlineSize = width === undefined ? "" : `${width}%`;
+    element.style.setProperty("--note-embed-inline-size", width === undefined ? "auto" : "100%");
 }
 
 /**

@@ -1240,14 +1240,38 @@ function placeholder(message: string): HTMLElement {
  * Both lookups can miss, and a miss is not an error. The type is unknown until the container row has
  * been fetched, and `embedChrome` is unknown until the plugin that declares the type has loaded; both
  * fall back to `card`, which is the documented default and the safer thing to draw.
+ *
+ * The type gets the last word about *this one instance* through `ContainerTypeImpl.embedShape`, which
+ * is asked here because this is where both halves of the question are in hand: the row, and the page
+ * it is being drawn on. It is how a screenshot pasted into a document is a picture and the same file
+ * embedded elsewhere is a card.
  */
-type EmbedShape = { chrome: "card" | "none"; size: "natural" | "measure" | "page" };
+type DrawnShape = { chrome: "card" | "none"; size: "natural" | "measure" | "page"; keepsAspect: boolean };
 
-async function embedShapeFor(containerId: string): Promise<EmbedShape> {
+const CARD: DrawnShape = { chrome: "card", size: "measure", keepsAspect: false };
+
+/**
+ * Whether the container drawn here is filed **under the one it is being drawn inside** — the
+ * `contained` half of `ContainerTypeImpl.embedShape`.
+ *
+ * The same second half {@link isAPage} asks, and asked the same way and for the same reason: the type
+ * says what a kind of thing can be, and where the instance is filed says whether this one is it. A
+ * screenshot pasted into a page is a child of that page; the same picture embedded on a second page
+ * is a file that lives elsewhere, and a card is how the reader is told so.
+ *
+ * `undefined` for an element that names no container above it — a mail body, a fragment the render
+ * service is drawing on its own — which is `false`, the answer everything had before any of this.
+ */
+function containedIn(container: { id: string; parentId: string | null }, element: HTMLElement): boolean {
+    const host = containerChain(element).find((id) => id !== container.id);
+    return host !== undefined && host === container.parentId;
+}
+
+async function embedShapeFor(containerId: string, element: HTMLElement | undefined): Promise<DrawnShape> {
     try {
         const container = containersById.get(containerId) ?? (await findContainer(containerId));
         if (!container) {
-            return { chrome: "card", size: "measure" };
+            return CARD;
         }
         await ensurePluginsLoaded();
         const impl = containerTypeFor(container.type)?.impl;
@@ -1255,12 +1279,19 @@ async function embedShapeFor(containerId: string): Promise<EmbedShape> {
         // different container" about something that is part of this one (ADR 0084). Still separately
         // settable — a citation is drawn without a card because it is prose, and is not a block.
         const chrome = impl?.embedChrome ?? (impl?.partOfPage === true ? "none" : "card");
-        return { chrome, size: impl?.embedSize ?? "measure" };
+        const shape = { chrome, size: impl?.embedSize ?? "measure", keepsAspect: false };
+        // The type's last word, about this one row in this one place (`ContainerTypeImpl.embedShape`).
+        // A file is the type this exists for: what it holds was decided by whoever uploaded into it.
+        const refined = impl?.embedShape?.({
+            container,
+            contained: element !== undefined && containedIn(container, element)
+        });
+        return refined ? { ...shape, ...refined } : shape;
     } catch {
         // Forbidden, deleted, or a registry that will not load. `EmbeddedContainer` renders the
         // placeholder for the first two, and a placeholder wants the card — at the width of a card,
         // since a sentence about not being allowed to look is prose in a box like any other.
-        return { chrome: "card", size: "measure" };
+        return CARD;
     }
 }
 
@@ -1326,13 +1357,42 @@ const ui: UiApi = {
         // A reference is a badge and is never in a card; otherwise the host's opinion wins if it has
         // one, because a host that draws its own caption knows something the type cannot: that the
         // shell's would be the second one on screen.
-        const shape = await embedShapeFor(containerId);
+        //
+        // **Asked of a connected element**, because half the answer is where on the page this is:
+        // whether the container is filed under the one it is being drawn inside (`embedShapeFor`).
+        // A CodeMirror widget builds its DOM before the editor inserts it, so the wait below is the
+        // same one the recursion guard already needed, moved up to where the first question is asked.
+        const mounts = options?.mode !== "reference";
+        // It fails **closed**, and that is the part worth keeping. An element that never joins the
+        // page cannot be asked what is above it, so there is no chain to check and no way to know
+        // whether mounting here recurses; mounting anyway would spawn an embed that does the same,
+        // detached and invisible, for as long as there is memory. Refusing costs nothing in exchange,
+        // because an element outside the document renders to nobody either way.
+        if (mounts && !(await whenConnected(element))) {
+            drawn();
+            root.replaceChildren(placeholder("This embed could not be placed on the page."));
+            return () => root.replaceChildren();
+        }
+        const shape = await embedShapeFor(containerId, mounts ? element : undefined);
         const chrome = options?.mode === "reference" ? "none" : (options?.chrome ?? shape.chrome);
         element.dataset.noteEmbedChrome = chrome;
         // How wide the type wants to be, said the same way and read by the same stylesheet
         // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence: it takes the line it
         // is in and is never capped, whatever the type it names would say about its own card.
         element.dataset.noteEmbedSize = options?.mode === "reference" ? "page" : shape.size;
+        /*
+         * And whether what is about to be drawn keeps its proportions (`EmbedShape.keepsAspect`).
+         *
+         * Read by the editor, which is the only host that offers a resize: a picture is dragged from
+         * its bottom edge and its corner as well as its side, and everything else is a box whose
+         * height is nobody's to choose. Said on the element rather than passed in for the reason the
+         * two above are — the handles are drawn *outside* this shadow root, by the host.
+         */
+        if (shape.keepsAspect && options?.mode !== "reference") {
+            element.dataset.noteEmbedAspect = "";
+        } else {
+            delete element.dataset.noteEmbedAspect;
+        }
 
         /*
          * Whether there is anything to draw, said on the element the caller owns.
@@ -1370,17 +1430,6 @@ const ui: UiApi = {
         // write — the badge is how you point at the page you are on. Guarding it was a real bug: a
         // container dropped into itself is *deliberately* degraded to a reference, and this then
         // replaced that reference with a message about embedding, which is not what it was.
-        const mounts = options?.mode !== "reference";
-        // It fails **closed**, and that is the part worth keeping. An element that never joins the
-        // page cannot be asked what is above it, so there is no chain to check and no way to know
-        // whether mounting here recurses; mounting anyway would spawn an embed that does the same,
-        // detached and invisible, for as long as there is memory. Refusing costs nothing in exchange,
-        // because an element outside the document renders to nobody either way.
-        if (mounts && !(await whenConnected(element))) {
-            drawn();
-            root.replaceChildren(placeholder("This embed could not be placed on the page."));
-            return () => root.replaceChildren();
-        }
         if (mounts && containerChain(element).includes(containerId)) {
             drawn();
             root.replaceChildren(placeholder("This container is already open further up; it cannot embed itself."));

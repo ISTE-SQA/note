@@ -1,4 +1,4 @@
-import type { CapabilityDeclaration, ExportOffer, PermissionLevel, RenderMode } from "@note/protocol";
+import type { CapabilityDeclaration, Container, ExportOffer, PermissionLevel, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import type { ContainerContext, PluginContext } from "./context.js";
 import type { ContainerNavigation } from "./navigation.js";
@@ -142,6 +142,41 @@ export interface ContainerRef {
     hasChildren?: boolean;
 }
 
+/** One embedded container, as much of it as {@link ContainerTypeImpl.embedShape} is asked about. */
+export interface EmbeddedInstance {
+    /** The row itself, config and all — which for a file is the only thing that says what it holds. */
+    container: Container;
+    /**
+     * Whether this one is filed **under the container it is embedded in**: made here, living here,
+     * and shown nowhere else.
+     *
+     * False for the same container embedded a second time somewhere else, and false whenever the host
+     * cannot tell — an embed in a surface that names no container of its own. Getting it wrong in that
+     * direction draws the card, which is what everything had before any of this.
+     */
+    contained: boolean;
+}
+
+/** How a host frames one embedded instance. Every field falls back to the type's own answer. */
+export interface EmbedShape {
+    chrome?: "card" | "none";
+    size?: "natural" | "measure" | "page";
+    /**
+     * Whether what this draws keeps its proportions.
+     *
+     * A picture does, and nothing else in the product does: a table given half the width is the same
+     * table with narrower columns, and a page of a PDF is as tall as the page. Saying so lets a host
+     * offer the resize a picture wants — from the bottom edge and the corner as well as the side,
+     * with the other dimension derived — instead of the one a box wants.
+     *
+     * It is also a promise about how the drawing behaves when it is *given* a size: a type that says
+     * yes must fill the width it is handed rather than sit at its own in the corner of it, or the
+     * handle on its edge would be a handle attached to nothing. `--note-embed-inline-size` is how the
+     * host hands one over; see `editor-document/src/editor/embed-resize.ts`.
+     */
+    keepsAspect?: boolean;
+}
+
 export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNavigation {
     type: string;
     /**
@@ -221,6 +256,25 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * written into the document and overrides this (`EmbedRef.width`).
      */
     embedSize?: "natural" | "measure" | "page";
+    /**
+     * The same three questions asked about **this one instance**, when the type alone cannot answer
+     * them.
+     *
+     * `embedChrome` and `embedSize` are properties of a *kind of thing*, and for most types that is
+     * the whole story: a drawing is a drawing. A file is not. What a file container holds is decided
+     * by whoever uploaded into it, and a screenshot pasted into a page is a different object from a
+     * spreadsheet linked into one — the first is part of the page and wants nothing drawn around it,
+     * the second is a file somewhere else and wants the card that says so.
+     *
+     * The same split `partOfPage` already documents, and the second half of it is the same fact:
+     * **where this one is filed**. {@link EmbeddedInstance.contained} is the host's answer to that,
+     * read off the page rather than inferred, because "the page it is on" is a fact about the DOM.
+     *
+     * Whatever is left out falls back to `embedChrome`, `embedSize` and "no". Returning nothing at all
+     * is the same as leaving every field out, which is what a type says about an instance it has no
+     * special opinion on.
+     */
+    embedShape?(instance: EmbeddedInstance): EmbedShape | undefined;
     /**
      * Whether a container of this type takes a **container dropped into its body**: dragging a
      * sidebar row onto an open document puts the container in the text where it landed, and onto a

@@ -3,7 +3,7 @@ import FileView from "./views/FileView.vue";
 import { readerFor, whenReader } from "./lib/readers";
 import "./style.css";
 import { manifest } from "../manifest";
-import { extensionOf, isPdf, readFileConfig } from "./lib/config";
+import { extensionOf, isImage, isPdf, readFileConfig } from "./lib/config";
 import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
 import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import { defaultExportOffers, type ExportOffer } from "@note/protocol";
@@ -43,6 +43,36 @@ const file: ContainerTypeImpl = {
      */
     render(): Component {
         return FileView;
+    },
+
+    /**
+     * **A picture pasted into a page is not a file embedded in one** (§7.1).
+     *
+     * Everything else this type holds is a thing with a life of its own — a contract, a scan, an
+     * archive — and the card around it is the sentence that says so: here is a file, it is called
+     * this, it lives there. A screenshot pasted into a document is none of that. It was made by the
+     * gesture that put it there, it is filed under the page, it appears nowhere else, and a frame
+     * with a caption strip naming it "Pasted image 2026-09-21 14.02.11.png, in this document" is
+     * chrome around something the reader can already see. So: no card, the size of the picture, and
+     * the handles a picture wants.
+     *
+     * Both halves have to be true. `contained` is the instance half — the same picture embedded on a
+     * *second* page is a file that lives elsewhere, and the card is how the reader is told so — and
+     * it is the host's answer, because where a thing is filed relative to where it is drawn is not
+     * something this plugin can see. An image is the type half: a PDF has pages and a zip has
+     * nothing to draw, and neither of them is a picture whose proportions mean anything.
+     *
+     * `natural`, and not `measure`, because a picture *is* finished at its own width: given the
+     * page it would either sit in the corner of an empty box or be blown up past its own resolution.
+     * The person dragging the handle still has the last word (`EmbedRef.width`), and past that width
+     * the picture does fill what it is given — see `FileView`'s `--note-embed-inline-size`.
+     */
+    embedShape({ container, contained }) {
+        const config = readFileConfig(container);
+        if (!contained || !config || !isImage(config.contentType)) {
+            return undefined;
+        }
+        return { chrome: "none", size: "natural", keepsAspect: true };
     },
 
     /**

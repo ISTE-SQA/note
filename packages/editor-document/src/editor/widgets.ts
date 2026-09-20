@@ -1,7 +1,7 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { Line } from "@codemirror/state";
 import { findAllMarked, findEntry } from "./embed-nav.js";
-import { createSizeGrip, setEmbedWidth, setImageWidth, showWidth } from "./embed-resize.js";
+import { createSizeGrips, setEmbedWidth, setImageWidth, showWidth } from "./embed-resize.js";
 import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu, type MenuItem } from "./menu.js";
@@ -343,13 +343,15 @@ export class ImageWidget extends WidgetType {
             return image;
         }
         // Wrapped only where it can be resized. The box shrinks to the picture — `inline-block` with
-        // no width of its own — so the handle on its trailing edge is the picture's edge, whatever
-        // width the picture has been given.
+        // no width of its own — so the handles on its edges are the picture's edges, whatever width
+        // the picture has been given.
         const box = document.createElement("span");
         box.className = "cm-note-image-box";
         box.appendChild(image);
-        box.appendChild(
-            createSizeGrip({
+        // All three, unconditionally: this widget *is* a picture, so there is no instance of it whose
+        // height is not decided by its width.
+        box.append(
+            ...createSizeGrips({
                 measure: () => image,
                 preview: (width) => showWidth(image, width),
                 commit: (width) => setImageWidth(view, box, width)
@@ -1121,8 +1123,13 @@ export class EmbedWidget extends WidgetType {
                 // was sliding aside on hover to make room for nothing at all.
                 host.dataset.noteEmbedMenu = "";
                 const wrapper = root;
-                root.appendChild(
-                    createSizeGrip({
+                // Three handles for every card, and the stylesheet shows the two that mean something
+                // only where the container said its proportions are fixed (`data-note-embed-aspect`).
+                // Drawn now rather than when that answer arrives, because it arrives asynchronously —
+                // the shell has to fetch the row and load the plugin — and a control that appears a
+                // beat after the thing it belongs to is a control nobody trusts.
+                root.append(
+                    ...createSizeGrips({
                         measure: () => host,
                         preview: (width) => showWidth(host, width),
                         commit: (width) => setEmbedWidth(view, wrapper, width)

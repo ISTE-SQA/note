@@ -1192,11 +1192,7 @@
  */
 .cm-note-size-grip {
     position: absolute;
-    inset-block: var(--cm-note-embed-drawn-top, 0.5rem) var(--cm-note-embed-drawn-bottom, 0.5rem);
-    inset-inline-end: var(--cm-note-embed-drawn-right, 0px);
     z-index: 3;
-    inline-size: 1px;
-    cursor: col-resize;
     /*
      * Inert until the card is under the pointer or selected, or an eight-pixel strip of invisible
      * handle runs down the edge of every embed in the document, swallowing clicks meant for the last
@@ -1205,8 +1201,51 @@
     pointer-events: none;
 }
 
+.cm-note-size-grip-inline {
+    inset-block: var(--cm-note-embed-drawn-top, 0.5rem) var(--cm-note-embed-drawn-bottom, 0.5rem);
+    inset-inline-end: var(--cm-note-embed-drawn-right, 0px);
+    inline-size: 1px;
+    cursor: col-resize;
+}
+
+/*
+ * The same handle on the **bottom** edge, and the corner between the two.
+ *
+ * Only something that keeps its proportions gets them: a picture's height is its width, so all three
+ * gestures are the one number the document stores, while a table given more height is a table with
+ * air under it and a PDF page is as tall as the page. The host says which is which with
+ * `data-note-embed-aspect` (`EmbedShape.keepsAspect`); see the visibility rule further down.
+ */
+.cm-note-size-grip-block {
+    inset-inline: var(--cm-note-embed-drawn-left, 0px) var(--cm-note-embed-drawn-right, 0px);
+    inset-block-end: var(--cm-note-embed-drawn-bottom, 0.5rem);
+    block-size: 1px;
+    cursor: row-resize;
+}
+
+/*
+ * **Straddling the corner, not sitting inside it**, which is the whole of what makes this safe on a
+ * small picture.
+ *
+ * It was inside at first — a square in the bottom-right of what was drawn — and for a picture the
+ * size of an icon that square *is* the picture: a 24px favicon in a line of prose has its centre
+ * exactly where a 12px handle's top-left corner lands, so the click that opens it landed on the
+ * resize handle instead and the viewer never opened. Centred on the corner it reaches half as far in
+ * at any size, and what it covers is the one part of a picture nothing is ever aimed at.
+ */
+.cm-note-size-grip-corner {
+    --cm-note-corner: 0.875rem;
+    inset-block-end: calc(var(--cm-note-embed-drawn-bottom, 0.5rem) - var(--cm-note-corner) / 2);
+    inset-inline-end: calc(var(--cm-note-embed-drawn-right, 0px) - var(--cm-note-corner) / 2);
+    inline-size: var(--cm-note-corner);
+    block-size: var(--cm-note-corner);
+    /* Over both edges where they meet, so a hand aiming at the corner gets the diagonal. */
+    z-index: 4;
+    cursor: nwse-resize;
+}
+
 /* The hit area. Above the card either side of it, so a drag that strays a few pixels is still a drag. */
-.cm-note-size-grip::before {
+.cm-note-size-grip-inline::before {
     content: "";
     position: absolute;
     inset-block: 0;
@@ -1214,11 +1253,59 @@
     z-index: 20;
 }
 
-.cm-note-size-grip::after {
+.cm-note-size-grip-block::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block: -4px;
+    z-index: 20;
+}
+
+/* The corner's whole box is its hit area; it is already the right size and in the right place. */
+.cm-note-size-grip-corner::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+}
+
+.cm-note-size-grip-inline::after {
     content: "";
     position: absolute;
     inset-block: 0;
     inset-inline: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.cm-note-size-grip-block::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+/*
+ * The corner is the one handle with a shape of its own.
+ *
+ * The other two stand on a line that is already there — a card's border, a table's outer grid line —
+ * and only light it up. A corner has no line to borrow, so drawing nothing would leave the most
+ * natural place to grab a picture completely unmarked; a small square in the corner is what every
+ * other resizable thing on a screen looks like.
+ */
+.cm-note-size-grip-corner::after {
+    content: "";
+    position: absolute;
+    /* Inside the hit area, so the mark is on the corner and the target around it is bigger. */
+    inset: 22%;
+    border: 1px solid var(--background, transparent);
+    border-radius: 2px;
     background: var(--brand, currentColor);
     opacity: 0;
     transition: opacity 150ms;
@@ -1233,12 +1320,43 @@
     opacity: 1;
 }
 
+/*
+ * The corner shows itself as soon as the picture is under the pointer, unlike the two edges.
+ *
+ * They are highlights on a boundary the reader can already see, so lighting them before the hand is
+ * on them would be decoration. The corner is the only one that is a *mark* rather than a highlight,
+ * and a mark nobody can see until they have already found it is a mark that does no work.
+ */
+.cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-size-grip-corner::after,
+.cm-note-embed-block.cm-note-embed-selected > .cm-note-size-grip-corner::after,
+.cm-note-image-box:hover > .cm-note-size-grip-corner::after {
+    opacity: 0.7;
+}
+
 .cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-size-grip,
 .cm-note-embed-block.cm-note-embed-selected > .cm-note-size-grip,
 .cm-note-image-box:hover > .cm-note-size-grip,
 .cm-note-size-grip:hover,
 .cm-note-size-grip[data-dragging] {
     pointer-events: auto;
+}
+
+/*
+ * A box has one edge worth dragging and a picture has three.
+ *
+ * Hidden rather than never drawn, because the answer arrives late: the widget builds its handles
+ * synchronously and the host only knows what it is mounting after a row has been fetched and a plugin
+ * loaded (`state/plugins.ts`). A rule is the one thing that can change its mind about an element
+ * already on screen without touching it.
+ */
+.cm-note-embed-block > .cm-note-size-grip-block,
+.cm-note-embed-block > .cm-note-size-grip-corner {
+    display: none;
+}
+
+.cm-note-embed-block:has(> .cm-note-embed[data-note-embed-aspect]) > .cm-note-size-grip-block,
+.cm-note-embed-block:has(> .cm-note-embed[data-note-embed-aspect]) > .cm-note-size-grip-corner {
+    display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1262,10 +1380,23 @@
     line-height: 0;
 }
 
-/* Stated rather than inherited, for the reason `.cm-note-embed-block` declares its four. */
-.cm-note-image-box > .cm-note-size-grip {
+/*
+ * Stated rather than inherited, for the reason `.cm-note-embed-block` declares its four: the box is
+ * the picture, so every handle stands on its own edge with nothing to measure.
+ */
+.cm-note-image-box > .cm-note-size-grip-inline {
     inset-block: 0;
     inset-inline-end: 0;
+}
+
+.cm-note-image-box > .cm-note-size-grip-block {
+    inset-inline: 0;
+    inset-block-end: 0;
+}
+
+.cm-note-image-box > .cm-note-size-grip-corner {
+    inset-block-end: calc(var(--cm-note-corner) / -2);
+    inset-inline-end: calc(var(--cm-note-corner) / -2);
 }
 
 /*

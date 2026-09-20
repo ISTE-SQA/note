@@ -70,9 +70,23 @@ const missing = ref(false);
 const chrome = ref<string>();
 /** Carried up from the mount point for the same reason `chrome` is: the card is drawn on the wrapper. */
 const size = ref<string>();
-/** Both, so the chosen width beats the stylesheet's cap as well as its default. See `showWidth`. */
+/**
+ * Both, so the chosen width beats the stylesheet's cap as well as its default. See `showWidth`, which
+ * is the same three properties written by the editor on the editable side of the same document.
+ *
+ * The third is the one that crosses the shadow boundary: a container that draws itself at its own
+ * size — a picture — has to be told that a size was chosen for it, or the box is narrowed and the
+ * picture inside it is not. A reader of a shared page would then see the layout that was meant
+ * everywhere except in the thing the width was dragged onto.
+ */
 const style = computed(() =>
-    props.width === undefined ? undefined : { inlineSize: `${props.width}%`, maxInlineSize: `${props.width}%` }
+    props.width === undefined
+        ? undefined
+        : {
+              inlineSize: `${props.width}%`,
+              maxInlineSize: `${props.width}%`,
+              "--note-embed-inline-size": "100%"
+          }
 );
 let dispose: (() => void) | undefined;
 /**

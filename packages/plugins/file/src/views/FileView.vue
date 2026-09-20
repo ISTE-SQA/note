@@ -325,6 +325,24 @@ const box = props.ctx.mode === "embed" || props.ctx.mode === "sidebar" ? "h-auto
  */
 const rounded = props.ctx.mode === "full" ? "rounded-lg" : "";
 
+/**
+ * **The width the host gave this picture**, when it gave it one.
+ *
+ * A picture embedded in a page draws at its own width — that is what the type asks for by answering
+ * `embedSize: "natural"` for one (`index.ts`), and it is right until somebody takes hold of the
+ * handle on its edge. What that handle writes is a width on the **card**, outside this shadow root,
+ * so without this the card grew and the picture stayed exactly where it was: a resize that only ever
+ * made the box bigger, and a handle standing a hand's width from the thing it appeared to belong to.
+ *
+ * `--note-embed-inline-size` is how the host hands the width over (`embed-resize.ts`'s `showWidth`).
+ * A custom property because it is the one thing that crosses a shadow boundary, and `auto` — its own
+ * fallback, and what the host writes when a chosen width is cleared — is the picture's own size.
+ *
+ * Only where there is a host with an opinion. In `full` mode the pane is the viewer and the picture
+ * fits it; in `sidebar` mode there is no picture at all.
+ */
+const given = props.ctx.mode === "embed" ? { inlineSize: "var(--note-embed-inline-size, auto)" } : undefined;
+
 /** "Download", "Open", "Show anyway" — a link that is a control, so it is drawn as one. */
 const action =
     "inline-flex items-center rounded-lg border border-border px-3 py-1 text-[0.8125rem] text-inherit no-underline hover:bg-accent";
@@ -493,10 +511,11 @@ const action =
                 <img
                     v-if="kind === 'image' && imageUrl"
                     :class="[
-                        'mx-auto block max-h-full max-w-full object-contain',
+                        'mx-auto block h-auto max-h-full max-w-full object-contain',
                         rounded,
                         ctx.mode !== 'full' && 'cursor-zoom-in'
                     ]"
+                    :style="given"
                     :src="imageUrl"
                     :alt="config.filename"
                     :width="config.width"

@@ -121,6 +121,33 @@ const importPage = 25;
 /** The backstop on an import: pages, not mails. A quarter of a million of them at the size above. */
 const MAX_IMPORT_PAGES = 10_000;
 
+/**
+ * Which reading of "this folder has been checked for gaps" the mark on a folder is (see
+ * {@link MailMirror.repairGaps}).
+ *
+ * A **version** rather than a flag, because the check is a repair and a repair has to be able to run
+ * again: raising this number is how a fix reaches mailboxes that were mirrored by the version with
+ * the fault in it. `true` is what the first one wrote and reads as 1.
+ *
+ * - **1**: gaps left by the pass that took the *newest* part of a burst and moved the mark over the
+ *   rest (ADR 0155). Only ever run from a history import, so an account with the import turned off
+ *   was never checked at all.
+ * - **2**: the same check, run from the ordinary pass, for every account.
+ */
+const GAP_CHECK = 2;
+
+/** How far a folder has been checked for gaps. `true` is version 1; nothing is version 0. */
+function gapsChecked(folder: Container): number {
+    const mark = configOf(folder).gapsChecked;
+    if (mark === true) {
+        return 1;
+    }
+    return typeof mark === "number" ? mark : 0;
+}
+
+/** How much one pass repairs before leaving the rest to the next one. Pages, as the import counts. */
+const REPAIR_PAGES = 8;
+
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
@@ -687,6 +714,21 @@ export class MailMirror {
             current = await this.deps.client.getContainer(folder.id);
         }
 
+        if (gapsChecked(current) < GAP_CHECK) {
+            // Before anything is filed: the window this pass is about to take is the *top* of the
+            // folder, and the hole is below it. One listing of uids per folder, once ever.
+            // A folder with no validity recorded is a **first visit**, not a rebuilt mailbox — the
+            // same distinction `importFolder` makes, and the difference between settling this on the
+            // first pass and writing the mark on the second one of every account ever created.
+            const rebuilt = uidValidity !== undefined && read.uidValidity !== uidValidity;
+            await this.repairGaps(provider, account, current, path, rebuilt, index).catch((error: unknown) => {
+                // A folder that will not answer is a folder checked on the next pass; it must not
+                // be what stops new mail arriving.
+                this.deps.logger.warn(`could not check ${path} for skipped mail`, error);
+            });
+            current = await this.deps.client.getContainer(folder.id);
+        }
+
         if (messages.length === 0) {
             return read.exists;
         }
@@ -806,8 +848,7 @@ export class MailMirror {
             if (textAt(child, "role") === "drafts") {
                 continue;
             }
-            // Finished folders are still visited once for the gap check — see `importFolder`.
-            if (configOf(child).historyComplete !== true || configOf(child).gapsChecked !== true) {
+            if (configOf(child).historyComplete !== true) {
                 folders.push(child);
             }
         }
@@ -890,18 +931,6 @@ export class MailMirror {
         // rather than per page.
         const index = await this.accountIndex(account.id);
 
-        // Mail the forward pass skipped before ADR 0155 fixed it: below the high-water mark, above the
-        // oldest mail here, and so reached by nothing else. Checked once per folder.
-        let repaired = 0;
-        if (configOf(current).gapsChecked !== true) {
-            const filled = await this.fillGaps(provider, account, current, path, listing.uids, rebuilt, index, job);
-            if (filled === undefined) {
-                return { stored: 0, complete: false };
-            }
-            repaired = filled.stored;
-            current = filled.folder;
-        }
-
         if (Number.isNaN(cursor)) {
             // Where the import starts: below the oldest mail this folder already holds. Derived from
             // the tree rather than stored, because a folder mirrored before this existed has no
@@ -913,7 +942,7 @@ export class MailMirror {
             cursor = mirrored.length > 0 ? Math.min(...mirrored) : Number.POSITIVE_INFINITY;
         }
 
-        let stored = repaired;
+        let stored = 0;
         for (let page = 0; page < MAX_IMPORT_PAGES; page += 1) {
             if (job.cancelled) {
                 return { stored, complete: false };
@@ -963,68 +992,99 @@ export class MailMirror {
     }
 
     /**
-     * Mail a forward pass skipped, fetched once per folder (ADR 0155).
+     * Mail the folder should hold and does not, fetched once (ADR 0155).
      *
-     * Before the pass took the oldest part of a burst, it took the newest and moved the mark over the
-     * rest. What that left is exactly this set: uids the server has, **at or below the mark**, **above
-     * the oldest mail here** (below it is the ordinary import's walk), and not stored. The listing is
-     * the one the import already asked for, so finding the set costs nothing upstream.
+     * The set is exactly: uids the server has, **at or below the high-water mark** (above it is the
+     * forward pass's window, which is arriving anyway), **above the oldest mail already here** (below
+     * it is the history import's walk), and with no container. What that catches is a mail the mark
+     * was moved over without it being stored — which the pass that took the *newest* part of a burst
+     * did by design before ADR 0155, and which nothing since has ever gone back for. It is invisible
+     * from inside the product: the folder is in order either side of the hole, and only the server
+     * knows there is one.
      *
-     * Undefined when the job was stopped part-way. The flag is then not written, and the next import
-     * asks again; what was filled stays filled and is not asked for twice.
+     * **Run from the ordinary pass, not from a history import.** It used to be part of `importFolder`,
+     * which means it never happened at all for an account with the import turned off, and happened at
+     * most once for everybody else — so a repair shipped after the fact reached nobody. It is a
+     * statement about the forward pass's window and it belongs beside it.
+     *
+     * Bounded at {@link REPAIR_PAGES} pages a pass and resumable: the mark is written only when the
+     * whole set has been walked, so a mailbox with a thousand holes in it is mended over several
+     * minutes rather than in one pass that blocks every other folder behind it.
      */
-    private async fillGaps(
+    private async repairGaps(
         provider: MailProvider,
         account: Container,
         folder: Container,
         path: string,
-        uids: number[],
         rebuilt: boolean,
-        index: AccountIndex,
-        job: JobControl
-    ): Promise<{ stored: number; folder: Container } | undefined> {
+        index: () => Promise<AccountIndex>
+    ): Promise<void> {
         const mark = numberAt(folder, "lastUid");
-        let missing: number[] = [];
-        // A rebuilt mailbox's mark is about uids that no longer exist; the forward pass reads its window
-        // again, and there is nothing to compare against.
-        if (!rebuilt && mark !== undefined) {
-            const have = new Set(
-                [...(await index.messages()).keys()]
-                    .filter((key) => key.startsWith(`${path}:`))
-                    .map((key) => Number(key.slice(path.length + 1)))
-                    .filter((uid) => Number.isFinite(uid))
-            );
-            if (have.size > 0) {
-                const floor = Math.min(...have);
-                missing = uids.filter((uid) => uid > floor && uid <= mark && !have.has(uid));
-            }
+        // A rebuilt mailbox's mark is about uids that no longer exist; the forward pass reads its
+        // window again, and there is nothing to compare against. The mark is not written either: the
+        // validity change has just dropped it, and the check is owed again once the new one exists.
+        if (rebuilt) {
+            return;
+        }
+        // Nothing has ever been read out of this folder, so there is no window anything could have
+        // been skipped in — and settling it here is what keeps a pass that found nothing silent.
+        if (mark === undefined) {
+            await this.markGapsChecked(folder);
+            return;
+        }
+        const known = await index();
+        const have = new Set(
+            [...(await known.messages()).keys()]
+                .filter((key) => pathOfKey(key) === path)
+                .map((key) => Number(key.slice(path.length + 1)))
+                .filter((uid) => Number.isFinite(uid))
+        );
+        if (have.size === 0) {
+            // Nothing mirrored out of this folder, so there is no window to have skipped anything in.
+            await this.markGapsChecked(folder);
+            return;
+        }
+        const floor = Math.min(...have);
+        const listing = await provider.listUids(path);
+        if (listing.uidValidity !== numberAt(folder, "uidValidity")) {
+            return;
+        }
+        const missing = listing.uids.filter((uid) => uid > floor && uid <= mark && !have.has(uid));
+        if (missing.length === 0) {
+            await this.markGapsChecked(folder);
+            return;
         }
 
+        this.deps.logger.info(`${path}: ${missing.length} mail(s) the folder should hold and does not`);
         let stored = 0;
-        for (let start = 0; start < missing.length; start += importPage) {
-            if (job.cancelled) {
-                return undefined;
-            }
-            await job.pace();
-            const messages = await provider.fetchUids(path, missing.slice(start, start + importPage));
-            for (const message of messages) {
+        const take = missing.slice(0, REPAIR_PAGES * importPage);
+        for (let start = 0; start < take.length; start += importPage) {
+            for (const message of await provider.fetchUids(path, take.slice(start, start + importPage))) {
                 try {
-                    await this.storeMessage(folder, message, path, account, index);
+                    await this.storeMessage(folder, message, path, account, known);
                     stored += 1;
                 } catch (error) {
+                    // Skipped rather than retried for ever: one malformed mail from 2014 must not be
+                    // what stops the folder ever being marked checked.
                     this.deps.logger.warn(`could not store ${path}:${message.uid}`, error);
                 }
             }
-            job.progress(messages.length);
         }
-        if (missing.length > 0) {
-            this.deps.logger.info(`${path}: filled ${stored} of ${missing.length} mails an earlier pass skipped`);
+        this.deps.logger.info(`${path}: filled ${stored} of ${take.length}`);
+        if (take.length === missing.length) {
+            await this.markGapsChecked(folder);
         }
+    }
+
+    /** This folder has been looked at by {@link GAP_CHECK}'s reading of the check. */
+    private async markGapsChecked(folder: Container): Promise<void> {
         const current = await this.deps.client.getContainer(folder.id);
-        const updated = await this.deps.client.updateContainer(current.id, {
-            config: { ...configOf(current), gapsChecked: true }
+        if (gapsChecked(current) === GAP_CHECK) {
+            return;
+        }
+        await this.deps.client.updateContainer(current.id, {
+            config: { ...configOf(current), gapsChecked: GAP_CHECK }
         });
-        return { stored, folder: updated };
     }
 
     /**
@@ -1034,15 +1094,13 @@ export class MailMirror {
      * check that drops the cursor — a mailbox whose `UIDVALIDITY` has changed is one whose history
      * has to be walked again.
      *
-     * It also says the gaps have been looked for: an empty mailbox has none, and the walk that ends
-     * here began after {@link fillGaps}.
      */
     private async markComplete(folder: Container): Promise<void> {
-        if (configOf(folder).historyComplete === true && configOf(folder).gapsChecked === true) {
+        if (configOf(folder).historyComplete === true) {
             return;
         }
         await this.deps.client.updateContainer(folder.id, {
-            config: { ...configOf(folder), historyComplete: true, gapsChecked: true }
+            config: { ...configOf(folder), historyComplete: true }
         });
     }
 

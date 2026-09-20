@@ -940,8 +940,9 @@ describe("storing one message on demand", () => {
 
     /**
      * A folder the old forward pass left a hole in: its mark says everything up to 40 was read, and
-     * 21–40 never arrived. The import fills it once, and a folder that has finished its history is
-     * still visited for it.
+     * 21–40 never arrived. The **ordinary pass** fills it, once — it used to be part of a history
+     * import, so an account with the import turned off was never checked and a repair shipped after
+     * the fact reached nobody.
      */
     it("fills mail an earlier pass skipped below the mark, once", async () => {
         const platform = fakePlatform();
@@ -961,14 +962,14 @@ describe("storing one message on demand", () => {
         await platform.client.updateContainer(folder.id, { config: older });
         expect(ofType(platform, "mail-message")).toHaveLength(20);
 
-        const report = await mirror.importHistory(account.id, fakeJob());
+        await mirror.syncAccount(account.id);
 
-        expect(report).toMatchObject({ stored: 20, complete: true });
         expect(ofType(platform, "mail-message")).toHaveLength(40);
         expect(pages.at(-1)!.at(-1)).toBe(40);
 
+        // And never again: the folder now carries the version of the check that has been run on it.
         const asked = pages.length;
-        expect(await mirror.importHistory(account.id, fakeJob())).toMatchObject({ stored: 0, folders: 0 });
+        await mirror.syncAccount(account.id);
         expect(pages.length).toBe(asked);
     });
 

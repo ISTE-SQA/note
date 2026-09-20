@@ -655,6 +655,57 @@ describe("a conversation across folders", () => {
         expect((links[0]!.config as Record<string, unknown>).conversation).toBe(threads[0]!.id);
     });
 
+    it("dates the folder's pointer by the mail it points at, not by the pass that wrote it", async () => {
+        // A row is ordered by its own dates (ADR 0184), and a list asks the platform for a folder
+        // newest first. A pointer dated when the mirror made it puts a mail from 2019, imported this
+        // afternoon, above what arrived today.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const answered = "2019-03-04T11:00:00.000Z";
+        const { provider } = fakeMailbox([
+            {
+                path: "INBOX",
+                messages: [message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"], date: answered })]
+            },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+
+        await mirrorFor(platform, provider).syncAccount(account.id);
+
+        const link = ofType(platform, "link")[0]!;
+        const pointsAt = platform.containers.get(link.linkTo!)!;
+        expect(link.sourceCreatedAt).toBe((pointsAt.config as { date?: string }).date);
+        expect(link.sourceUpdatedAt).toBe((pointsAt.config as { date?: string }).date);
+    });
+
+    it("dates the pointers written before it did that, once", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const answered = "2019-03-04T11:00:00.000Z";
+        const { provider } = fakeMailbox([
+            {
+                path: "INBOX",
+                messages: [message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"], date: answered })]
+            },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        // Back to what the mirror used to write: a pointer with no dates of its own at all.
+        const link = ofType(platform, "link")[0]!;
+        await platform.client.updateContainer(link.id, { sourceCreatedAt: null, sourceUpdatedAt: null });
+        await platform.client.updateContainer(account.id, {
+            config: { ...(account.config as Record<string, unknown>), linkDatesMended: 0 }
+        });
+
+        await mirror.syncAccount(account.id);
+
+        const pointsAt = platform.containers.get(link.linkTo!)!;
+        expect(platform.containers.get(link.id)!.sourceUpdatedAt).toBe((pointsAt.config as { date?: string }).date);
+        expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(1);
+    });
+
     it("does not stack up a second link when the same window is read again", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

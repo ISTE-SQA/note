@@ -176,7 +176,7 @@ const REPAIR_PAGES = 8;
 
 /**
  * Which reading of "the conversations in this account have been re-keyed" the mark on it is (see
- * {@link MailMirror.mendThreadKeys}).
+ * {@link MailMirror.mendAccount}).
  *
  * A version rather than a flag, for the same reason the gap check is one: a repair has to be able to
  * run again when a later fix reaches further.
@@ -185,6 +185,18 @@ const REPAIR_PAGES = 8;
  *   separated the ids with commas and nothing could split them apart again.
  */
 const MENDED_KEYS = 1;
+
+/**
+ * Which reading of "the links in this account are dated by their mail" the mark on it is.
+ *
+ * - **1**: links written before {@link linkDates}, which carry the moment the mirror created them.
+ *   A folder asked for newest-first — which is how a mail list reads one — put every pointer to a
+ *   mail imported this afternoon above mail that actually arrived today.
+ */
+const MENDED_LINK_DATES = 1;
+
+/** How many links one pass dates before leaving the rest to the next. One read each, so: paced. */
+const LINK_DATES_PER_PASS = 500;
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
@@ -274,6 +286,21 @@ function draftFieldsOf(message: MailMessage, path: string): Record<string, unkno
         messageId: message.messageId,
         upstream: { path, uid: message.uid }
     };
+}
+
+/**
+ * The dates a link should carry: the ones of the mail it stands for.
+ *
+ * Both of them, so the row sits in the same place under "when it last changed" and "when it was
+ * made" as the mail itself does. A message whose date could not be read leaves them unset rather
+ * than dated now, which is what the platform would have done anyway.
+ */
+function linkDates(target: Container): { sourceCreatedAt?: string; sourceUpdatedAt?: string } {
+    // A message says when it was sent in its own config; a conversation carries the first and the
+    // last of its mail on the platform's own columns.
+    const created = textAt(target, "date") || target.sourceCreatedAt || "";
+    const updated = target.sourceUpdatedAt || created;
+    return created ? { sourceCreatedAt: created, sourceUpdatedAt: updated } : {};
 }
 
 /** Whether two addresses are the same person, which for mail means ignoring case and any spacing. */
@@ -488,8 +515,8 @@ export class MailMirror {
             await this.tidyDrafts(draftsFolder, mirrored).catch((error: unknown) => {
                 this.deps.logger.warn(`could not tidy the drafts folder of ${account.title}`, error);
             });
-            await this.mendThreadKeys(account, mirrored).catch((error: unknown) => {
-                this.deps.logger.warn(`could not mend the conversation keys of ${account.title}`, error);
+            await this.mendAccount(account, mirrored).catch((error: unknown) => {
+                this.deps.logger.warn(`could not mend what is stored for ${account.title}`, error);
             });
 
             /**
@@ -1631,26 +1658,29 @@ export class MailMirror {
     }
 
     /**
-     * Conversations filed under a mangled key, put back with the exchange they belong to.
+     * What a fixed mirror can no longer produce, mended in the mail that is already here.
      *
-     * The key is the first id of a mail's `References`, and until {@link messageIdsIn} existed a
-     * header whose ids were separated by commas rather than spaces could not be split: the whole
-     * list became "the first id". Every such mail opened a conversation of its own under a key no
-     * other mail would ever produce, so a chain split at whichever reply first carried two
-     * references — leaving the older half correctly threaded and the newest mail standing alone with
-     * its history folded into the quoted trail, which is what somebody reading it actually sees.
+     * Two repairs, one walk of the account, each under a version of its own:
      *
-     * Parsing it properly fixes the mail that arrives next. This fixes the mail already here, and it
-     * can: the mangled key **contains** the id it should have been, so the conversation each of
-     * these belongs to can be found without going back to the server for a single header.
+     * - **Conversations filed under a mangled key** ({@link MENDED_KEYS}). A conversation is keyed by
+     *   the first id of a mail's `References`, and until {@link messageIdsIn} existed a header whose
+     *   ids were separated by commas rather than spaces could not be split — the whole list became
+     *   "the first id". Every such mail opened a conversation of its own under a key no other mail
+     *   would ever produce, so a chain split at whichever reply first carried two references. The
+     *   mangled key **contains** the id it should have been, so each of these can be put back
+     *   without going to the server for a single header.
+     * - **Links dated by the mirror rather than by their mail** ({@link MENDED_LINK_DATES}). See
+     *   {@link linkDates}: a folder read newest-first is read by the rows' own dates, and a pointer
+     *   to a mail from 2019 carrying the afternoon it was imported sorts as today.
      *
-     * **Once per account, under a version** ({@link MENDED_KEYS}), because nothing produces these
-     * any more — unlike the drafts tidy, which repairs something the product itself keeps doing. The
-     * walk costs one listing per folder, which is exactly what the ordinary pass is built to avoid,
-     * so it is not something to do every minute for ever.
+     * **Once per account, not every pass**, because nothing makes either any more — unlike the
+     * drafts tidy, which repairs something the product itself keeps doing. The walk costs one
+     * listing per folder, which is exactly what an ordinary pass is built not to do.
      */
-    private async mendThreadKeys(account: Container, folders: Container[]): Promise<void> {
-        if ((numberAt(account, "threadKeysMended") ?? 0) >= MENDED_KEYS) {
+    private async mendAccount(account: Container, folders: Container[]): Promise<void> {
+        const keysOwed = (numberAt(account, "threadKeysMended") ?? 0) < MENDED_KEYS;
+        const datesOwed = (numberAt(account, "linkDatesMended") ?? 0) < MENDED_LINK_DATES;
+        if (!keysOwed && !datesOwed) {
             return;
         }
 
@@ -1683,31 +1713,81 @@ export class MailMirror {
             }
         }
 
-        if (broken.length > 0) {
+        if (keysOwed && broken.length > 0) {
             this.deps.logger.info(`${account.title}: ${broken.length} conversation(s) under a key nothing can match`);
         }
-        for (const { thread, folder, scope } of broken) {
-            const key = messageIdsIn(textAt(thread, "threadKey"))[0];
-            if (!key) {
-                continue;
+        if (keysOwed) {
+            for (const { thread, folder, scope } of broken) {
+                const key = messageIdsIn(textAt(thread, "threadKey"))[0];
+                if (!key) {
+                    continue;
+                }
+                const known = scopes.get(scope) ?? new Map<string, Container>();
+                const target = known.get(key);
+                if (!target || target.id === thread.id) {
+                    // Nothing here to join it to: re-keyed where it stands, so that the answer to it
+                    // — and the older half of it, if the import is still walking backwards — lands
+                    // in it.
+                    known.set(key, await this.rekey(thread, key));
+                    continue;
+                }
+                await this.joinConversation(thread, target, folder, key, links).catch((error: unknown) => {
+                    this.deps.logger.warn(`could not join ${thread.title} to the conversation it belongs to`, error);
+                });
             }
-            const known = scopes.get(scope) ?? new Map<string, Container>();
-            const target = known.get(key);
-            if (!target || target.id === thread.id) {
-                // Nothing here to join it to: re-keyed where it stands, so that the answer to it —
-                // and the older half of it, if the import is still walking backwards — lands in it.
-                known.set(key, await this.rekey(thread, key));
-                continue;
-            }
-            await this.joinConversation(thread, target, folder, key, links).catch((error: unknown) => {
-                this.deps.logger.warn(`could not join ${thread.title} to the conversation it belongs to`, error);
-            });
         }
 
+        const dated = datesOwed ? await this.mendLinkDates(links) : false;
         const current = await this.deps.client.getContainer(account.id);
-        await this.deps.client.updateContainer(account.id, {
-            config: { ...configOf(current), threadKeysMended: MENDED_KEYS }
+        await this.deps.client.updateContainer(current.id, {
+            config: {
+                ...configOf(current),
+                ...(keysOwed ? { threadKeysMended: MENDED_KEYS } : {}),
+                // Only when the whole of it was walked: a pass that stopped at its bound leaves the
+                // mark where it was, and the next one carries on with what is left.
+                ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {})
+            }
         });
+    }
+
+    /**
+     * Every link given the dates of the mail it stands for, and whether that was all of them.
+     *
+     * One read per target and a write per link that disagrees, bounded at
+     * {@link LINK_DATES_PER_PASS} targets so that a mailbox with thousands of pointers in it is
+     * dated over a few passes rather than in one that holds the account's turn for a minute.
+     */
+    private async mendLinkDates(links: Map<string, Container[]>): Promise<boolean> {
+        let looked = 0;
+        let dated = 0;
+        for (const [targetId, pointers] of links) {
+            if (looked >= LINK_DATES_PER_PASS) {
+                this.deps.logger.info(`dated ${dated} link(s); more to do on the next pass`);
+                return false;
+            }
+            looked += 1;
+            const target = await this.deps.client.getContainer(targetId).catch(() => undefined);
+            if (!target || target.deletedAt) {
+                continue;
+            }
+            const dates = linkDates(target);
+            if (!dates.sourceCreatedAt) {
+                continue;
+            }
+            for (const link of pointers) {
+                if (link.sourceCreatedAt === dates.sourceCreatedAt && link.sourceUpdatedAt === dates.sourceUpdatedAt) {
+                    continue;
+                }
+                await this.deps.client.updateContainer(link.id, dates).catch((error: unknown) => {
+                    this.deps.logger.warn(`could not date the link ${link.id} by its mail`, error);
+                });
+                dated += 1;
+            }
+        }
+        if (dated > 0) {
+            this.deps.logger.info(`dated ${dated} link(s) by the mail they point at`);
+        }
+        return true;
     }
 
     /** A conversation and its mail, under the key the conversation should always have had. */
@@ -2123,13 +2203,18 @@ export class MailMirror {
             return;
         }
         // No title: a link's title is its target's (§2.3), and a copy taken now is a copy that goes
-        // stale the first time the subject is corrected.
+        // stale the first time the subject is corrected. The **dates** are copied, because those the
+        // platform cannot take from a target: a row is ordered by its own `sourceUpdatedAt`, and a
+        // link left without one is dated the moment the mirror wrote it — so a folder ordered newest
+        // first put every link to a mail from 2019 at the top on the afternoon of the import
+        // (ADR 0184).
         await this.deps.client.createContainer({
             type: "link",
             parentId: folder.id,
             title: "",
             linkTo: target.id,
-            config: { conversation: home.id }
+            config: { conversation: home.id },
+            ...linkDates(target)
         });
         linked.add(target.id);
         index.links.set(folder.id, linked);

@@ -163,6 +163,13 @@ const isolatedRoles = new Set(["trash", "junk"]);
  */
 const draftWindow = 500;
 
+/** What a save into the server's drafts mailbox answers with: where the copy is, so it can be removed. */
+export interface SavedDraft {
+    saved: boolean;
+    messageId?: string;
+    upstream?: { path: string; uid: number | undefined };
+}
+
 /** Where a draft lives on the server, when it does: its `Message-ID`, the mailbox, and the current uid. */
 interface UpstreamDraft {
     messageId: string;
@@ -1488,7 +1495,7 @@ export class MailMirror {
      * this save back as an edit from somewhere else. Nothing happens for an account whose server has no
      * drafts mailbox: creating a mailbox on somebody's server is not a side effect of typing.
      */
-    async saveDraft(accountId: string, draftId: string, markdown: string): Promise<{ saved: boolean }> {
+    async saveDraft(accountId: string, draftId: string, markdown: string): Promise<SavedDraft> {
         return this.exclusive(accountId, async () => {
             const folder = await this.drafts.upstreamFolder(accountId);
             const path = folder ? textAt(folder, "path") : undefined;
@@ -1523,18 +1530,40 @@ export class MailMirror {
                 await this.deps.client.updateContainer(draftId, {
                     config: { ...configOf(current), messageId, upstream: { path, uid: saved.uid } }
                 });
-                return { saved: true };
+                // Handed back, not only written. `ctx.containers.get` answers a plugin out of the
+                // shell's own store (ADR 0135), which the push has not necessarily reached yet — so a
+                // composer merging its headers onto what it reads there can write this pointer back
+                // out of the container moments after it was put in, and the sent mail then had no
+                // upstream copy to take away. The composer keeps what this answers with and merges it
+                // into every write of its own.
+                return { saved: true, messageId, upstream: { path, uid: saved.uid } };
             } finally {
                 await provider.close();
             }
         });
     }
 
-    /** A draft sent or thrown away here: every copy of it taken out of the server's drafts mailbox. */
+    /**
+     * A draft sent or thrown away here: every copy of it taken out of the server's drafts mailbox.
+     *
+     * **The `Message-ID` is what identifies the copy, and the mailbox is a fallback chain.** The
+     * pointer {@link saveDraft} records is the direct answer; when it is missing — a container whose
+     * config was written over by a composer reading a stale row, a draft saved by a version before it
+     * existed — the account's own drafts mailbox is asked instead, because that is the only mailbox
+     * this plugin ever appends a draft to. Without the fallback a draft with an id and no pointer was
+     * left upstream for ever, which is what "sending does not delete the draft" was.
+     */
     async discardDraft(draft: Container): Promise<void> {
-        const upstream = upstreamOf(draft);
-        const account = upstream ? await this.drafts.accountOf(draft) : undefined;
-        if (!upstream || !account) {
+        const messageId = textAt(draft, "messageId");
+        if (!messageId) {
+            return;
+        }
+        const account = await this.drafts.accountOf(draft);
+        if (!account) {
+            return;
+        }
+        const path = upstreamOf(draft)?.path ?? textAt((await this.drafts.upstreamFolder(account.id)) ?? draft, "path");
+        if (!path) {
             return;
         }
         await this.exclusive(account.id, async () => {
@@ -1543,11 +1572,29 @@ export class MailMirror {
                 return;
             }
             try {
-                await reached.provider.removeDraft(upstream.path, upstream.messageId);
+                await reached.provider.removeDraft(path, messageId);
             } finally {
                 await reached.provider.close();
             }
         });
+    }
+
+    /**
+     * The same removal, on a connection the caller already holds.
+     *
+     * What {@link discardDraft} does when the account is **already** open and locked — sending, where
+     * the draft that has just become a mail has to stop being a draft upstream in the same breath.
+     * Taking a second connection for it would mean a second IMAP login on the path a person is
+     * waiting on, and waiting for the account's lock from inside the lock would deadlock.
+     */
+    async removeDraftWith(provider: MailProvider, accountId: string, draft: Container): Promise<boolean> {
+        const messageId = textAt(draft, "messageId");
+        const path = upstreamOf(draft)?.path ?? textAt((await this.drafts.upstreamFolder(accountId)) ?? draft, "path");
+        if (!messageId || !path) {
+            return false;
+        }
+        await provider.removeDraft(path, messageId);
+        return true;
     }
 
     private async fetchAndStore(accountId: string, path: string, uid: number): Promise<string | undefined> {

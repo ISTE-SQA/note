@@ -1142,8 +1142,11 @@ describe("the server's drafts mailbox", () => {
             config: { to: ["bob@note.test"], cc: [], subject: "Hello", draft: true }
         });
 
-        expect(await mirror.saveDraft(account.id, draft.id, "First words")).toEqual({ saved: true });
+        // The pointer comes back as well as being written: the composer keeps it, because the row it
+        // would otherwise merge its headers onto is the shell's store and may not have the save yet.
+        const saved = await mirror.saveDraft(account.id, draft.id, "First words");
         const { messageId } = platform.containers.get(draft.id)!.config as { messageId: string };
+        expect(saved).toEqual({ saved: true, messageId, upstream: { path: "Drafts", uid: 1 } });
         expect(state.get("Drafts")!.map((entry) => [entry.messageId, entry.markdown])).toEqual([
             [messageId, "First words"]
         ]);
@@ -1174,6 +1177,49 @@ describe("the server's drafts mailbox", () => {
 
         await platform.client.deleteContainer(draft.id);
         await mirror.discardDraft(platform.containers.get(draft.id)!);
+        expect(state.get("Drafts")).toEqual([]);
+    });
+
+    it("takes the server's copy out by its Message-ID when the pointer to it has been lost", async () => {
+        // A composer merging its headers onto a row the push has not reached yet writes `upstream`
+        // back off the container. The id is what identifies the copy; the mailbox is the account's.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const draft = platform.make({
+            type: "mail-draft",
+            parentId: draftFolders(platform)[0]!.id,
+            title: "Hello",
+            config: { to: [], cc: [], subject: "Hello", draft: true }
+        });
+        await mirror.saveDraft(account.id, draft.id, "Words");
+        const { messageId } = platform.containers.get(draft.id)!.config as { messageId: string };
+        await platform.client.updateContainer(draft.id, { config: { subject: "Hello", draft: true, messageId } });
+
+        await platform.client.deleteContainer(draft.id);
+        await mirror.discardDraft(platform.containers.get(draft.id)!);
+        expect(state.get("Drafts")).toEqual([]);
+    });
+
+    it("takes the server's copy out on a connection the sender already holds", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const draft = platform.make({
+            type: "mail-draft",
+            parentId: draftFolders(platform)[0]!.id,
+            title: "Hello",
+            config: { to: [], cc: [], subject: "Hello", draft: true }
+        });
+        await mirror.saveDraft(account.id, draft.id, "Words");
+
+        // What the send does, inside the lock it is already holding: no second login, no waiting on
+        // the deletion the browser makes a moment later.
+        expect(await mirror.removeDraftWith(provider, account.id, platform.containers.get(draft.id)!)).toBe(true);
         expect(state.get("Drafts")).toEqual([]);
     });
 

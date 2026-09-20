@@ -149,9 +149,19 @@ onMounted(() => {
 });
 onBeforeUnmount(() => release?.());
 
+/**
+ * Where the server's copy of this draft is, as the service last reported it.
+ *
+ * Kept here because the container is not a reliable place to read it back from between a save and
+ * the push that carries it — see {@link writeHeaders}. Cleared with the draft, so a composer that is
+ * pointed at another one does not carry the last one's pointer into it.
+ */
+let upstream: Record<string, unknown> = {};
+
 watch(
     () => props.draft.id,
     async (id) => {
+        upstream = {};
         fields.value = readDraft(props.draft);
         toField.value = fields.value.to.join(", ");
         ccField.value = fields.value.cc.join(", ");
@@ -213,12 +223,19 @@ async function writeHeaders(): Promise<void> {
     try {
         // Merged into what is stored rather than written over it: the service keeps where the server's
         // copy of this draft is on the same config (ADR 0164), and these fields know nothing about it.
+        //
+        // **And then the pointer again, on top.** `containers.get` answers out of the shell's own
+        // store (ADR 0135), which the push carrying the service's write has not necessarily reached —
+        // so merging onto it can put a row back the way it was *before* the draft was saved upstream,
+        // taking `messageId` and `upstream` off the container. Sending then had nothing to name the
+        // copy in the drafts mailbox by, and left it there for ever. What `push` was told is kept
+        // here and wins over what the store says.
         const stored = await props.ctx.containers.get(props.draft.id).catch(() => props.draft);
         await props.ctx.containers.update(props.draft.id, {
             // The subject is the container's title as well: it is what the tree, the folder listing
             // and search all show, and a draft called "Untitled" among five replies is unfindable.
             title: subjectField.value.trim() || "Draft",
-            config: { ...(stored.config ?? {}), ...draftConfig(fields.value) }
+            config: { ...(stored.config ?? {}), ...draftConfig(fields.value), ...upstream }
         });
     } catch (error) {
         props.ctx.log.warn("could not save the draft's headers", { error: String(error) });
@@ -278,11 +295,14 @@ async function push(): Promise<void> {
     try {
         const account = await ancestorOfType(props.ctx, props.draft, "mail-account");
         if (account) {
-            await props.ctx.rpc({
+            const saved = (await props.ctx.rpc({
                 containerId: account.id,
                 action: "saveDraft",
                 payload: { draftId: props.draft.id, markdown: body() }
-            });
+            })) as { messageId?: unknown; upstream?: unknown } | undefined;
+            if (typeof saved?.messageId === "string") {
+                upstream = { messageId: saved.messageId, upstream: saved.upstream ?? null };
+            }
         }
     } catch (error) {
         // The draft is safe here either way; what is missing is the copy other clients show.
@@ -398,6 +418,9 @@ async function send(): Promise<void> {
                 inline: outbound.attachments.flatMap((attachment) =>
                     attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
                 ),
+                // What this mail was written in, so the copy in the server's drafts mailbox goes with
+                // the send rather than waiting on the deletion that follows it (ADR 0164).
+                draftId: props.draft.id,
                 // A forward starts a conversation with somebody who was not in this one, so it carries
                 // no threading headers; a reply carries the id of what it answers so their client
                 // groups it.

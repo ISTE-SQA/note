@@ -430,6 +430,37 @@ async function ancestorOfType(from: Container, type: string): Promise<Container>
 }
 
 /**
+ * The draft a sent mail was written in, taken out of the server's drafts mailbox (ADR 0164).
+ *
+ * Refused rather than skipped when the draft is somebody else's: the account is what the platform
+ * has checked this person may edit, so a crafted call naming a draft outside it would otherwise
+ * delete through this account's credential. The same check `saveDraft` makes, for the same reason.
+ *
+ * A failure is logged and swallowed. The mail has left; telling the person it did not, because the
+ * tidying after it failed, is how a mail gets sent twice.
+ */
+async function unmakeDraft(draftId: unknown, account: Container, provider: ImapMailProvider): Promise<void> {
+    if (typeof draftId !== "string" || !draftId) {
+        return;
+    }
+    try {
+        const draft = await service.client.getContainer(draftId);
+        if (draft.type !== "mail-draft") {
+            return;
+        }
+        if ((await ancestorOfType(draft, "mail-account")).id !== account.id) {
+            throw new Error("That draft is not in this account");
+        }
+        mirror ??= new MailMirror({ client: service.client, logger });
+        if (await mirror.removeDraftWith(provider, account.id, draft)) {
+            logger.info(`removed the sent draft ${draftId} from the server's drafts mailbox`);
+        }
+    } catch (error) {
+        logger.warn(`could not remove the sent draft ${draftId} from the server`, error);
+    }
+}
+
+/**
  * The container of the copy a mail we sent left in `Sent`, found by its `Message-ID`.
  *
  * The id is ours — `ImapMailProvider.send` mints it precisely so that the mirror can recognise the
@@ -647,6 +678,17 @@ const rpc = serveRpc({
                 html?: string;
                 /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
                 inline?: { id?: unknown; cid?: unknown }[];
+                /**
+                 * The draft this mail *is*, when it was written in one — so the copy the composer
+                 * saved into the server's drafts mailbox stops being a draft here (ADR 0164).
+                 *
+                 * Named by the sender rather than inferred from the delete that follows: a draft is
+                 * removed from the tree by the browser a moment after this returns, and the service
+                 * hears about that as a `container.changed` it may miss, may see after a reconnect,
+                 * and sees at all only if the container still carries the pointer to its upstream
+                 * copy. Doing it here makes "sent" and "no longer a draft" one act on one connection.
+                 */
+                draftId?: unknown;
             };
             const inline = (Array.isArray(payload.inline) ? payload.inline : []).flatMap((part) =>
                 typeof part?.id === "string" && typeof part.cid === "string" ? [{ id: part.id, cid: part.cid }] : []
@@ -678,6 +720,9 @@ const rpc = serveRpc({
                         new Map(inline.map((part) => [part.id, part.cid]))
                     )
                 });
+                // The mail has gone, so the draft it was written in is not one any more — here, in a
+                // moment, and upstream now, on the connection that is already open.
+                await unmakeDraft(payload.draftId, account, provider);
             } finally {
                 await provider.close();
             }

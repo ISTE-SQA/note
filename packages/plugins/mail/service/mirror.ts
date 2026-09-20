@@ -8,7 +8,7 @@ import { ImapMailProvider } from "./imap.js";
 import { previewOf } from "../src/lib/preview.js";
 // Shared with the browser half for the same reason: the row a conversation draws is stored on the
 // conversation (ADR 0090), and the list has to read exactly what the mirror wrote.
-import { readSummary, summarise, threadDates, withMessage, withSummary } from "../src/lib/thread.js";
+import { messageIdsIn, readSummary, summarise, threadDates, withMessage, withSummary } from "../src/lib/thread.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 import { randomUUID } from "node:crypto";
 
@@ -174,6 +174,18 @@ function owedGapCheck(folder: Container): boolean {
 /** How much one pass repairs before leaving the rest to the next one. Pages, as the import counts. */
 const REPAIR_PAGES = 8;
 
+/**
+ * Which reading of "the conversations in this account have been re-keyed" the mark on it is (see
+ * {@link MailMirror.mendThreadKeys}).
+ *
+ * A version rather than a flag, for the same reason the gap check is one: a repair has to be able to
+ * run again when a later fix reaches further.
+ *
+ * - **1**: conversations keyed by a whole `References` header, because the client that sent it
+ *   separated the ids with commas and nothing could split them apart again.
+ */
+const MENDED_KEYS = 1;
+
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
@@ -285,7 +297,10 @@ function domainOf(address: string): string {
  * first line is how a mail client loses somebody's reply.
  */
 function threadKeyOf(message: MailMessage): string {
-    return message.references[0] ?? message.inReplyTo ?? message.messageId;
+    // The *first id in* the first entry, not the entry: a provider that hands over a `References` it
+    // could not split leaves the whole list in one string, and keying a conversation by that opens a
+    // conversation nothing else will ever land in ({@link messageIdsIn}).
+    return messageIdsIn(message.references[0])[0] ?? messageIdsIn(message.inReplyTo)[0] ?? message.messageId;
 }
 
 export interface MirrorDeps {
@@ -472,6 +487,9 @@ export class MailMirror {
             });
             await this.tidyDrafts(draftsFolder, mirrored).catch((error: unknown) => {
                 this.deps.logger.warn(`could not tidy the drafts folder of ${account.title}`, error);
+            });
+            await this.mendThreadKeys(account, mirrored).catch((error: unknown) => {
+                this.deps.logger.warn(`could not mend the conversation keys of ${account.title}`, error);
             });
 
             /**
@@ -1610,6 +1628,167 @@ export class MailMirror {
                 await this.deps.client.deleteContainer(child.id);
             }
         }
+    }
+
+    /**
+     * Conversations filed under a mangled key, put back with the exchange they belong to.
+     *
+     * The key is the first id of a mail's `References`, and until {@link messageIdsIn} existed a
+     * header whose ids were separated by commas rather than spaces could not be split: the whole
+     * list became "the first id". Every such mail opened a conversation of its own under a key no
+     * other mail would ever produce, so a chain split at whichever reply first carried two
+     * references — leaving the older half correctly threaded and the newest mail standing alone with
+     * its history folded into the quoted trail, which is what somebody reading it actually sees.
+     *
+     * Parsing it properly fixes the mail that arrives next. This fixes the mail already here, and it
+     * can: the mangled key **contains** the id it should have been, so the conversation each of
+     * these belongs to can be found without going back to the server for a single header.
+     *
+     * **Once per account, under a version** ({@link MENDED_KEYS}), because nothing produces these
+     * any more — unlike the drafts tidy, which repairs something the product itself keeps doing. The
+     * walk costs one listing per folder, which is exactly what the ordinary pass is built to avoid,
+     * so it is not something to do every minute for ever.
+     */
+    private async mendThreadKeys(account: Container, folders: Container[]): Promise<void> {
+        if ((numberAt(account, "threadKeysMended") ?? 0) >= MENDED_KEYS) {
+            return;
+        }
+
+        /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
+        const scopes = new Map<string, Map<string, Container>>();
+        const broken: { thread: Container; folder: Container; scope: string }[] = [];
+        /** Links by what they point at: a message that moves takes its folder's rows with it. */
+        const links = new Map<string, Container[]>();
+        for (const folder of folders) {
+            const scope = isolatedRoles.has(textAt(folder, "role") ?? "") ? folder.id : "";
+            const known = scopes.get(scope) ?? new Map<string, Container>();
+            scopes.set(scope, known);
+            for await (const child of this.deps.client.iterateChildren(folder.id)) {
+                if (child.type === "link" && child.linkTo) {
+                    links.set(child.linkTo, [...(links.get(child.linkTo) ?? []), child]);
+                    continue;
+                }
+                if (child.type !== "mail-thread") {
+                    continue;
+                }
+                const key = textAt(child, "threadKey");
+                if (!key) {
+                    continue;
+                }
+                if (messageIdsIn(key).length > 1) {
+                    broken.push({ thread: child, folder, scope });
+                } else if (!known.has(key)) {
+                    known.set(key, child);
+                }
+            }
+        }
+
+        if (broken.length > 0) {
+            this.deps.logger.info(`${account.title}: ${broken.length} conversation(s) under a key nothing can match`);
+        }
+        for (const { thread, folder, scope } of broken) {
+            const key = messageIdsIn(textAt(thread, "threadKey"))[0];
+            if (!key) {
+                continue;
+            }
+            const known = scopes.get(scope) ?? new Map<string, Container>();
+            const target = known.get(key);
+            if (!target || target.id === thread.id) {
+                // Nothing here to join it to: re-keyed where it stands, so that the answer to it —
+                // and the older half of it, if the import is still walking backwards — lands in it.
+                known.set(key, await this.rekey(thread, key));
+                continue;
+            }
+            await this.joinConversation(thread, target, folder, key, links).catch((error: unknown) => {
+                this.deps.logger.warn(`could not join ${thread.title} to the conversation it belongs to`, error);
+            });
+        }
+
+        const current = await this.deps.client.getContainer(account.id);
+        await this.deps.client.updateContainer(account.id, {
+            config: { ...configOf(current), threadKeysMended: MENDED_KEYS }
+        });
+    }
+
+    /** A conversation and its mail, under the key the conversation should always have had. */
+    private async rekey(thread: Container, key: string): Promise<Container> {
+        for await (const child of this.deps.client.iterateChildren(thread.id)) {
+            if (child.type !== "mail-message" && child.type !== "mail-draft") {
+                continue;
+            }
+            await this.deps.client.updateContainer(child.id, { config: { ...configOf(child), threadKey: key } });
+        }
+        const current = await this.deps.client.getContainer(thread.id);
+        return this.deps.client.updateContainer(thread.id, { config: { ...configOf(current), threadKey: key } });
+    }
+
+    /**
+     * Everything in one conversation moved into another, and the emptied one removed.
+     *
+     * The folder the emptied conversation stood in keeps a row for the mail it held, as a link — the
+     * same record ADR 0027 leaves when a reply arrives in `INBOX` for an exchange that started in
+     * `Sent`. Without it, mending a split would take a folder's mail out of it.
+     *
+     * A message the target already holds — the same mailbox and uid, which is the only thing that
+     * makes two containers the same mail — is dropped rather than moved, so a conversation cannot
+     * come out of this with the same mail in it twice.
+     */
+    private async joinConversation(
+        thread: Container,
+        target: Container,
+        folder: Container,
+        key: string,
+        links: Map<string, Container[]>
+    ): Promise<void> {
+        const held = new Set<string>();
+        for await (const child of this.deps.client.iterateChildren(target.id)) {
+            if (child.type === "mail-message") {
+                held.add(`${textAt(child, "path")}:${numberAt(child, "uid")}`);
+            }
+        }
+        // Collected before anything moves: this level is being taken apart as it is read.
+        const children: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(thread.id)) {
+            children.push(child);
+        }
+
+        this.deps.logger.info(`joining ${thread.title} into the conversation keyed ${key}`);
+        const moved: Container[] = [];
+        for (const child of children) {
+            if (child.type === "mail-message" && held.has(`${textAt(child, "path")}:${numberAt(child, "uid")}`)) {
+                await this.deps.client.deleteContainer(child.id);
+                continue;
+            }
+            await this.deps.client.moveContainer(child.id, { parentId: target.id });
+            if (child.type === "mail-message" || child.type === "mail-draft") {
+                await this.deps.client.updateContainer(child.id, { config: { ...configOf(child), threadKey: key } });
+                moved.push(child);
+            }
+        }
+
+        for (const message of moved) {
+            for (const link of links.get(message.id) ?? []) {
+                const current = await this.deps.client.getContainer(link.id).catch(() => undefined);
+                if (current) {
+                    await this.deps.client.updateContainer(link.id, {
+                        config: { ...configOf(current), conversation: target.id }
+                    });
+                }
+            }
+            // The folder this conversation stood in still holds the mail, and now holds it elsewhere.
+            if (target.parentId !== folder.id && (links.get(message.id) ?? []).length === 0) {
+                await this.deps.client.createContainer({
+                    type: "link",
+                    parentId: folder.id,
+                    title: "",
+                    linkTo: message.id,
+                    config: { conversation: target.id }
+                });
+            }
+        }
+
+        await this.deps.client.deleteContainer(thread.id);
+        await this.resummarise([target.id]);
     }
 
     /** Every draft the drafts folder lists — its own, and the ones it links to — by `Message-ID`. */

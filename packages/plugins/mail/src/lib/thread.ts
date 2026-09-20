@@ -2,6 +2,37 @@ import type { Container } from "@note/protocol";
 import { readMessage, type MessageInfo } from "./config";
 
 /**
+ * The `Message-ID`s in a header value, however the client that wrote it chose to separate them.
+ *
+ * RFC 5322 separates a list of message ids by nothing but optional whitespace, and `mailparser`
+ * splits on exactly that. Real clients write commas — Exchange and several webmails do — and one of
+ * them sent a conversation here whose `References` read `<a@x>,<b@y>,<c@z>` with no space anywhere
+ * in it. With nothing to split on, the whole header parsed as **one** id; since the first entry of
+ * `References` is what a conversation is keyed by, that mail opened a conversation of its own under
+ * a key no other mail could ever produce, and the exchange split in two.
+ *
+ * Everything between angle brackets, then, ignoring whatever is between them. The bracketed form is
+ * what the grammar requires and what every client writes; a value with no brackets at all falls back
+ * to splitting on the separators, so a non-conformant sender is placed rather than dropped.
+ *
+ * It also reads a **stored** key, which is what makes the mail already filed under a mangled one
+ * repairable: `mirror.ts` takes the first id out of it and files the mail where it always belonged.
+ */
+export function messageIdsIn(value: string | undefined | null): string[] {
+    if (!value) {
+        return [];
+    }
+    const bracketed = value.match(/<[^<>\s]+>/g);
+    if (bracketed) {
+        return bracketed;
+    }
+    return value
+        .split(/[\s,;]+/)
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.includes("@"));
+}
+
+/**
  * The row a conversation draws, stored on the conversation (ADR 0090).
  *
  * A thread's row used to be summarised by listing its messages, which was affordable while most rows

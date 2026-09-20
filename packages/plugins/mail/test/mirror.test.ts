@@ -1579,3 +1579,142 @@ describe("deleting mail and filing it as junk", () => {
         expect(state.get("INBOX")).toHaveLength(2);
     });
 });
+
+describe("conversations filed under a key nothing can match", () => {
+    /**
+     * The state a mailbox is in the moment this fix is deployed: mail already mirrored, and one
+     * exchange split in two because a reply's `References` arrived comma-separated and came back
+     * from the parse as a single id holding the lot.
+     *
+     * Built by hand rather than by a pass, because a pass under the fixed parser cannot produce it —
+     * which is the whole reason the repair has to exist.
+     */
+    function mirrored(platform: ReturnType<typeof fakePlatform>) {
+        const account = accountIn(platform);
+        const inbox = platform.make({
+            type: "mail-folder",
+            parentId: account.id,
+            title: "INBOX",
+            config: { path: "INBOX", role: "inbox", lastUid: 1, uidValidity: 1 }
+        });
+        const kept = platform.make({
+            type: "mail-thread",
+            parentId: inbox.id,
+            title: "Quokka sighting",
+            config: { threadKey: "<1@note.test>" }
+        });
+        platform.make({
+            type: "mail-message",
+            parentId: kept.id,
+            title: "Quokka sighting",
+            config: {
+                uid: 1,
+                path: "INBOX",
+                messageId: "<1@note.test>",
+                threadKey: "<1@note.test>",
+                date: new Date(10).toISOString()
+            }
+        });
+        return { account, inbox, kept };
+    }
+
+    /** A conversation standing on its own under a key that is a whole `References` header. */
+    function stranded(platform: ReturnType<typeof fakePlatform>, inbox: Container, key: string, uid = 9) {
+        const thread = platform.make({
+            type: "mail-thread",
+            parentId: inbox.id,
+            title: "AW: Quokka sighting",
+            config: { threadKey: key }
+        });
+        const message = platform.make({
+            type: "mail-message",
+            parentId: thread.id,
+            title: "AW: Quokka sighting",
+            config: {
+                uid,
+                path: "INBOX",
+                messageId: `<${uid}@note.test>`,
+                threadKey: key,
+                date: new Date(20).toISOString()
+            }
+        });
+        return { thread, message };
+    }
+
+    it("joins one to the exchange its first id names", async () => {
+        const platform = fakePlatform();
+        const { account, inbox, kept } = mirrored(platform);
+        const { thread, message: reply } = stranded(platform, inbox, "<1@note.test>,<7@other.test>");
+
+        await mirrorFor(platform, fakeProvider([]).provider).syncAccount(account.id);
+
+        // The mail is in the conversation it always answered, keyed by the id it always named, and
+        // the conversation it was stranded in is gone rather than left empty.
+        expect(platform.containers.get(reply.id)!.parentId).toBe(kept.id);
+        expect((platform.containers.get(reply.id)!.config as { threadKey?: string }).threadKey).toBe("<1@note.test>");
+        expect(platform.containers.get(thread.id)!.deletedAt).not.toBeNull();
+        expect(readSummary(platform.containers.get(kept.id)!)).toMatchObject({ count: 2 });
+    });
+
+    it("re-keys one there is nothing here to join it to", async () => {
+        const platform = fakePlatform();
+        const { account, inbox } = mirrored(platform);
+        const { thread, message: reply } = stranded(platform, inbox, "<7@other.test>,<8@other.test>");
+
+        await mirrorFor(platform, fakeProvider([]).provider).syncAccount(account.id);
+
+        // Left where it stands — its own mail is all there is — but under the key the mail that
+        // started it will produce when it arrives, or when the import reaches it.
+        expect(platform.containers.get(thread.id)!.deletedAt).toBeNull();
+        expect((platform.containers.get(thread.id)!.config as { threadKey?: string }).threadKey).toBe("<7@other.test>");
+        expect((platform.containers.get(reply.id)!.config as { threadKey?: string }).threadKey).toBe("<7@other.test>");
+    });
+
+    it("keeps one copy of a mail both conversations held", async () => {
+        const platform = fakePlatform();
+        const { account, inbox, kept } = mirrored(platform);
+        const { message: twice } = stranded(platform, inbox, "<1@note.test>,<7@other.test>", 1);
+
+        await mirrorFor(platform, fakeProvider([]).provider).syncAccount(account.id);
+
+        // Same mailbox, same uid: the same mail, and a conversation must not come out of this
+        // holding it twice.
+        expect(platform.containers.get(twice.id)!.deletedAt).not.toBeNull();
+        expect(readSummary(platform.containers.get(kept.id)!)).toMatchObject({ count: 1 });
+    });
+
+    it("walks the account once, because nothing makes these any more", async () => {
+        const platform = fakePlatform();
+        const { account, inbox } = mirrored(platform);
+        const mirror = mirrorFor(platform, fakeProvider([]).provider);
+        stranded(platform, inbox, "<1@note.test>,<7@other.test>");
+        await mirror.syncAccount(account.id);
+
+        const { thread } = stranded(platform, inbox, "<1@note.test>,<8@other.test>", 11);
+        await mirror.syncAccount(account.id);
+
+        // The mark stands: this is a repair of what a fixed parser can no longer produce, and the
+        // listing it costs is not worth paying every minute for ever.
+        expect(platform.containers.get(thread.id)!.deletedAt).toBeNull();
+        expect((platform.containers.get(account.id)!.config as { threadKeysMended?: number }).threadKeysMended).toBe(1);
+    });
+
+    it("files a reply whose whole References arrived as one id into the conversation it answers", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "Quokka sighting")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        state.messages = [
+            ...state.messages,
+            message(2, "AW: Quokka sighting", { references: ["<1@note.test>,<7@other.test>"] })
+        ];
+        await mirror.syncAccount(account.id);
+
+        // A provider that could not split the header is not a reason to open a second conversation:
+        // the key is the first id *in* the entry.
+        expect(ofType(platform, "mail-thread")).toHaveLength(1);
+        expect(readSummary(ofType(platform, "mail-thread")[0]!)).toMatchObject({ count: 2 });
+    });
+});

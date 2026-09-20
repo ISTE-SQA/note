@@ -23,6 +23,7 @@ import type {
     OutgoingMail,
     SentMail
 } from "./provider.js";
+import { messageIdsIn } from "../src/lib/thread.js";
 
 /**
  * IMAP and SMTP behind {@link MailProvider} (D11). The only file in the plugin that knows either
@@ -102,13 +103,38 @@ function attachmentsOf(parsed: ParsedMail): MailAttachment[] {
         }));
 }
 
+/**
+ * One header as it arrived, unparsed — `headerLines` keeps the raw line, folding and all.
+ *
+ * Read instead of `parsed.references` because the parse is where the separators are lost: a
+ * comma-separated list comes back as a single id, and a comma-**and**-space separated one comes back
+ * as ids with `,>` stuck on the end of them. Both are silent.
+ */
+function headerValue(parsed: ParsedMail, key: string): string | undefined {
+    const lines = parsed.headerLines.filter((line) => line.key === key);
+    if (lines.length === 0) {
+        return undefined;
+    }
+    return lines.map((line) => line.line.slice(line.line.indexOf(":") + 1)).join(" ");
+}
+
 /** A `References` header, split. Absent, missing and malformed all mean the same thing: no thread. */
 function referencesOf(parsed: ParsedMail): string[] {
-    const raw = parsed.references;
-    if (!raw) {
-        return [];
+    const raw = messageIdsIn(headerValue(parsed, "references"));
+    if (raw.length > 0) {
+        return raw;
     }
-    return (Array.isArray(raw) ? raw : [raw]).filter((entry) => typeof entry === "string" && entry.length > 0);
+    // No raw header to read: a message built by hand in a test, or a store that hands over a parse
+    // without one. The parsed value is still worth taking, split the same way.
+    const parsedValue = parsed.references;
+    return (Array.isArray(parsedValue) ? parsedValue : parsedValue ? [parsedValue] : []).flatMap((entry) =>
+        typeof entry === "string" ? messageIdsIn(entry) : []
+    );
+}
+
+/** The mail this one answers. Same treatment: some clients put a list in here too. */
+function inReplyToOf(parsed: ParsedMail): string | undefined {
+    return messageIdsIn(headerValue(parsed, "in-reply-to"))[0] ?? messageIdsIn(parsed.inReplyTo)[0];
 }
 
 /**
@@ -188,11 +214,11 @@ export function tlsInsecure(env: NodeJS.ProcessEnv = process.env): boolean {
  * filed by the poll must be the same container, or the two write paths drift and only one of them is
  * ever looked at closely.
  */
-function toMessage(parsed: ParsedMail, uid: number, path: string, seen: boolean | undefined): MailMessage {
+export function toMessage(parsed: ParsedMail, uid: number, path: string, seen: boolean | undefined): MailMessage {
     return {
         uid,
         messageId: parsed.messageId ?? `${path}:${uid}`,
-        inReplyTo: parsed.inReplyTo ?? undefined,
+        inReplyTo: inReplyToOf(parsed),
         references: referencesOf(parsed),
         subject: parsed.subject ?? "(no subject)",
         from: addressesOf(parsed.from)[0],

@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-20 — cluster6 on `v1.0.13`.**
+
+Built by the pipeline from `07d2cd08` and applied from this box. All twelve running digests were
+compared against the registry's `v1.0.13` afterwards rather than trusting the `note/revision`
+annotation, and all twelve match; every pod is `1/1 Running` with no restarts and all five bootstrap
+Jobs completed. The migrate Job printed `Migrations applied.` over an unchanged `drizzle/` — nothing
+in this release touches the schema. The instance answers on `https://note.cluster6.internal`:
+`/api/health` is `ok` and the shell is 200. The apply was 12 changed, 0 destroyed — the Gateway, the
+TLS Secrets and the database were not in it, so the address situation above is unchanged.
+
+**No desktop release with it, deliberately.** Nothing under `packages/desktop`, `preload.cjs` or
+either `native-contract.ts` has changed since 1.0.18 was published — the only commits touching that
+package since `v1.0.12` are the two version bumps — so an installer would carry the same main
+process. Everything in this release is client, plugin and server, which an installed app fetches
+from the server on its next launch (ADR 0039).
+
+**Two things the container gate does not tell you**, found by running `check-in-docker.sh --test`
+before the deploy. The static gates are green, and 3117 unit tests pass, but:
+
+- **Thirty test files never start**: `ECONNREFUSED 127.0.0.1:5432`. There is no Postgres in the
+  check image, so every DB-backed suite errors in setup and is counted as a failed _file_ with no
+  failed test in it. The comment in `Dockerfile.check` warns about the OOM that kept `npm test` out
+  of CI and says nothing about this, so `--test` in a container covers materially less than
+  `npm test` does beside a running stack. Read the file count, not just the test count.
+- **`packages/plugins/calendar/test/ics.test.ts:76` fails in any timezone but Berlin.** It parses
+  `DTSTART;TZID=Europe/Berlin:20260820T090000` and asserts `getHours() === 9`, which reads the
+  _host's_ zone — UTC in the container, so it gets 7. The bug is the test's, not `parseIcs`'s, and it
+  predates this release; the calendar plugin is not in it.
+
 **2026-09-20 — cluster6 is back on `192.0.2.12`, and this box's state now says so.**
 
 An apply from the other workstation on 2026-09-18 at 19:15 CEST put the instance back on the

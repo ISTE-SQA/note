@@ -776,8 +776,13 @@ test.describe("the shell", () => {
 
     /**
      * The rail's half of the same idea (§6.1): middle-click closes a workspace, and the menu closes
-     * the others in one go — after asking, because an unsaved workspace closing *is* it being deleted
-     * and the entry names none of what it is about to take.
+     * the others in one go.
+     *
+     * **Without asking**, since 2026-09-20. It used to ask whenever more than one was closing and any
+     * of them was unsaved, and the question overstated the loss — a workspace is an arrangement of
+     * tabs, the containers in them are untouched, and what was open is a keystroke away in Recents.
+     * The assertion is kept the other way round, because a dialog in front of "Close others" is what
+     * this used to do and the everyday gesture is the one to protect.
      */
     test("closes a workspace by middle-click, and the rest from the rail's menu", async ({ page }) => {
         await resetLayout(admin);
@@ -804,14 +809,11 @@ test.describe("the shell", () => {
         await tiles.first().click({ button: "right" });
         await page.getByRole("menuitem", { name: "Close others" }).click();
 
-        // Two unsaved workspaces are about to be thrown away, and it says so before doing it.
-        const asked = page.getByRole("alertdialog");
-        await expect(asked).toBeVisible();
-        await asked.getByRole("button", { name: "Close", exact: true }).click();
         await expect(tiles).toHaveCount(1);
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
         // Nothing left to be "other". "Close all" now takes one workspace, which is what "Close" two
-        // entries up already does, so it goes without a question — and leaves the new-workspace page.
+        // entries up already does, and leaves the new-workspace page.
         await tiles.first().click({ button: "right" });
         await expect(page.getByRole("menuitem", { name: "Close others" })).toHaveAttribute("data-disabled", "");
         await page.getByRole("menuitem", { name: "Close all" }).click();

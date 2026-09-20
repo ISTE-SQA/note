@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — the caret is where somebody is about to type, in mail and in a chat room.**
+
+Two reported by eye, both about a box that was ready but did not look or behave ready.
+
+- **New message left the caret nowhere.** Reply has focused the composer since a draft became a
+  container, because a conversation can see the draft it just made; New message could not, since the
+  draft's own view (`MailDraftView`) is a second view mounted over a container the account view
+  created and no view state survives that hop. `MailThread`'s `fresh` is now `justStarted` in
+  `src/lib/draft.ts` and both hosts ask it — the container's age is the only thing either journey
+  leaves behind. The placeholder was picked by the layout at the same time, so a new mail in a
+  folder's reading pane offered to write a _reply_; it reads the draft's own mode now.
+- **A chat room's box had the focus and no cursor.** Picking a room calls the composer's `focus`,
+  which deliberately makes nothing: a room that was only read gains no draft, so the focus goes to the
+  stand-in `<button>` behind the editor — which draws no caret. It draws one now, as CodeMirror does
+  (2px in `--foreground`, `-1px`, the same 1.2s `steps(1)` blink), hidden unless the stand-in has the
+  focus. Measured against the real thing in the same box: both carets at x=615.59, 2px wide, 18px and
+  17.9px tall, and the text beside it does not move when the click swaps them.
+
+Verified in Chromium against the dev stack, in a throwaway view group as admin (the e2e worker
+accounts were being emptied every few minutes by another session's run). Mail: New message → typing
+lands in the body; Reply → unchanged. Chat: caret visible on picking the room, opacity cycling 1/0,
+hidden when the focus leaves, and no editor created.
+
 **2026-09-21 — opening a wiki page checks that page against the wiki (ADR 0199).**
 
 Reported by eye: a page edited on the wiki still read as current when it was opened here, and

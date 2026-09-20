@@ -9,7 +9,6 @@ import {
     ContextMenuTrigger
 } from "@note/ui/context-menu";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { centreIn } from "@note/ui/lib/reveal";
 import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
@@ -93,8 +92,18 @@ const filling = ref(false);
  * of that race must not append its rows to the winner's.
  */
 let listing = 0;
-/** The server's maximum. The cost of listing a folder is round trips, not rows. */
-const pageSize = 500;
+/** Where the next page starts, or nothing when this listing has reached the end of the folder. */
+let after: string | undefined;
+/** How many pages the current listing has taken, so a quiet reload comes back the same length. */
+let taken = 0;
+/**
+ * How much one page is.
+ *
+ * Two hundred rather than the server's five hundred maximum, because a page is now what the first
+ * screen waits for rather than a fifth of a walk: a link row costs a read of what it points at, so a
+ * page is as expensive as the pointers in it and a folder opens at the speed of its first one.
+ */
+const pageSize = 200;
 const refreshing = ref(false);
 const checkedAt = ref<number>();
 
@@ -163,47 +172,129 @@ const listWidth = props.ctx.view.ref("listWidth", 384);
  */
 const revealed = props.ctx.view.ref<string | undefined>(scope("reveal"), undefined);
 
-const shown = computed(() => {
-    const needle = filter.value.trim().toLowerCase();
-    if (!needle) {
-        return rows.value;
-    }
-    return rows.value.filter(
-        (row) =>
-            row.subject.toLowerCase().includes(needle) ||
-            row.from.toLowerCase().includes(needle) ||
-            row.preview.toLowerCase().includes(needle)
-    );
-});
+/**
+ * The rows this list is showing, which since the filter moved to the platform is simply what it
+ * answered with.
+ *
+ * It used to filter the rows in hand on subject, sender **and** preview. That searched the whole
+ * folder only because the whole folder was in memory; with pages taken as they are scrolled to, the
+ * same code would search the part somebody had already seen and quietly miss the rest — a search
+ * that is wrong in a way nothing on screen would say. The platform's `query` is complete instead,
+ * and narrower: it matches what a row is titled, which for a conversation is its subject.
+ */
+const shown = computed(() => rows.value);
 
 /**
- * How many of {@link shown} are in the DOM, grown by {@link windowStep} as the reader nears the end.
+ * The rows in the DOM: the ones the reader can see, and a screenful either side of them.
  *
- * The folder is still listed whole — the filter searches every conversation, and a cap once hid older
- * mail outright (see {@link load}) — but drawing all of it put thousands of rows in the DOM at once,
- * and the scrollbar was a sliver before anybody had scrolled. RocketChat's transcript draws a window
- * of its copy for the same reason (`Conversation.vue`).
+ * **A window, not a prefix.** This used to draw the first hundred rows and add a hundred more as the
+ * reader neared the end, which meant a folder somebody had scrolled through held every row they had
+ * passed — and that the scrollbar measured what had been drawn rather than the folder, so it grew
+ * shorter the further down you went, and a jump to a mail thousands back rendered every row above it
+ * to get there. Mail rows are a fixed height, so the honest version is cheap: keep a screenful in the
+ * DOM, and stand two spacers of the right height either side of it. The scroller is then exactly as
+ * tall as the folder is, from the first paint, whatever is drawn.
  */
-const windowStep = 100;
-const rendered = ref(windowStep);
-const drawn = computed(() => shown.value.slice(0, rendered.value));
-/** How close to the end of what is drawn, in pixels, before the next step is drawn. */
-const growWithin = 800;
+const overscan = 12;
+/** The height of one row **including the line between two**, measured rather than assumed. */
+const rowHeight = ref(44);
+/** The scroller's own height, watched: a pane can be dragged to any size at any time. */
+const viewportHeight = ref(0);
+const first = computed(() =>
+    Math.min(Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - overscan), Math.max(0, shown.value.length - 1))
+);
+const windowSize = computed(() => Math.ceil(viewportHeight.value / rowHeight.value) + overscan * 2);
+const drawn = computed(() => shown.value.slice(first.value, first.value + windowSize.value));
+/** The rows above the window, as height. Nothing to draw, and the scrollbar still knows about them. */
+const padTop = computed(() => first.value * rowHeight.value);
+const padBottom = computed(() =>
+    Math.max(0, (shown.value.length - first.value - drawn.value.length) * rowHeight.value)
+);
 
-// A different filter is a different list, and it starts at its top.
+/**
+ * A different filter is a different listing — on the server, over the whole folder — and it starts
+ * at its top.
+ *
+ * Debounced, because it is a request now rather than a pass over an array: without this every
+ * keystroke of "invoice" lists the folder, and the answers race each other back (`listing` decides
+ * that race, so the list would be right and the requests wasted).
+ */
+let filterPending: ReturnType<typeof setTimeout> | undefined;
 watch(filter, () => {
-    rendered.value = windowStep;
-    // And its top is where the reader is put. Left scrolled down, the shorter list clamps the offset
-    // near its new end, the scroll event that clamp fires grows the window straight back, and the
-    // reader is left at the bottom of a list they have just asked to start again.
     if (listEl.value) {
         listEl.value.scrollTop = 0;
     }
+    scrollTop.value = 0;
+    clearTimeout(filterPending);
+    filterPending = setTimeout(() => void load(), 200);
 });
+onBeforeUnmount(() => clearTimeout(filterPending));
 
-/** Draws enough rows to include index `at`, with a step's worth after it. */
-function drawThrough(at: number): void {
-    rendered.value = Math.max(rendered.value, at + 1 + windowStep);
+/**
+ * One row's height, taken from two of them.
+ *
+ * The distance between two rows' tops rather than one row's box: the rows are separated by a border
+ * rather than a gap, and a window built on a height that is one pixel short drifts by a row every
+ * hundred. It is a **container query** that decides whether a row is one line or two
+ * (`.mail-rows`), so this is measured again whenever the list is resized rather than read once.
+ */
+function measureRow(): void {
+    const items = rowsEl.value?.querySelectorAll<HTMLElement>("li[data-row-item]");
+    if (!items || items.length < 2) {
+        return;
+    }
+    /*
+     * `getBoundingClientRect`, not `offsetTop`: a row is 103.5 pixels tall at this font size, and
+     * the integer version of that alternates between 103 and 104 depending on which two rows were
+     * measured. Every flip is a "the rows changed height" as far as the correction below is
+     * concerned, and re-scaling the offset by 104/103 a few times a second walks the reader down
+     * their own mailbox.
+     */
+    const height = items[1]!.getBoundingClientRect().top - items[0]!.getBoundingClientRect().top;
+    if (height <= 0 || Math.abs(height - rowHeight.value) < 0.5) {
+        return;
+    }
+    /*
+     * **The row stays where it is, not the offset.**
+     *
+     * A scroll offset is a number of pixels, and the moment a row is a different height it names a
+     * different conversation: opening the reader beside the list narrows it enough for the rows to
+     * become two lines, which more than doubles them — so a reader eight hundred rows down was
+     * dropped somewhere else entirely by the act of clicking one. Keeping the row that was at the
+     * top of the window is what a person means by "where they were".
+     */
+    const viewport = listEl.value;
+    const at = viewport ? viewport.scrollTop / rowHeight.value : 0;
+    rowHeight.value = height;
+    if (viewport && at > 0) {
+        viewport.scrollTop = at * height;
+        scrollTop.value = viewport.scrollTop;
+    }
+}
+
+// Measured after the rows are in the DOM, and again whenever what is drawn changes: the first
+// measurement of an empty list is a guess, and the guess is what the window would be built on.
+watch(
+    () => drawn.value.length,
+    () => void nextTick().then(measureRow)
+);
+
+/**
+ * Puts row `at` in the middle of the list, whether or not it is currently drawn.
+ *
+ * Arithmetic rather than `scrollIntoView` — that walks every scroller between the row and the page,
+ * which moves the shell under its own tab strip to bring a mail into view — and arithmetic rather
+ * than `centreIn` (`@note/ui/lib/reveal`), because with a window there is no element to centre on:
+ * the row somebody asked for is a *number* until the offset that would draw it has been set.
+ */
+function scrollToIndex(at: number): void {
+    const viewport = listEl.value;
+    if (!viewport || at < 0) {
+        return;
+    }
+    const middle = at * rowHeight.value - Math.max(0, (viewport.clientHeight - rowHeight.value) / 2);
+    viewport.scrollTop = Math.max(0, middle);
+    scrollTop.value = viewport.scrollTop;
 }
 
 /** A row for one child of the folder, whichever of the four shapes it is. */
@@ -372,25 +463,30 @@ function rowFor(thread: Container, summary: ThreadSummary): Row {
 }
 
 /**
- * The whole folder, listed again — and **the whole of it**.
+ * The folder, listed in the order it is read in — by the platform, a page at a time.
  *
- * This used to ask for two hundred conversations and stop, with nothing anywhere saying so. A folder
- * with more than that was a folder whose older mail did not exist: not scrolled past, not paged in
- * later, simply absent — and the filter above the list, which searches the rows in hand, would answer
- * "No thread matches" for a conversation that was sitting in the mailbox.
+ * **The server orders it** (`sort: "updated"`, newest first), and that is the change this whole file
+ * turns on. The rows used to be ordered here: every page was appended and the list re-sorted, so the
+ * first page drew immediately and then jumped as the second arrived with mail newer than what was
+ * already on screen — a folder of three thousand conversations shuffled itself under the reader for
+ * as long as it took to list all of it. The platform sorts a level by the *shown* dates (ADR 0184),
+ * which for a mailbox is when each mail was said, so its order and this list's are the same order —
+ * and the first page is the answer rather than a fifth of it.
  *
- * Two hundred was also the wrong two hundred. The rows are ordered *here*, newest activity first,
- * while the platform pages a level by sort key — so the cut was not "the newest two hundred" but two
- * hundred arbitrary ones with a plausible order imposed on them afterwards.
+ * Which is what makes the rest of it lazy: the next page is taken when the window nears the end of
+ * what is loaded ({@link fillViewport}), so opening a folder costs one request, not one per five
+ * hundred conversations in it. A folder is no longer read whole to be shown at all.
  *
- * So it takes every page. The first is drawn as soon as it lands and the rest arrive behind it, which
- * is why the sort runs per page rather than at the end: the list is usable immediately and correct
- * shortly after, and `filling` is what says the difference out loud rather than leaving a short list
- * looking complete.
+ * **The filter is the platform's too** — `query` narrows the level on the server, over every
+ * conversation rather than over the pages that happen to be in hand. It matches what a row is
+ * titled, which for mail is its subject; the search in the shell (Ctrl+K, scoped to this folder)
+ * is the one that reads bodies, and it asks the mail server itself.
  *
  * `quiet` for a reload nobody asked for — one the mirror or a read receipt set off. Without it the
  * list puts up "Loading…" in place of itself and comes back at the top, which is the right thing when
- * somebody has just opened the folder and a jarring one when they have just clicked a mail in it.
+ * somebody has just opened the folder and a jarring one when they have just clicked a mail in it. It
+ * also comes back **as long as it was**: a quiet reload of a list somebody has scrolled a long way
+ * into would otherwise leave them past the end of it.
  */
 async function load(options: { quiet?: boolean } = {}): Promise<void> {
     if (!options.quiet) {
@@ -398,33 +494,21 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     const mine = ++listing;
+    const wanted = options.quiet ? Math.max(1, taken) : 1;
+    const collected: Row[] = [];
+    let cursor: string | undefined;
     try {
-        let after: string | undefined;
-        let drawn = false;
-        const collected: Row[] = [];
-        do {
-            const page = await props.ctx.containers.children(folderId.value, {
-                limit: pageSize,
-                ...(after ? { after } : {}),
-                // The desktop copy answers this and the platform corrects it behind us (ADR 0173): a
-                // mailbox of two thousand conversations opens at the speed of the disk, and lists
-                // again — quietly, keeping the scroll — if the platform's folder differs.
-                onUpdate: relistSoon
-            });
-            const described = await Promise.all(page.items.map((child) => describe(child)));
+        for (let page = 0; page < wanted; page += 1) {
+            const got = await fetchPage(cursor);
             if (mine !== listing) {
                 // A newer listing has started — a folder was clicked while this one was paging. Its
                 // rows are the ones on screen and this answer is for a question nobody is asking.
                 return;
             }
-            collected.push(...described.filter((row): row is Row => row !== undefined));
-            // Newest conversation first, which is what every mail client does and what the tree cannot
-            // do: the sidebar orders by sort key, and a thread's position there is where it was created.
-            rows.value = [...collected].sort((left, right) => right.at - left.at);
-            after = page.nextCursor ?? undefined;
-            filling.value = after !== undefined;
-            if (!drawn) {
-                drawn = true;
+            collected.push(...got.rows);
+            cursor = got.after;
+            rows.value = [...collected];
+            if (page === 0) {
                 loading.value = false;
                 void follow();
                 if (!options.quiet) {
@@ -434,16 +518,88 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
                     void (revealed.value ? showRevealed() : restoreScroll());
                 }
             }
-        } while (after);
+            if (!cursor) {
+                break;
+            }
+        }
+        after = cursor;
+        taken = Math.max(1, wanted);
+        await fillViewport();
     } catch (error) {
         if (mine === listing) {
             failure.value = error instanceof Error ? error.message : String(error);
-            filling.value = false;
         }
     } finally {
         if (mine === listing) {
             loading.value = false;
+            filling.value = false;
         }
+    }
+}
+
+/** One page of the folder, described into rows. The cursor for the next one comes back with them. */
+async function fetchPage(cursor: string | undefined): Promise<{ rows: Row[]; after: string | undefined }> {
+    const needle = filter.value.trim();
+    const page = await props.ctx.containers.children(folderId.value, {
+        limit: pageSize,
+        // Newest first, as a mailbox is read — and the same order the local copy answers in, so the
+        // desktop app lists a folder from disk exactly as the platform would (ADR 0173).
+        sort: "updated",
+        dir: "desc",
+        ...(needle ? { query: needle } : {}),
+        ...(cursor ? { after: cursor } : {}),
+        // The desktop copy answers this and the platform corrects it behind us (ADR 0173): a
+        // mailbox of two thousand conversations opens at the speed of the disk, and lists
+        // again — quietly, keeping the scroll — if the platform's folder differs.
+        onUpdate: relistSoon
+    });
+    const described = await Promise.all(page.items.map((child) => describe(child)));
+    return { rows: described.filter((row): row is Row => row !== undefined), after: page.nextCursor ?? undefined };
+}
+
+/** The next page, appended. Nothing when the folder has ended or a page is already in flight. */
+async function loadMore(): Promise<void> {
+    if (!after || filling.value) {
+        return;
+    }
+    filling.value = true;
+    const mine = listing;
+    try {
+        const got = await fetchPage(after);
+        if (mine !== listing) {
+            return;
+        }
+        rows.value = [...rows.value, ...got.rows];
+        after = got.after;
+        taken += 1;
+    } catch (error) {
+        if (mine === listing) {
+            failure.value = error instanceof Error ? error.message : String(error);
+            // Not tried again on its own: the cursor is kept, so scrolling asks once more rather than
+            // a failed page turning into a request per scroll event.
+            after = undefined;
+        }
+    } finally {
+        if (mine === listing) {
+            filling.value = false;
+        }
+    }
+}
+
+/**
+ * Pages until the window has rows to draw, or the folder ends.
+ *
+ * The window is a slice of what is loaded, so "scrolled past the end of the pages in hand" has to
+ * mean "take another page" — and on a tall screen, or after the pane is dragged taller, the *first*
+ * page can be shorter than the window as well.
+ */
+async function fillViewport(): Promise<void> {
+    for (let guard = 0; guard < 40; guard += 1) {
+        if (!after || rows.value.length >= first.value + windowSize.value + overscan) {
+            return;
+        }
+        await loadMore();
+        await nextTick();
     }
 }
 
@@ -510,25 +666,25 @@ async function restoreScroll(): Promise<void> {
     if (!viewport) {
         return;
     }
-    // The offset was taken on a list that may have been drawn further than the first window, so draw
-    // until it can be reached again — or until the rows run out.
-    while (viewport.scrollHeight < wanted + viewport.clientHeight && rendered.value < shown.value.length) {
-        rendered.value += windowStep;
+    // The offset was taken on a list that had been paged further than one page, so the pages are
+    // taken again until it can be reached — or until the folder runs out.
+    for (let guard = 0; guard < 40; guard += 1) {
+        if (!after || shown.value.length * rowHeight.value >= wanted + viewport.clientHeight) {
+            break;
+        }
+        await loadMore();
         await nextTick();
     }
     viewport.scrollTop = wanted;
+    scrollTop.value = viewport.scrollTop;
 }
 
 function onScroll(): void {
     const viewport = listEl.value;
     scrollTop.value = viewport?.scrollTop ?? 0;
-    if (
-        viewport &&
-        rendered.value < shown.value.length &&
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < growWithin
-    ) {
-        rendered.value += windowStep;
-    }
+    // The window follows the offset on its own ({@link drawn}); what scrolling has to decide is
+    // whether there is another page to take.
+    void fillViewport();
 }
 
 /**
@@ -545,44 +701,27 @@ async function showRevealed(): Promise<void> {
     }
     revealed.value = undefined;
     selected.value = id;
-    const row = rows.value.find((candidate) => candidate.container.id === id);
-    if (!row) {
-        return;
-    }
-    selectedSubject.value = row.subject;
     // A filter typed earlier can be hiding the very row that was asked for, and a list that answers
     // "no thread matches" to a mail somebody has just clicked on is the search saying it found
-    // nothing where it has in fact found something.
-    if (!shown.value.some((candidate) => candidate.id === row.id)) {
+    // nothing where it has in fact found something. Clearing it lists the folder again, so this
+    // waits for that listing rather than for a re-render.
+    if (filter.value.trim()) {
         filter.value = "";
-        await nextTick();
+        await load();
     }
-    // Only a drawn row can be scrolled to, and a hit is as likely to be the oldest mail as the newest.
-    drawThrough(shown.value.findIndex((candidate) => candidate.id === row.id));
-    await nextTick();
-    scrollToRow(row.id);
-}
-
-/**
- * Centres a row in the list.
- *
- * By hand rather than `scrollIntoView`: this row is inside a `ScrollArea`, inside a shadow root,
- * inside the shell's own panes, and the native call walks all of them — which moves the page under
- * the tab strip to bring a mail into view. Only the viewport this component owns is touched, and the
- * offset the view remembers is brought along so the next reload does not undo it.
- *
- * The arithmetic is `centreIn`, shared with everything else that has to do this (`@note/ui/lib/reveal`).
- * A single correction rather than the settling loop its neighbours use: these rows are a fixed height
- * and nothing in them loads late, so there is nothing here for a second pass to catch.
- */
-function scrollToRow(rowId: string): void {
-    const viewport = listEl.value;
-    const element = viewport?.querySelector<HTMLElement>(`[data-row="${rowId}"]`);
-    if (!viewport || !element) {
+    // A hit is as likely to be the oldest mail in the folder as the newest, and the folder is paged:
+    // the row may be in a page nobody has asked for yet.
+    let at = shown.value.findIndex((candidate) => candidate.container.id === id);
+    for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
+        await loadMore();
+        at = shown.value.findIndex((candidate) => candidate.container.id === id);
+    }
+    if (at < 0) {
         return;
     }
-    centreIn(viewport, element);
-    scrollTop.value = viewport.scrollTop;
+    selectedSubject.value = shown.value[at]!.subject;
+    await nextTick();
+    scrollToIndex(at);
 }
 
 /**
@@ -671,6 +810,8 @@ const listEl = computed(
     () => paneEl.value?.querySelector<HTMLElement>(".mail-list > [data-slot=scroll-area-viewport]") ?? undefined
 );
 const paneWidth = ref(0);
+/** The `<ul>` the rows are in, for measuring one of them. See {@link measureRow}. */
+const rowsEl = ref<HTMLElement>();
 const readerEl = ref<HTMLElement>();
 
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
@@ -1060,7 +1201,37 @@ onMounted(() => {
         paneWidth.value = paneEl.value.getBoundingClientRect().width;
         observer.observe(paneEl.value);
     }
-    onBeforeUnmount(() => observer.disconnect());
+
+    /**
+     * How tall the scroller is, and how tall a row is in it — both watched rather than read once.
+     *
+     * The window is built out of these two numbers ({@link drawn}), and both change without the list
+     * reloading: a pane is dragged wider, the reader beside it opens, and the rows themselves become
+     * two lines at narrow widths because `.mail-rows` is a container query.
+     */
+    const sizes = new ResizeObserver(() => {
+        viewportHeight.value = listEl.value?.clientHeight ?? 0;
+        measureRow();
+        void fillViewport();
+    });
+    const watchViewport = watch(
+        listEl,
+        (viewport, was) => {
+            if (was) {
+                sizes.unobserve(was);
+            }
+            if (viewport) {
+                viewportHeight.value = viewport.clientHeight;
+                sizes.observe(viewport);
+            }
+        },
+        { immediate: true }
+    );
+    onBeforeUnmount(() => {
+        observer.disconnect();
+        sizes.disconnect();
+        watchViewport();
+    });
 });
 /**
  * The "checking now" spin, which is three utilities where it used to be a rule and a `@keyframes`.
@@ -1152,17 +1323,33 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 >
                     <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
                     <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
+                    <p
+                        v-else-if="rows.length === 0 && filter.trim()"
+                        class="px-[0.1rem] py-2 text-muted-foreground select-none"
+                    >
+                        No subject in this folder matches “{{ filter }}”. Search (Ctrl+K) reads the mail itself, and
+                        asks the mail server too.
+                    </p>
                     <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                         Nothing mirrored here yet. The server checks every minute; the button checks now.
-                    </p>
-                    <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
-                        No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
                     </p>
 
                     <ContextMenu v-else>
                         <ContextMenuTrigger as-child>
-                            <ul class="mail-rows" @contextmenu="pickMenuRow">
-                                <li v-for="row in drawn" :key="row.id">
+                            <ul ref="rowsEl" class="mail-rows" @contextmenu="pickMenuRow">
+                                <!--
+                                    The rows above and below the window, as height and nothing else. This is
+                                    what makes the scrollbar the folder's rather than the window's: the
+                                    scroller is as tall as every row loaded, while a screenful of them is in
+                                    the DOM.
+                                -->
+                                <li
+                                    v-if="padTop > 0"
+                                    class="mail-pad"
+                                    :style="{ height: `${padTop}px` }"
+                                    aria-hidden="true"
+                                ></li>
+                                <li v-for="row in drawn" :key="row.id" data-row-item>
                                     <button
                                         class="mail-row"
                                         type="button"
@@ -1195,6 +1382,12 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                         <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
                                     </button>
                                 </li>
+                                <li
+                                    v-if="padBottom > 0"
+                                    class="mail-pad"
+                                    :style="{ height: `${padBottom}px` }"
+                                    aria-hidden="true"
+                                ></li>
                             </ul>
                         </ContextMenuTrigger>
                         <!-- The row's menu (see `menuRow`): what the buttons under an open mail do, for a
@@ -1257,17 +1450,17 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     </ContextMenu>
 
                     <!--
-                        A folder that is still arriving says so, at the end, where somebody who has
-                        scrolled to the bottom is looking. Without it a list that stopped early and a list
-                        that finished are the same picture — which is exactly how two hundred conversations
-                        passed for a whole mailbox.
+                        The next page, on its way, said at the end where somebody who has scrolled to the
+                        bottom is looking. Without it a list still taking a page and a list that has reached
+                        the end of the folder are the same picture — which is exactly how two hundred
+                        conversations once passed for a whole mailbox.
                     -->
                     <p
                         v-if="filling"
                         class="px-[0.1rem] py-2 text-muted-foreground select-none"
                         data-testid="mail-list-filling"
                     >
-                        Still loading this folder…
+                        Loading more of this folder…
                     </p>
                 </div>
             </ScrollArea>
@@ -1378,6 +1571,16 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
     list-style: none;
     margin: 0;
     padding: 0;
+    /*
+     * **Scroll anchoring off, or the window walks.**
+     *
+     * The rows above the viewport are a spacer whose height changes every time the window moves, and
+     * Chrome reads that as the page shifting under the reader: it compensates by moving the offset,
+     * which moves the window, which resizes the spacer. Revealing a mail sixteen hundred rows down
+     * landed ninety rows past it, in steps, as the two argued. A list that is drawing a slice of
+     * itself is doing its own anchoring by definition (`scrollToIndex`, `measureRow`).
+     */
+    overflow-anchor: none;
 }
 
 /*
@@ -1390,6 +1593,10 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
 
 .mail-rows > li + li {
     border-top: 1px solid var(--border);
+}
+/* The window's spacers are not rows: no line above them, and nothing in them to draw. */
+.mail-rows > li.mail-pad {
+    border-top: 0;
 }
 
 .mail-row {

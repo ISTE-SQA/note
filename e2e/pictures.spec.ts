@@ -125,6 +125,28 @@ test.describe("a picture in a page", () => {
         await expect(card.locator(".note-embedded-head")).toHaveCount(0);
         expect(Math.round((await card.boundingBox())!.width)).toBe(320);
 
+        /*
+         * **It rounds its own corners**, because the ring drawn around a selected embed is rounded
+         * and a square-cornered photograph inside a rounded ring is the one place the two disagree.
+         * There is no card left to do the rounding, so the frame does it and clips to it.
+         */
+        const drawn = await card.evaluate((element) => {
+            const style = getComputedStyle(element);
+            return {
+                radius: Number.parseFloat(style.borderTopLeftRadius),
+                overflow: style.overflow,
+                // What the corner handle draws on the picture, which must be nothing: a blue dot in
+                // the corner of a photograph reads as part of the photograph.
+                corner: getComputedStyle(
+                    element.closest(".cm-note-embed-block")!.querySelector(".cm-note-size-grip-corner")!,
+                    "::after"
+                ).content
+            };
+        });
+        expect(drawn.radius).toBeGreaterThan(2);
+        expect(drawn.overflow).toBe("hidden");
+        expect(drawn.corner).toBe("none");
+
         // Hovering it puts up the two controls a picture keeps: the ⋯ and the corner handle.
         await shown.hover();
         await expect(page.locator(".cm-note-embed-menu").first()).toBeVisible();

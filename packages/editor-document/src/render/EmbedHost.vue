@@ -71,6 +71,17 @@ const chrome = ref<string>();
 /** Carried up from the mount point for the same reason `chrome` is: the card is drawn on the wrapper. */
 const size = ref<string>();
 /**
+ * Whether what was mounted keeps its proportions (`EmbedShape.keepsAspect`) — a picture, and so far
+ * nothing else.
+ *
+ * Nothing here resizes anything, so this is carried up for one reason: a chrome-less picture rounds
+ * its own corners and is clipped to them, because there is no card left to do it. That is a fact
+ * about the rendering rather than about the editing, so a document read, quoted, mailed or exported
+ * has to round it too — square corners in a mail and rounded ones on the page is one document drawn
+ * two ways.
+ */
+const aspect = ref(false);
+/**
  * Both, so the chosen width beats the stylesheet's cap as well as its default. See `showWidth`, which
  * is the same three properties written by the editor on the editable side of the same document.
  *
@@ -116,6 +127,7 @@ async function draw(): Promise<void> {
     missing.value = false;
     chrome.value = undefined;
     size.value = undefined;
+    aspect.value = false;
     // `missing` puts the link where the mount point was, so the element to draw into only exists
     // again once the reset above has been rendered.
     await nextTick();
@@ -137,6 +149,7 @@ async function draw(): Promise<void> {
         dispose = drawn;
         chrome.value = host.value.dataset.noteEmbedChrome;
         size.value = host.value.dataset.noteEmbedSize;
+        aspect.value = host.value.dataset.noteEmbedAspect !== undefined;
         if (props.fallbackHref && host.value.dataset.noteEmbedState === "unavailable") {
             // Unmount it again rather than leave the shell's placeholder inside our card: what the
             // reader should see here is the sentence somebody wrote, with its link still in it.
@@ -172,6 +185,7 @@ onBeforeUnmount(() => {
         :data-note-mode="reference ? 'link' : 'embed'"
         :data-note-embed-chrome="missing ? 'none' : chrome"
         :data-note-embed-size="missing ? undefined : size"
+        :data-note-embed-aspect="missing || !aspect ? undefined : ''"
         :style="missing ? undefined : style"
     >
         <a v-if="missing" class="note-embed-missing" :href="fallbackHref">{{ label ?? fallbackHref }}</a>

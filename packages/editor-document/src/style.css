@@ -987,6 +987,26 @@
     overflow: visible;
 }
 
+/*
+ * …except a picture, which rounds its own corners because nothing else is going to.
+ *
+ * Everything the product frames is rounded at the same radius, and the ring drawn around a selected
+ * embed is too — so a square-cornered photograph inside a rounded ring is the one place the two
+ * disagree, visibly, at four corners at once. A carded embed never had the problem: the card is
+ * rounded and clips what is in it.
+ *
+ * Which is exactly what this restores, for the one kind of chrome-less embed that can take it. The
+ * rule above turns the clip off because a container's own menus and handles would be cut by it — and
+ * a picture has neither. What it draws is a rectangle of pixels the size of its frame, so clipping it
+ * costs nothing and rounding it is the whole of the fix. `keepsAspect` is the condition rather than
+ * `chrome: none`, because a table is chrome-less too and its column grips stand outside its grid.
+ */
+.cm-note-embed[data-note-embed-aspect],
+.note-embed[data-note-embed-aspect] {
+    border-radius: var(--radius, 0.625rem);
+    overflow: hidden;
+}
+
 .note-embed {
     margin: 0.5rem 0;
 }
@@ -1227,11 +1247,11 @@
  * **Straddling the corner, not sitting inside it**, which is the whole of what makes this safe on a
  * small picture.
  *
- * It was inside at first — a square in the bottom-right of what was drawn — and for a picture the
- * size of an icon that square *is* the picture: a 24px favicon in a line of prose has its centre
- * exactly where a 12px handle's top-left corner lands, so the click that opens it landed on the
- * resize handle instead and the viewer never opened. Centred on the corner it reaches half as far in
- * at any size, and what it covers is the one part of a picture nothing is ever aimed at.
+ * It was inside at first — the bottom-right corner of what was drawn — and for a picture the size of
+ * an icon that corner *is* the picture: a 24px favicon in a line of prose has its centre exactly
+ * where a 12px handle's top-left lands, so the click that opens it landed on the resize handle
+ * instead and the viewer never opened. Centred on the corner it reaches half as far in at any size,
+ * and what it covers is the one part of a picture nothing is ever aimed at.
  */
 .cm-note-size-grip-corner {
     --cm-note-corner: 0.875rem;
@@ -1292,24 +1312,22 @@
 }
 
 /*
- * The corner is the one handle with a shape of its own.
+ * A rounded picture's edge is only straight between its corners, so the line that lights up stops
+ * where the curve starts. Run the whole height, a pixel of it hangs in the air off each end — beside
+ * the ⋯ button at the top and over nothing at the bottom, which is a blue tick in the margin rather
+ * than a highlight on an edge.
  *
- * The other two stand on a line that is already there — a card's border, a table's outer grid line —
- * and only light it up. A corner has no line to borrow, so drawing nothing would leave the most
- * natural place to grab a picture completely unmarked; a small square in the corner is what every
- * other resizable thing on a screen looks like.
+ * The hit area is untouched: `::before` still runs the full length, because the corner of a picture
+ * is a perfectly good place to grab its side.
  */
-.cm-note-size-grip-corner::after {
-    content: "";
-    position: absolute;
-    /* Inside the hit area, so the mark is on the corner and the target around it is bigger. */
-    inset: 22%;
-    border: 1px solid var(--background, transparent);
-    border-radius: 2px;
-    background: var(--brand, currentColor);
-    opacity: 0;
-    transition: opacity 150ms;
-    pointer-events: none;
+.cm-note-embed-block:has(> .cm-note-embed[data-note-embed-aspect]) > .cm-note-size-grip-inline::after,
+.cm-note-image-box > .cm-note-size-grip-inline::after {
+    inset-block: var(--radius, 0.625rem);
+}
+
+.cm-note-embed-block:has(> .cm-note-embed[data-note-embed-aspect]) > .cm-note-size-grip-block::after,
+.cm-note-image-box > .cm-note-size-grip-block::after {
+    inset-inline: var(--radius, 0.625rem);
 }
 
 .cm-note-size-grip:hover::after {
@@ -1321,16 +1339,29 @@
 }
 
 /*
- * The corner shows itself as soon as the picture is under the pointer, unlike the two edges.
+ * **The corner draws nothing of its own**, and lights the two edges it moves instead.
  *
- * They are highlights on a boundary the reader can already see, so lighting them before the hand is
- * on them would be decoration. The corner is the only one that is a *mark* rather than a highlight,
- * and a mark nobody can see until they have already found it is a mark that does no work.
+ * It had a small square on it — what every other resizable thing on a screen wears — and a blue dot
+ * sitting on a photograph is a blue dot on the photograph, present whenever the pointer was anywhere
+ * near it and part of the picture as far as the eye is concerned. The rule the other two follow is
+ * the right one here as well: stand on a line that is already there and light it up. A corner has two
+ * of those, and they are exactly the two edges a diagonal drag moves — so what appears under the hand
+ * is a statement of what is about to happen rather than a control sitting on the content.
+ *
+ * `:has` rather than a sibling combinator so the order the handles are drawn in stays free.
  */
-.cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-size-grip-corner::after,
-.cm-note-embed-block.cm-note-embed-selected > .cm-note-size-grip-corner::after,
-.cm-note-image-box:hover > .cm-note-size-grip-corner::after {
+.cm-note-embed-block:has(> .cm-note-size-grip-corner:hover) > .cm-note-size-grip-inline::after,
+.cm-note-embed-block:has(> .cm-note-size-grip-corner:hover) > .cm-note-size-grip-block::after,
+.cm-note-image-box:has(> .cm-note-size-grip-corner:hover) > .cm-note-size-grip-inline::after,
+.cm-note-image-box:has(> .cm-note-size-grip-corner:hover) > .cm-note-size-grip-block::after {
     opacity: 0.7;
+}
+
+.cm-note-embed-block:has(> .cm-note-size-grip-corner[data-dragging]) > .cm-note-size-grip-inline::after,
+.cm-note-embed-block:has(> .cm-note-size-grip-corner[data-dragging]) > .cm-note-size-grip-block::after,
+.cm-note-image-box:has(> .cm-note-size-grip-corner[data-dragging]) > .cm-note-size-grip-inline::after,
+.cm-note-image-box:has(> .cm-note-size-grip-corner[data-dragging]) > .cm-note-size-grip-block::after {
+    opacity: 1;
 }
 
 .cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-size-grip,

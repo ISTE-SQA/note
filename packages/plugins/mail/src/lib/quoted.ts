@@ -396,12 +396,12 @@ function splitBefore(marker: Element, at: ChildNode): Element | undefined {
  * Text nodes are moved with the elements. A mail that ends `</blockquote>\n-- \nBob` keeps the stray
  * text where it was, rather than leaving it behind as the one line of the quote still on screen.
  */
-function wrapToEnd(marker: Element, document: Document): HTMLElement[] {
+function wrapToEnd(marker: ChildNode, document: Document): HTMLElement[] {
     const wrappers: HTMLElement[] = [];
-    let node: Element = marker;
     let from: ChildNode | null = marker;
-    while (node.parentElement) {
-        const parent = node.parentElement;
+    // The marker may be a text node — the whitespace a client leaves above its rule — so the climb is
+    // from parent to parent rather than from the marker itself.
+    for (let parent = marker.parentElement; parent; parent = parent.parentElement) {
         const moved: ChildNode[] = [];
         for (let sibling = from; sibling; sibling = sibling.nextSibling) {
             moved.push(sibling);
@@ -421,7 +421,6 @@ function wrapToEnd(marker: Element, document: Document): HTMLElement[] {
         if (parent === document.body) {
             break;
         }
-        node = parent;
         from = parent.nextSibling;
     }
     return wrappers;
@@ -433,18 +432,78 @@ function wrapToEnd(marker: Element, document: Document): HTMLElement[] {
  * A horizontal rule, `<div id="appendonsend"></div>`, an empty paragraph: none of them says anything,
  * all of them belong to the quote below rather than to the message above, and leaving them behind
  * gives a folded mail a rule across it with a button underneath — which looks like the fold failed.
+ *
+ * **Every sibling, not every sibling element**, and that distinction is the whole of a bug that hid
+ * an entire reply. Outlook's web client writes the message as text nodes with `<br>`s between them
+ * and then the rule and the header block, all as children of one `<div>`:
+ *
+ * ```html
+ * <div id="divtagdefaultwrapper">Hallo Niklas,<br><br>das passt sehr gut.<br><br>Viele Grüße<br>Bob
+ *   <hr><div id="divRplyFwdMsg"><b>Von:</b> …</div>…
+ * ```
+ *
+ * Walking `previousElementSibling` from the header block steps over the rule onto a `<br>`, which is
+ * wordless, and then onto the `<br>` before that — **skipping the lines between them**, because a
+ * line of a message written in one box is a text node and not an element. It walked all the way to
+ * the first `<br>` of the mail and folded from there, leaving "Hallo Niklas,•••" and everything the
+ * person had written behind the button.
  */
-function furnitureBefore(marker: Element): Element {
-    let start = marker;
-    for (let previous = start.previousElementSibling; previous; previous = start.previousElementSibling) {
-        // Wordless is not the same as empty: a signature's logo, a screenshot, a layout table say
-        // nothing and are still the message. Only a rule and a genuinely empty element are furniture.
-        if (previous.tagName !== "HR" && (hasWords(previous) || previous.querySelector("img, picture, table"))) {
+function furnitureBefore(marker: ChildNode): ChildNode {
+    let start: ChildNode = marker;
+    for (let previous = start.previousSibling; previous; previous = start.previousSibling) {
+        // A rule is furniture wherever it is. Everything else has to say nothing at all: wordless is
+        // not the same as empty, since a signature's logo, a screenshot and a layout table all say
+        // nothing and are still the message.
+        if (!isRule(previous) && saysSomething(previous)) {
             break;
         }
         start = previous;
     }
     return start;
+}
+
+function isRule(node: ChildNode): boolean {
+    return node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === "HR";
+}
+
+/** Whether a node is part of the message, rather than the furniture a client leaves round a quote. */
+function saysSomething(node: ChildNode): boolean {
+    if (hasWords(node)) {
+        return true;
+    }
+    return node.nodeType === Node.ELEMENT_NODE && (node as Element).querySelector("img, picture, table") !== null;
+}
+
+/**
+ * The marker, lifted to the outermost element that holds nothing but the quote.
+ *
+ * The rules find the element a sentence or a header block is *written in*, which is as deep as the
+ * markup goes — and a client that wraps its trail puts furniture outside that wrapper. Outlook's
+ * `<hr>` is a sibling of the `<div>` holding the header block, so folding from the block leaves the
+ * rule drawn across the message with a button under it, which reads as a fold that failed. Climbing
+ * while there is nothing of the message before us puts {@link furnitureBefore} at the level the
+ * furniture is actually on.
+ *
+ * It is also what keeps {@link CLIENT_MARKERS} redundancy rather than machinery: with the ids
+ * stripped out of that same mail, this is the step that finds the wrapper anyway.
+ */
+function wholeQuote(marker: Element, body: HTMLElement): Element {
+    let node = marker;
+    while (node.parentElement && node.parentElement !== body) {
+        const parent = node.parentElement;
+        let message = false;
+        for (let sibling = parent.firstChild; sibling && sibling !== node; sibling = sibling.nextSibling) {
+            if (saysSomething(sibling)) {
+                message = true;
+                break;
+            }
+        }
+        if (message) {
+            break;
+        }
+        node = parent;
+    }
+    return node;
 }
 
 /** Elements whose content model is phrasing, so a block wrapper inside one would be re-parsed out. */
@@ -458,7 +517,7 @@ const PHRASING = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "SPAN", "A", 
  * carried in the body here (`sanitiseMailHtml`), and a mail whose every word is quoted would otherwise
  * look like it had something to say because of a `<style>` block above it.
  */
-function wordsBefore(marker: Element, body: HTMLElement): boolean {
+function wordsBefore(marker: ChildNode, body: HTMLElement): boolean {
     const range = body.ownerDocument.createRange();
     range.selectNodeContents(body);
     range.setEndBefore(marker);
@@ -501,7 +560,7 @@ export function foldQuotedHtml(html: string): FoldedHtml {
     if (!found) {
         return { html, quoted: false };
     }
-    const marker = furnitureBefore(found);
+    const marker = furnitureBefore(wholeQuote(found, parsed.body));
     // What would be left to read. A message that is nothing but the quote keeps all of it: folding
     // there leaves a mail that is one button, which tells the reader less than the quote does.
     if (!wordsBefore(marker, parsed.body)) {

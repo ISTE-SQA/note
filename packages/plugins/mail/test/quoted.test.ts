@@ -136,14 +136,42 @@ describe("foldQuotedHtml", () => {
     });
 
     it("wraps with a span inside a paragraph, where the parser would move a div", () => {
+        // The attribution shares its paragraph with the answer, so the fold starts *inside* the `<p>`
+        // rather than taking the whole of it — which is the one case the wrapper's tag matters in.
         const result = foldQuotedHtml(
-            "<p>Yes.</p><p><span>On Tue, Bob wrote:</span></p><blockquote><p>Shall we say 12:30?</p></blockquote>"
+            "<p>Yes. <span>On Tue, Bob wrote:</span></p><blockquote><p>Shall we say 12:30?</p></blockquote>"
         );
         // Re-parsed, because that is what the frame does with this string: a `<div>` opened inside a
         // `<p>` closes it, which would take the wrapper out from around what it folds.
         const wrapper = bodyOf(result.html).querySelector("p [data-note-quoted]");
         expect(wrapper?.tagName).toBe("SPAN");
         expect(shown(result.html)).toBe("Yes.");
+    });
+
+    it("keeps the lines of a message written as text between the rule's `<br>`s", () => {
+        // Outlook's web client, from a real mailbox: the message is text nodes with `<br>`s between
+        // them, and the rule and the header block are siblings of those lines inside one `<div>`.
+        // Walking back over *elements* from the header block stepped onto the `<br>`s and straight
+        // past the lines in between — every one of them wordless, none of them the message — so the
+        // fold started at the first `<br>` of the mail and hid the reply behind "Hallo Niklas,•••".
+        const result = foldQuotedHtml(
+            '<div id="divtagdefaultwrapper" dir="ltr">Hallo Niklas,<br>\n<br>\n' +
+                "das passt sehr gut. In welchem Raum treffen wir uns dann?<br>\n<br>\n" +
+                "Viele Grüße<br>\nBob\n" +
+                '<hr tabindex="-1" style="display:inline-block; width:98%">\n' +
+                '<div id="divRplyFwdMsg" dir="ltr"><font face="Calibri, sans-serif"><b>Von:</b> Alice<br>\n' +
+                "<b>Gesendet:</b> Samstag, 19. September 2026 16:39:14<br>\n" +
+                "<b>An:</b> Bob<br>\n" +
+                "<b>Betreff:</b> Re: Mittagessen</font>\n<div>&nbsp;</div>\n</div>\n" +
+                "<div><p>Hi,</p><p>wie wäre Dienstag 11 an der Uni?</p></div></div>"
+        );
+
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe(
+            "Hallo Niklas, das passt sehr gut. In welchem Raum treffen wir uns dann? Viele Grüße Bob"
+        );
+        expect(folded(result.html)).toContain("Von: Alice");
+        expect(folded(result.html)).toContain("wie wäre Dienstag 11 an der Uni?");
     });
 });
 
@@ -165,6 +193,28 @@ describe("foldQuotedHtml without any client's own markup", () => {
         expect(result.quoted).toBe(true);
         expect(shown(result.html)).toBe("Thursday works for me.");
         expect(folded(result.html)).toContain("wrote:");
+    });
+
+    it("takes the rule above an Outlook header block with the quote under it", () => {
+        // The same mail as the one above with `#divRplyFwdMsg` on it, with the id taken off: the
+        // header block is still found, and the rule the client drew above its wrapper has to fold
+        // with it — a line across the message with a button under it reads as a fold that failed.
+        const result = foldQuotedHtml(
+            '<div dir="ltr">Hallo Niklas,<br><br>das passt sehr gut.<br><br>Viele Grüße<br>Bob' +
+                '<hr tabindex="-1" style="display:inline-block; width:98%">' +
+                '<div dir="ltr"><font face="Calibri"><b>Von:</b> Alice<br><b>Gesendet:</b> Samstag<br>' +
+                "<b>An:</b> Bob<br><b>Betreff:</b> Re: Mittagessen</font></div>" +
+                "<div><p>wie wäre Dienstag 11?</p></div></div>"
+        );
+
+        // No spaces: a `<br>` is a line break and not whitespace, so the lines run together here.
+        expect(shown(result.html)).toBe("Hallo Niklas,das passt sehr gut.Viele GrüßeBob");
+        const visible = bodyOf(result.html);
+        for (const hidden of visible.querySelectorAll("[data-note-quoted]")) {
+            hidden.remove();
+        }
+        expect(visible.querySelector("hr")).toBeNull();
+        expect(folded(result.html)).toContain("Von: Alice");
     });
 
     it("folds a German attribution, where the name comes after the verb", () => {

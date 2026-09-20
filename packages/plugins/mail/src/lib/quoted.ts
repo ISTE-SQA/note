@@ -247,8 +247,141 @@ function earlier(one: Element | undefined, other: Element | undefined): Element 
  */
 function quoteMarker(body: HTMLElement): Element | undefined {
     const client = body.querySelector(CLIENT_MARKERS) ?? undefined;
-    const general = earlier(earlier(attributionMarker(body), headerBlockMarker(body)), trailingQuote(body));
-    return earlier(client, general);
+    const attribution = attributionMarker(body);
+    const headers = headerBlockMarker(body);
+    const general = earlier(earlier(attribution, headers), trailingQuote(body));
+    const found = earlier(client, general);
+    // The two rules that read an element's *lines* can land on an element that is the message as
+    // well as the trail. A client marker cannot: it is a wrapper the sender's client put round the
+    // trail and nothing else, so it is taken as it stands.
+    return found && (found === attribution || found === headers) ? splitOffQuote(found) : found;
+}
+
+/**
+ * The marker, cut down to the part of itself that is actually the quote.
+ *
+ * `deepest` descends through *elements*, and a line is not an element. Mail clients are full of
+ * bodies where the whole of a reply — greeting, answer, signature, and then "Am 18.09.2026 um 09:12
+ * schrieb …:" — is one `<div>` with `<br>`s between the lines, which is what Apple Mail, iOS Mail,
+ * Outlook's `WordSection1` and every "compose in a single box" web client emit. There is no deeper
+ * element to find there, so the whole `<div>` was taken as the start of the trail and the fold hid
+ * the message with it: a reply that read
+ *
+ * ```
+ * Hallo Niklas,•••
+ * ```
+ *
+ * with everything the person had written behind the button. It reproduced for every one of them,
+ * which is why this is not a client quirk to add to {@link CLIENT_MARKERS} but a hole in the rule.
+ *
+ * So the element is **split at the line the quote begins on**: the text before the break stays where
+ * it was, the rest becomes a sibling of the same kind, and that sibling is the marker {@link
+ * wrapToEnd} folds from. The `<br>` that ends the message's last line travels with the quote, so the
+ * blank line a client left above its attribution does not stay behind as a gap over the control.
+ *
+ * Nothing is split when there is nothing above the quote inside the element — which is the ordinary
+ * case, an attribution in a `<div>` of its own — so the common path is a walk over the `<br>`s and no
+ * mutation at all.
+ */
+function splitOffQuote(marker: Element): Element {
+    const at = quoteBreak(marker);
+    if (!at || !wordsBetween(marker, at)) {
+        return marker;
+    }
+    return splitBefore(marker, at) ?? marker;
+}
+
+/**
+ * The `<br>` the quote's first line begins after, or nothing when the element is all quote.
+ *
+ * Found by asking what is *after* each break rather than by counting lines against `<br>`s: the
+ * source's own newlines are in `textContent` too, so the two counts disagree on any mail that was
+ * pretty-printed, and disagreeing here would cut a reply in half at the wrong line.
+ */
+function quoteBreak(marker: Element): ChildNode | undefined {
+    const breaks = Array.from(marker.querySelectorAll("br"));
+    if (breaks.length === 0) {
+        return undefined;
+    }
+    if (isHeaderBlock(marker)) {
+        // A header block runs from its first key to the end of the element — and that key may be the
+        // third line of a `<div>` whose first two are a signature. When it is the *first* line there
+        // is nothing above it to keep, which is the ordinary Outlook shape: the block is a `<div>` of
+        // its own and cutting into it would leave `From:` standing over the control.
+        if (QUOTED_HEADER.test(lines(marker).split("\n")[0] ?? "")) {
+            return undefined;
+        }
+        return breaks.find((br) => QUOTED_HEADER.test(firstLineAfter(marker, br)));
+    }
+    // An attribution is the element's last line with words in it; the breaks below it are the blank
+    // ones clients leave under it.
+    for (let index = breaks.length - 1; index >= 0; index -= 1) {
+        const line = firstLineAfter(marker, breaks[index]);
+        if (line.trim().length === 0 && textAfter(marker, breaks[index]).trim().length === 0) {
+            continue;
+        }
+        return isAttribution(line) ? breaks[index] : undefined;
+    }
+    return undefined;
+}
+
+/** Everything after `node` and inside `within`, with `<br>`s as newlines. See {@link lines}. */
+function textAfter(within: Element, node: ChildNode): string {
+    const last = within.lastChild;
+    if (!last) {
+        return "";
+    }
+    const range = within.ownerDocument.createRange();
+    range.setStartAfter(node);
+    range.setEndAfter(last);
+    const fragment = range.cloneContents();
+    for (const br of fragment.querySelectorAll("br")) {
+        br.replaceWith(within.ownerDocument.createTextNode("\n"));
+    }
+    return (fragment.textContent ?? "").replace(/\r/g, "");
+}
+
+/** The one line that starts directly after `node`. */
+function firstLineAfter(within: Element, node: ChildNode): string {
+    return textAfter(within, node).split("\n")[0] ?? "";
+}
+
+/** Whether the element says anything of its own before `node` — the test {@link wordsBefore} makes. */
+function wordsBetween(within: Element, node: ChildNode): boolean {
+    const range = within.ownerDocument.createRange();
+    range.selectNodeContents(within);
+    range.setEndBefore(node);
+    return (range.cloneContents().textContent ?? "").trim().length > 0;
+}
+
+/**
+ * `marker` cut in two at `at`: what was above it stays, what was at it and below becomes the element
+ * this answers with.
+ *
+ * The same tag and the same attributes, because the half that is folded is still the sender's markup
+ * and is shown again the moment somebody presses the control — a quote that loses its `dir` or its
+ * `style` on the way into the wrapper is a quote that is unfolded into a different-looking mail. The
+ * `id` is deliberately not carried over: two elements answering to one id is a document the sender's
+ * own stylesheet can no longer be trusted against.
+ */
+function splitBefore(marker: Element, at: ChildNode): Element | undefined {
+    const document = marker.ownerDocument;
+    const last = marker.lastChild;
+    if (!last || !marker.parentNode) {
+        return undefined;
+    }
+    const range = document.createRange();
+    range.setStartBefore(at);
+    range.setEndAfter(last);
+    const tail = document.createElement(marker.tagName.toLowerCase());
+    for (const attribute of Array.from(marker.attributes)) {
+        if (attribute.name.toLowerCase() !== "id") {
+            tail.setAttribute(attribute.name, attribute.value);
+        }
+    }
+    tail.append(range.extractContents());
+    marker.after(tail);
+    return tail;
 }
 
 /**

@@ -201,6 +201,59 @@ describe("foldQuotedHtml without any client's own markup", () => {
         expect(folded(result.html)).toContain("Can you approve the budget?");
     });
 
+    it("folds only the last line of a reply whose attribution shares a div with it", () => {
+        // Apple Mail, iOS Mail and every "one box" web client write a reply as one element with
+        // `<br>`s between its lines, so there is no deeper element for the walk to find. Taking the
+        // element whole hid the message: "Hallo Niklas,•••" with the answer behind the control.
+        const result = foldQuotedHtml(
+            "<div>Hallo Niklas,</div>" +
+                "<div>das passt sehr gut. In welchem Raum treffen wir uns dann?<br><br>Viele Gr&uuml;&szlig;e<br>Max" +
+                "<br><br>Am 18.09.2026 um 09:12 schrieb Niklas:</div>" +
+                '<blockquote type="cite"><div>Wollen wir uns Donnerstag treffen?</div></blockquote>'
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe(
+            "Hallo Niklas,das passt sehr gut. In welchem Raum treffen wir uns dann?Viele GrüßeMax"
+        );
+        expect(folded(result.html)).toContain("schrieb Niklas:");
+        expect(folded(result.html)).toContain("Wollen wir uns Donnerstag treffen?");
+    });
+
+    it("folds a reply whose greeting, answer and attribution are all one element", () => {
+        const result = foldQuotedHtml(
+            '<div dir="ltr">Hallo Niklas,<br><br>das passt sehr gut.<br><br>' +
+                "On Fri, 18 Sep 2026 at 09:12, Niklas &lt;niklas@note.test&gt; wrote:<br></div>" +
+                "<blockquote><div>Wollen wir uns Donnerstag treffen?</div></blockquote>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("Hallo Niklas,das passt sehr gut.");
+        expect(folded(result.html)).toContain("wrote:");
+    });
+
+    it("keeps the quote's own markup when it is cut out of the element it shared", () => {
+        const result = foldQuotedHtml(
+            '<div dir="rtl" id="body" style="color:#123456">Hallo,<br><br>ja.<br><br>' +
+                "Am 18.09.2026 um 09:12 schrieb Niklas:</div><blockquote><p>Frage?</p></blockquote>"
+        );
+        const wrapped = bodyOf(result.html).querySelector("[data-note-quoted] > div");
+        expect(wrapped?.getAttribute("dir")).toBe("rtl");
+        expect(wrapped?.getAttribute("style")).toBe("color:#123456");
+        // Two elements answering to one id is a document the sender's stylesheet cannot be read against.
+        expect(bodyOf(result.html).querySelectorAll("#body")).toHaveLength(1);
+    });
+
+    it("folds an Outlook header block out of the element it shares with a signature", () => {
+        const result = foldQuotedHtml(
+            '<div class="WordSection1">Hallo Niklas,<br><br>passt.<br><br>Viele Gr&uuml;&szlig;e<br>Max<br><br>' +
+                "<b>Von:</b> Niklas &lt;niklas@note.test&gt;<br><b>Gesendet:</b> Freitag, 18. September 2026 09:12" +
+                "<br><b>An:</b> Max<br><b>Betreff:</b> Termin</div><div>Wollen wir uns Donnerstag treffen?</div>"
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("Hallo Niklas,passt.Viele GrüßeMax");
+        expect(folded(result.html)).toContain("Betreff:");
+        expect(folded(result.html)).toContain("Wollen wir uns Donnerstag treffen?");
+    });
+
     it("does not take a mail that merely mentions a subject line for a quoted original", () => {
         const result = foldQuotedHtml(
             "<p>The bounce says:</p><p>Subject: Budget for the offsite</p><p>Could you resend it?</p>"

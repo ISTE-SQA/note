@@ -1161,7 +1161,13 @@ const outbound = computed(() => ({
                      the click swaps one for the other in place, and a hint that grows and jumps a rem
                      to the right on that click reads as two different boxes. Not disabled while the
                      draft is being made: a disabled button drops the focus, and the keys somebody is
-                     already typing would go with it. -->
+                     already typing would go with it.
+
+                     **Including the caret**, which is the half that was missing. Opening a room hands
+                     this the focus without making anything (`focus`), so the box was lit up and ready
+                     with nothing blinking in it — and a text box with no caret reads as one you have
+                     to click before you can type, which is exactly what this one does not need. The
+                     bar is `.chat-rest-caret` below. -->
                     <button
                         v-else
                         ref="rest"
@@ -1174,6 +1180,7 @@ const outbound = computed(() => ({
                         @keydown="restKeydown"
                         @paste="pasteAhead"
                     >
+                        <span class="chat-rest-caret" aria-hidden="true"></span>
                         {{ placeholder ?? "Write a message…" }}
                     </button>
 
@@ -1291,3 +1298,41 @@ const outbound = computed(() => ({
         </div>
     </section>
 </template>
+
+<style scoped>
+/*
+ * The caret in the box before there is an editor to draw one.
+ *
+ * Picking a room puts the focus here without creating a draft (`focus`), so what somebody saw was a
+ * box wearing the focus ring with nothing in it: selected, and by every other sign in the product not
+ * ready. The editor's own caret is not the browser's either — `drawSelection` blanks `caret-color`
+ * and paints a `.cm-cursor` — so the honest stand-in for it is the same bar with the same rule behind
+ * it: `border-left: 2px solid var(--foreground)` and `margin-left: -1px`, copied from
+ * `editor-document/style.css`, and CodeMirror's own 1.2s `steps(1)` blink.
+ *
+ * `-1px` on each side so it costs no width: the text beside it must start at the same `1.6rem` it
+ * starts at once the editor is there, or the click that swaps them moves the words it is next to.
+ * Its height is the line box CodeMirror measures for prose at this size (`1.18em`), centred in the
+ * line rather than offset from the top, so a different font cannot leave it hanging.
+ *
+ * Only while this has the focus, because that is the whole claim it makes.
+ */
+.chat-rest-caret {
+    align-self: center;
+    height: 1.18em;
+    border-left: 2px solid var(--foreground, currentColor);
+    margin-inline: -1px;
+    visibility: hidden;
+}
+
+[data-slot="composer-placeholder"]:focus > .chat-rest-caret {
+    visibility: visible;
+    animation: 1.2s steps(1) infinite chat-rest-blink;
+}
+
+@keyframes chat-rest-blink {
+    50% {
+        opacity: 0;
+    }
+}
+</style>

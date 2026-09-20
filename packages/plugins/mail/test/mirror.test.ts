@@ -678,6 +678,34 @@ describe("a conversation across folders", () => {
         expect(link.sourceUpdatedAt).toBe((pointsAt.config as { date?: string }).date);
     });
 
+    it("dates a conversation mirrored before a container had the source's own dates", async () => {
+        // ADR 0184 is five days older than the list that reads it: every conversation filed before
+        // it carries no dates of its own, so the platform ordered them by when this service last
+        // wrote the row — which is the order an import happened to run in.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const said = "2019-03-04T11:00:00.000Z";
+        const { provider } = fakeMailbox([
+            { path: "INBOX", messages: [message(1, "Quokka sighting", { date: said })] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const thread = ofType(platform, "mail-thread")[0]!;
+        await platform.client.updateContainer(thread.id, { sourceCreatedAt: null, sourceUpdatedAt: null });
+        await platform.client.updateContainer(account.id, {
+            config: { ...(account.config as Record<string, unknown>), threadDatesMended: 0 }
+        });
+
+        await mirror.syncAccount(account.id);
+
+        const mended = platform.containers.get(thread.id)!;
+        expect(mended.sourceUpdatedAt).toBe(said);
+        expect(mended.sourceCreatedAt).toBe(said);
+        // And its key survived being dated, which a write of the whole config would have undone.
+        expect((mended.config as { threadKey?: string }).threadKey).toBe("<1@note.test>");
+    });
+
     it("dates the pointers written before it did that, once", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

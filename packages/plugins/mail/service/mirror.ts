@@ -195,8 +195,25 @@ const MENDED_KEYS = 1;
  */
 const MENDED_LINK_DATES = 1;
 
-/** How many links one pass dates before leaving the rest to the next. One read each, so: paced. */
-const LINK_DATES_PER_PASS = 500;
+/**
+ * How many rows one pass of a repair writes before leaving the rest to the next.
+ *
+ * Two hundred because the platform's write budget is six hundred a minute for a caller
+ * (`API_RATE_LIMIT`) and a pass has its own mail to file inside the same minute. A mailbox with
+ * thousands of conversations in it is therefore mended over some minutes, which is the right trade:
+ * nothing here is urgent, and a repair that spends the account's whole budget is a repair that stops
+ * mail arriving while it runs.
+ */
+const MENDED_PER_PASS = 200;
+
+/**
+ * Which reading of "the conversations in this account are dated by their mail" the mark on it is.
+ *
+ * - **1**: conversations mirrored before ADR 0184 gave a container the source's own dates. They
+ *   carry none, so the platform orders them by when this service last wrote the row — which is the
+ *   order an import happened to run in, and has nothing to do with when anybody wrote the mail.
+ */
+const MENDED_THREAD_DATES = 1;
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
@@ -1680,13 +1697,16 @@ export class MailMirror {
     private async mendAccount(account: Container, folders: Container[]): Promise<void> {
         const keysOwed = (numberAt(account, "threadKeysMended") ?? 0) < MENDED_KEYS;
         const datesOwed = (numberAt(account, "linkDatesMended") ?? 0) < MENDED_LINK_DATES;
-        if (!keysOwed && !datesOwed) {
+        const threadsOwed = (numberAt(account, "threadDatesMended") ?? 0) < MENDED_THREAD_DATES;
+        if (!keysOwed && !datesOwed && !threadsOwed) {
             return;
         }
 
         /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
         const scopes = new Map<string, Map<string, Container>>();
         const broken: { thread: Container; folder: Container; scope: string }[] = [];
+        /** Every conversation of the account, for the dates below — the walk passes them anyway. */
+        const conversations: Container[] = [];
         /** Links by what they point at: a message that moves takes its folder's rows with it. */
         const links = new Map<string, Container[]>();
         for (const folder of folders) {
@@ -1705,6 +1725,7 @@ export class MailMirror {
                 if (!key) {
                     continue;
                 }
+                conversations.push(child);
                 if (messageIdsIn(key).length > 1) {
                     broken.push({ thread: child, folder, scope });
                 } else if (!known.has(key)) {
@@ -1737,17 +1758,97 @@ export class MailMirror {
             }
         }
 
-        const dated = datesOwed ? await this.mendLinkDates(links) : false;
+        /*
+         * The conversations first, and the links only once they are done — a link takes its dates
+         * from what it points at, and one pass spending both budgets is a pass spending the minute's
+         * six hundred writes on repairs while mail is arriving.
+         */
+        const threaded = threadsOwed ? await this.mendThreadDates(conversations) : false;
+        const dated = datesOwed && (threaded || !threadsOwed) ? await this.mendLinkDates(links) : false;
         const current = await this.deps.client.getContainer(account.id);
         await this.deps.client.updateContainer(current.id, {
             config: {
                 ...configOf(current),
                 ...(keysOwed ? { threadKeysMended: MENDED_KEYS } : {}),
+                ...(threaded ? { threadDatesMended: MENDED_THREAD_DATES } : {}),
                 // Only when the whole of it was walked: a pass that stopped at its bound leaves the
                 // mark where it was, and the next one carries on with what is left.
                 ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {})
             }
         });
+    }
+
+    /**
+     * Every conversation dated by the mail in it, and whether that was all of them.
+     *
+     * The dates come off the row that is already in hand: a conversation's summary says when its
+     * first and last message were sent (ADR 0090), which is exactly what {@link threadDates} writes.
+     * So the common case costs no reads at all — a write per conversation whose dates disagree with
+     * its own summary, and nothing for one that has been filed since ADR 0184.
+     *
+     * A conversation with no summary is listed, because there is nowhere else its dates could come
+     * from, and that is what the bound is for.
+     */
+    private async mendThreadDates(conversations: Container[]): Promise<boolean> {
+        let looked = 0;
+        let dated = 0;
+        let failed = false;
+        for (const thread of conversations) {
+            if (looked >= MENDED_PER_PASS) {
+                this.deps.logger.info(`dated ${dated} conversation(s); more to do on the next pass`);
+                return false;
+            }
+            const stored = readSummary(thread);
+            let summary = stored;
+            if (!summary) {
+                looked += 1;
+                const children: Container[] = [];
+                for await (const child of this.deps.client.iterateChildren(thread.id)) {
+                    children.push(child);
+                }
+                summary = summarise(children);
+            }
+            const dates = threadDates(summary);
+            if (
+                !dates.sourceUpdatedAt ||
+                (thread.sourceCreatedAt === (dates.sourceCreatedAt ?? null) &&
+                    thread.sourceUpdatedAt === dates.sourceUpdatedAt)
+            ) {
+                continue;
+            }
+            looked += 1;
+            /*
+             * **The dates alone where the summary is already stored**, and that is not an
+             * optimisation: this row was read at the top of the pass, the repairs above it re-key
+             * conversations as they go, and writing a `config` taken from the copy in hand would put
+             * the mangled key back (`containers.update` replaces `config` wholesale). A conversation
+             * with no summary is re-read for exactly that reason.
+             */
+            const written = stored
+                ? dates
+                : await this.deps.client.getContainer(thread.id).then(
+                      (current) => ({ config: withSummary(current, summary), ...dates }),
+                      () => undefined
+                  );
+            if (!written) {
+                continue;
+            }
+            const wrote = await this.deps.client.updateContainer(thread.id, written).then(
+                () => true,
+                (error: unknown) => {
+                    // A refused write — the minute's budget, most likely — is work still owed, and
+                    // the mark is what remembers that.
+                    this.deps.logger.warn(`could not date the conversation ${thread.id} by its mail`, error);
+                    return false;
+                }
+            );
+            failed ||= !wrote;
+            dated += wrote ? 1 : 0;
+        }
+        if (dated > 0) {
+            this.deps.logger.info(`dated ${dated} conversation(s) by the mail in them`);
+        }
+        return !failed;
     }
 
     /**
@@ -1760,8 +1861,9 @@ export class MailMirror {
     private async mendLinkDates(links: Map<string, Container[]>): Promise<boolean> {
         let looked = 0;
         let dated = 0;
+        let failed = false;
         for (const [targetId, pointers] of links) {
-            if (looked >= LINK_DATES_PER_PASS) {
+            if (looked >= MENDED_PER_PASS) {
                 this.deps.logger.info(`dated ${dated} link(s); more to do on the next pass`);
                 return false;
             }
@@ -1778,16 +1880,21 @@ export class MailMirror {
                 if (link.sourceCreatedAt === dates.sourceCreatedAt && link.sourceUpdatedAt === dates.sourceUpdatedAt) {
                     continue;
                 }
-                await this.deps.client.updateContainer(link.id, dates).catch((error: unknown) => {
-                    this.deps.logger.warn(`could not date the link ${link.id} by its mail`, error);
-                });
-                dated += 1;
+                const wrote = await this.deps.client.updateContainer(link.id, dates).then(
+                    () => true,
+                    (error: unknown) => {
+                        this.deps.logger.warn(`could not date the link ${link.id} by its mail`, error);
+                        return false;
+                    }
+                );
+                failed ||= !wrote;
+                dated += wrote ? 1 : 0;
             }
         }
         if (dated > 0) {
             this.deps.logger.info(`dated ${dated} link(s) by the mail they point at`);
         }
-        return true;
+        return !failed;
     }
 
     /** A conversation and its mail, under the key the conversation should always have had. */
@@ -2279,8 +2386,13 @@ export class MailMirror {
                 for await (const child of this.deps.client.iterateChildren(threadId)) {
                     children.push(child);
                 }
+                const summary = summarise(children);
+                // The dates as well as the count: a conversation is *ordered* by these (ADR 0184),
+                // and a recount that left them behind is a row that has moved in the list without
+                // moving in the folder.
                 await this.deps.client.updateContainer(threadId, {
-                    config: withSummary(thread, summarise(children))
+                    config: withSummary(thread, summary),
+                    ...threadDates(summary)
                 });
             } catch (error) {
                 this.deps.logger.warn(`could not count the conversation ${threadId}`, error);

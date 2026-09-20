@@ -3,6 +3,7 @@ import {
     ensureContainer,
     expanded,
     loadAncestors,
+    loadPathTo,
     reveal,
     selectedContainerId
 } from "@/state/containers";
@@ -154,6 +155,14 @@ export function useAutoReveal(
         const openBefore = new Set(expanded);
         reveal(id);
         openedByReveal = [...expanded].filter((key) => !openBefore.has(key));
+        // The levels are open; the row may still be on the third page of one of them, and a page after
+        // the first is fetched by scrolling, which is the one thing a reveal cannot wait for somebody
+        // to do. Ahead of `bringIntoView`, because until this returns there is no row to bring: its
+        // attempts would run out against a level that is complete as far as it goes.
+        await loadPathTo(id);
+        if (token !== pass) {
+            return;
+        }
         await bringIntoView(id, token);
     }
 

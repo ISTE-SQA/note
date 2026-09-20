@@ -264,16 +264,44 @@ function rememberCursor(parentId: string, cursor: string | undefined): void {
 }
 
 /**
+ * The listing in flight for a level, so that a second caller can **wait** for it rather than skip it.
+ *
+ * `loadingChildren` says whether a level is busy, which is what a spinner needs and all it needs.
+ * Paging down to a particular row ({@link loadPathTo}) needs the other thing: opening a row starts its
+ * listing with `void loadChildren(...)`, so by the time anybody wants to know whether the row is in
+ * that level there is no promise left to await and the answer would be "no" for one more tick.
+ */
+const childrenInFlight = new Map<string, Promise<void>>();
+
+function track(parentId: string, work: () => Promise<void>): Promise<void> {
+    const promise = work().finally(() => {
+        if (childrenInFlight.get(parentId) === promise) {
+            childrenInFlight.delete(parentId);
+        }
+    });
+    childrenInFlight.set(parentId, promise);
+    return promise;
+}
+
+/**
  * The **first** page of a level, or as many pages as it had before when refreshing.
  *
  * The rest of a large level arrives through {@link loadMoreChildren} as it is scrolled, so what a
  * person waits for is one request rather than the size of the folder. A refresh takes the pages the
  * level already had rather than dropping back to one, so a list does not shorten under a reader.
  */
-async function loadChildren(parentId: string, force = false): Promise<void> {
-    if (loadingChildren.has(parentId) || (!force && loadedChildren.has(parentId))) {
-        return;
+function loadChildren(parentId: string, force = false): Promise<void> {
+    const running = childrenInFlight.get(parentId);
+    if (running) {
+        return running;
     }
+    if (!force && loadedChildren.has(parentId)) {
+        return Promise.resolve();
+    }
+    return track(parentId, () => listFirstPages(parentId, force));
+}
+
+async function listFirstPages(parentId: string, force: boolean): Promise<void> {
     loadingChildren.add(parentId);
     let ahead = false;
     try {
@@ -373,11 +401,21 @@ async function refreshLevel(parentId: string): Promise<void> {
  * than adopting, because adopting prunes anything not in the list it was given — which for a page is
  * every row above it.
  */
-export async function loadMoreChildren(parentId: string): Promise<void> {
+export function loadMoreChildren(parentId: string): Promise<void> {
     const after = nextChildCursor.get(parentId);
-    if (!after || loadingChildren.has(parentId)) {
-        return;
+    if (!after) {
+        return Promise.resolve();
     }
+    // Somebody is already fetching this level: that is the next page, and asking again here would
+    // either duplicate the request or — for a caller that then paged on — skip a page of the level.
+    const running = childrenInFlight.get(parentId);
+    if (running) {
+        return running;
+    }
+    return track(parentId, () => listNextPage(parentId, after));
+}
+
+async function listNextPage(parentId: string, after: string): Promise<void> {
     loadingChildren.add(parentId);
     let ahead = false;
     try {
@@ -580,6 +618,73 @@ function openEverywhere(id: string): void {
         const key = rowKey(scope, id);
         if (!expanded.has(key)) {
             toggleExpanded(key, id);
+        }
+    }
+}
+
+/**
+ * Fills in the levels between the top and `id` until each one actually holds the next, so that a row
+ * a long way down a large folder is **drawn** rather than merely revealed.
+ *
+ * A level arrives one page at a time (see {@link loadMoreChildren}) and the sidebar asks for the page
+ * after the one it is showing when a reader scrolls near the end of it. Nobody scrolls on the way to a
+ * reveal. So switching to a tab whose container is the six hundredth thing in its folder opened every
+ * level correctly, drew the "more" line exactly where the row should have been, and then waited out
+ * its attempts on an element that was never going to appear — which reads as "it expands the folder
+ * and highlights nothing". This is the scrolling a reader would have done, done up front.
+ *
+ * Bounded three ways, because paging towards a row the server never returns must not become a loop: a
+ * level stops as soon as it holds the child, a page that leaves the cursor where it was ends the walk
+ * rather than being asked for again, and {@link PAGES_TO_REACH_A_ROW} caps the rest.
+ *
+ * It is not part of {@link reveal}, which is synchronous and is what the tree itself calls. Reaching a
+ * row is a walk with requests in it; opening the levels above one is not.
+ */
+export async function loadPathTo(id: string): Promise<void> {
+    for (const [parentId, childId] of pathTo(id)) {
+        await pageUntilListed(parentId, childId);
+    }
+}
+
+/** How far a reveal will page into one level before it gives up and leaves the reader where they are. */
+const PAGES_TO_REACH_A_ROW = 20;
+
+/**
+ * The (parent, child) steps from the top of what the cache knows down to `id`, top first — the same
+ * walk {@link reveal} makes to open them, which is why it stops in the same place.
+ */
+function pathTo(id: string): [string, string][] {
+    const steps: [string, string][] = [];
+    const seen = new Set<string>([id]);
+    let child = id;
+    let parent = containersById.get(id)?.parentId ?? null;
+    while (parent && containersById.has(parent) && !seen.has(parent)) {
+        steps.push([parent, child]);
+        seen.add(parent);
+        child = parent;
+        parent = containersById.get(parent)?.parentId ?? null;
+    }
+    return steps.reverse();
+}
+
+async function pageUntilListed(parentId: string, childId: string): Promise<void> {
+    for (let page = 0; page < PAGES_TO_REACH_A_ROW; page += 1) {
+        // Whatever `reveal` set going a moment ago, before asking whether the level holds the row: the
+        // first page of a level being opened right now is the commonest answer to that question.
+        await childrenInFlight.get(parentId);
+        if (childIds.get(parentId)?.includes(childId)) {
+            return;
+        }
+        const cursor = nextChildCursor.get(parentId);
+        if (!cursor) {
+            // The level is complete and the row is not in it. It was deleted, moved, or belongs to a
+            // listing this account cannot see; either way there is nothing further to fetch.
+            return;
+        }
+        await loadMoreChildren(parentId);
+        if (nextChildCursor.get(parentId) === cursor) {
+            // The page did not land — a refusal, a dropped connection. Asking again is the same request.
+            return;
         }
     }
 }
@@ -1281,6 +1386,7 @@ export function resetContainers(): void {
     expanded.clear();
     loadingChildren.clear();
     loadedChildren.clear();
+    childrenInFlight.clear();
     nextChildCursor.clear();
     childPages.clear();
     outOfReach.clear();

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MailDraft from "../components/MailDraft.vue";
+import { justStarted } from "../lib/draft";
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
@@ -23,6 +24,17 @@ const props = defineProps<{ ctx: ContainerContext }>();
 function gone(): void {
     props.ctx.log.debug("the draft is gone", { containerId: props.ctx.containerId });
 }
+
+/**
+ * The caret goes into a mail that has just been started, exactly as it does for a reply.
+ *
+ * This is the only view a **new** mail is ever drawn in — New message makes the draft and shows it,
+ * in the reading pane on a wide pane and in a tab on a narrow one — so without this the one thing
+ * somebody pressing that button is about to do needs a click first. A draft they have come back to is
+ * left alone: opening one from the tree to read what is in it must not take the keyboard
+ * (`justStarted`).
+ */
+const autofocus = justStarted(props.ctx.container.value);
 </script>
 
 <template>
@@ -38,6 +50,13 @@ function gone(): void {
         <h1 v-if="ctx.mode === 'full'" class="flex-none px-5 pt-4 text-[1.125rem]/[1.4] font-semibold">
             {{ ctx.container.value.title }}
         </h1>
-        <MailDraft :ctx="ctx" :draft="ctx.container.value" :fill="ctx.mode === 'full'" @sent="gone" @discarded="gone" />
+        <MailDraft
+            :ctx="ctx"
+            :draft="ctx.container.value"
+            :autofocus="autofocus"
+            :fill="ctx.mode === 'full'"
+            @sent="gone"
+            @discarded="gone"
+        />
     </div>
 </template>

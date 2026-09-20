@@ -74,6 +74,25 @@ export function draftConfig(fields: DraftFields): Record<string, unknown> {
 }
 
 /**
+ * Whether this draft was **just started**, and so should have the caret in it.
+ *
+ * Both ways into a composer ask this, and neither has anything better to go on. Pressing Reply on a
+ * mail that was sitting on its own in a folder *moves* it: the mail becomes a conversation, and the
+ * reader is taken from the message they were looking at to the thread it is now in
+ * (`MailActions.vue`). Pressing New message makes a draft in the drafts folder and shows it in the
+ * reading pane, which is a second view being mounted over a container the first one created. Neither
+ * journey has a piece of view state that survives it, and a module-level flag would be a second
+ * answer to a question the container already answers. Its age is the signal: a draft made seconds ago
+ * is the one the person is about to type in, whichever route they arrived by.
+ *
+ * The window is generous because the gap it spans is a container move, a navigation and a mount over
+ * a websocket, and short because a draft opened tomorrow must not steal the keyboard.
+ */
+export function justStarted(draft: Container): boolean {
+    return Date.now() - Date.parse(draft.createdAt) < 20_000;
+}
+
+/**
  * The first container at or above `from` of the given type.
  *
  * Walked rather than counted: a mail sits directly in its folder until somebody replies and inside a

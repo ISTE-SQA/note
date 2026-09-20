@@ -64,10 +64,11 @@ const props = defineProps<{
     /**
      * Whether to put the caret in the body as soon as it is ready.
      *
-     * Set by the thread for a draft that was *just started* — pressing Reply is somebody saying they
-     * want to write, and a composer that appears with the focus still on the button they pressed
-     * makes them click a second time to begin. Not set for a draft they came back to: opening a
-     * conversation to read it must not hijack the keyboard.
+     * Set by both hosts for a draft that was *just started* (`justStarted`) — pressing Reply or New
+     * message is somebody saying they want to write, and a composer that appears with the focus still
+     * on the button they pressed makes them click a second time to begin. Not set for a draft they
+     * came back to: opening a conversation to read it, or a draft from the tree to see what is in it,
+     * must not hijack the keyboard.
      */
     autofocus?: boolean;
     /**
@@ -570,7 +571,9 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
                     :readonly="!canEdit"
                     :class="['note-composer', fill && 'note-composer-fill']"
                     :placeholder="
-                        fill ? 'Write your mail, or press / for commands' : 'Write a reply, or press / for commands'
+                        fields.mode === 'new'
+                            ? 'Write your mail, or press / for commands'
+                            : 'Write a reply, or press / for commands'
                     "
                 />
             </div>

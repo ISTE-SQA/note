@@ -8,6 +8,7 @@ import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "../components/MailEntry.vue";
 import { readMessage, type MessageInfo } from "../lib/config";
 import { previewOf } from "../lib/preview";
+import { justStarted } from "../lib/draft";
 import { markRead } from "../lib/read";
 import { registerThread, takeRevealed } from "../lib/navigators";
 import { everyChild } from "@note/plugin-api";
@@ -164,23 +165,6 @@ async function scrollToMessage(messageId: string): Promise<void> {
         return;
     }
     await revealIn(viewport, () => viewport.querySelector<HTMLElement>(`[data-container="${messageId}"]`));
-}
-
-/**
- * Whether this draft was just started, and so should have the caret in it.
- *
- * Pressing Reply on a mail that was sitting on its own in a folder *moves* it: the mail becomes a
- * conversation, and the reader is taken from the message they were looking at to the thread it is now
- * in (`MailActions.vue`). The view they were in is gone, so there is no piece of view state that can
- * carry "focus what I just made" across — and a module-level flag would be a second answer to a
- * question the container already answers. Its age is the signal: a draft made seconds ago is the one
- * the person is about to type in, whichever route they arrived by.
- *
- * The window is generous because the gap it spans is a container move, a navigation and a mount over
- * a websocket, and short because a draft opened tomorrow must not steal the keyboard.
- */
-function fresh(draft: Container): boolean {
-    return Date.now() - Date.parse(draft.createdAt) < 20_000;
 }
 
 /**
@@ -448,7 +432,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                     ref="replies"
                     :ctx="ctx"
                     :draft="draft"
-                    :autofocus="fresh(draft)"
+                    :autofocus="justStarted(draft)"
                     @sent="load({ quiet: true })"
                     @discarded="discarded"
                 />

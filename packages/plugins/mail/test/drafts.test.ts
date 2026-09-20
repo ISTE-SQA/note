@@ -2,6 +2,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { DraftIndex } from "../service/drafts.js";
 import { fakePlatform, ofType, silent } from "./platform.js";
+import { justStarted } from "../src/lib/draft.js";
 import { readSummary } from "../src/lib/thread.js";
 
 /**
@@ -128,5 +129,25 @@ describe("the drafts folder", () => {
         // walk has been done, because it is the one walk this plugin does of everything.
         await index.backfill(platform.containers.get(account.id)!, drafts);
         expect(ofType(platform, "link")).toHaveLength(2);
+    });
+});
+
+/**
+ * Which draft the caret goes into, which is a question about the container and not about the view.
+ *
+ * Both hosts ask it — a conversation for the reply Reply just made, and the draft's own view for the
+ * mail New message just made — because neither journey has any view state that survives it
+ * (`src/lib/draft.ts`). A composer that opens with the focus still on the button somebody pressed
+ * makes them click a second time to begin.
+ */
+describe("a draft that was just started", () => {
+    it("takes the caret when it was made seconds ago", () => {
+        const draft = { createdAt: new Date(Date.now() - 2_000).toISOString() } as Container;
+        expect(justStarted(draft)).toBe(true);
+    });
+
+    it("leaves the keyboard alone when it is one somebody came back to", () => {
+        const draft = { createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() } as Container;
+        expect(justStarted(draft)).toBe(false);
     });
 });

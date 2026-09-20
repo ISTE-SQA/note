@@ -69,7 +69,7 @@ export { editOnUp, sendOnEnter } from "./editor/submit.js";
  * with different padding and a different hover, would read as two products stitched together. It is
  * also the only menu whose stylesheet is already inside every shadow root this editor is mounted in.
  */
-export { closeMenu, openMenu, type MenuItem } from "./editor/menu.js";
+export { closeMenu, openMenu, type MenuItem, type MenuPlacement } from "./editor/menu.js";
 export { embedResize } from "./editor/embed-resize.js";
 export { useComposerResize, type ComposerResize } from "./editor/composer-resize.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";

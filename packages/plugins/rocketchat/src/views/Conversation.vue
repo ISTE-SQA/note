@@ -2264,7 +2264,11 @@ const log = computed(
     () => view.value?.querySelector<HTMLElement>("[data-slot=chat-log] > [data-slot=scroll-area-viewport]") ?? undefined
 );
 
-function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "room" | "thread"): void {
+function openMessageMenu(
+    entry: Entry,
+    at: { x: number; y: number; above?: number; onClose?: () => void },
+    where: "room" | "thread"
+): void {
     const root = view.value;
     if (!root) {
         return;
@@ -2303,7 +2307,9 @@ function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "roo
         }
     }
     items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
-    openMenu(root, at.x, at.y, items);
+    // `above` and `onClose` come from the ⋯ button and not from a right-click: a menu opened at the
+    // pointer has nothing at that point to keep clear of, and no bar waiting to be told it has gone.
+    openMenu(root, at.x, at.y, items, { above: at.above, onClose: at.onClose });
 }
 
 /**

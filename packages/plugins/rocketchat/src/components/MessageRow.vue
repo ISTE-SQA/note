@@ -85,7 +85,7 @@ const emit = defineEmits<{
      * because what may be done to a message depends on the server's editing policy and on which
      * account this is — neither of which a row knows, and both of which it would have to be told.
      */
-    menu: [{ x: number; y: number }];
+    menu: [{ x: number; y: number; above?: number; onClose?: () => void }];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
     person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
     /** A reaction on this message was just asked for: the chip it adds has to come into sight. */
@@ -106,10 +106,49 @@ const reacted = computed(() =>
 );
 
 /** The ⋯ opens the same menu the right-click does, under the button rather than at the pointer. */
-function menuAt(event: MouseEvent): { x: number; y: number } {
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    return { x: box.right - 8, y: box.bottom + 4 };
+/**
+ * The ⋯ button's menu: under the button, and out of the toolbar's way when it cannot go under it.
+ *
+ * Two things, both of which were wrong at the foot of a room. A menu with no room below it flips
+ * about the point it was given — which here is *below the button*, so it landed on top of the bar it
+ * was opened from; `above` gives it the top of the bar to clear instead. And the bar is
+ * `z-10` inside the message's own stacking context while the menu is `z-7` in the view's, so the bar
+ * drew over the open menu: it is taken off screen while the menu is up, which is what a bar of hover
+ * actions is for anyway — the menu has all of them in it.
+ */
+function menuAt(event: MouseEvent): { x: number; y: number; above: number; onClose: () => void } {
+    const button = event.currentTarget as HTMLElement;
+    const box = button.getBoundingClientRect();
+    const bar = button.closest<HTMLElement>("[data-slot=message-actions]")?.getBoundingClientRect();
+    menuOpen.value = true;
+    return {
+        x: box.right - 8,
+        y: box.bottom + 4,
+        above: (bar ?? box).top - 4,
+        onClose: () => {
+            menuOpen.value = false;
+        }
+    };
 }
+
+/**
+ * A right-click, which anchors at the pointer: there is nothing at that point to keep clear of, and
+ * the flip about it is right. The bar still goes, for the other half of the reason — it is drawn over
+ * the menu, and everything on it is in the menu.
+ */
+function menuAtPointer(event: MouseEvent): { x: number; y: number; onClose: () => void } {
+    menuOpen.value = true;
+    return {
+        x: event.clientX,
+        y: event.clientY,
+        onClose: () => {
+            menuOpen.value = false;
+        }
+    };
+}
+
+/** Whether this message's menu is up, which is what takes the hover bar off screen. */
+const menuOpen = ref(false);
 
 function pick(emoji: string): void {
     picking.value = false;
@@ -240,7 +279,7 @@ const GLYPH = "size-[15px]";
         :data-correcting="correcting || undefined"
         :data-flash="flash || undefined"
         :data-pending="pending?.state"
-        @contextmenu.prevent="!pending && emit('menu', { x: $event.clientX, y: $event.clientY })"
+        @contextmenu.prevent="!pending && emit('menu', menuAtPointer($event))"
     >
         <!--
             What can be done to this message, where RocketChat's own client puts it: riding the top
@@ -255,6 +294,7 @@ const GLYPH = "size-[15px]";
         <div
             v-if="!pending"
             class="absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:opacity-100 focus-within:opacity-100"
+            :class="menuOpen && 'invisible'"
             data-slot="message-actions"
         >
             <!-- The palette is anchored by the button it belongs to rather than by a rectangle

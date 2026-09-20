@@ -42,6 +42,22 @@ export function closeMenu(): void {
     dismiss = undefined;
 }
 
+/** Where the menu may not go, and what to tell when it has gone. See {@link openMenu}. */
+export interface MenuPlacement {
+    /**
+     * The viewport `y` the menu's **bottom** goes to when it has to open upwards, instead of the
+     * point it was asked for.
+     *
+     * A menu opened from a *pointer* flips about the pointer, which is right: there is nothing there
+     * to cover. A menu opened from a **button** flips about the point below that button, so it lands
+     * on top of the button and on whatever bar the button is in — which is what the ⋯ on a chat
+     * message near the bottom of a room did to the hover toolbar it lives in.
+     */
+    above?: number;
+    /** Called when the menu goes, however it goes: an item, a click outside, Escape, another menu. */
+    onClose?: () => void;
+}
+
 /**
  * Opens a menu inside `parent`, at a point given in **viewport** coordinates — which is what both
  * callers have: one has a mouse event, the other a button's `getBoundingClientRect`.
@@ -50,7 +66,13 @@ export function closeMenu(): void {
  * a menu that scrolls with the text would go under the pane's edge, and it is dismissed by the next
  * mousedown anyway.
  */
-export function openMenu(parent: HTMLElement, x: number, y: number, items: MenuItem[]): void {
+export function openMenu(
+    parent: HTMLElement,
+    x: number,
+    y: number,
+    items: MenuItem[],
+    placement: MenuPlacement = {}
+): void {
     closeMenu();
 
     const menu = document.createElement("div");
@@ -107,7 +129,10 @@ export function openMenu(parent: HTMLElement, x: number, y: number, items: MenuI
     // Measured after mounting, then nudged back inside: a menu opened near the bottom of the pane
     // would otherwise hang off it, and the editor is the scrolling element, so it cannot be seen.
     if (menu.offsetTop + menu.offsetHeight > box.height) {
-        menu.style.top = `${Math.max(0, menu.offsetTop - menu.offsetHeight)}px`;
+        // Clear of whatever it was opened from, when the caller named it. `above` is in viewport
+        // coordinates like `x` and `y`, so it is put into the parent's frame the same way.
+        const floor = placement.above === undefined ? menu.offsetTop : placement.above - box.top;
+        menu.style.top = `${Math.max(0, floor - menu.offsetHeight)}px`;
     }
     const overflowX = menu.offsetLeft + menu.offsetWidth - box.width;
     if (overflowX > 0) {
@@ -145,5 +170,6 @@ export function openMenu(parent: HTMLElement, x: number, y: number, items: MenuI
         document.removeEventListener("mousedown", onPointer, true);
         document.removeEventListener("keydown", onKey, true);
         menu.remove();
+        placement.onClose?.();
     };
 }

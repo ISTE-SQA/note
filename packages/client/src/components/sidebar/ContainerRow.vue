@@ -830,9 +830,9 @@ const reach = computed(() => `${-(GUTTER + INDENT * props.depth)}px`);
  * Both used to be structural: every level was a box with `ml-3.5 border-l pl-1.5`, so a row never had
  * to know its own depth and the rule down each level's left edge was simply that box's border. A
  * virtualised tree has no boxes to nest — the rows are one flat list so that only the visible ones
- * need to exist — so the same 21px per level is a margin here, and each rule is a hairline drawn at
- * the position that border used to occupy: 14px into its level, which is the centre of the chevron
- * that opened it.
+ * need to exist — so the same 21px per level is a margin here, and each rule is a hairline drawn down
+ * the centre of the chevron that opened the level (`GUIDE_OFFSET`), which is what the nested tree's
+ * border happened to line up with and what this one has to line up with on purpose.
  */
 const indent = computed(() => `${INDENT * props.depth}px`);
 const guides = computed(() => Array.from({ length: props.depth }, (_, level) => `${GUIDE_OFFSET + INDENT * level}px`));

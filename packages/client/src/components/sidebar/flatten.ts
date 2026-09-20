@@ -50,8 +50,16 @@ export const ROW_BODY = 32;
 export const ROW_GAP = ROW_HEIGHT - ROW_BODY;
 /** What one level of nesting costs across: `ml-3.5` + the guide rule + `pl-1.5` on the old boxes. */
 export const INDENT = 21;
-/** How far into its level a guide rule falls — the centre of the chevron that opens it. */
-export const GUIDE_OFFSET = 14;
+/**
+ * How far into its level a guide rule falls — the centre of the chevron that opens it.
+ *
+ * It was 14 until 2026-09-20, which is where the nested tree's `ml-3.5 border-l` sat and is **not**
+ * where this tree's chevron is: the row indents by `INDENT` per level and then its own `px-2`, and the
+ * chevron the rule is supposed to hang from is the 16px square that starts there — so its centre is
+ * 8 + 8. The rule ran down two pixels to the left of every open chevron, which is small enough to read
+ * as the chevron being crooked rather than the line.
+ */
+export const GUIDE_OFFSET = 16;
 
 export type FlatRow =
     /**

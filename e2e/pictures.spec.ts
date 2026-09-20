@@ -24,6 +24,9 @@ import { fileURLToPath } from "node:url";
  * The same file embedded on a **second** page *is* a window onto something elsewhere, and gets the
  * card back. That pair is the whole of what this file is about, because the property that separates
  * them is where the container is filed rather than what it is (`ContainerTypeImpl.embedShape`).
+ *
+ * The lightbox test is here rather than with the files because the thing it protects is a property of
+ * the *page*: closing a picture must leave the reader where they were reading.
  */
 
 const picture = readFileSync(fileURLToPath(new URL("./fixtures/picture.png", import.meta.url))).toString("base64");
@@ -61,6 +64,26 @@ async function pasteAPicture(content: Locator): Promise<void> {
             new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true })
         );
     }, picture);
+}
+
+/** How far down the page the reader is, asked of whichever scroller is actually scrolled. */
+async function scrolled(page: Page): Promise<number> {
+    return page.evaluate(() => {
+        let top = 0;
+        const walk = (root: ParentNode): void => {
+            for (const element of root.querySelectorAll("*")) {
+                const html = element as HTMLElement;
+                if (html.scrollHeight - html.clientHeight > 8) {
+                    top = Math.max(top, html.scrollTop);
+                }
+                if (html.shadowRoot) {
+                    walk(html.shadowRoot);
+                }
+            }
+        };
+        walk(document);
+        return Math.round(top);
+    });
 }
 
 test.describe("a picture in a page", () => {
@@ -140,5 +163,75 @@ test.describe("a picture in a page", () => {
         const quoted = page.locator(".cm-note-embed-block > .cm-note-embed").locator("visible=true").first();
         await expect(quoted).toHaveAttribute("data-note-embed-chrome", "card", { timeout: 30_000 });
         await expect(quoted.locator(".note-embedded-head")).toHaveCount(1);
+    });
+
+    /**
+     * Closing the viewer must not move the page.
+     *
+     * Reka hands the focus back to whatever had it, and what had it is `.cm-content` — one element as
+     * tall as the whole document, so focusing it scrolls it into view from its top. The reader lands
+     * on the first line of a page they were halfway down, and the picture they were looking at is a
+     * screen and a half below them. Reported 2026-09-21 about the backdrop, which is the only one of
+     * the three ways out that showed it; the other two are here because they are harmless by accident
+     * rather than by design.
+     */
+    test("puts the reader back where they were when the viewer closes", async ({ page }) => {
+        const admin = await adminApi();
+        const prose = Array.from({ length: 60 }, (_, line) => `Paragraph ${line}, long enough to scroll past.`);
+        const id = await seedDocument(
+            admin,
+            `Deep picture ${Date.now()}`,
+            `# A long page\n\n${prose.join("\n\n")}\n\n`
+        );
+        await admin.api.dispose();
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+
+        const shown = page.getByTestId("file-image").first();
+        const viewer = page.getByTestId("image-preview-image");
+        await expect(shown).toBeVisible({ timeout: 30_000 });
+
+        for (const how of ["backdrop", "escape", "button"] as const) {
+            await shown.scrollIntoViewIfNeeded();
+            const depth = await scrolled(page);
+            expect(depth, "the picture has to be below the fold for this to mean anything").toBeGreaterThan(200);
+
+            await shown.click();
+            await expect(viewer).toBeVisible();
+            if (how === "backdrop") {
+                await page.mouse.click(40, 500);
+            } else if (how === "escape") {
+                await page.keyboard.press("Escape");
+            } else {
+                await page.getByTestId("image-preview-close").click();
+            }
+            await expect(viewer).toBeHidden();
+            // Held, not merely true for an instant: the viewer fades out, and anything it was going
+            // to do to the page it does on the way.
+            await page.waitForTimeout(1000);
+            expect(await scrolled(page), `closing with the ${how} moved the page`).toBeGreaterThan(depth - 40);
+        }
+
+        // And the focus comes back to the text, so the next keystroke is typing rather than nothing.
+        // Polled, because the viewer holds its focus trap until it has finished fading out.
+        await expect
+            .poll(
+                async () =>
+                    page.evaluate(() => {
+                        let element: Element | null = document.activeElement;
+                        while (element?.shadowRoot?.activeElement) {
+                            element = element.shadowRoot.activeElement;
+                        }
+                        return String(element?.className ?? "");
+                    }),
+                { timeout: 5_000 }
+            )
+            .toContain("cm-content");
     });
 });

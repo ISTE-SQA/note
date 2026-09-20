@@ -41,6 +41,58 @@ const open = computed({
     }
 });
 
+/**
+ * What had the focus when the viewer opened, so that closing it can hand the focus back **without
+ * moving the page under the reader**.
+ *
+ * Reka restores the focus itself when a dialog closes, and does it with a plain `focus()`. For every
+ * other dialog in the product that is exactly right, because what opened it was a button: focusing a
+ * button that is already on screen scrolls nothing. This one is opened by clicking a picture, and the
+ * element that had the focus is then `.cm-content` — **one element as tall as the whole document**. A
+ * browser asked to focus that scrolls it into view from its top, so closing the viewer threw the
+ * reader back to the first line of a page they were halfway down, and the picture they had been
+ * looking at was then a screen and a half below them. Reported 2026-09-21.
+ *
+ * **Only when the backdrop was clicked**, measured the same day: Escape and the ✕ leave the page
+ * exactly where it was. Those two go out through reka's own dismissal with the focus still inside the
+ * dialog, and the backdrop is this component's `@click.self` — a different order, arriving at the same
+ * restore from a different place. Which is why the fix is on the restore rather than on the click: the
+ * two paths that happen to be harmless today are harmless by accident.
+ *
+ * So the restore is taken over rather than switched off — preventing the default on its own leaves the
+ * focus on `<body>`, and the next thing typed then goes nowhere. `preventScroll` is the whole
+ * difference between the two.
+ *
+ * The focus arrives back a moment later rather than at once: the viewer fades out, and until it is
+ * gone its focus trap keeps pulling the focus back inside itself. That is why `e2e/pictures.spec.ts`
+ * polls for it instead of reading it straight after the close.
+ *
+ * Read through the shadow roots, because that is where the focus nearly always is here: `activeElement`
+ * on the document answers with the *host* of the root the focus is in, which for a picture in a
+ * document is the pane rather than the editor.
+ */
+let cameFrom: HTMLElement | undefined;
+
+function focusedNow(): HTMLElement | undefined {
+    let element: Element | null = document.activeElement;
+    while (element?.shadowRoot?.activeElement) {
+        element = element.shadowRoot.activeElement;
+    }
+    return element instanceof HTMLElement && element !== document.body ? element : undefined;
+}
+
+watch(open, (showing) => {
+    if (showing) {
+        cameFrom = focusedNow();
+    }
+});
+
+function onCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    cameFrom?.focus({ preventScroll: true });
+    cameFrom = undefined;
+}
+
 const current = computed(() => {
     const preview = pendingPreview.value;
     return preview ? preview.images[preview.index] : undefined;
@@ -251,6 +303,8 @@ async function openTheContainer(): Promise<void> {
     if (!containerId) {
         return;
     }
+    // Whatever the focus was on belongs to the surface being left; the tab about to open wants it.
+    cameFrom = undefined;
     closePreview();
     /**
      * `exact` (ADR 0087). This control's whole promise is the **file's own view** — its size, its
@@ -288,6 +342,7 @@ const cursor = computed(() => {
                 class="fixed inset-0 z-[80] flex flex-col outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
                 data-slot="image-preview"
                 @keydown="onKeydown"
+                @close-auto-focus="onCloseAutoFocus"
             >
                 <DialogTitle class="sr-only">{{ current?.caption || current?.alt || "Image" }}</DialogTitle>
                 <DialogDescription class="sr-only">

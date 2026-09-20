@@ -1110,6 +1110,93 @@ describe("the server's drafts mailbox", () => {
         expect(ofType(platform, "link").map((link) => link.linkTo)).not.toContain(reply.id);
     });
 
+    it("never walks the drafts mailbox as mail, however far back an import goes", async () => {
+        // An import runs *after* the once-per-account pass that turns drafts mirrored as mail back
+        // into drafts, so a mailbox it walked was a mailbox that filled up with them again.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = withDrafts([message(1, "Half-written"), message(2, "Also half-written")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.importHistory(account.id, fakeJob());
+
+        expect(ofType(platform, "mail-message")).toHaveLength(0);
+        expect(ofType(platform, "mail-draft")).toHaveLength(2);
+    });
+
+    it("takes a conversation the drafts folder was left holding back to the folder its mail came from", async () => {
+        // The state ADR 0164 left behind: before it, a draft was mirrored as a received message, and
+        // a received message *starts a conversation where it landed*. The real reply then joined that
+        // conversation, so removing the draft-message left live mail standing in Drafts for ever.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const drafts = draftFolders(platform)[0]!;
+        const inbox = ofType(platform, "mail-folder").find(
+            (folder) => (folder.config as { path?: string }).path === "INBOX"
+        )!;
+        const thread = platform.make({
+            type: "mail-thread",
+            parentId: drafts.id,
+            title: "Lunch?",
+            config: { threadKey: "<1@note.test>" }
+        });
+        const asMail = platform.make({
+            type: "mail-message",
+            parentId: thread.id,
+            title: "Lunch?",
+            config: { uid: 4, path: "Drafts", messageId: "<1@note.test>", date: new Date(10).toISOString() }
+        });
+        const reply = platform.make({
+            type: "mail-message",
+            parentId: thread.id,
+            title: "Re: Lunch?",
+            config: { uid: 9, path: "INBOX", messageId: "<r@note.test>", date: new Date(20).toISOString() }
+        });
+        const pointer = platform.make({ type: "link", parentId: inbox.id, title: "", linkTo: reply.id });
+
+        await mirror.syncAccount(account.id);
+
+        // The draft mirrored as mail is not mail and is gone; the conversation is where its remaining
+        // mail came from; and the folder it moved into no longer points at a message it now holds.
+        expect(platform.containers.get(asMail.id)!.deletedAt).not.toBeNull();
+        expect(platform.containers.get(thread.id)!.parentId).toBe(inbox.id);
+        expect(platform.containers.get(pointer.id)!.deletedAt).not.toBeNull();
+        expect(readSummary(platform.containers.get(thread.id)!)).toMatchObject({ count: 1 });
+    });
+
+    it("drops what the drafts folder points at when it is not an unsent mail, and removes an empty one", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const drafts = draftFolders(platform)[0]!;
+        const inbox = ofType(platform, "mail-folder").find(
+            (folder) => (folder.config as { path?: string }).path === "INBOX"
+        )!;
+        const elsewhere = platform.make({ type: "mail-thread", parentId: inbox.id, title: "Lunch?", config: {} });
+        const message = platform.make({
+            type: "mail-message",
+            parentId: elsewhere.id,
+            title: "Lunch?",
+            config: { uid: 2, path: "INBOX", messageId: "<2@note.test>" }
+        });
+        const stale = platform.make({ type: "link", parentId: drafts.id, title: "", linkTo: message.id });
+        const empty = platform.make({ type: "mail-thread", parentId: drafts.id, title: "Nothing", config: {} });
+
+        await mirror.syncAccount(account.id);
+
+        // Only the pointer goes: what it pointed at is somebody's mail and stays where it is.
+        expect(platform.containers.get(stale.id)!.deletedAt).not.toBeNull();
+        expect(platform.containers.get(message.id)!.deletedAt).toBeNull();
+        expect(platform.containers.get(empty.id)!.deletedAt).not.toBeNull();
+    });
+
     it("takes somebody's newer save of a draft, and lets go of one sent from another client", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

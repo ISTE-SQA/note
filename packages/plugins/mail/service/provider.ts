@@ -150,6 +150,19 @@ export interface FolderRead {
      * leaves every folder shown.
      */
     exists?: number;
+    /**
+     * Uids this read asked the server for by name and got nothing usable back for.
+     *
+     * A `FETCH` of an explicit uid set does not have to answer about every uid in it: one expunged
+     * between the `SEARCH` and the `FETCH` is simply absent, and one the server cannot render comes
+     * back with no `source`. Both used to be dropped in silence while the mark moved to the highest
+     * uid that *did* arrive — so a single mail vanished from the middle of a folder with nothing in
+     * the log and both ends of the folder in order. The mirror says so now, and the reconcile pass
+     * is what actually goes back for them.
+     *
+     * Empty on a first visit, which asks by sequence number and has no set to compare against.
+     */
+    missed?: number[];
 }
 
 /**

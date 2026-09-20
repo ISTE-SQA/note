@@ -49,7 +49,9 @@ export function fakePlatform() {
     const client = {
         async *iterateByType(type: string) {
             for (const container of containers.values()) {
-                if (container.type === type) {
+                // Deleted rows are left out, as they are from a listing: the platform keeps a
+                // soft-deleted container readable by id and does not offer it to a walk.
+                if (container.type === type && !container.deletedAt) {
                     yield container;
                 }
             }

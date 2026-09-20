@@ -967,10 +967,36 @@ describe("storing one message on demand", () => {
         expect(ofType(platform, "mail-message")).toHaveLength(40);
         expect(pages.at(-1)!.at(-1)).toBe(40);
 
-        // And never again: the folder now carries the version of the check that has been run on it.
+        // And not again on the next pass: the folder carries when it was last looked at.
         const asked = pages.length;
         await mirror.syncAccount(account.id);
         expect(pages.length).toBe(asked);
+    });
+
+    it("asks again once the check has gone stale, because a mirror that only appends cannot see a hole", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const mails = Array.from({ length: 10 }, (_unused, index) => message(index + 1, `Mail ${index + 1}`));
+        const { provider, state, pages } = fakeProvider(mails);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.syncAccount(account.id);
+        const asked = pages.length;
+
+        // A hole punched after the check: a mail the server answered nothing about, or one deleted
+        // here without going through the mail plugin. Nothing in the tree can tell.
+        const folder = ofType(platform, "mail-folder")[0]!;
+        const lost = ofType(platform, "mail-message").find((entry) => (entry.config as { uid: number }).uid === 5)!;
+        await platform.client.deleteContainer(lost.id);
+        await platform.client.updateContainer(folder.id, {
+            config: { ...(folder.config as Record<string, unknown>), gapsCheckedAt: new Date(0).toISOString() }
+        });
+
+        await mirror.syncAccount(account.id);
+
+        expect(pages.length).toBeGreaterThan(asked);
+        expect(state.messages).toHaveLength(10);
+        expect(ofType(platform, "mail-message").map((entry) => (entry.config as { uid: number }).uid)).toContain(5);
     });
 
     it("costs nothing to run again once a folder has reached its first mail", async () => {

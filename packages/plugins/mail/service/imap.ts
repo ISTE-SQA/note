@@ -291,6 +291,8 @@ export class ImapMailProvider implements MailProvider {
              */
             let range: string;
             let options: { uid?: boolean } = {};
+            /** The uids asked for by name, when this read follows a mark. Empty on a first visit. */
+            let asked: number[] = [];
             if (sinceUid) {
                 const found = await client.search({ uid: `${sinceUid + 1}:*` }, { uid: true });
                 const wanted = (Array.isArray(found) ? found : [])
@@ -302,16 +304,20 @@ export class ImapMailProvider implements MailProvider {
                 }
                 range = wanted.join(",");
                 options = { uid: true };
+                asked = wanted;
             } else {
                 // A first visit asks for a window at the end, and never the whole folder.
                 range = `${Math.max(1, exists - limit + 1)}:*`;
             }
 
             const messages: MailMessage[] = [];
+            /** What the server did answer about, so the caller can be told what it did not. */
+            const answered = new Set<number>();
             for await (const message of client.fetch(range, { source: true, uid: true, flags: true }, options)) {
                 if (!message.source) {
                     continue;
                 }
+                answered.add(message.uid);
                 // A `uid:*` range answers with the last message when nothing is newer, so the
                 // high-water mark has to be re-checked here rather than trusted from the range.
                 if (sinceUid && message.uid <= sinceUid) {
@@ -325,7 +331,9 @@ export class ImapMailProvider implements MailProvider {
             // order it happened.
             return {
                 messages: messages.sort((left, right) => left.uid - right.uid).slice(-limit),
-                uidValidity
+                uidValidity,
+                exists,
+                missed: asked.filter((uid) => !answered.has(uid))
             };
         } finally {
             lock.release();

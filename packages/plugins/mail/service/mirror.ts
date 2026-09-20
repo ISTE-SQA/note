@@ -136,6 +136,20 @@ const MAX_IMPORT_PAGES = 10_000;
  */
 const GAP_CHECK = 2;
 
+/**
+ * How long a folder's gap check stands before it is made again.
+ *
+ * **It repeats, and that is the point.** A mirror that only ever appends cannot notice a hole: both
+ * ends of the folder are in order, the marks agree with each other, and the only party that knows
+ * the message exists is the server. So the question has to be asked again from time to time, and
+ * asking it is one `SEARCH` answering with numbers.
+ *
+ * A day, because the holes this catches are rare and none of them is urgent — the mail is not lost,
+ * it is upstream — and because the comparison needs the account's message index, which is the one
+ * expensive thing in a pass. Once a day per folder is a cost nobody will find in a graph.
+ */
+const GAP_CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+
 /** How far a folder has been checked for gaps. `true` is version 1; nothing is version 0. */
 function gapsChecked(folder: Container): number {
     const mark = configOf(folder).gapsChecked;
@@ -143,6 +157,18 @@ function gapsChecked(folder: Container): number {
         return 1;
     }
     return typeof mark === "number" ? mark : 0;
+}
+
+/**
+ * Whether this folder is owed a gap check: it has never had one under the current reading of the
+ * check, or the one it had has gone stale.
+ */
+function owedGapCheck(folder: Container): boolean {
+    if (gapsChecked(folder) < GAP_CHECK) {
+        return true;
+    }
+    const at = Date.parse(textAt(folder, "gapsCheckedAt") ?? "");
+    return !Number.isFinite(at) || Date.now() - at >= GAP_CHECK_EVERY_MS;
 }
 
 /** How much one pass repairs before leaving the rest to the next one. Pages, as the import counts. */
@@ -643,7 +669,11 @@ export class MailMirror {
     private async indexMessages(threads: Set<string>): Promise<Map<string, Container>> {
         const messages = new Map<string, Container>();
         for await (const message of this.deps.client.iterateByType("mail-message", { limit: 500 })) {
-            if (!message.parentId || !threads.has(message.parentId)) {
+            // A message in the trash is not a mirrored message. It matters in three places at once:
+            // a flag must not be written onto one, emptying a mailbox must not re-delete one, and the
+            // reconcile has to count it as absent — which is the whole of what makes a mail deleted
+            // here and still on the server come back, as a one-way mirror says it should (§4.3).
+            if (!message.parentId || !threads.has(message.parentId) || message.deletedAt) {
                 continue;
             }
             const path = textAt(message, "path");
@@ -692,6 +722,22 @@ export class MailMirror {
         const read = await provider.fetchRecent(path, recent, cursor);
         const messages = read.messages;
 
+        /*
+         * Uids this read asked for by name and was not answered about.
+         *
+         * The mark then moves to the highest uid that *did* arrive, which is above them — so the hole
+         * they leave is permanent and, until this line, completely silent: nothing failed, nothing was
+         * logged, and the folder reads correctly either side of it. Holding the mark back instead is
+         * worse than the hole, because a message the server will never render would freeze the folder
+         * for good and no mail behind it would ever arrive. So it is said out loud and left to the
+         * reconcile, which is the thing that can safely go back for it.
+         */
+        if (read.missed && read.missed.length > 0) {
+            this.deps.logger.warn(
+                `${path}: the server did not answer for uid ${read.missed.join(", ")}; the next reconcile will go back for it`
+            );
+        }
+
         // Written even when the folder yielded nothing, so that the *next* pass has a cursor and does
         // not re-read the window every minute. This is also what repairs a folder whose server was
         // rebuilt: the validity changes, the mark is ignored once, and the new one is stored here.
@@ -714,7 +760,7 @@ export class MailMirror {
             current = await this.deps.client.getContainer(folder.id);
         }
 
-        if (gapsChecked(current) < GAP_CHECK) {
+        if (owedGapCheck(current)) {
             // Before anything is filed: the window this pass is about to take is the *top* of the
             // folder, and the hole is below it. One listing of uids per folder, once ever.
             // A folder with no validity recorded is a **first visit**, not a rebuilt mailbox — the
@@ -1076,14 +1122,11 @@ export class MailMirror {
         }
     }
 
-    /** This folder has been looked at by {@link GAP_CHECK}'s reading of the check. */
+    /** This folder has been looked at, under this reading of the check and at this moment. */
     private async markGapsChecked(folder: Container): Promise<void> {
         const current = await this.deps.client.getContainer(folder.id);
-        if (gapsChecked(current) === GAP_CHECK) {
-            return;
-        }
         await this.deps.client.updateContainer(current.id, {
-            config: { ...configOf(current), gapsChecked: GAP_CHECK }
+            config: { ...configOf(current), gapsChecked: GAP_CHECK, gapsCheckedAt: new Date().toISOString() }
         });
     }
 

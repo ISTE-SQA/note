@@ -8,6 +8,7 @@ import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import { faceBackground, pictureLoaded } from "../lib/face";
 import { startChatDrag } from "../lib/drag";
+import { rememberReaction } from "../lib/frequent";
 import { fullLabel, speakerName, timeLabel, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -152,7 +153,13 @@ const menuOpen = ref(false);
 
 function pick(emoji: string): void {
     picking.value = false;
-    void react(emoji, !reacted.value.includes(emoji));
+    const adding = !reacted.value.includes(emoji);
+    if (adding) {
+        // Only what was chosen, never what was taken back: undoing a reaction says nothing about
+        // wanting it near to hand (`frequent.ts`).
+        rememberReaction(emoji);
+    }
+    void react(emoji, adding);
 }
 
 const name = computed(() => speakerName(props.info));

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { canDrawEmoji, searchEmoji } from "../lib/emoji";
+import { frequentReactions } from "../lib/frequent";
 import { PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { computed, ref, useTemplateRef } from "vue";
@@ -50,7 +51,24 @@ function label(char: string, shortcode: string): string {
 function named(char: string): boolean {
     return !canDrawEmoji(char);
 }
-const sections = computed(() => searchEmoji(query.value));
+/**
+ * What this person actually reacts with, above everything else (`frequent.ts`).
+ *
+ * Only while nothing has been typed. A search is somebody naming what they want, and a row of
+ * favourites above the answer is the picker ignoring the question — the results are the whole of what
+ * a search should show, in the order the search decided.
+ *
+ * Read once, when the panel is built. It is a popover, so it is built every time it is opened, and a
+ * list that reshuffled itself under the pointer between a person deciding and clicking would be worse
+ * than one that is a moment out of date.
+ */
+const frequent = frequentReactions();
+const sections = computed(() => {
+    const found = searchEmoji(query.value);
+    return query.value.trim() || frequent.length === 0
+        ? found
+        : [{ title: "Frequently used", emoji: frequent }, ...found];
+});
 const found = computed(() => sections.value.reduce((count, section) => count + section.emoji.length, 0));
 
 /** Return in the search box takes the first thing found, which is what a search box should do. */

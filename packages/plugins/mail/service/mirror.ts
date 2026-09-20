@@ -264,6 +264,12 @@ function draftFieldsOf(message: MailMessage, path: string): Record<string, unkno
     };
 }
 
+/** Whether two addresses are the same person, which for mail means ignoring case and any spacing. */
+function sameAddress(one: string | undefined, other: string | undefined): boolean {
+    const clean = (address: string | undefined): string => (address ?? "").trim().toLowerCase();
+    return clean(one) !== "" && clean(one) === clean(other);
+}
+
 /** The right-hand side of the account's address, for a `Message-ID` minted here. */
 function domainOf(address: string): string {
     return address.split("@")[1]?.trim() || "note.local";
@@ -2084,6 +2090,13 @@ export class MailMirror {
         path: string,
         account: Container
     ): Promise<void> {
+        // **Not for a mail this account sent.** "A mail arrived" is the event, and the copy of your
+        // own message that the server files in `Sent` is not one — nor is the copy that comes back to
+        // your Inbox when you write to yourself, or address a list you are on. Sent from Outlook and
+        // mirrored here a minute later, it read as news and was announced as news.
+        if (sameAddress(message.from?.address, textAt(account, "address"))) {
+            return;
+        }
         try {
             await this.deps.client.fireTrigger({
                 triggerId: "mail.received",

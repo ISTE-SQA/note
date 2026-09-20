@@ -1224,6 +1224,27 @@ describe("the server's drafts mailbox", () => {
         expect(platform.containers.get(empty.id)!.deletedAt).not.toBeNull();
     });
 
+    it("does not report a mail this account sent as one that arrived", async () => {
+        // The copy the server files in Sent, and the copy that comes back to the Inbox when you write
+        // to a list you are on or to yourself: both are your own message, and a workflow watching for
+        // mail should not run for either. Sent from Outlook, it read as news and was announced as news.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            {
+                path: "INBOX",
+                specialUse: "inbox",
+                messages: [
+                    message(1, "From me", { from: { name: "Alice", address: "Alice@Note.TEST" } }),
+                    message(2, "From Bob")
+                ]
+            }
+        ]);
+        await mirrorFor(platform, provider).syncAccount(account.id);
+
+        expect(platform.fired.map((entry) => entry.from)).toEqual(["bob@note.test"]);
+    });
+
     it("takes somebody's newer save of a draft, and lets go of one sent from another client", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

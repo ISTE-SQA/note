@@ -18,6 +18,8 @@ export function fakePlatform() {
     /** Every listing this platform was asked for, so a test can assert a pass costs none. */
     const listings: string[] = [];
     const blobs: { containerId: string; bytes: number }[] = [];
+    /** Every `mail.received` the mirror reported, so a test can ask what it announced and what it did not. */
+    const fired: { triggerId: string; containerId: string; from: string }[] = [];
 
     const make = (input: Record<string, unknown>): Container => {
         const id = `c${++nextId}`;
@@ -111,13 +113,20 @@ export function fakePlatform() {
             content.set(id, text);
             return text.length;
         },
+        async fireTrigger(request: { triggerId: string; containerId: string; payload?: Record<string, unknown> }) {
+            fired.push({
+                triggerId: request.triggerId,
+                containerId: request.containerId,
+                from: String(request.payload?.from ?? "")
+            });
+        },
         async uploadBlob(containerId: string, bytes: Uint8Array) {
             blobs.push({ containerId, bytes: bytes.byteLength });
             return { id: `b${blobs.length}`, sha256: "x".repeat(64), size: bytes.byteLength } as never;
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, blobs, make, listings };
+    return { client, containers, content, blobs, fired, make, listings };
 }
 
 export const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };

@@ -17,7 +17,6 @@ import { shellEvents } from "@/lib/shell-events";
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
-import { requestConfirmation } from "@/state/confirm";
 import { retainContainerSearches } from "@/state/container-search";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { appendAfter, between, compareSiblings } from "@note/container-model";
@@ -412,23 +411,13 @@ async function closeGroups(targets: readonly ViewGroup[]): Promise<void> {
         return;
     }
     /*
-     * An unsaved workspace closing *is* it being deleted (§6.1), and here that can be several of them
-     * at once — from a menu entry naming none of what it is about to take. So it is asked about, but
-     * only when it takes more than one: closing a single workspace is what "Close" already does one
-     * item up the same menu, and a question there would be two clicks for the everyday case.
+     * **Nothing is asked.** This used to put a dialog up when more than one workspace was closing and
+     * any of them was unsaved, on the grounds that an unsaved workspace closing is it being deleted
+     * (§6.1). What that overstates is the loss: a workspace is an arrangement of tabs, the containers
+     * in them are untouched, and the ones that were open are a keystroke away in Recents. Weighed
+     * against a dialog in front of every "Close others" — the everyday way to tidy up — the question
+     * is not worth asking, and it was answered the same way every time.
      */
-    const unsaved = targets.filter((group) => !group.pinned);
-    if (targets.length > 1 && unsaved.length > 0) {
-        const confirmed = await requestConfirmation(`Close ${targets.length} workspaces?`, {
-            description:
-                `${unsaved.length} of them ${unsaved.length === 1 ? "has" : "have"} never been saved and ` +
-                "will be gone for good. The containers in their tabs are untouched.",
-            confirmLabel: "Close"
-        });
-        if (!confirmed) {
-            return;
-        }
-    }
     const ordered = [...targets].sort(
         (left, right) => Number(left.id === activeId.value) - Number(right.id === activeId.value)
     );

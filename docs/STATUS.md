@@ -2,6 +2,42 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — a picture in a page is a picture, and a page collects the parts it stops holding
+(ADR 0200, ADR 0202).**
+
+Four reports, one after another, about what a document does with the things inside it.
+
+- **A pasted picture is drawn as itself** (ADR 0200): no card, no caption strip, its own size, rounded
+  to the same radius as the selection ring, with the ⋯ and a corner handle that resizes in both
+  directions and keeps its proportions. `ContainerTypeImpl.embedShape` is the per-instance half of a
+  split `partOfPage` already had — the type says what a kind of thing can be, and the platform says
+  whether _this_ one is filed inside the page it is drawn in. The same file embedded on a second page
+  keeps its card, which is the pair the whole feature is about.
+- **Closing the picture viewer no longer scrolls the page to the top.** Reka hands focus back to
+  `.cm-content`, which is as tall as the document, so focusing it scrolled it into view from its
+  first line. `ImagePreview` remembers what had the focus (descending through shadow roots, which
+  `document.activeElement` does not do on its own) and restores it with `preventScroll`.
+- **A page now collects the parts its text stops holding** (ADR 0202, superseding ADR 0201). The first
+  version had an editor report its own removals and put them back on Ctrl-Z; it worked, and it was a
+  workaround — only the watching client could collect anything, the undo window was that editor's
+  lifetime, and it was about pictures. It lives in `DocumentProjection.reconcileReferences` now: an
+  embed leaving a page's text _is_ an edge leaving `container_reference`. Undo needs nothing, because
+  the edge coming back is the restore. It runs for whoever made the edit, it covers anything a page
+  holds whose delete can be taken back (not `derived`, not `deletion: "immediate"`, no secrets), and
+  it is a delete with no subject — in nobody's trash listing, swept on the ordinary clock. The route,
+  the three `ContainerApi` members and the client's timer/`pagehide`/`keepalive` machinery are gone.
+- **A file dragged in from outside lands on the page.** It did nothing at all before: the editor took
+  a container dragged from the sidebar and nothing else, so the clipboard and the sidebar tree were
+  the only doors. A drop takes the same path a paste does; only the landing point differs.
+
+`docs/proposals/an-operation-can-be-taken-back.md` is the plan for the half this deliberately does not
+cover — undo of a _structural_ edit, in the tree or by the agent, which needs a journal because
+nothing derives the tree from anything. Phases, schema, preconditions and the four hard parts are in
+there; nothing of it is built.
+
+Verified in Chromium against the dev stack and by `e2e/pictures.spec.ts` (6). Unit suites green:
+server 829, client 551, editor-document/file/protocol 243.
+
 **2026-09-21 — the caret is where somebody is about to type, in mail and in a chat room.**
 
 Two reported by eye, both about a box that was ready but did not look or behave ready.

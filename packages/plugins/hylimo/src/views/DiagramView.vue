@@ -320,6 +320,31 @@ const dragging = ref(false);
 /** How much one press of an arrow key moves the divider, in percent of the pane. */
 const STEP = 2;
 
+/**
+ * Below this width the source sits above the picture instead of beside it.
+ *
+ * Side by side on a phone gave each half under 200px: the source wrapped every line and the picture
+ * was drawn at a size nobody could read. One above the other keeps the full width for both, and the
+ * same share and the same divider — dragged up and down instead — decide how the height is split.
+ */
+const STACK_BELOW = 640;
+const group = useTemplateRef<HTMLDivElement>("group");
+const groupWidth = ref(Number.POSITIVE_INFINITY);
+const stacked = computed(() => !isEmbed && groupWidth.value < STACK_BELOW);
+const measureGroup = new ResizeObserver((entries) => {
+    groupWidth.value = entries[0]?.contentRect.width ?? groupWidth.value;
+});
+watch(group, (element, previous) => {
+    if (previous) {
+        measureGroup.unobserve(previous);
+    }
+    if (element) {
+        measureGroup.observe(element);
+    }
+});
+onBeforeUnmount(() => measureGroup.disconnect());
+watch(stacked, () => void Promise.resolve().then(() => editorRef.value?.remeasure()));
+
 function clampShare(share: number): number {
     return Math.min(Math.max(share, 12), 88);
 }
@@ -334,7 +359,11 @@ function onSplitterDown(event: PointerEvent): void {
     dragging.value = true;
     const box = group.getBoundingClientRect();
     const move = (moved: PointerEvent): void => {
-        sourceShare.value = clampShare(((moved.clientX - box.left) / box.width) * 100);
+        sourceShare.value = clampShare(
+            stacked.value
+                ? ((moved.clientY - box.top) / box.height) * 100
+                : ((moved.clientX - box.left) / box.width) * 100
+        );
     };
     const stop = (): void => {
         dragging.value = false;
@@ -426,7 +455,13 @@ const exportRefusal = computed(() =>
         :data-export-error="exportRefusal"
     >
         <p v-if="failure" class="p-6 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
-        <div v-else-if="handle && server" class="flex min-h-0 flex-1" :style="embedBox">
+        <div
+            v-else-if="handle && server"
+            ref="group"
+            class="flex min-h-0 flex-1"
+            :class="stacked && 'flex-col'"
+            :style="embedBox"
+        >
             <!--
                 Mounted always, shown when there is a reason to: the editor is what holds the document
                 open on the language server, so a collapsed pane is a collapsed pane and not an absent
@@ -434,7 +469,7 @@ const exportRefusal = computed(() =>
             -->
             <div
                 v-show="showSource && !starting"
-                class="min-w-0"
+                class="min-h-0 min-w-0"
                 :style="{ flex: `0 0 ${sourceShare}%` }"
                 data-testid="hylimo-source-pane"
             >
@@ -452,18 +487,21 @@ const exportRefusal = computed(() =>
                 v-show="showSource && !starting"
                 ref="splitter"
                 class="note-resizer"
+                :class="stacked && 'note-resizer--horizontal'"
                 :data-dragging="dragging || undefined"
                 role="separator"
-                aria-orientation="vertical"
+                :aria-orientation="stacked ? 'horizontal' : 'vertical'"
                 :aria-valuenow="Math.round(sourceShare)"
                 aria-label="Resize the source pane"
                 tabindex="0"
                 @pointerdown="onSplitterDown"
                 @keydown.left.prevent="nudge(-STEP)"
                 @keydown.right.prevent="nudge(STEP)"
+                @keydown.up.prevent="nudge(-STEP)"
+                @keydown.down.prevent="nudge(STEP)"
             />
 
-            <div class="relative min-w-0 flex-1">
+            <div class="relative min-h-0 min-w-0 flex-1">
                 <!--
                     Hidden while the document is empty, because the picture outlives the program.
 

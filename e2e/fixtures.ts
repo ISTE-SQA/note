@@ -381,6 +381,16 @@ export async function resetWorkspaces(page: Page, admin: Admin): Promise<void> {
         }
     });
     await page.reload();
+    /*
+     * **Signed in again before anything navigates.** A page starting up refreshes its session, and
+     * the server rotates the refresh token as it answers. A `goto` straight after this reload aborted
+     * that request in flight — the server had already rotated the token, the browser threw the reply
+     * and its new cookie away, and the next page presented the old token, which the server reads as a
+     * stolen one: 401, the cookie cleared, and the test staring at a login screen for twenty seconds.
+     * Measured in a trace, 2026-09-21, as the setup failure of the assistant undo test; it is also
+     * why `shell.spec.ts`'s other caller of this was flaky. The side rail is what `signIn` waits for.
+     */
+    await expect(page.getByTestId("side-rail")).toBeVisible({ timeout: 20_000 });
 }
 
 /**

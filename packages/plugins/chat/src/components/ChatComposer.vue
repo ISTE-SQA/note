@@ -201,14 +201,45 @@ defineExpose({ focus, insertReference });
 
 // The moment a turn ends, the cursor belongs back in the box: the overwhelmingly likely next action
 // is a follow-up, and having to click into the composer after every answer is a papercut per turn.
+//
+// **If it is still here to come back to.** Taken unconditionally, this pulled the caret out of
+// whatever the person had moved on to: the assistant's edit lands in a document, they click into the
+// document to work with it, and a second later the turn ends and their next keystrokes go into the
+// chat. Found as the assistant undo test failing one run in five — its second Ctrl-Z undid the
+// composer rather than the page — and measured in the page, 2026-09-21. Focus on this conversation (its
+// transcript, an approval button, this box) or on nothing at all comes back here; focus anywhere else
+// was somebody's choice.
 watch(
     () => props.busy,
     (busy, was) => {
         if (was && !busy) {
-            void nextTick(focus);
+            void nextTick(() => {
+                if (focusIsWithUs()) {
+                    focus();
+                }
+            });
         }
     }
 );
+
+/**
+ * Whether focus is on this conversation or on nothing, as opposed to somewhere the person put it.
+ *
+ * Asked of the root this composer is rendered into, because the chat is one plugin instance in its own
+ * shadow root (ADR 0026): the element with focus is found by descending through the shadow roots from
+ * the document, and this conversation holds it exactly when that root contains it.
+ */
+function focusIsWithUs(): boolean {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+    }
+    if (!active || active === document.body || active === document.documentElement) {
+        return true;
+    }
+    const root = card.value?.getRootNode();
+    return root !== undefined && root.contains(active);
+}
 </script>
 
 <template>

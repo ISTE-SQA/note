@@ -116,6 +116,32 @@ not, so a page's undo order can hold more steps for a document than its manager 
 a surplus step finds nothing, answers false and is dropped — but it is why the page count kept rising
 through a merge and briefly looked like proof that nothing had merged.
 
+**And the assistant undo test was two more bugs, neither in undo.** It failed about one run in five,
+at a different line each time, with or without the merge fix above (A/B, five runs each). Two causes:
+
+- **The chat composer stole focus.** It takes focus back when a turn ends, because the next thing is
+  usually a follow-up — and it did so unconditionally, so somebody who had clicked into the page the
+  assistant had just edited had their next keystrokes land in the chat the moment the answer finished.
+  The test's second Ctrl-Z was undoing the _composer_. Invisible from outside: a probe that polled focus
+  between keypresses delayed them past the moment it was taken, and passed fourteen times; a recorder
+  installed in the page, with nothing between the presses, showed `focusout → focusin` into
+  `agent-composer` before every failing key. The composer now takes focus back only if it is still on
+  this conversation or on nothing at all. `agent.spec.ts` holds a turn open on an approval, moves the
+  caret to the document, lets the turn go with a click that moves no focus, and types: four of four
+  fail without the fix.
+- **A navigation that interrupts a page's first session refresh signs you out.** `resetWorkspaces`
+  reloaded and returned; the test navigated at once. The reloaded page's refresh had reached the server,
+  which rotated the token, and the navigation threw the reply and its new cookie away — so the next page
+  presented the old token, which reads as stolen: 401, `Max-Age=0`, a login screen. Traced to the
+  millisecond. The helper now waits for the shell to be signed in again, which also covers the flaky
+  `shell.spec.ts` test that is its other caller. **The product half is open, and deliberately so**: a
+  person navigating within ~100ms of a page loading hits it too, and closing it means a grace window on
+  refresh-token reuse — a change to how a stolen token is detected, which is not one to make in passing.
+
+Also seen, and not a product bug: another session rebuilding the document plugin mid-run empties its
+`dist` for a moment, and a test loading in that gap gets a 404 for the bundle. A failure whose request
+predates the file on disk by two seconds is that.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

@@ -550,6 +550,56 @@ test.describe("the agent", () => {
         await expect(panel(page).locator('[data-role="user"]').first()).not.toContainText("| --- |");
     });
 
+    /**
+     * **The end of a turn does not take the caret from wherever the person put it.**
+     *
+     * The composer takes focus back when a turn ends, because the next thing is usually a follow-up.
+     * It did that unconditionally, so somebody who had moved on — into the page the assistant just
+     * edited, say — had their next keystrokes land in the chat the moment the answer finished. Found as
+     * the assistant undo test failing one run in five, when its second Ctrl-Z undid the composer
+     * instead of the page. Reported by measurement, 2026-09-21.
+     *
+     * The click has to land while the turn is still running, or nothing here is being tested, so the
+     * stop button is asserted on either side of it.
+     */
+    test("leaves the caret where the person put it when a turn ends", async ({ page }) => {
+        const title = `Caret stays ${Date.now()}`;
+        const id = await createContainer(admin, fixtureParent, "document", title);
+        await resetLayout(admin);
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        await expect(page.locator(".cm-content").first()).toBeVisible({ timeout: 20_000 });
+        await openAgent(page);
+        const document = page
+            .locator("[data-testid=layout-instance][data-visible]:not([data-kind=chat]) .cm-content")
+            .first();
+        await expect(document).toBeVisible({ timeout: 20_000 });
+
+        /*
+         * A turn that cannot end until it is let go of: `append` is the mock's one edit, and an edit
+         * asks first (ADR 0035). A prompt that merely takes a moment was tried and was a race — the
+         * mock sometimes answered before the click below had landed, and a test that passes because
+         * the turn was already over has proved nothing.
+         */
+        await composer(page).click();
+        await page.keyboard.type(`append ${id} Written while the person was elsewhere.`);
+        await page.keyboard.press("Enter");
+        const approve = panel(page).getByTestId("agent-approval-approve");
+        await expect(approve).toBeVisible({ timeout: 30_000 });
+
+        // The person moves on while it waits, and the approval is given without taking focus back:
+        // a dispatched click runs the button's handler and moves nothing.
+        await document.click();
+        await approve.dispatchEvent("click");
+        await expect(document).toContainText("Written while the person was elsewhere.", { timeout: 30_000 });
+        await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
+
+        const typed = `typed after the answer ${Date.now()}`;
+        await page.keyboard.type(typed);
+        await expect(document).toContainText(typed);
+        await expect(composer(page)).not.toContainText(typed);
+    });
+
     test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {
         await resetLayout(admin);
         await signIn(page);

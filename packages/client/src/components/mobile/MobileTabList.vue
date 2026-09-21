@@ -14,7 +14,7 @@ import { useTemplateRef, watch } from "vue";
  * The active workspace's tabs as one plain list, in the order the layout holds them (`flatTabs`).
  *
  * The same rows on the tab-count screen and under the workspace strip, so closing or opening a tab
- * reads the same from either door. A preview tab is italic, as it is on the desktop strip.
+ * reads the same from either door.
  *
  * A long press lifts a row and it can be dragged to a new place (`useLongPressSort`). The layout is
  * the desktop's, so a tab dropped among another pane's tabs moves into that pane: going down it lands
@@ -85,7 +85,7 @@ async function newTab(): Promise<void> {
                 >
                     <component :is="tabIcon(entry.tab)" class="size-4.5" />
                 </span>
-                <span :class="cn('truncate text-[0.9375rem] font-medium', entry.tab.preview && 'italic')">
+                <span class="truncate text-[0.9375rem] font-medium">
                     {{ tabTitle(entry.tab) }}
                 </span>
             </button>

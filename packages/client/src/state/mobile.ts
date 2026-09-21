@@ -1,7 +1,6 @@
 import { flattenTabs, frontPaneOf, type FlatTab } from "@/lib/flat-tabs";
 import { activeGroup, activeLayout, activateTab, focusPane } from "@/state/layout";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
-import { useMediaQuery } from "@vueuse/core";
 import { computed, ref, type ComputedRef, type Ref } from "vue";
 
 /**
@@ -13,11 +12,7 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
  * thing that is — stays exactly the desktop's.
  */
 
-/**
- * Narrow enough that a split layout cannot be read. By width only, not by pointer: a desktop window
- * dragged narrow gets the same screens, which is also how the phone layout is tested in a browser.
- */
-export const compact: Ref<boolean> = useMediaQuery("(max-width: 767px)");
+export { compact } from "@/state/compact";
 
 export type MobileScreen = "page" | "browse" | "tabs" | "workspace" | "workspaces" | "activity";
 

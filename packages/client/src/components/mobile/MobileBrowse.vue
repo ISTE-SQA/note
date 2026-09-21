@@ -12,7 +12,8 @@ import { Moon, Settings, Sun } from "@lucide/vue";
  * The sidebar as a full screen: the same tree, the same three sections, the same menus — a long press
  * on a row is its context menu, which reka's trigger already answers to on touch.
  *
- * Tapping a row opens it as a preview tab in the current workspace, and the page comes forward when
+ * Tapping a row opens it in a tab of the current workspace — a kept one, as everything on the phone
+ * is (`openInLayout`) — and the page comes forward when
  * the tab in front changes (`MobileShell`). A place — a directory — expands instead, as on the desktop,
  * so walking down the tree stays on this screen.
  *

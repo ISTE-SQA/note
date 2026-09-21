@@ -17,6 +17,7 @@ import { shellEvents } from "@/lib/shell-events";
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
+import { compact } from "@/state/compact";
 import { retainContainerSearches } from "@/state/container-search";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { popViewStep, retainViewSteps } from "@/state/tab-history";
@@ -708,11 +709,15 @@ async function patchGroup(
 /**
  * Opens a container in the active group. A container that is already open somewhere is revealed
  * there rather than opened a second time, unless the caller names a pane.
+ *
+ * **A phone has no preview tabs.** Everything opened there is kept: with no strip to see a tab in
+ * italics, a tab that silently took the place of the one before read as that tab having vanished.
  */
 export function openInLayout(
     containerId: string,
-    options: { preview?: boolean; paneId?: string; index?: number; replace?: string } = {}
+    requested: { preview?: boolean; paneId?: string; index?: number; replace?: string } = {}
 ): void {
+    const options = compact.value ? { ...requested, preview: false } : requested;
     if (!activeGroup.value) {
         // Either the shell has not finished loading — a deep link, or a sidebar click on a fast
         // connection — or there is no workspace at all, which is the new-workspace page. Both are

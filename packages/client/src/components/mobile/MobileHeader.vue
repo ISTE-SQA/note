@@ -154,7 +154,7 @@ function onPointerCancel(): void {
             @pointerup="onPointerUp"
             @pointercancel="onPointerCancel"
         >
-            <span :class="cn('truncate text-[0.9375rem] font-semibold', frontTab?.preview && 'italic')">
+            <span class="truncate text-[0.9375rem] font-semibold">
                 {{ title }}
             </span>
         </div>

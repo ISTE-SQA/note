@@ -7,7 +7,7 @@ import MobilePage from "@/components/mobile/MobilePage.vue";
 import MobileTabs from "@/components/mobile/MobileTabs.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
-import { ensureViewGroupsLoaded } from "@/state/layout";
+import { ensureViewGroupsLoaded, promoteTab } from "@/state/layout";
 import { barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
 import { centreOpen } from "@/state/notifications";
 import { onMounted, onBeforeUnmount, ref, watch } from "vue";
@@ -45,6 +45,21 @@ watch(
  * Opening a notification closes the centre — that is the store's own signal that what it pointed at is
  * now in front — and a notification that opens nothing new still means "I am done here".
  */
+/**
+ * A preview tab left by the desktop is kept once it is in front here: the phone opens nothing as a
+ * preview (`openInLayout`), and a tab that a later desktop click could still replace is the confusion
+ * that rule removes.
+ */
+watch(
+    () => frontTab.value,
+    (tab) => {
+        if (tab?.preview) {
+            promoteTab(tab.id);
+        }
+    },
+    { immediate: true }
+);
+
 watch(centreOpen, (open) => {
     if (!open && mobileScreen.value === "activity") {
         showScreen("page");

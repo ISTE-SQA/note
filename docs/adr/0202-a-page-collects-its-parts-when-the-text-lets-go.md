@@ -109,4 +109,5 @@ The net change is smaller than what it replaces.
   being one. Both fall out of "filed inside, and named by this page's text".
 - **This is not a general operation journal.** Undo of a _structural_ edit — a delete in the tree, a
   move, a rename — is still not a thing the platform has. What this shows is that where a structure
-  is derived from text, the derivation is the undo; the rest is [an operation can be taken back](../proposals/an-operation-can-be-taken-back.md).
+  is derived from text, the derivation is the undo; the rest is a stack in the window that did it — [an operation can be taken
+  back](../proposals/an-operation-can-be-taken-back.md).

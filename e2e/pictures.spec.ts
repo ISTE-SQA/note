@@ -385,6 +385,11 @@ test.describe("a picture in a page", () => {
         await page.keyboard.press("Control+z");
         await expect.poll(state, { timeout: 20_000 }).toBe("live");
         await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 20_000 });
+        // And comes back as a picture. It is the same picture on the same page, so anything else is
+        // the page having forgotten what it is between the two keystrokes. Reported 2026-09-21.
+        const back = page.locator(".cm-note-embed-block > .cm-note-embed").first();
+        await expect(back).toHaveAttribute("data-note-embed-chrome", "none", { timeout: 20_000 });
+        await expect(back.locator(".note-embedded-head")).toHaveCount(0);
 
         // Taken out again, and this time left alone: nothing in the browser is holding it any more,
         // and nothing needs to. The trash keeps it on the same clock as everything else.

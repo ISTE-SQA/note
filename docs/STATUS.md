@@ -41,6 +41,21 @@ document answers with written back into the columns — so the settle that follo
 agreeing and announces nothing. A page with no headings, no fenced blocks and no children of its own
 says nothing at all, which is most of them.
 
+**And a fifth, reported while that was being written**: deleting a picture and undoing it brought the
+picture back wearing a card. Taking one out of a page trashes it (ADR 0202), so the undo puts the text
+back **while the row is still in the trash** — and the host asked once, on mount, what shape to draw:
+no row, nothing to be part of, a card, and it went on saying so until the tab was reloaded.
+`EmbeddedContainer` had already learned this about **presence** and says so in its own docblock; the
+shape one level up had not. It is asked again when the row turns up, and the mount goes through a
+render function so that the caption can go when the frame does.
+
+The first version of that asked again on **every** change to the row, and the picture suite refused
+it within a minute: the other half of the answer is a walk up from the element (`containedIn`), so a
+re-ask while the element is between renders — or one whose walk cannot reach a parent — says "card"
+about a picture that is perfectly well filed, and the handles for resizing it vanish mid-drag. A
+shape decided _with_ the row in hand is an answer and is not revisited; a shape decided without one
+is not an answer about that container at all. That is the whole rule, and it is narrow on purpose.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

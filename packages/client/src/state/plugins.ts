@@ -76,6 +76,7 @@ import type { Container, ContainerTypeManifest, PluginRuntime, RenderMode } from
 import {
     computed,
     createApp,
+    h,
     nextTick,
     ref,
     shallowReactive,
@@ -1427,26 +1428,70 @@ const ui: UiApi = {
             root.replaceChildren(placeholder("This embed could not be placed on the page."));
             return () => root.replaceChildren();
         }
-        const shape = await embedShapeFor(containerId, mounts ? element : undefined);
-        const chrome = options?.mode === "reference" ? "none" : (options?.chrome ?? shape.chrome);
-        element.dataset.noteEmbedChrome = chrome;
-        // How wide the type wants to be, said the same way and read by the same stylesheet
-        // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence: it takes the line it
-        // is in and is never capped, whatever the type it names would say about its own card.
-        element.dataset.noteEmbedSize = options?.mode === "reference" ? "page" : shape.size;
+        const shape = shallowRef(await embedShapeFor(containerId, mounts ? element : undefined));
+        const chrome = computed(() =>
+            options?.mode === "reference" ? "none" : (options?.chrome ?? shape.value.chrome)
+        );
+        const applyShape = (): void => {
+            element.dataset.noteEmbedChrome = chrome.value;
+            // How wide the type wants to be, said the same way and read by the same stylesheet
+            // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence: it takes the line
+            // it is in and is never capped, whatever the type it names would say about its own card.
+            element.dataset.noteEmbedSize = options?.mode === "reference" ? "page" : shape.value.size;
+            /*
+             * And whether what is about to be drawn keeps its proportions (`EmbedShape.keepsAspect`).
+             *
+             * Read by the editor, which is the only host that offers a resize: a picture is dragged
+             * from its bottom edge and its corner as well as its side, and everything else is a box
+             * whose height is nobody's to choose. Said on the element rather than passed in for the
+             * reason the two above are — the handles are drawn *outside* this shadow root, by the
+             * host.
+             */
+            if (shape.value.keepsAspect && options?.mode !== "reference") {
+                element.dataset.noteEmbedAspect = "";
+            } else {
+                delete element.dataset.noteEmbedAspect;
+            }
+        };
+        applyShape();
         /*
-         * And whether what is about to be drawn keeps its proportions (`EmbedShape.keepsAspect`).
+         * **And asked again if that was decided without the container**, once it turns up.
          *
-         * Read by the editor, which is the only host that offers a resize: a picture is dragged from
-         * its bottom edge and its corner as well as its side, and everything else is a box whose
-         * height is nobody's to choose. Said on the element rather than passed in for the reason the
-         * two above are — the handles are drawn *outside* this shadow root, by the host.
+         * Taking a picture out of a page trashes it (ADR 0202), so the undo that puts the text back
+         * mounts the embed while the row is still in the trash — no row, nothing to be part of, and
+         * the picture came back wearing the card of something that lives somewhere else, and kept it
+         * until the tab was reloaded. Reported 2026-09-21. The restore lands a settle later and
+         * pushes the row (ADR 0148), which is the trigger here; `EmbeddedContainer` below is what
+         * holds the id open for as long as this is on screen, and so what makes the row arrive at
+         * all.
+         *
+         * **Only that one transition**, rather than every change to the row — which is the shape
+         * this had first, and it was worse than the bug. The other half of the answer is a walk up
+         * from this element (`containedIn`), so a re-ask while the element is between renders, or one
+         * whose walk cannot reach a parent, answers "card" about a picture that is perfectly well
+         * filed: the handles for resizing it vanish, mid-drag. A shape decided *with* the row in hand
+         * is an answer, and answers are not revisited; a shape decided without one is not an answer
+         * about that container at all.
          */
-        if (shape.keepsAspect && options?.mode !== "reference") {
-            element.dataset.noteEmbedAspect = "";
-        } else {
-            delete element.dataset.noteEmbedAspect;
-        }
+        let showing = true;
+        let known = containersById.get(containerId) !== undefined;
+        const stopShape = watch(
+            () => containersById.get(containerId),
+            async (row) => {
+                if (known || !row) {
+                    return;
+                }
+                known = true;
+                const next = await embedShapeFor(containerId, mounts ? element : undefined);
+                // The stop handle cannot cancel an answer already on its way, and the element this
+                // would write on belongs to whoever called.
+                if (!showing) {
+                    return;
+                }
+                shape.value = next;
+                applyShape();
+            }
+        );
 
         /*
          * Whether there is anything to draw, said on the element the caller owns.
@@ -1511,16 +1556,23 @@ const ui: UiApi = {
             point.dataset.noteViewKey = viewKey;
         }
 
-        const app = createApp(EmbeddedContainer, {
-            containerId,
-            mode: options?.mode ?? "embed",
-            chrome,
-            // Not an attribute like `chrome` beside it: the frame is drawn by the host *around* this
-            // element and needs to be visible from out there, while the caption is drawn inside the
-            // shadow root by the component itself and nothing outside has any business styling it.
-            caption: options?.caption !== false,
-            readonly,
-            viewKey
+        // Mounted through a render function rather than as the root component itself, so that the
+        // chrome above stays a live prop: `createApp`'s root props are read once and never again, and
+        // the caption has to go when the frame does.
+        const app = createApp({
+            render: () =>
+                h(EmbeddedContainer, {
+                    containerId,
+                    mode: options?.mode ?? "embed",
+                    chrome: chrome.value,
+                    // Not an attribute like `chrome` beside it: the frame is drawn by the host
+                    // *around* this element and needs to be visible from out there, while the caption
+                    // is drawn inside the shadow root by the component itself and nothing outside has
+                    // any business styling it.
+                    caption: options?.caption !== false,
+                    readonly,
+                    viewKey
+                })
         });
         app.config.errorHandler = (error, _instance, info) => {
             logger.error(`embedded container ${containerId} failed`, info, error);
@@ -1528,6 +1580,8 @@ const ui: UiApi = {
         app.mount(point);
         drawn();
         return () => {
+            showing = false;
+            stopShape();
             stopTheme();
             app.unmount();
         };

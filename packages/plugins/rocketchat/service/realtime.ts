@@ -1,8 +1,8 @@
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { DdpConnection, type DdpEvent, type DdpSocketFactory, type Presence } from "./ddp.js";
-import { RocketChatSource } from "./rocketchat.js";
-import { missingCredential, readSettings, type ChatAccountSettings } from "./source.js";
+import { RocketChatSource, messageFromFrame } from "./rocketchat.js";
+import { missingCredential, readSettings, type ChatAccountSettings, type ChatMessage } from "./source.js";
 
 /**
  * One realtime socket per mirrored server, and what an event on it turns into (ADR 0069).
@@ -12,10 +12,15 @@ import { missingCredential, readSettings, type ChatAccountSettings } from "./sou
  * mirror understands: "this room changed, go and read it", "this person's status changed" and "you
  * were disconnected, reconcile".
  *
- * **Events are coalesced per room.** A person typing three messages in five seconds is three frames,
- * and three targeted syncs would be three requests for what one request would have fetched. A short
- * window after the first event collects the rest — long enough to fold a burst, short enough that
- * nobody watching the room notices it.
+ * **A message frame is written at once** (ADR 0207). It carries the message, so the mirror stores it
+ * without asking RocketChat for it and without waiting: the frame is parsed by the same reader a REST
+ * answer is, and written by the same loop.
+ *
+ * **Everything else about a room is coalesced, and read only if nothing explains it.** A new message
+ * also moves the room (`rooms-changed`) and its unread count (`subscriptions-changed`), in either order
+ * around the message frame. Those frames still write what they say — the rail's order, the badge —
+ * but they only cost a read of the room when no message frame for it came near them: a deleted
+ * message is the case that needs one, because a deletion is not on the message stream at all.
  *
  * **The socket is also how this account looks to everybody else.** RocketChat counts every signed-in
  * socket as a place the person is, so this one alone kept the account "online" around the clock,
@@ -27,8 +32,13 @@ import { missingCredential, readSettings, type ChatAccountSettings } from "./sou
 export interface RealtimeDeps {
     client: PluginServiceClient;
     logger: Logger;
-    /** Read one room, because something happened in it. The hints are what the events said, if they said. */
-    onRoom: (serverId: string, roomId: string, hints: RoomHints) => Promise<void>;
+    /**
+     * Something happened in one room. The hints are what the events said, if they said; `read` is
+     * whether RocketChat has to be asked what, because no message frame explained it.
+     */
+    onRoom: (serverId: string, roomId: string, hints: RoomHints, read: boolean) => Promise<void>;
+    /** Messages a frame carried whole, to be written as they are (ADR 0207). */
+    onMessages: (serverId: string, roomId: string, messages: ChatMessage[]) => Promise<void>;
     /** Reconcile a whole server: the first connection, and every reconnection after a gap. */
     onResumed: (serverId: string) => Promise<void>;
     /** Somebody on the server changed status. Optional: a test about rooms has no people. */
@@ -37,7 +47,7 @@ export interface RealtimeDeps {
     socket?: DdpSocketFactory;
     /** Injected in tests, for the same reason: signing in is an HTTP request to somebody's server. */
     session?: (settings: ChatAccountSettings) => Promise<{ userId: string; token: string; username?: string }>;
-    /** How long a room's events are collected before it is read. */
+    /** How long a room's events are collected before they are written, and it is read if it must be. */
     coalesceMs?: number;
     /** How long one "somebody is here" from a browser counts for. Browsers repeat it well inside this. */
     activeForMs?: number;
@@ -71,7 +81,12 @@ const ACTIVE_FOR_MS = 150_000;
 export class ChatRealtime {
     private readonly live = new Map<string, Live>();
     /** Coalescing windows, one per room, with whatever the events inside them have said. */
-    private readonly pending = new Map<string, { timer: ReturnType<typeof setTimeout>; hints: RoomHints }>();
+    private readonly pending = new Map<
+        string,
+        { timer: ReturnType<typeof setTimeout>; hints: RoomHints; opened: number; read: boolean }
+    >();
+    /** When a message frame last arrived for each room — what explains a room frame without a read. */
+    private readonly lastMessage = new Map<string, number>();
     /**
      * `serverId → client → active until`. Per client because a person has more than one window: the
      * one they walked away from saying "idle" must not make them away while they type in the other.
@@ -260,27 +275,55 @@ export class ChatRealtime {
             return;
         }
         const key = `${serverId} ${event.roomId}`;
+        if (event.kind === "message") {
+            const message = messageFromFrame(event.record);
+            if (message) {
+                this.lastMessage.set(key, Date.now());
+                void this.deps.onMessages(serverId, event.roomId, [message]).catch((error: unknown) => {
+                    this.deps.logger.warn(`could not store a message that arrived in ${event.roomId}`, error);
+                });
+                return;
+            }
+        }
         const said: RoomHints = {
             ...(event.kind === "subscription" && event.unread !== undefined ? { unread: event.unread } : {}),
             ...(event.kind !== "subscription" && event.at ? { lastAt: event.at } : {})
         };
+        // An unread count is never a reason to ask what was said: the message frame says that. A room
+        // frame is, unless a message frame explains it; a message frame that could not be read always is.
+        const read = event.kind !== "subscription";
         const pending = this.pending.get(key);
         if (pending) {
             // The window is not extended by later events — a busy room would never be read at all if
             // it were. What arrives inside it only adds to what the read will be told.
             merge(pending.hints, said);
+            pending.read ||= read;
             return;
         }
         const timer = setTimeout(() => {
             const entry = this.pending.get(key);
             this.pending.delete(key);
-            void this.deps.onRoom(serverId, event.roomId, entry?.hints ?? {}).catch((error: unknown) => {
+            if (!entry) {
+                return;
+            }
+            // A message frame on either side of the window — RocketChat sends the room's frame before
+            // the message's as often as after — is what happened, and has already been written.
+            const explained = (this.lastMessage.get(key) ?? -Infinity) >= entry.opened - EXPLAINS_MS;
+            const read = entry.read && !explained;
+            void this.deps.onRoom(serverId, event.roomId, entry.hints, read).catch((error: unknown) => {
                 this.deps.logger.warn(`could not read ${event.roomId} after a realtime event`, error);
             });
         }, this.deps.coalesceMs ?? 400);
-        this.pending.set(key, { timer, hints: said });
+        this.pending.set(key, { timer, hints: said, opened: Date.now(), read });
     }
 }
+
+/**
+ * How long before a room frame a message frame still explains it. RocketChat sends the two within a
+ * few milliseconds of each other; a second is a wide margin, and a room read it wrongly spares is
+ * made by the next full pass.
+ */
+const EXPLAINS_MS = 1_000;
 
 /** The latest unread count wins; the latest *time* wins, whichever order the frames came in. */
 function merge(into: RoomHints, said: RoomHints): void {

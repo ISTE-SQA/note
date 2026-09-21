@@ -93,7 +93,13 @@ function fakePlatform() {
             return { password: "secret", token: "pat-123" };
         },
         async createContainer(input: Record<string, unknown>) {
-            return make(input);
+            const made = make(input);
+            // The text a create carries is written before the container is announced (ADR 0207);
+            // an empty one writes nothing, as on the platform.
+            if (typeof input.content === "string" && input.content.length > 0) {
+                content.set(made.id, input.content);
+            }
+            return made;
         },
         async updateContainer(
             id: string,
@@ -1528,6 +1534,105 @@ describe("fetching a whole room", () => {
         expect([...platform.content.values()]).toContain("Just said this");
     });
 
+    /**
+     * ADR 0207: a message frame carries the message, so the mirror writes it without asking RocketChat
+     * for it — and leaves the room's mark alone, because a socket cannot promise it saw everything.
+     */
+    it("writes a message the socket carried without asking RocketChat, and leaves the mark", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const { source, asked } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        const mark = (room.config as { lastSync?: string }).lastSync;
+        const readsBefore = asked.length;
+
+        const said = message("m2", "2099-08-01T10:05:00.000Z", "Straight off the socket", { username: "ben" });
+        await mirror.applyMessages(server.id, "GENERAL", [said]);
+
+        const stored = ofType(platform, "rocketchat-message");
+        expect(stored.map((entry) => entry.title)).toEqual(["Morning", "Straight off the socket"]);
+        expect(platform.content.get(stored[1]!.id)).toBe("Straight off the socket");
+        expect(asked.length).toBe(readsBefore);
+        const after = platform.containers.get(room.id)!;
+        expect((after.config as { lastSync?: string }).lastSync).toBe(mark);
+        // The rail's order moves with it, as it did when the frame only named the room.
+        expect((after.config as { lastAt?: string }).lastAt).toBe("2099-08-01T10:05:00.000Z");
+        // News, like a message a read found: said by somebody else, after the mark.
+        expect(platform.triggers.map((entry) => entry.payload.text)).toEqual(["Straight off the socket"]);
+
+        // And the next read finds it already here: nothing written twice, nothing announced twice.
+        messages.push(said);
+        await mirror.syncOneRoom(server.id, "GENERAL");
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
+        expect(platform.triggers).toHaveLength(1);
+    });
+
+    it("writes a burst that waited for the room's turn once, each message as its last frame said", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const listed = platform.listings.length;
+
+        const first = message("m2", "2099-08-01T10:05:00.000Z", "One");
+        const reacted = { ...first, reactions: [{ emoji: ":+1:", usernames: ["ben"] }] };
+        await Promise.all([
+            mirror.applyMessages(server.id, "GENERAL", [first]),
+            mirror.applyMessages(server.id, "GENERAL", [message("m3", "2099-08-01T10:05:01.000Z", "Two")]),
+            mirror.applyMessages(server.id, "GENERAL", [reacted])
+        ]);
+
+        const stored = ofType(platform, "rocketchat-message");
+        expect(stored.map((entry) => entry.title)).toEqual(["Morning", "One", "Two"]);
+        expect((stored[1]!.config as { reactions?: unknown }).reactions).toEqual([
+            { emoji: ":+1:", usernames: ["ben"] }
+        ]);
+        // One look at what the room holds for all three, not one each.
+        const roomId = ofType(platform, "rocketchat-channel")[0]!.id;
+        expect(platform.listings.slice(listed).filter((id) => id === roomId)).toHaveLength(1);
+    });
+
+    it("finds the room an event is about without walking the server every time", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        // The walk lists every section's rooms; nothing else reads the Channels section.
+        const section = ofType(platform, "rocketchat-group")[0]!.id;
+        await mirror.applyMessages(server.id, "GENERAL", [message("m2", "2099-08-01T10:05:00.000Z", "One")]);
+        const walked = platform.listings.filter((id) => id === section).length;
+        await mirror.applyMessages(server.id, "GENERAL", [message("m3", "2099-08-01T10:06:00.000Z", "Two")]);
+        await mirror.syncOneRoom(server.id, "GENERAL", {}, { read: false });
+
+        expect(platform.listings.filter((id) => id === section).length).toBe(walked);
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Morning", "One", "Two"]);
+    });
+
+    it("writes what a room frame said without reading the room when a message frame explained it", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, asked } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const reads = asked.length;
+
+        await mirror.syncOneRoom(server.id, "GENERAL", { unread: 4 }, { read: false });
+
+        expect(asked.length).toBe(reads);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect((room.config as { unread?: number }).unread).toBe(4);
+    });
+
     it("stores what the account said and reacted itself, and announces only other people", async () => {
         // A message you wrote — here or in any other RocketChat client — is not news to you, and a
         // workflow that notifies on new messages must not tell you about your own.
@@ -1959,6 +2064,42 @@ describe("what an incoming message waits behind", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         messages.push(message("m2", "2026-08-01T10:05:00.000Z", "Just said this"));
         await mirror.syncOneRoom(server.id, "GENERAL");
+        expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
+
+        history.open();
+        await importing;
+        expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
+    });
+
+    /**
+     * The same, arriving off the socket (ADR 0207) — which stores the message without moving the room's
+     * mark, so the mark alone could not tell the import it had missed something, and the import's
+     * discard took the message away. Found by measuring against a real RocketChat.
+     */
+    it("survives arriving off the socket in the room whose history is being fetched", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const fake = fakeSource(messages);
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const history = gate();
+        const fetchSince = fake.source.fetchSince;
+        fake.source.fetchSince = async (chat, limit, since) => {
+            const answer = await fetchSince(chat, limit, since);
+            if (!since) {
+                await history.opened;
+            }
+            return answer;
+        };
+        const importing = mirror.importRoom(server.id, room.id, { depth: "full" });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const said = message("m2", "2026-08-01T10:05:00.000Z", "Just said this");
+        messages.push(said);
+        await mirror.applyMessages(server.id, "GENERAL", [said]);
         expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
 
         history.open();

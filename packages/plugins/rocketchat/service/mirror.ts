@@ -233,6 +233,20 @@ export function before(message: Pick<ChatMessage, "at">, start: number | undefin
     return start !== undefined && !Number.isNaN(at) && at < start;
 }
 
+/**
+ * A burst off the socket as the write loop wants it: each message once, as its **last** frame said
+ * it — an edit and then a reaction are two frames of one message — and oldest first, as a read of the
+ * room answers.
+ */
+export function arrivedInOrder(batch: readonly ChatMessage[]): ChatMessage[] {
+    const latest = new Map<string, ChatMessage>();
+    for (const message of batch) {
+        latest.delete(message.id);
+        latest.set(message.id, message);
+    }
+    return [...latest.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+}
+
 /** The reactions as they were last stored, with anything unrecognisable dropped. */
 function stored(value: unknown): { emoji: string; usernames: string[] }[] {
     if (!Array.isArray(value)) {
@@ -438,6 +452,15 @@ export class ChatMirror {
      * that a message waits for one room's read and not for all of them. A turn is never interrupted.
      */
     private readonly queues = new Map<string, ServerQueue>();
+    /** Messages off the socket waiting for their room's turn, and the turn they are waiting for. */
+    private readonly arriving = new Map<string, { batch: ChatMessage[]; done: Promise<void> }>();
+    /**
+     * How many times the socket has written into each room container. The mark does not move for
+     * those writes, so this is how an import tells that the room gained messages behind its back.
+     */
+    private readonly arrivals = new Map<string, number>();
+    /** `serverId roomId → container id`, so an event does not walk the whole server to find its room. */
+    private readonly roomIds = new Map<string, string>();
     /**
      * Faces, people and the server's settings: a pass's slow end, in a line of its own.
      *
@@ -521,8 +544,46 @@ export class ChatMirror {
      * A room with no container is the one event that costs a whole pass. Which section it belongs
      * under, what it is called and whether it is a discussion are things only a listing knows.
      */
-    async syncOneRoom(serverId: string, roomId: string, hints: RoomHints = {}): Promise<void> {
-        const read = await this.serialize(serverId, () => this.readOneRoom(serverId, roomId, hints));
+    async syncOneRoom(
+        serverId: string,
+        roomId: string,
+        hints: RoomHints = {},
+        options: { read?: boolean } = {}
+    ): Promise<void> {
+        const read = await this.serialize(serverId, () =>
+            this.readOneRoom(serverId, roomId, hints, options.read ?? true)
+        );
+        await this.afterRead(serverId, read);
+    }
+
+    /**
+     * Messages the realtime socket carried, written exactly as a read of the room would have written
+     * them — by {@link writeRoom}, in a turn of the same queue — and without asking RocketChat for
+     * them again (ADR 0207).
+     *
+     * **A burst is one turn.** Messages for a room that arrive while its turn is still waiting join it,
+     * so three quick messages cost one look at what the room holds rather than three, and nothing is
+     * held back on a timer to get there.
+     */
+    applyMessages(serverId: string, roomId: string, messages: ChatMessage[]): Promise<void> {
+        const key = `${serverId} ${roomId}`;
+        const waiting = this.arriving.get(key);
+        if (waiting) {
+            waiting.batch.push(...messages);
+            return waiting.done;
+        }
+        const batch = [...messages];
+        const done = this.serialize(serverId, () => {
+            // From here on a new arrival starts a turn of its own: this one has already read its batch.
+            this.arriving.delete(key);
+            return this.writeArrived(serverId, roomId, arrivedInOrder(batch));
+        }).then((read) => this.afterRead(serverId, read));
+        this.arriving.set(key, { batch, done });
+        return done;
+    }
+
+    /** What both kinds of read do once their turn is over. */
+    private async afterRead(serverId: string, read: Set<string> | "unknown room" | undefined): Promise<void> {
         if (read === "unknown room") {
             await this.syncServer(serverId);
             return;
@@ -534,18 +595,24 @@ export class ChatMirror {
         }
     }
 
-    private async readOneRoom(
+    /**
+     * The room an event is about, with what the event said written onto it — or why there is nothing
+     * more to do: no credential, a room the tree does not have yet, or one nobody has opened.
+     */
+    private async openRoom(
         serverId: string,
         roomId: string,
         hints: RoomHints
-    ): Promise<Set<string> | "unknown room" | undefined> {
+    ): Promise<
+        { server: Container; settings: ChatAccountSettings; container: Container } | "unknown room" | undefined
+    > {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
         if (missingCredential(settings)) {
             return undefined;
         }
-        const { room } = await this.findRoom(serverId, roomId);
+        const room = await this.locateRoom(serverId, roomId);
         if (!room) {
             return "unknown room";
         }
@@ -557,15 +624,103 @@ export class ChatMirror {
             // learns from an event, and it is what the sidebar badge is drawn from.
             return undefined;
         }
+        return { server, settings, container };
+    }
 
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+    private async readOneRoom(
+        serverId: string,
+        roomId: string,
+        hints: RoomHints,
+        read: boolean
+    ): Promise<Set<string> | "unknown room" | undefined> {
+        const opened = await this.openRoom(serverId, roomId, hints);
+        if (typeof opened !== "object") {
+            return opened;
+        }
+        if (!read) {
+            // What the event said is written; what was said in the room came with the message frames.
+            return undefined;
+        }
+        const source = this.deps.connect?.(opened.settings) ?? new RocketChatSource(opened.settings);
         try {
             const speakers = new Set<string>();
-            await this.syncRoom(source, roomOf(container), container, settings.recent, speakers, server);
+            await this.syncRoom(
+                source,
+                roomOf(opened.container),
+                opened.container,
+                opened.settings.recent,
+                speakers,
+                opened.server
+            );
             return speakers;
         } finally {
             await source.close();
         }
+    }
+
+    /**
+     * The writing half of {@link applyMessages}: the room's own mark is left where it is.
+     *
+     * The mark says "everything before this has been read", and a socket cannot promise that — a frame
+     * can be lost with the socket still open, and RocketChat can publish two concurrent writes out of
+     * order. So the next read of the room asks from the old mark, finds these messages already here,
+     * and writes nothing for them; what the socket missed, it finds.
+     */
+    private async writeArrived(
+        serverId: string,
+        roomId: string,
+        messages: ChatMessage[]
+    ): Promise<Set<string> | "unknown room" | undefined> {
+        const newest = messages.reduce((latest, message) => (message.at > latest ? message.at : latest), "");
+        const opened = await this.openRoom(serverId, roomId, newest ? { lastAt: newest } : {});
+        if (typeof opened !== "object") {
+            return opened;
+        }
+        // What an import collecting this room's pages right now has to know it missed (`writeImport`).
+        this.arrivals.set(opened.container.id, (this.arrivals.get(opened.container.id) ?? 0) + 1);
+        // No request is made through this unless a message brings a file, or the account's own handle
+        // is not known yet — the session is shared, so `whoami` is usually free.
+        const source = this.deps.connect?.(opened.settings) ?? new RocketChatSource(opened.settings);
+        try {
+            const speakers = new Set<string>();
+            const mark = textAt(opened.container, "lastSync") ?? "";
+            await this.writeRoom(
+                source,
+                roomOf(opened.container),
+                opened.container,
+                { messages, deletedIds: [] },
+                mark,
+                speakers,
+                opened.server
+            );
+            return speakers;
+        } finally {
+            await source.close();
+        }
+    }
+
+    /**
+     * The container for an upstream room, remembered once found.
+     *
+     * Finding it is a walk of every section of the server and every room in each, and it was made on
+     * every realtime event. Remembered by id and checked on the way out — still this room, and not
+     * trashed — so a room that has moved or gone is walked for again rather than written into.
+     */
+    private async locateRoom(serverId: string, roomId: string): Promise<Container | undefined> {
+        const key = `${serverId} ${roomId}`;
+        const known = this.roomIds.get(key);
+        if (known) {
+            const container = await this.deps.client.getContainer(known).catch(() => undefined);
+            if (container && !container.deletedAt && textAt(container, "channelId") === roomId) {
+                return container;
+            }
+            this.roomIds.delete(key);
+        }
+        const { room } = await this.findRoom(serverId, roomId);
+        if (room) {
+            this.roomIds.set(key, room.id);
+        }
+        return room;
     }
 
     /**
@@ -989,6 +1144,35 @@ export class ChatMirror {
             return;
         }
         const history = await source.fetchSince(room, recent, mark);
+        if (!(await this.writeRoom(source, room, container, history, mark, speakers, server))) {
+            return;
+        }
+
+        if (history.mark && history.mark !== mark) {
+            await this.deps.client.updateContainer(container.id, {
+                config: { ...configOf(container), lastSync: history.mark }
+            });
+        }
+        this.lastRead.set(container.id, { lastAt: room.lastAt, at: Date.now() });
+    }
+
+    /**
+     * New and changed messages written into a room, and deleted ones taken out — however they were
+     * learnt: a read of the room ({@link syncRoom}) or the realtime socket ({@link applyMessages}).
+     * One writer for both, which is what lets the socket's messages be stored at all (ADR 0207).
+     *
+     * `mark` is the room's `lastSync`, which decides what is news. Returns early, leaving the rest
+     * unwritten, at the first message that cannot be stored — so a read's mark is not moved over it.
+     */
+    private async writeRoom(
+        source: ChatSource,
+        room: ChatRoom,
+        container: Container,
+        history: { messages: ChatMessage[]; deletedIds: string[] },
+        mark: string,
+        speakers: Set<string>,
+        server: Container
+    ): Promise<boolean> {
         const written = history.messages.filter((message) => !message.system);
         // Nothing to write and nothing to delete needs nothing from the room; the mark still moves below.
         const stored =
@@ -1066,7 +1250,7 @@ export class ChatMirror {
                 // Stop at the first failure rather than skipping past it: the mark must not advance
                 // over a message that is not here, or it never will be.
                 this.deps.logger.warn(`could not store message ${message.id}`, error);
-                return;
+                return false;
             }
         }
 
@@ -1078,13 +1262,7 @@ export class ChatMirror {
                 await this.deps.client.deleteContainer(gone.id).catch(() => undefined);
             }
         }
-
-        if (history.mark && history.mark !== mark) {
-            await this.deps.client.updateContainer(container.id, {
-                config: { ...configOf(container), lastSync: history.mark }
-            });
-        }
-        this.lastRead.set(container.id, { lastAt: room.lastAt, at: Date.now() });
+        return true;
     }
 
     /**
@@ -1263,6 +1441,9 @@ export class ChatMirror {
 
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
         const speakers = new Set<string>();
+        // Taken before the pages are, for the same reason as the mark below: what the socket writes
+        // into the room while they are fetched is not in them.
+        const arrivedBefore = this.arrivals.get(roomContainerId) ?? 0;
         try {
             const collected = await this.collect(source, room, settings, options);
             if (collected.cancelled) {
@@ -1278,6 +1459,7 @@ export class ChatMirror {
                     }
                     return this.writeImport(source, current, room, settings, options, collected, {
                         markBefore: textAt(container, "lastSync"),
+                        arrivedBefore,
                         speakers
                     });
                 },
@@ -1305,15 +1487,19 @@ export class ChatMirror {
         settings: ChatAccountSettings,
         options: ImportOptions,
         collected: { messages: Map<string, ChatMessage>; reachedStart: boolean; mark: string },
-        context: { markBefore: string | undefined; speakers: Set<string> }
+        context: { markBefore: string | undefined; arrivedBefore: number; speakers: Set<string> }
     ): Promise<ImportReport> {
         const { messages, reachedStart } = collected;
         const speakers = context.speakers;
         let mark = collected.mark;
-        if (textAt(container, "lastSync") !== context.markBefore) {
-            // The room was read while its pages were being fetched, so it holds messages the collection
-            // may not: whatever arrived after the newest page. They are about to be discarded, so they
-            // are asked for again and written with the rest.
+        if (
+            textAt(container, "lastSync") !== context.markBefore ||
+            (this.arrivals.get(container.id) ?? 0) !== context.arrivedBefore
+        ) {
+            // The room was read, or written into from the socket, while its pages were being fetched,
+            // so it holds messages the collection may not: whatever arrived after the newest page. They
+            // are about to be discarded, so they are asked for again and written with the rest. The
+            // socket's writes need saying separately because they leave the mark alone (ADR 0207).
             const since = await source.fetchSince(room, settings.recent, mark || context.markBefore);
             for (const message of since.messages) {
                 if (!message.system) {
@@ -1569,6 +1755,13 @@ export class ChatMirror {
         // whatever this mirror last stored. A moment later it is the new side.
         const arrived = newReactions(configOf(container).reactions, message.reactions);
         const dates = sourceDates(message);
+        if (message.editedAt && !keeps) {
+            // Only for an edit: rewriting the body of every message whose reactions moved would burn
+            // a CRDT update per reaction, and produce a document history of edits nobody made. Before
+            // the config, because the config change is what an open conversation hears, and it should
+            // find the new words already written when it reads them.
+            await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
+        }
         if (
             !same(configOf(container), config) ||
             container.title !== titleOf(message) ||
@@ -1582,11 +1775,6 @@ export class ChatMirror {
                 // date written the first time a pass looks at it again (ADR 0184).
                 ...dates
             });
-        }
-        if (message.editedAt && !keeps) {
-            // Only for an edit: rewriting the body of every message whose reactions moved would burn
-            // a CRDT update per reaction, and produce a document history of edits nobody made.
-            await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
         }
         for (const reaction of arrived) {
             // Your own reaction is no more news than your own message.
@@ -1716,12 +1904,15 @@ export class ChatMirror {
             // is shown and every date filter compares against (ADR 0184). `at` is in `config` as well
             // because the transcript reads it from a listing it already has; this is the same fact
             // where the platform can sort and filter by it.
-            ...sourceDates(message)
+            ...sourceDates(message),
+            // With the container, not after it (ADR 0207): the change event goes out once the text is
+            // in, so an open conversation that reads the new message finds its words rather than an
+            // empty body it has to ask about again.
+            content: written?.text ?? this.bodyOf(message, stored)
         });
-        // Known before its own body is written, so that the next message in this same page can quote
-        // it: a question and the answer quoting it arrive together far more often than not.
+        // Known before the next message is written, so that one can quote it: a question and the
+        // answer quoting it arrive together far more often than not.
         stored.set(message.id, container);
-        await this.deps.client.writeContent(container.id, written?.text ?? this.bodyOf(message, stored), "replace");
 
         // A written message's attachments were the pictures of its embeds, which it holds itself.
         if (!message.file || written) {

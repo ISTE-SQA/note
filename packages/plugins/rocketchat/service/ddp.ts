@@ -16,18 +16,14 @@ import { backoffDelay, defaultBackoff, sleep, type Logger } from "@note/plugin-s
  *   just been added to or removed from.
  * - `stream-notify-user` / `<uid>/rooms-changed` — a room renamed, its topic edited, archived.
  *
- * **What this does with an event is wake the mirror, not write.** The payload of a message event is
- * the whole message, so parsing it here and storing it directly is possible — and would be a second
- * writer, with its own idea of threads, quotes, attachments, reactions and deduplication, alongside
- * the thousand tested lines in `mirror.ts` that already do all of that. Instead an event names the
- * *room* that changed, and the mirror asks that one room what is new — one request, against the
- * high-water mark it already keeps. Latency goes from up to the poll interval down to the round trip;
- * a quiet server costs an idle socket instead of a request per interval; and there is still exactly
- * one piece of code that turns a RocketChat message into a container.
+ * **A message event carries the message, and the mirror stores it as it is** (ADR 0207, amending
+ * ADR 0069). The payload is the same document `chat.syncMessages` answers with, so it is read by the
+ * same `toMessage` and written by the same loop in `mirror.ts` — still one piece of code that turns a
+ * RocketChat message into a container, now without a request to RocketChat in front of it. What the
+ * socket cannot say — a deletion, which is not on this stream — is still asked of the room.
  *
  * **Dates arrive as EJSON.** Meteor sends `{"$date": 1787700412166}` where the REST API sends an ISO
- * string. Nothing here reads a date — one more reason the mirror does the fetching — but anything
- * that starts to must convert rather than assume.
+ * string; {@link fromEjson} converts a frame once, here, so nothing downstream has to know.
  */
 
 /**
@@ -46,8 +42,12 @@ export type DdpSocketFactory = (url: string) => DdpSocket;
 
 /** What happened upstream, reduced to what the mirror needs: which room to go and ask, or whose status moved. */
 export type DdpEvent =
-    /** A message was posted, edited or deleted in this room. `at` is when it was posted. */
-    | { kind: "message"; roomId: string; at?: string }
+    /**
+     * A message was posted, edited, reacted to or replied to in this room. `at` is when it was posted,
+     * and `record` is the message document itself with its dates already ISO strings — the same
+     * document a REST read returns (ADR 0207).
+     */
+    | { kind: "message"; roomId: string; at?: string; record: unknown }
     /** This account's subscription to a room changed — its unread count, or the room itself arriving. */
     | { kind: "subscription"; roomId: string; unread?: number }
     /** The room itself changed: renamed, re-topiced, archived, or a new last message. */
@@ -150,6 +150,27 @@ function dateAt(value: unknown, key: string): string | undefined {
               ? ((found as Ejson).$date as number)
               : Number.NaN;
     return Number.isFinite(millis) ? new Date(millis).toISOString() : undefined;
+}
+
+/**
+ * A frame's value with Meteor's dates (`{"$date": 1787700412166}`) turned into the ISO strings the REST
+ * API sends for the same fields, all the way down. Nothing else differs between the two (ADR 0207),
+ * which is what lets a message off the socket be read by the same code as one off `chat.syncMessages`.
+ */
+export function fromEjson(value: unknown): unknown {
+    if (Array.isArray(value)) {
+        return value.map(fromEjson);
+    }
+    if (typeof value !== "object" || value === null) {
+        return value;
+    }
+    const record = value as Ejson;
+    const keys = Object.keys(record);
+    if (keys.length === 1 && keys[0] === "$date" && typeof record.$date === "number") {
+        const millis = record.$date;
+        return Number.isFinite(millis) ? new Date(millis).toISOString() : undefined;
+    }
+    return Object.fromEntries(keys.map((key) => [key, fromEjson(record[key])]));
 }
 
 /**
@@ -416,11 +437,11 @@ export class DdpConnection {
     private route(frame: DdpFrame): void {
         const args = frame.fields?.args ?? [];
         if (frame.collection === "stream-room-messages") {
-            // `args[0]` is the whole message; `rid` and when it was posted are all that is read.
+            // `args[0]` is the whole message, handed on with its dates in REST's form (ADR 0207).
             const roomId = stringAt(args[0], "rid");
             if (roomId) {
                 const at = dateAt(args[0], "ts");
-                this.options.onEvent({ kind: "message", roomId, ...(at ? { at } : {}) });
+                this.options.onEvent({ kind: "message", roomId, ...(at ? { at } : {}), record: fromEjson(args[0]) });
             }
             return;
         }

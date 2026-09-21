@@ -145,9 +145,13 @@ function ensureRealtime(client: typeof service.client): ChatRealtime {
     return (realtime ??= new ChatRealtime({
         client,
         logger,
-        onRoom: async (serverId, roomId, hints) => {
+        onRoom: async (serverId, roomId, hints, read) => {
             const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
-            await running.syncOneRoom(serverId, roomId, hints);
+            await running.syncOneRoom(serverId, roomId, hints, { read });
+        },
+        onMessages: async (serverId, roomId, messages) => {
+            const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
+            await running.applyMessages(serverId, roomId, messages);
         },
         onPresence: async (serverId, username, status) => {
             const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));

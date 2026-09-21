@@ -128,14 +128,21 @@ describe("the realtime socket", () => {
             collection: "stream-room-messages",
             fields: {
                 eventName: "__my_messages__",
-                // The whole message, as Meteor sends it — EJSON dates and all. `rid` is the only
-                // field read, because the mirror is what fetches and stores.
+                // The whole message, as Meteor sends it — EJSON dates and all.
                 args: [{ _id: "abc", rid: "GENERAL", msg: "hello", ts: { $date: 1787700412166 } }, {}]
             }
         });
 
-        // When it was posted travels with it, converted out of EJSON: the rail sorts rooms by it.
-        expect(events).toEqual([{ kind: "message", roomId: "GENERAL", at: "2026-08-25T23:26:52.166Z" }]);
+        // When it was posted travels with it, converted out of EJSON: the rail sorts rooms by it. So
+        // does the message itself, dates and all in the form REST sends them (ADR 0207).
+        expect(events).toEqual([
+            {
+                kind: "message",
+                roomId: "GENERAL",
+                at: "2026-08-25T23:26:52.166Z",
+                record: { _id: "abc", rid: "GENERAL", msg: "hello", ts: "2026-08-25T23:26:52.166Z" }
+            }
+        ]);
         connection.stop();
     });
 
@@ -304,6 +311,7 @@ describe("the realtime supervisor", () => {
             logger: silent,
             session: fakeSession,
             onRoom: async () => undefined,
+            onMessages: async () => undefined,
             onResumed: async () => undefined,
             socket: () => {
                 const wire = fakeSocket();
@@ -332,6 +340,7 @@ describe("the realtime supervisor", () => {
             logger: silent,
             session: fakeSession,
             onRoom: async () => undefined,
+            onMessages: async () => undefined,
             onResumed: async () => undefined,
             socket: () => {
                 const wire = fakeSocket();
@@ -358,6 +367,7 @@ describe("the realtime supervisor", () => {
                 onRoom: async (_serverId, roomId, hints) => {
                     reads.push({ roomId, ...hints });
                 },
+                onMessages: async () => undefined,
                 onResumed: async () => undefined,
                 session: fakeSession,
                 coalesceMs: 50,
@@ -396,6 +406,84 @@ describe("the realtime supervisor", () => {
             // Three messages and a count change in one room are one request; a different room is its
             // own. What the count said travels with the read rather than costing a second one.
             expect(reads).toEqual([{ roomId: "GENERAL", unread: 3 }, { roomId: "OTHER" }]);
+            realtime.stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    /** ADR 0207: what a message frame carries is written at once, and explains the room's frames. */
+    it("writes a whole message at once, and reads a room only for what no message explains", async () => {
+        vi.useFakeTimers();
+        try {
+            const rooms: { roomId: string; read: boolean; unread?: number; lastAt?: string }[] = [];
+            const arrived: { roomId: string; ids: string[]; at: number }[] = [];
+            let wire: ReturnType<typeof fakeSocket> | undefined;
+            const realtime = new ChatRealtime({
+                client: fakePlatform([serverContainer("s1")]),
+                logger: silent,
+                onRoom: async (_serverId, roomId, hints, read) => {
+                    rooms.push({ roomId, read, ...hints });
+                },
+                onMessages: async (_serverId, roomId, messages) => {
+                    arrived.push({ roomId, ids: messages.map((message) => message.id), at: Date.now() });
+                },
+                onResumed: async () => undefined,
+                session: fakeSession,
+                coalesceMs: 50,
+                socket: () => {
+                    wire = fakeSocket();
+                    return wire.socket;
+                }
+            });
+            await realtime.reconcile();
+            await vi.advanceTimersByTimeAsync(0);
+            wire!.open();
+            wire!.deliver({ msg: "connected" });
+            const login = wire!.sent.find((frame) => frame.method === "login");
+            wire!.deliver({ msg: "result", id: login?.id, result: {} });
+            const started = Date.now();
+
+            // A message in GENERAL, its room frame arriving first as RocketChat sends it, and its count.
+            const roomFrame = (rid: string) => ({
+                msg: "changed",
+                collection: "stream-notify-user",
+                fields: { eventName: "u1/rooms-changed", args: ["updated", { _id: rid, lm: { $date: 1787700412166 } }] }
+            });
+            wire!.deliver(roomFrame("GENERAL"));
+            wire!.deliver({
+                msg: "changed",
+                collection: "stream-room-messages",
+                fields: {
+                    eventName: "__my_messages__",
+                    args: [
+                        { _id: "m1", rid: "GENERAL", msg: "hi", ts: { $date: 1787700412166 }, u: { username: "ben" } }
+                    ]
+                }
+            });
+            wire!.deliver({
+                msg: "changed",
+                collection: "stream-notify-user",
+                fields: { eventName: "u1/subscriptions-changed", args: ["updated", { rid: "GENERAL", unread: 1 }] }
+            });
+            // Somewhere else, a room frame and nothing to explain it — the last message deleted.
+            wire!.deliver(roomFrame("OTHER"));
+            // And a count going down on its own: read in another client. Nothing to ask about.
+            wire!.deliver({
+                msg: "changed",
+                collection: "stream-notify-user",
+                fields: { eventName: "u1/subscriptions-changed", args: ["updated", { rid: "THIRD", unread: 0 }] }
+            });
+
+            // Written before any window closes, without waiting for one.
+            expect(arrived).toEqual([{ roomId: "GENERAL", ids: ["m1"], at: started }]);
+            await vi.advanceTimersByTimeAsync(60);
+
+            expect(rooms).toEqual([
+                { roomId: "GENERAL", read: false, lastAt: "2026-08-25T23:26:52.166Z", unread: 1 },
+                { roomId: "OTHER", read: true, lastAt: "2026-08-25T23:26:52.166Z" },
+                { roomId: "THIRD", read: false, unread: 0 }
+            ]);
             realtime.stop();
         } finally {
             vi.useRealTimers();

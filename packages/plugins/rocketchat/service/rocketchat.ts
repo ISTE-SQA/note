@@ -110,6 +110,59 @@ function readStatus(status: string | undefined): ChatUser["status"] {
 }
 
 /**
+ * A RocketChat message document as this mirror reads it — from a REST answer, or from the realtime
+ * socket once `ddp.ts` has turned its EJSON dates into ISO strings. The two are the same document
+ * (compared field by field against RocketChat 8.8.1 on 2026-09-21), and this is the one reader of it.
+ */
+function toMessage(raw: RawMessage): ChatMessage {
+    const reactions: ChatReaction[] = Object.entries(raw.reactions ?? {}).map(([emoji, value]) => ({
+        emoji,
+        usernames: value.usernames ?? []
+    }));
+    return {
+        id: raw._id,
+        at: raw.ts,
+        // A message RocketChat has never touched since has no `_updatedAt` in some payloads; its
+        // own timestamp is then the truth about when it last changed.
+        updatedAt: raw._updatedAt ?? raw.ts,
+        authorId: raw.u?._id ?? "",
+        authorName: raw.u?.name ?? "",
+        username: raw.u?.username ?? "",
+        markdown: raw.msg ?? "",
+        file: raw.file?._id
+            ? {
+                  id: raw.file._id,
+                  name: raw.file.name ?? "attachment",
+                  contentType: raw.file.type ?? "application/octet-stream"
+              }
+            : undefined,
+        system: typeof raw.t === "string" && raw.t.length > 0,
+        threadId: raw.tmid,
+        replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
+        reactions,
+        editedAt: raw.editedAt
+    };
+}
+
+/**
+ * A message the realtime socket carried, or undefined when the frame is not a whole message.
+ *
+ * The frame's first argument *is* the message document `chat.syncMessages` would return (ADR 0207),
+ * so it goes through {@link toMessage} like every other — there is one reader, not two. Anything
+ * missing its id or its timestamp is left to a read of the room instead.
+ */
+export function messageFromFrame(record: unknown): ChatMessage | undefined {
+    if (typeof record !== "object" || record === null) {
+        return undefined;
+    }
+    const raw = record as Partial<RawMessage>;
+    if (typeof raw._id !== "string" || !raw._id || typeof raw.ts !== "string" || Number.isNaN(Date.parse(raw.ts))) {
+        return undefined;
+    }
+    return toMessage(raw as RawMessage);
+}
+
+/**
  * One of RocketChat's media-type settings, as a list.
  *
  * Comma-separated on the wire and routinely spaced (`image/*, application/pdf`), empty for "no
@@ -378,44 +431,14 @@ export class RocketChatSource implements ChatSource {
     }
 
     private toHistory(updated: RawMessage[], deleted: RawMessage[], since: string | undefined): ChatHistory {
-        const messages = updated.map((raw) => this.toMessage(raw));
+        const messages = updated.map((raw) => toMessage(raw));
         // RocketChat answers newest first; a conversation reads the other way.
         messages.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
         let mark = since ?? "";
-        for (const message of [...messages, ...deleted.map((raw) => this.toMessage(raw))]) {
+        for (const message of [...messages, ...deleted.map((raw) => toMessage(raw))]) {
             mark = message.updatedAt > mark ? message.updatedAt : mark;
         }
         return { messages, deletedIds: deleted.map((raw) => raw._id), mark };
-    }
-
-    private toMessage(raw: RawMessage): ChatMessage {
-        const reactions: ChatReaction[] = Object.entries(raw.reactions ?? {}).map(([emoji, value]) => ({
-            emoji,
-            usernames: value.usernames ?? []
-        }));
-        return {
-            id: raw._id,
-            at: raw.ts,
-            // A message RocketChat has never touched since has no `_updatedAt` in some payloads; its
-            // own timestamp is then the truth about when it last changed.
-            updatedAt: raw._updatedAt ?? raw.ts,
-            authorId: raw.u?._id ?? "",
-            authorName: raw.u?.name ?? "",
-            username: raw.u?.username ?? "",
-            markdown: raw.msg ?? "",
-            file: raw.file?._id
-                ? {
-                      id: raw.file._id,
-                      name: raw.file.name ?? "attachment",
-                      contentType: raw.file.type ?? "application/octet-stream"
-                  }
-                : undefined,
-            system: typeof raw.t === "string" && raw.t.length > 0,
-            threadId: raw.tmid,
-            replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
-            reactions,
-            editedAt: raw.editedAt
-        };
     }
 
     /**
@@ -436,14 +459,14 @@ export class RocketChatSource implements ChatSource {
             this.log?.(`could not search ${room.name}`, error);
             return {} as { messages?: RawMessage[] };
         });
-        return (result.messages ?? []).map((raw) => this.toMessage(raw));
+        return (result.messages ?? []).map((raw) => toMessage(raw));
     }
 
     /** One message by id, or undefined where the server no longer has it. */
     async fetchMessage(messageId: string): Promise<ChatMessage | undefined> {
         const query = new URLSearchParams({ msgId: messageId });
         const result = await this.call<{ message?: RawMessage }>(`chat.getMessage?${query}`).catch(() => undefined);
-        return result?.message ? this.toMessage(result.message) : undefined;
+        return result?.message ? toMessage(result.message) : undefined;
     }
 
     /**

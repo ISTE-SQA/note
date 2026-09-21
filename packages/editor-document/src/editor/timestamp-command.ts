@@ -1,15 +1,16 @@
 import type { EditorView } from "@codemirror/view";
 import { formatTimestamp, TIMESTAMP_FORMAT_LABELS, timestampMarkup } from "@note/editor-model";
 import type { SlashCommand, SlashResult } from "./slash.js";
-import { FORMAT_ORDER, openTimestampPicker, readMoment } from "./timestamp-picker.js";
+import { FORMAT_ORDER, readMoment } from "./timestamp-moment.js";
+import { openTimestampPicker } from "./timestamp-picker.js";
 
-export { readMoment } from "./timestamp-picker.js";
+export { readMoment } from "./timestamp-moment.js";
 
 /**
  * `/time` — a `<t:…>` without knowing that `<t:…>` exists.
  *
- * Picked bare, it opens the picker (`timestamp-picker.ts`): a month, a clock, and every format drawn
- * as it will look. Followed by words — `/time tomorrow 3pm` — it is still a search, for the person who
+ * Picked bare, it opens the picker (`TimestampPicker.vue`): the calendar's own date and time fields,
+ * and every format drawn as it will look. Followed by words — `/time tomorrow 3pm` — it is still a search, for the person who
  * knows what they want: the first row opens the picker on that moment, and the rest insert it
  * directly in each format. The words are read by chrono, in English and then German, and a day
  * without a year or a weekday without "last" means the next one — a timestamp in a message is nearly

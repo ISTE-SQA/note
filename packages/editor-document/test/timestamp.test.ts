@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { readMoment, timestampCommand, timestampResults } from "../src/editor/timestamp-command";
-import { closeTimestampPicker, nextQuarter } from "../src/editor/timestamp-picker";
+import { closeTimestampPicker } from "../src/editor/timestamp-picker";
 import { livePreview } from "../src/editor/live-preview";
 import { slashCommands } from "../src/editor/slash";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { matchTimestamp, noteMarkdownExtensions } from "@note/editor-model";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -82,100 +82,107 @@ describe("the timestamp picker", () => {
         Range.prototype.getBoundingClientRect ??= () => new DOMRect();
     });
 
-    function editor(doc: string): EditorView {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    function editor(doc: string, extensions: Extension[] = []): EditorView {
         view = new EditorView({
-            state: EditorState.create({ doc, selection: { anchor: doc.length } }),
+            state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions }),
             parent: document.body
         });
         return view;
     }
 
     function picker(): HTMLElement {
-        const root = view!.dom.querySelector<HTMLElement>(".cm-note-timepicker");
-        expect(root).not.toBeNull();
+        const root = document.querySelector<HTMLElement>(".cm-note-timepicker");
+        expect(root, "the picker is open").not.toBeNull();
         return root!;
     }
 
-    function press(root: HTMLElement, selector: string, text?: string): void {
-        const buttons = [...root.querySelectorAll<HTMLButtonElement>(selector)];
-        const button = text === undefined ? buttons[0] : buttons.find((each) => each.textContent === text);
-        expect(button, `${selector} ${text ?? ""}`).toBeDefined();
-        button!.click();
+    async function type(input: HTMLInputElement, value: string): Promise<void> {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
     }
 
-    it("opens from a bare /time, taking the slash away, and inserts what was picked", () => {
+    async function press(element: Element | null | undefined): Promise<void> {
+        expect(element).toBeTruthy();
+        (element as HTMLElement).click();
+        await settle();
+    }
+
+    it("opens from a bare /time, taking the slash away, and inserts what the words and format say", async () => {
         const current = editor("Call /time");
         timestampCommand.apply(current, 5, current.state.doc.length);
+        await settle();
         expect(current.state.doc.toString()).toBe("Call ");
 
         const root = picker();
-        // A day in the grid, an hour and a minute, then the relative format.
-        const target = new Date(nextQuarter());
-        target.setDate(15);
-        press(root, ".cm-note-timepicker-day:not(.is-outside)", "15");
-        (root.querySelector<HTMLButtonElement>('[data-hour="14"]') as HTMLButtonElement).click();
-        (root.querySelector<HTMLButtonElement>('[data-minute="30"]') as HTMLButtonElement).click();
-        (root.querySelector<HTMLButtonElement>('[data-format="D"]') as HTMLButtonElement).click();
+        await type(root.querySelector<HTMLInputElement>(".cm-note-timepicker-query")!, "2030-03-04 16:45");
+        // The calendar's own date field, showing the day the words named.
+        const date = root.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+        expect(date.getAttribute("aria-label")).toBe(
+            `Date: ${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(new Date(2030, 2, 4))}`
+        );
+        await press(root.querySelector('[data-format="D"]'));
         expect(root.querySelector('[data-format="D"]')?.getAttribute("aria-checked")).toBe("true");
-        press(root, ".cm-note-timepicker-insert");
+        await press(root.querySelector('[data-testid="timestamp-insert"]'));
 
         const written = current.state.doc.toString();
-        const match = matchTimestamp(written, 5);
-        target.setHours(14, 30, 0, 0);
-        expect(match).toMatchObject({ time: target.getTime(), format: "D" });
+        expect(matchTimestamp(written, 5)).toMatchObject({ time: new Date(2030, 2, 4, 16, 45).getTime(), format: "D" });
         expect(written.endsWith("> ")).toBe(true);
-        expect(current.dom.querySelector(".cm-note-timepicker")).toBeNull();
+        expect(document.querySelector(".cm-note-timepicker")).toBeNull();
     });
 
-    it("reads typed words into the month and the clock", () => {
+    it("takes an arbitrary time typed into the calendar's time field", async () => {
         const current = editor("");
         timestampCommand.apply(current, 0, 0);
+        await settle();
         const root = picker();
-        const query = root.querySelector<HTMLInputElement>(".cm-note-timepicker-query")!;
-        query.value = "2030-03-04 16:45";
-        query.dispatchEvent(new Event("input"));
-        expect(root.querySelector(".cm-note-timepicker-caption")?.textContent).toBe(
-            new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(new Date(2030, 2, 1))
-        );
-        expect(root.querySelector(".cm-note-timepicker-day.is-selected")?.textContent).toBe("4");
-        expect(root.querySelector<HTMLInputElement>(".cm-note-timepicker-exact")!.value).toBe("16:45");
+        await type(root.querySelector<HTMLInputElement>(".cm-note-timepicker-query")!, "2030-03-04 16:45");
+        await type(root.querySelector<HTMLInputElement>('input[aria-label="Time"]')!, "08:47");
+        await press(root.querySelector('[data-testid="timestamp-insert"]'));
+        expect(matchTimestamp(current.state.doc.toString())?.time).toBe(new Date(2030, 2, 4, 8, 47).getTime());
+    });
 
-        query.value = "not a date at all";
-        query.dispatchEvent(new Event("input"));
+    it("says so when the words are no date, and Enter still inserts what the fields hold", async () => {
+        const current = editor("");
+        timestampCommand.apply(current, 0, 0);
+        await settle();
+        const query = picker().querySelector<HTMLInputElement>(".cm-note-timepicker-query")!;
+        await type(query, "2030-03-04 16:45");
+        await type(query, "not a date at all");
         expect(query.getAttribute("aria-invalid")).toBe("true");
-        // Enter in the field inserts what the picker still holds.
-        query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        await settle();
         expect(matchTimestamp(current.state.doc.toString())?.time).toBe(new Date(2030, 2, 4, 16, 45).getTime());
     });
 
-    it("leaves the document alone on Escape", () => {
+    it("leaves the document alone on Cancel", async () => {
         const current = editor("Call /time");
         timestampCommand.apply(current, 5, current.state.doc.length);
-        picker().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        expect(current.dom.querySelector(".cm-note-timepicker")).toBeNull();
+        await settle();
+        const cancel = [...picker().querySelectorAll("button")].find(
+            (button) => button.textContent?.trim() === "Cancel"
+        );
+        await press(cancel);
+        expect(document.querySelector(".cm-note-timepicker")).toBeNull();
         expect(current.state.doc.toString()).toBe("Call ");
     });
 
-    it("changes a pill in place when it is clicked", () => {
+    it("changes a pill in place when it is clicked", async () => {
         const stamp = `<t:${Math.floor(NOW.getTime() / 1000)}:t>`;
         const doc = `Standup ${stamp} daily\n\nnext`;
-        view = new EditorView({
-            state: EditorState.create({
-                doc,
-                selection: { anchor: doc.length },
-                extensions: [markdown({ extensions: noteMarkdownExtensions }), livePreview(), slashCommands()]
-            }),
-            parent: document.body
-        });
-        const pill = view.dom.querySelector<HTMLElement>("time.note-timestamp.is-editable")!;
+        const current = editor(doc, [markdown({ extensions: noteMarkdownExtensions }), livePreview(), slashCommands()]);
+        const pill = current.dom.querySelector<HTMLElement>("time.note-timestamp.is-editable")!;
         pill.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+        await settle();
         const root = picker();
-        expect(root.querySelector(".cm-note-timepicker-insert")?.textContent).toBe("Update");
+        expect(root.querySelector('[data-testid="timestamp-insert"]')?.textContent?.trim()).toBe("Update");
         expect(root.querySelector('[data-format="t"]')?.getAttribute("aria-checked")).toBe("true");
-        (root.querySelector<HTMLButtonElement>('[data-hour="11"]') as HTMLButtonElement).click();
-        press(root, ".cm-note-timepicker-insert");
+        await type(root.querySelector<HTMLInputElement>('input[aria-label="Time"]')!, "11:00");
+        await press(root.querySelector('[data-testid="timestamp-insert"]'));
 
-        const written = view.state.doc.toString();
+        const written = current.state.doc.toString();
         expect(written.startsWith("Standup <t:")).toBe(true);
         expect(written).toContain("> daily\n");
         expect(matchTimestamp(written, "Standup ".length)?.time).toBe(new Date(2026, 8, 21, 11, 0).getTime());

@@ -151,7 +151,7 @@ let folderRead = 0;
  * every reader here already treats as "an ordinary folder".
  */
 let folderReady: Promise<void> = Promise.resolve();
-/** What the folder is called, for where the tab's back button leads from a conversation read on its own. */
+/** What the folder is called, for where back leads from a conversation read on its own. */
 const folderTitle = ref("");
 watch(
     folderId,
@@ -913,8 +913,8 @@ async function refresh(): Promise<void> {
  * **A pane too narrow for two columns reads in one** — the conversation over the list, the way a phone
  * does mail — rather than in a tab of its own. It used to open a tab, which on a phone-sized window
  * was a tab strip filling up with one mail each and no way back to the folder but to find its tab.
- * Now it stays here, and the tab's back button returns to the list (`ui.backStep`), which is where it
- * was left: the list is only covered, not unmounted, so it keeps its scroll and its window of rows.
+ * Now it stays here, and back — the reader's own arrow, `Alt+←` or the mouse's (`ui.backStep`) —
+ * returns to the list where it was left: the list is only covered, not unmounted, so it keeps its scroll and its window of rows.
  * Widening the pane puts the two columns back with the same conversation open.
  *
  * The reader is mounted with `ui.embed`, so the thread is rendered by the platform in a shadow root of
@@ -1106,7 +1106,7 @@ async function discardDraft(row: Row): Promise<void> {
 /** Out to a tab, from the reader's own header: the one control that escalates a glance to a place. */
 function openInTab(): void {
     if (selected.value) {
-        props.ctx.ui.open(selected.value, { exact: true });
+        props.ctx.ui.open(selected.value, { exact: true, permanent: true });
     }
 }
 
@@ -1548,7 +1548,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                 <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
                                 Open
                             </ContextMenuItem>
-                            <ContextMenuItem @select="ctx.ui.open(menuRow.reference, { exact: true })">
+                            <ContextMenuItem @select="ctx.ui.open(menuRow.reference, { exact: true, permanent: true })">
                                 <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
                                 Open in a tab
                             </ContextMenuItem>

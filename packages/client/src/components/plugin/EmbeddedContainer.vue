@@ -182,7 +182,7 @@ watch(
         type="button"
         class="note-reference"
         data-testid="note-reference"
-        @click="openContainer(containerId, { from: viewKey })"
+        @click="openContainer(containerId, { from: viewKey, preview: true })"
     >
         <component :is="icon" class="note-reference-icon" aria-hidden="true" />
         <span class="note-reference-title">{{ container?.title || "Untitled" }}</span>
@@ -224,7 +224,7 @@ watch(
             draggable="true"
             data-note-embed-grip
             class="note-embedded-head"
-            @click="openContainer(containerId, { from: viewKey })"
+            @click="openContainer(containerId, { from: viewKey, preview: true })"
         >
             <component :is="icon" class="note-embedded-icon" aria-hidden="true" />
             <span class="note-embedded-title">{{ container!.title || "Untitled" }}</span>

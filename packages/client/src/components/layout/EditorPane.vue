@@ -26,7 +26,6 @@ import {
     draggingTabId,
     focusPane,
     goBack,
-    goForward,
     moveTab,
     openInLayout,
     openInSplit,
@@ -130,14 +129,11 @@ watch(
 );
 
 /**
- * A mouse's back and forward buttons, over this pane, step through the history of the tab in it
- * (`state/tab-history.ts`). Only when there is somewhere to go: otherwise the press is left to the
- * browser, which is what it would have done before this existed.
+ * A mouse's back button, over this pane, takes the step back the view in front offered
+ * (`state/tab-history.ts`). Only when there is one: otherwise the press is left to the browser.
  */
-function onHistoryButton(event: MouseEvent): void {
-    const tabId = props.pane.activeTabId ?? undefined;
-    const went = event.button === 3 ? goBack(tabId) : event.button === 4 ? goForward(tabId) : false;
-    if (went) {
+function onBackButton(event: MouseEvent): void {
+    if (event.button === 3 && goBack(props.pane.activeTabId ?? undefined)) {
         event.preventDefault();
     }
 }
@@ -511,7 +507,7 @@ function viewIdOf(kind: string): string | undefined {
         :data-focused="focused || undefined"
         @pointerdown.capture="focusPane(pane.id)"
         @focusin="focusPane(pane.id)"
-        @mouseup="onHistoryButton"
+        @mouseup="onBackButton"
     >
         <!-- No tabs, no strip. A bar carrying nothing but a "+" over a page that is itself the offer
              to open something is furniture describing its own emptiness; the start page below is the

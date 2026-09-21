@@ -1370,12 +1370,16 @@ const ui: UiApi = {
     },
     confirm: (question, options) => requestConfirmation(question, options),
     open(containerId, openOptions) {
-        // The shell's one door (§6.3): a permanent tab in the focused pane, not a preview — a plugin
-        // asking for a container is an intent, not a glance.
+        // The shell's one door (§6.3), and a **temporary** tab unless the caller says otherwise
+        // (ADR 0209): a click on something inside a page is a glance, as a single click in the sidebar
+        // is, and the next one replaces it rather than piling up beside it.
         //
         // And captured unless the caller says otherwise (ADR 0087): a chip, an embed, a citation, a
         // "go to what this came from" are navigation, and navigation lands where a person can act.
-        void openContainer(containerId, { exact: openOptions?.exact === true });
+        void openContainer(containerId, {
+            exact: openOptions?.exact === true,
+            preview: openOptions?.permanent !== true
+        });
     },
     async embed(containerId, element, options) {
         /*
@@ -1891,9 +1895,8 @@ function viewUi(viewKey: string | undefined, disposers: (() => void)[]): UiApi {
         return ui;
     }
     disposers.push(() => presentInTab(tabId, []));
-    // The tab's own view, and not something embedded in it (`tab:<id>/<containerId>`): a link followed
-    // inside an embed must not carry the page around it away, and a step offered by one is a step in
-    // a view the tab's back button cannot see.
+    // The tab's own view, and not something embedded in it (`tab:<id>/<containerId>`): a step offered
+    // by an embed is a step in a view that back, pressed over the tab, is not about.
     const own = !tabId.includes("/");
     return {
         ...ui,
@@ -1903,8 +1906,9 @@ function viewUi(viewKey: string | undefined, disposers: (() => void)[]): UiApi {
         open(containerId, openOptions) {
             void openContainer(containerId, {
                 exact: openOptions?.exact === true,
-                ...(openOptions?.replace ? { replace: tabId } : {}),
-                ...(openOptions?.navigate && own ? { navigate: tabId } : {})
+                // A tab whose subject moved is the same tab, not a glance at something new.
+                preview: openOptions?.permanent !== true && !openOptions?.replace,
+                ...(openOptions?.replace ? { replace: tabId } : {})
             });
         },
         backStep(label, go) {

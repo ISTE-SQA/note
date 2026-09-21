@@ -427,7 +427,9 @@ const WRITE_TILE =
                             <component :is="ctx.ui.icon('folder-open')" class="size-4 text-muted-foreground" />
                             Open
                         </ContextMenuItem>
-                        <ContextMenuItem @select="ctx.ui.open(menuEntry.container.id, { exact: true })">
+                        <ContextMenuItem
+                            @select="ctx.ui.open(menuEntry.container.id, { exact: true, permanent: true })"
+                        >
                             <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
                             Open in a tab
                         </ContextMenuItem>

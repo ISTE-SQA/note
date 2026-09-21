@@ -41,9 +41,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { pluginViewLabel } from "@/state/plugin-views";
 import { openSharing } from "@/state/sharing";
-import { canGoBack, canGoForward, nextVisit, previousVisit, topViewStep } from "@/state/tab-history";
-import { goBack, goForward } from "@/state/layout";
-import { ArrowLeft, ArrowRight, Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
+import { Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
 import { computed, watch } from "vue";
 
 /**
@@ -51,12 +49,6 @@ import { computed, watch } from "vue";
  * "before this tab" and "after the one to its left" are one place. See `DropLine`.
  */
 const TAB_GAP = 4;
-
-/** The strip's two arrows: the `+` button's look, and quiet when there is nowhere to go that way. */
-const HISTORY_BUTTON =
-    "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors " +
-    "enabled:hover:bg-accent enabled:hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring " +
-    "focus-visible:outline-none disabled:opacity-40";
 
 /**
  * One pane's tab strip (Note.md §6.3).
@@ -185,35 +177,6 @@ function iconOf(tab: LayoutTab) {
     // type's own drawing and this user's override for the type, neither of which a bare `icon` has.
     return container ? containerIcon(container) : resolveIcon(null);
 }
-
-/**
- * **Back and forward**, for the tab in front (`state/tab-history.ts`).
- *
- * Drawn only once the tab has somewhere to go — a link followed in it, or a view that has stepped
- * inside itself — because a pair of disabled arrows at the head of every strip in every pane is
- * furniture: most tabs are opened and read and closed, and never go anywhere. Once there is a history
- * both arrows stay, so the strip does not shift under the pointer between two presses of back.
- */
-const activeTab = computed(() => props.pane.activeTabId ?? undefined);
-const mayGoBack = computed(() => canGoBack(activeTab.value));
-const mayGoForward = computed(() => canGoForward(activeTab.value));
-const hasHistory = computed(() => mayGoBack.value || mayGoForward.value);
-
-/** Where back leads, in words: the view's own step first, which is also what back takes first. */
-const backLabel = computed(() => {
-    const tabId = activeTab.value;
-    const step = tabId ? topViewStep(tabId) : undefined;
-    if (step) {
-        return `Back to ${step.label}`;
-    }
-    const visit = tabId ? previousVisit(tabId) : undefined;
-    return visit ? `Back to ${containersById.get(visit.containerId)?.title || "the previous page"}` : "Back";
-});
-
-const forwardLabel = computed(() => {
-    const visit = activeTab.value ? nextVisit(activeTab.value) : undefined;
-    return visit ? `Forward to ${containersById.get(visit.containerId)?.title || "the next page"}` : "Forward";
-});
 
 /**
  * The new tab button. It opens this pane's start page — the same page an empty pane shows — rather
@@ -434,39 +397,6 @@ function onDrop(event: DragEvent): void {
         @drop="onDrop"
         @wheel="onWheel"
     >
-        <div v-if="hasHistory" class="app-no-drag ml-1.5 flex shrink-0 items-center" data-testid="layout-history">
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <button
-                        type="button"
-                        :class="HISTORY_BUTTON"
-                        :disabled="!mayGoBack"
-                        :aria-label="backLabel"
-                        data-testid="layout-back"
-                        @click="goBack(activeTab)"
-                    >
-                        <ArrowLeft class="size-4" />
-                    </button>
-                </TooltipTrigger>
-                <TooltipContent>{{ backLabel }}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <button
-                        type="button"
-                        :class="HISTORY_BUTTON"
-                        :disabled="!mayGoForward"
-                        :aria-label="forwardLabel"
-                        data-testid="layout-forward"
-                        @click="goForward(activeTab)"
-                    >
-                        <ArrowRight class="size-4" />
-                    </button>
-                </TooltipTrigger>
-                <TooltipContent>{{ forwardLabel }}</TooltipContent>
-            </Tooltip>
-        </div>
-
         <!-- No `flex-1`: as a flex item the scroller is as wide as the tabs and no wider, so the `+`
              follows the last tab while there is room, and is pushed to the pane's edge — with the
              scrolling stopping short of it — only once there are more tabs than fit. -->

@@ -2,8 +2,8 @@ import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId }
 import { focusedRow, focusRow } from "@/components/sidebar/state";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
-import { activeContainerId, activeTabId, closeActiveTab, goBack, goForward, newWorkspacePage } from "@/state/layout";
-import { canGoBack, canGoForward } from "@/state/tab-history";
+import { activeContainerId, activeTabId, closeActiveTab, goBack, newWorkspacePage } from "@/state/layout";
+import { canGoBack } from "@/state/tab-history";
 import { containersById } from "@/state/containers";
 import { toggleContainerSearch } from "@/state/container-search";
 import { tabViewKey } from "@/state/view-state";
@@ -198,9 +198,10 @@ const actions: ShellAction[] = [
     },
     {
         /**
-         * Back in the tab in front (`state/tab-history.ts`) — the browser's chord for the browser's
-         * gesture, and the browser's own back would only leave the application, since the shell
-         * replaces the URL rather than pushing one.
+         * Back, inside the view in front (`state/tab-history.ts`): the conversation a narrow mail pane
+         * is showing over its list goes back to the list. The browser's chord for the browser's
+         * gesture — whose own back would only leave the application, since the shell replaces the URL
+         * rather than pushing one.
          *
          * Not while the caret is in text: on a Mac `Alt+←` is "a word to the left", which a person
          * writing a mail wants far more often than they want to leave it.
@@ -210,13 +211,6 @@ const actions: ShellAction[] = [
         keys: ["Alt+ArrowLeft"],
         when: () => canGoBack(activeTabId.value) && !typingInText(),
         run: () => void goBack()
-    },
-    {
-        id: "goForward",
-        label: "Go forward",
-        keys: ["Alt+ArrowRight"],
-        when: () => canGoForward(activeTabId.value) && !typingInText(),
-        run: () => void goForward()
     },
     {
         id: "settings",

@@ -548,16 +548,15 @@ function openEntry(containerId: string, at: Anchor): void {
         return;
     }
     /**
-     * **On a phone the event is the page**, and the week is what back returns to.
+     * **Where the card does not fit, the event opens in a tab** — a temporary one, as any click on
+     * something inside a view opens (ADR 0209), so the calendar's own tab stays where it was.
      *
-     * The card is 26rem wide, and a pane that cannot hold it beside the chip — a phone, or a
-     * calendar squeezed into a side column — got a popup covering the whole grid with its edges cut
-     * off, which is the week taken away all the same, only worse. There the event takes the tab
-     * (`navigate`), and the tab's back button comes back to this calendar at the day it was left on,
-     * because the shell keeps this view's state (`ctx.view`: the mode and the day) with the history.
+     * The card is 26rem wide, and a pane that cannot hold it beside the chip — a phone, or a calendar
+     * squeezed into a side column — got a popup covering the whole grid with its edges cut off, which
+     * is the week taken away all the same, only worse.
      */
     if ((surface.value?.clientWidth ?? Infinity) < CARD_ROOM) {
-        props.ctx.ui.open(containerId, { exact: true, navigate: true });
+        props.ctx.ui.open(containerId, { exact: true });
         return;
     }
     card.value = { containerId, at };
@@ -576,7 +575,7 @@ function titleOf(containerId: string): string {
  * (ADR 0087): without it the event resolves back to this calendar, which is the view that asked. */
 function openInTab(containerId: string): void {
     closeCard("opened in a tab");
-    props.ctx.ui.open(containerId, { exact: true });
+    props.ctx.ui.open(containerId, { exact: true, permanent: true });
 }
 
 /** The popup edits its own copy of the fields; this is how the bar behind it hears about that. */
@@ -802,7 +801,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
                 // `exact` (ADR 0087): "Open" on a chip means the appointment's own view. This calendar
                 // captures it, and capture would hand it straight back here to be flashed where it
                 // already is — a menu item that appears to do nothing.
-                props.ctx.ui.open(entry.container.id, { exact: true });
+                props.ctx.ui.open(entry.container.id, { exact: true, permanent: true });
             } else if (id === "skip") {
                 // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
                 // what every other client writes for the same gesture — so the meeting is missing
@@ -816,7 +815,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
                 }
                 await load();
             } else if (id === "open-series" && entry.container.parentId) {
-                props.ctx.ui.open(entry.container.parentId, { exact: true });
+                props.ctx.ui.open(entry.container.parentId, { exact: true, permanent: true });
             } else if (id === "change-one") {
                 await changeOne(entry);
             } else if (id === "change-following") {
@@ -910,7 +909,7 @@ async function changeOne(entry: CalendarEntry): Promise<void> {
         config: eventConfig(fields)
     });
     await load();
-    props.ctx.ui.open(created.id, { exact: true });
+    props.ctx.ui.open(created.id, { exact: true, permanent: true });
 }
 
 /**
@@ -959,7 +958,7 @@ async function changeFollowing(entry: CalendarEntry): Promise<void> {
 
     await props.ctx.containers.update(entry.container.id, { config: eventConfig(plan.master) });
     await load();
-    props.ctx.ui.open(tail.id, { exact: true });
+    props.ctx.ui.open(tail.id, { exact: true, permanent: true });
 }
 
 /**

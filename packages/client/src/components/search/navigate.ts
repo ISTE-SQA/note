@@ -14,7 +14,7 @@ export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
 import { anythingCapturesOpen, capturesOpen } from "@/state/container-types";
 import { findContainer, loadAncestors, select } from "@/state/containers";
-import { ensureViewGroupsLoaded, navigateTab, openInLayout } from "@/state/layout";
+import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
@@ -43,11 +43,6 @@ export interface OpenOptions {
     keepSelection?: boolean;
     /** The tab whose subject has moved — see `OpenTabOptions.replace`. */
     replace?: string;
-    /**
-     * The tab a link was followed in: the container replaces what it shows, and its back button
-     * returns (`UiApi.open`'s `navigate`, `state/tab-history.ts`).
-     */
-    navigate?: string;
     /**
      * **Open this container itself; let no ancestor capture it** (ADR 0087).
      *
@@ -169,10 +164,6 @@ export async function openContainer(containerId: string, options: OpenOptions = 
      * `ContainerRow.open`. This is the deliberate gesture — double-click, a search hit, `ui.open`.
      */
     await ensureViewGroupsLoaded();
-    if (options.navigate && !options.preview) {
-        navigateTab(options.navigate, containerId);
-        return;
-    }
     // `replace` names a tab whose subject has moved — see `OpenTabOptions.replace`.
     openInLayout(containerId, {
         preview: options.preview === true,

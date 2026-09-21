@@ -101,11 +101,11 @@ onBeforeUnmount(() => {
 
 /**
  * Opening a child means whatever the shell says it means everywhere else — a tab for a document, this
- * same listing for another place. `openContainer` is the one door, so a row here behaves exactly like
- * the same row double-clicked in the tree or arrived at from a search hit.
+ * same listing for another place. `openContainer` is the one door. A **temporary** tab, as a click on
+ * anything inside a view is (ADR 0209), and as the directory plugin's own listing opens one.
  */
 function open(child: Container): void {
-    void openContainer(child.id, { exact: true });
+    void openContainer(child.id, { exact: true, preview: true });
 }
 </script>
 

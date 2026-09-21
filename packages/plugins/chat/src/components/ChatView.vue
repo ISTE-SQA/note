@@ -135,7 +135,7 @@ async function fork(nodeId: string): Promise<void> {
     if (forked) {
         // The fork is a container of its own, so opening it is the ordinary "open a container" —
         // which also means it lands wherever the user's layout says chats land.
-        await platform().ui.open(forked);
+        await platform().ui.open(forked, { permanent: true });
     }
 }
 

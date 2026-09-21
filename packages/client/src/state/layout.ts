@@ -18,16 +18,8 @@ import { shellEvents } from "@/lib/shell-events";
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
 import { retainContainerSearches } from "@/state/container-search";
-import { attachViews, detachViews, retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
-import {
-    forgetVisitsTo,
-    nextVisit,
-    popViewStep,
-    previousVisit,
-    recordVisit,
-    retainTabHistories,
-    stepThrough
-} from "@/state/tab-history";
+import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
+import { popViewStep, retainViewSteps } from "@/state/tab-history";
 import { appendAfter, between, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
 import { computed, reactive, ref, type ComputedRef } from "vue";
@@ -756,62 +748,13 @@ export function openInLayout(
 }
 
 /**
- * **Follows a link inside a tab**: the container takes the place of what the tab was showing, and the
- * tab's back button returns to it (`state/tab-history.ts`).
- *
- * What the page being left had in its view state goes with the history entry, and the page arriving
- * starts from nothing — it is a different page under the same view key. A tab that is not in the
- * active group, or no longer exists, is answered with an ordinary open, which is what a link that
- * cannot be followed in place still deserves.
- */
-export function navigateTab(tabId: string, containerId: string): void {
-    const found = activeLayout.value ? tree.findTab(activeLayout.value, tabId) : undefined;
-    if (!found) {
-        openInLayout(containerId);
-        return;
-    }
-    const leaving = found.tab.containerId;
-    if (leaving === containerId) {
-        return;
-    }
-    if (leaving !== null) {
-        recordVisit(tabId, { containerId: leaving, views: detachViews(tabViewKey(tabId)) });
-    }
-    setTabContainer(tabId, containerId);
-}
-
-/**
- * Back, in a tab: the newest step the view inside it offered, and otherwise the container it showed
- * before. Returns whether there was anywhere to go.
+ * Back, in a tab: the newest step the view inside it offered (`state/tab-history.ts`). Returns whether
+ * there was anywhere to go.
  */
 export function goBack(tabId: string | undefined = activeTabId.value): boolean {
-    if (!tabId) {
-        return false;
-    }
-    const step = popViewStep(tabId);
-    if (step) {
-        step.go();
-        return true;
-    }
-    return revisit(tabId, "back");
-}
-
-export function goForward(tabId: string | undefined = activeTabId.value): boolean {
-    return tabId !== undefined && revisit(tabId, "forward");
-}
-
-function revisit(tabId: string, direction: "back" | "forward"): boolean {
-    const found = activeLayout.value ? tree.findTab(activeLayout.value, tabId) : undefined;
-    const current = found?.tab.containerId;
-    const waiting = direction === "back" ? previousVisit(tabId) : nextVisit(tabId);
-    if (!found || !current || !waiting) {
-        return false;
-    }
-    const key = tabViewKey(tabId);
-    const target = stepThrough(tabId, direction, { containerId: current, views: detachViews(key) })!;
-    attachViews(key, target.views);
-    setTabContainer(tabId, target.containerId);
-    return true;
+    const step = tabId ? popViewStep(tabId) : undefined;
+    step?.go();
+    return step !== undefined;
 }
 
 /**
@@ -1086,7 +1029,7 @@ function forgetClosedTabs(): void {
         }
     }
     retainViews(live);
-    retainTabHistories(live);
+    retainViewSteps(live);
     // The same set and the same keys, and a separate call because this one has something to close:
     // a panel holds a search controller, which holds a watcher and possibly a request in flight.
     retainContainerSearches(live);
@@ -1097,7 +1040,6 @@ function forgetClosedTabs(): void {
  * screen, and its tab is meaningless in every group, not just the visible one.
  */
 shellEvents.on("container.deleted", ({ containerId }) => {
-    forgetVisitsTo(containerId);
     for (const group of [...groupsById.values()]) {
         const doomed = group.layout.nodes.flatMap((node) =>
             node.tabs

@@ -468,27 +468,25 @@ export interface UiApi {
      * to be reopened at that room, it is asking for the room. Pass it when the target is inside the
      * container this plugin is already drawing.
      *
-     * `navigate` **follows a link**: the container takes this view's place in its tab, and the back
-     * button the shell draws in the tab strip comes back here, with this view's state (`ctx.view`) as
-     * it was left. A wiki page's link to another page is the case it exists for — reading is going
-     * from page to page, and a tab per page is a tab strip nobody can find anything in. Unlike
-     * `replace`, what was here is remembered. Ignored where there is no tab — an embed, an export —
-     * which opens as it always did.
+     * **The tab is a temporary one** (ADR 0209) — the italic tab a single click in the sidebar opens,
+     * which the next such open replaces — because a click on something inside a page is a glance at
+     * it. `permanent` is for the opens that are not: an "Open in a tab" button, and a container the
+     * plugin has just created for the reader to work in.
      */
-    open(containerId: string, options?: { replace?: boolean; exact?: boolean; navigate?: boolean }): void;
+    open(containerId: string, options?: { replace?: boolean; exact?: boolean; permanent?: boolean }): void;
     /**
-     * Offers the tab's back button **a step inside this view**, and returns the way to withdraw it.
+     * Tells the shell **this view went a step inside itself**, and returns the way to take that back.
      *
      * For a view that arranges itself by the room it has: a mail client too narrow for a list beside
-     * the conversation shows the conversation *instead of* the list, and the reader expects back to
-     * return to the list — although, as far as the shell can see, nothing happened, since the same
-     * container is on screen. `go` is what back does; call the returned function as soon as the step
-     * stops applying (the conversation was closed some other way, the pane widened into two columns),
-     * or back will do nothing on its first press. Steps stack and back takes the newest, so a view
-     * that is two levels deep offers two. `label` is where back leads — "Inbox" — for the tooltip.
+     * the conversation shows the conversation *instead of* the list, with a back arrow of its own. The
+     * shell cannot see that anything happened — the same container is on screen — so without this
+     * `Alt+←` and a mouse's back button would do nothing. `go` is what back does; call the returned
+     * function as soon as the step stops applying (the conversation was closed some other way, the
+     * pane widened into two columns). Steps stack and back takes the newest. `label` is where back
+     * leads — "Inbox".
      *
      * Only a view in a tab is heard; elsewhere this is a no-op. Optional, because a shell older than
-     * the plugin has no back button.
+     * the plugin has none.
      */
     backStep?(label: string, go: () => void): () => void;
     /**

@@ -46,7 +46,7 @@ const directory: ContainerTypeImpl = {
             async run(ctx) {
                 const created = await createChildDirectory(ctx);
                 if (created) {
-                    ctx.ui.open(created.id);
+                    ctx.ui.open(created.id, { permanent: true });
                 }
             }
         }

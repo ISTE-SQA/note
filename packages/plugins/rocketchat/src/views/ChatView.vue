@@ -38,8 +38,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * a plugin deciding where its successor goes in the shell's layout is not.
  *
  * **A pane too narrow for two columns shows one**: the room over the rail, the way a phone does chat,
- * with a back arrow in the room's strip and the tab's back button (`ui.backStep`) both leading to the
- * rooms. It used to open the room in a tab of its own, which on a phone-sized window meant a tab per
+ * with a back arrow in the room's strip — and `Alt+←` or the mouse's back button (`ui.backStep`) —
+ * leading to the rooms. It used to open the room in a tab of its own, which on a phone-sized window meant a tab per
  * room and no way back to the list but to find its tab. The rail is only covered, not unmounted, so
  * it keeps its scroll, and widening the pane puts the two columns back with the same room open.
  */
@@ -787,7 +787,12 @@ async function onDrop(event: DragEvent): Promise<void> {
                                         type="button"
                                         :aria-label="`Open ${section.title} in a tab`"
                                         :data-tip="`Open ${section.title} in a tab`"
-                                        @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
+                                        @click="
+                                            ctx.ui.open(sectionContainer(section.group)!.id, {
+                                                exact: true,
+                                                permanent: true
+                                            })
+                                        "
                                     >
                                         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                                             <path
@@ -838,7 +843,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                             <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
                             Open
                         </ContextMenuItem>
-                        <ContextMenuItem @select="ctx.ui.open(menuRoom.container.id, { exact: true })">
+                        <ContextMenuItem @select="ctx.ui.open(menuRoom.container.id, { exact: true, permanent: true })">
                             <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
                             Open in a tab
                         </ContextMenuItem>

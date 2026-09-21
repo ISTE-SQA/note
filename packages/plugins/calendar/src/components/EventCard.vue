@@ -174,6 +174,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             :side="side"
             align="start"
             :side-offset="10"
+            prioritize-position
             :aria-label="label ?? 'Event'"
             :data-slot="EVENT_CARD_SLOT"
             data-testid="event-card"

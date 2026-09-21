@@ -146,8 +146,13 @@ function boxAround(root: HTMLElement | undefined, selector: string): Box | null 
  *
  * That choice is all that is left here. The arithmetic under it used to be too — a `placeBeside` that
  * tried each of four positions in turn and clamped whatever it settled on — and that is floating-ui's
- * now: the fallback is `flip` (right to left, below to above) and the clamp is `shift`, and a
- * placement never overlaps its own reference by construction rather than by a property test.
+ * now: the fallback is `flip` (right to left, below to above) and the clamp is `shift`.
+ *
+ * **On screen beats beside.** Both popups pass `prioritize-position`, which makes that `shift` clamp
+ * on both axes. Without it, a block tall enough to fill the pane and wide enough to be given "bottom"
+ * had no room below and none above, and the card flipped above it and hung off the top of the window
+ * with its title and Save out of reach (reported 2026-09-21). Overlapping the block is the lesser harm,
+ * and it only happens when there was no side left to be beside.
  */
 export function sideForBox(box: Box, panelWidth: number): "right" | "bottom" {
     return box.right - box.left > panelWidth ? "bottom" : "right";

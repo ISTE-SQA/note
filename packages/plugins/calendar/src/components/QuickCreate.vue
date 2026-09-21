@@ -262,6 +262,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             :side="side"
             align="start"
             :side-offset="10"
+            prioritize-position
             aria-label="New event"
             @open-auto-focus.prevent="ready($event)"
             @keydown.enter.prevent="emit('save', draft())"

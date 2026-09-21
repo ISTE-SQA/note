@@ -223,16 +223,36 @@ export function sameDay(left: string, right: string): boolean {
     return !Number.isNaN(a.getTime()) && !Number.isNaN(b.getTime()) && a.toDateString() === b.toDateString();
 }
 
-/** Whether two consecutive messages should be shown as one run: same person, within five minutes. */
+/**
+ * Whether two consecutive messages should be shown as one run: same person, within five minutes.
+ *
+ * The same person by id when both rows know it, and by handle when one does not. A row that was sent
+ * from here and has not arrived yet knows only the handle: compared by id, the second of two quick
+ * messages grew a name of its own — the first had arrived, the second had not — and lost it a moment
+ * later, when it arrived too.
+ *
+ * A gap a little below zero is still a run, for the same row: it is timed by this machine's clock and
+ * the message above it by the server's, and the two need not agree to the second.
+ */
 export function continues(previous: MessageInfo | undefined, current: MessageInfo): boolean {
-    if (!previous || previous.authorId !== current.authorId) {
+    if (!previous || !sameAuthor(previous, current)) {
         return false;
     }
     if (!sameDay(previous.at, current.at)) {
         return false;
     }
     const gap = Date.parse(current.at) - Date.parse(previous.at);
-    return Number.isFinite(gap) && gap >= 0 && gap < 5 * 60_000;
+    return Number.isFinite(gap) && gap > -CLOCK_SKEW && gap < 5 * 60_000;
+}
+
+/** How far this machine's clock may disagree with the server's before a row stops continuing a run. */
+const CLOCK_SKEW = 60_000;
+
+function sameAuthor(left: MessageInfo, right: MessageInfo): boolean {
+    if (left.authorId && right.authorId) {
+        return left.authorId === right.authorId;
+    }
+    return left.username !== "" && left.username === right.username;
 }
 
 /**
@@ -288,9 +308,7 @@ const DEFAULT_UPLOAD_DENY = ["image/svg+xml"];
 
 export function readUploadPolicy(server: Container | undefined): UploadPolicy {
     const raw = server ? config(server).uploads : undefined;
-    const value = (raw && typeof raw === "object" ? raw : undefined) as
-        | { allow?: unknown; deny?: unknown }
-        | undefined;
+    const value = (raw && typeof raw === "object" ? raw : undefined) as { allow?: unknown; deny?: unknown } | undefined;
     const allow = strings(value?.allow);
     return {
         // An empty whitelist upstream means "no restriction", which is not the same as "send anything

@@ -100,11 +100,25 @@ function onScroll(): void {
         direction = heading;
         anchor = top - delta;
     }
-    if (direction === 1 && !barsHidden.value && top - anchor > HIDE_AFTER) {
+    if (direction === 1 && !barsHidden.value && top - anchor > HIDE_AFTER && roomToHide(scroller)) {
         barsHidden.value = true;
     } else if (direction === -1 && barsHidden.value && anchor - top > SHOW_AFTER) {
         barsHidden.value = false;
     }
+}
+
+/**
+ * Whether the scroller could still scroll past `NEAR_TOP` with the bars away.
+ *
+ * Putting the bars away makes the scroller taller by both of them, which is that much less it can
+ * scroll. A list only a little longer than the screen — the library, whose sort and filter rows are
+ * just enough to make it scroll at all — was clamped to its top by that, the clamp brought the bars
+ * back, and the list jumped between the two for as long as the finger moved. Such a list keeps them.
+ */
+function roomToHide(element: HTMLElement): boolean {
+    const page = root.value;
+    const gain = page?.parentElement ? page.parentElement.clientHeight - page.clientHeight : 0;
+    return element.scrollHeight - element.clientHeight - gain > NEAR_TOP + HIDE_AFTER;
 }
 
 /**

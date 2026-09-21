@@ -212,14 +212,17 @@ function created(ids: string[]): void {
     void load();
     // Straight to what was just imported: the citation arrived from a lookup and is the one thing
     // worth checking before moving on.
-    if (ids[0] && canSplit.value) {
+    if (ids[0]) {
         selected.value = ids[0];
     }
 }
 
 // --- the reading pane -------------------------------------------------------------------------------
 
-/** Below this the pane holds the list alone, and a source opens in a tab instead. */
+/**
+ * Below this the pane has room for one column, and a source is read over the list rather than beside
+ * it — the way `MailList` reads a conversation on a narrow pane, with a back arrow to the list.
+ */
 const SPLIT_AT = 860;
 const MIN_LIST = 320;
 const MIN_READER = 380;
@@ -230,15 +233,34 @@ const paneWidth = ref(0);
 const readerEl = ref<HTMLElement>();
 
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
-const reading = computed(() => (canSplit.value ? selected.value : undefined));
+const reading = computed(() => selected.value);
+/** One column: the source, when there is one, drawn over the list instead of beside it. */
+const stacked = computed(() => !canSplit.value && reading.value !== undefined);
+/** Two columns: the list at its own width, the source beside it. */
+const besides = computed(() => canSplit.value && reading.value !== undefined);
 
 function open(row: LibraryRow): void {
-    if (canSplit.value) {
-        selected.value = row.container.id;
-        return;
-    }
-    props.ctx.ui.open(row.container.id);
+    selected.value = row.container.id;
 }
+
+function closeReader(): void {
+    selected.value = undefined;
+}
+
+/**
+ * Back, from a source read on its own, goes to the list — the reader's arrow, `Alt+←` or the mouse's
+ * (`ui.backStep`), for exactly as long as the list is covered.
+ */
+let withdrawBack: (() => void) | undefined;
+watch(
+    stacked,
+    (one) => {
+        withdrawBack?.();
+        withdrawBack = one ? props.ctx.ui.backStep?.("the library", closeReader) : undefined;
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => withdrawBack?.());
 
 /**
  * Showing a source somebody found with `Ctrl+F` (ADR 0059).
@@ -254,13 +276,6 @@ onBeforeUnmount(
     registerShelf(props.ctx, {
         show(sourceId) {
             if (!sources.value.some((source) => source.id === sourceId)) {
-                return false;
-            }
-            // Too narrow to hold the list *and* the source beside it — the panel takes 320px of the
-            // pane, so this is the ordinary case rather than the exotic one. Refusing sends the shell
-            // off to open it in a tab, which is exactly what clicking the row in the list does at this
-            // width; selecting something that cannot be drawn would be a click that did nothing.
-            if (!canSplit.value) {
                 return false;
             }
             if (!shown.value.some((row) => row.container.id === sourceId)) {
@@ -397,8 +412,9 @@ const chip =
 <template>
     <div
         ref="paneEl"
-        class="flex h-full min-h-0 bg-background text-[0.875rem] text-foreground"
-        :data-split="reading ? '' : undefined"
+        class="relative flex h-full min-h-0 bg-background text-[0.875rem] text-foreground"
+        :data-split="besides ? '' : undefined"
+        :data-stacked="stacked ? '' : undefined"
         data-slot="literature-library"
     >
         <!--
@@ -417,7 +433,8 @@ const chip =
         <div
             class="flex min-h-0 min-w-0 flex-1 flex-col"
             :class="dropping && 'outline-2 -outline-offset-4 outline-primary outline-dashed'"
-            :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
+            :style="besides ? { flex: `0 0 ${listWidth}px` } : undefined"
+            :inert="stacked || undefined"
             data-slot="library-column"
             :data-dropping="dropping || undefined"
             @dragover="onDragOver"
@@ -598,7 +615,7 @@ const chip =
         </div>
 
         <div
-            v-if="reading"
+            v-if="besides"
             class="note-resizer"
             :data-dragging="dragging || undefined"
             role="separator"
@@ -611,14 +628,47 @@ const chip =
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <section v-if="reading" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Selected source">
+        <!-- In one column it covers the list rather than replacing it, so the list underneath keeps its
+             scroll offset and its filter for when back uncovers it. -->
+        <section
+            v-if="reading"
+            class="flex min-h-0 min-w-0 flex-1 flex-col"
+            :class="stacked && 'absolute inset-0 z-10 bg-background'"
+            aria-label="Selected source"
+        >
             <!--
                 No title in this strip. A source's own view opens with its title as an editable field
                 — that is how a record is renamed — so a caption above it would be the same words
                 twice, once as a heading and once as a box. The list says which row is selected; this
                 strip is only the two things you can do to what is in it.
             -->
-            <header class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2 pl-[0.9rem]">
+            <header
+                class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2"
+                :class="stacked ? 'pl-1' : 'pl-[0.9rem]'"
+            >
+                <!-- In one column the way out is back to the list, and it sits where back always does. -->
+                <Button
+                    v-if="stacked"
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 flex-none text-muted-foreground"
+                    type="button"
+                    aria-label="Back to the library"
+                    data-tip="Back to the library"
+                    data-testid="library-reader-back"
+                    @click="closeReader"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="m12 19-7-7 7-7M19 12H5"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
                 <span class="min-w-0 flex-1"></span>
                 <Button
                     variant="ghost"
@@ -641,13 +691,14 @@ const chip =
                     </svg>
                 </Button>
                 <Button
+                    v-if="!stacked"
                     variant="ghost"
                     size="icon"
                     class="size-8 text-muted-foreground"
                     type="button"
                     aria-label="Close this source"
                     data-tip="Close"
-                    @click="selected = undefined"
+                    @click="closeReader"
                 >
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                         <path

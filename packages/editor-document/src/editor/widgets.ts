@@ -1,4 +1,4 @@
-import { WidgetType, type EditorView } from "@codemirror/view";
+import { EditorView, WidgetType } from "@codemirror/view";
 import type { Line } from "@codemirror/state";
 import { findAllMarked, findEntry } from "./embed-nav.js";
 import { createSizeGrips, setEmbedWidth, setImageWidth, showWidth } from "./embed-resize.js";
@@ -8,6 +8,7 @@ import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
 import { decodeEmbed, encodeEmbed, type EmbedRef, type TimestampFormat } from "@note/editor-model";
 import { drawTimestamp } from "../timestamp.js";
+import { openTimestampPicker } from "./timestamp-picker.js";
 import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
 import { acceptableExport, negotiateExport, type ExportOffer } from "@note/protocol";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
@@ -123,27 +124,52 @@ export class EmojiWidget extends WidgetType {
     }
 }
 
-/** `<t:…>` off the line being edited: the moment in the reader's clock (`timestamp.ts`). */
+/**
+ * `<t:…>` off the line being edited: the moment in the reader's clock (`timestamp.ts`).
+ *
+ * A click opens the picker on it, in an editable document — the markup is forty characters of ISO
+ * nobody wants to edit by hand, and the picker is where the moment came from in the first place.
+ */
 export class TimestampWidget extends WidgetType {
     constructor(
         private readonly time: number,
-        private readonly format: TimestampFormat
+        private readonly format: TimestampFormat,
+        /** How long the markup is, so a click knows what to replace. */
+        private readonly length: number
     ) {
         super();
     }
 
     override eq(other: TimestampWidget): boolean {
-        return other.time === this.time && other.format === this.format;
+        return other.time === this.time && other.format === this.format && other.length === this.length;
     }
 
-    override toDOM(): HTMLElement {
+    override toDOM(view: EditorView): HTMLElement {
         const element = document.createElement("time");
         drawTimestamp(element, this.time, this.format);
+        if (view.state.facet(EditorView.editable) && !view.state.readOnly) {
+            element.classList.add("is-editable");
+            element.addEventListener("mousedown", (event) => {
+                if (event.button !== 0) {
+                    return;
+                }
+                // Not a caret placement: that would put the line under edit and turn this into its
+                // source before the picker could open over it.
+                event.preventDefault();
+                const from = view.posAtDOM(element);
+                openTimestampPicker(view, from, from + this.length, {
+                    time: this.time,
+                    format: this.format,
+                    editing: true
+                });
+            });
+        }
         return element;
     }
 
-    override ignoreEvent(): boolean {
-        return false;
+    override ignoreEvent(event: Event): boolean {
+        // The press that opens the picker is the widget's; everything else is the editor's as usual.
+        return event.type === "mousedown" && (event.target as Element | null)?.closest?.(".is-editable") != null;
     }
 }
 

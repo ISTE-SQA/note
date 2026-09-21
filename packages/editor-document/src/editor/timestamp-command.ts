@@ -1,77 +1,61 @@
-import { startCompletion } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
-import { formatTimestamp, TIMESTAMP_FORMAT_LABELS, timestampMarkup, type TimestampFormat } from "@note/editor-model";
-import * as chrono from "chrono-node";
+import { formatTimestamp, TIMESTAMP_FORMAT_LABELS, timestampMarkup } from "@note/editor-model";
 import type { SlashCommand, SlashResult } from "./slash.js";
+import { FORMAT_ORDER, openTimestampPicker, readMoment } from "./timestamp-picker.js";
+
+export { readMoment } from "./timestamp-picker.js";
 
 /**
- * `/time tomorrow 3pm` — a `<t:…>` without knowing that `<t:…>` exists.
+ * `/time` — a `<t:…>` without knowing that `<t:…>` exists.
  *
- * RocketChat's answer is a modal with a date field, a time field, a format dropdown and a time zone
- * dropdown. This is the same choice made in the menu the command was typed into, as a search
- * (see {@link SlashCommand.search}): what follows `/time` is read as plain words, and the menu shows
- * that moment in every format **as it will look**, so choosing a format is choosing a picture of the
- * result rather than a letter. Bare `/time` is now.
- *
- * The words are read by chrono, in English and then German: "friday 10:00", "in 2 hours",
- * "next monday", "morgen 15 Uhr", "2026-10-01 14:00". A day without a year or a weekday without "last"
- * means the next one — a timestamp in a message is nearly always about something coming up.
+ * Picked bare, it opens the picker (`timestamp-picker.ts`): a month, a clock, and every format drawn
+ * as it will look. Followed by words — `/time tomorrow 3pm` — it is still a search, for the person who
+ * knows what they want: the first row opens the picker on that moment, and the rest insert it
+ * directly in each format. The words are read by chrono, in English and then German, and a day
+ * without a year or a weekday without "last" means the next one — a timestamp in a message is nearly
+ * always about something coming up.
  */
-
-/** Full date and time first — RocketChat's picker defaults to it — then the one people reach for next. */
-const ORDER: readonly TimestampFormat[] = ["f", "R", "t", "d", "D", "T", "F"];
-
 export const timestampCommand: SlashCommand = {
     id: "time",
     label: "Timestamp",
-    detail: "shown in each reader's time zone",
+    detail: "pick a date and time",
     keywords: ["date", "timestamp", "clock", "when", "datum", "uhrzeit"],
-    /** Picked from the list bare: become `/time ` and show the formats for now, ready for a date. */
     apply(view, from, to) {
-        view.dispatch({
-            changes: { from, to, insert: "/time " },
-            selection: { anchor: from + "/time ".length }
-        });
-        startCompletion(view);
+        // The `/time` goes at once, so the picker's Cancel leaves the line as it was before the slash.
+        view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+        openTimestampPicker(view, from, from);
     },
     search: async (query) => timestampResults(query)
 };
 
 export function timestampResults(query: string, now: Date = new Date()): SlashResult[] {
     const time = readMoment(query, now);
-    if (time === null) {
-        return [
-            {
-                id: "unreadable",
-                label: `No date in “${query}”`,
-                detail: "try “tomorrow 3pm” or “fri 10:00”",
-                // Nothing to insert. Leaves the query where it is, to be corrected.
-                apply: () => {}
-            }
-        ];
-    }
-    return ORDER.map((format) => ({
-        id: format,
-        label: formatTimestamp(time, format, now.getTime()),
-        detail: TIMESTAMP_FORMAT_LABELS[format],
+    const pick: SlashResult = {
+        id: "pick",
+        label: "Pick a date and time…",
+        detail: time === null ? `nothing read in “${query}”` : formatTimestamp(time, "f", now.getTime()),
         apply: (view: EditorView, from: number, to: number) => {
-            const markup = `${timestampMarkup(time, format)} `;
-            view.dispatch({
-                changes: { from, to, insert: markup },
-                selection: { anchor: from + markup.length },
-                scrollIntoView: true
-            });
+            view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+            openTimestampPicker(view, from, from, { query, ...(time === null ? {} : { time }) });
         }
-    }));
-}
-
-/** The moment `query` names, to the second, or null when it names none. Empty is now. */
-export function readMoment(query: string, now: Date = new Date()): number | null {
-    const words = query.trim();
-    if (words === "" || /^(now|jetzt)$/i.test(words)) {
-        return Math.floor(now.getTime() / 1000) * 1000;
+    };
+    if (time === null) {
+        return [pick];
     }
-    const options = { forwardDate: true };
-    const found = chrono.parseDate(words, now, options) ?? chrono.de.parseDate(words, now, options);
-    return found ? Math.floor(found.getTime() / 1000) * 1000 : null;
+    return [
+        pick,
+        ...FORMAT_ORDER.map((format) => ({
+            id: format,
+            label: formatTimestamp(time, format, now.getTime()),
+            detail: TIMESTAMP_FORMAT_LABELS[format],
+            apply: (view: EditorView, from: number, to: number) => {
+                const markup = `${timestampMarkup(time, format)} `;
+                view.dispatch({
+                    changes: { from, to, insert: markup },
+                    selection: { anchor: from + markup.length },
+                    scrollIntoView: true
+                });
+            }
+        }))
+    ];
 }

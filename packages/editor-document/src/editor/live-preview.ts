@@ -548,7 +548,10 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         const match = lineIsActive(state, node.from) ? null : matchTimestamp(state.doc.sliceString(node.from, node.to));
         if (match) {
             out.solid(
-                Decoration.replace({ widget: new TimestampWidget(match.time, match.format) }).range(node.from, node.to)
+                Decoration.replace({ widget: new TimestampWidget(match.time, match.format, match.to) }).range(
+                    node.from,
+                    node.to
+                )
             );
         }
         return;

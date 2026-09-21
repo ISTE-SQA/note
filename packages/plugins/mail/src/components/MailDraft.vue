@@ -466,11 +466,23 @@ async function send(): Promise<void> {
     }
 }
 
+/**
+ * Whether there is anything here to lose: no text and nothing attached.
+ *
+ * The headers do not count. A reply arrives with its recipients and its `Re:` already filled in, so a
+ * reply opened and abandoned asked "throw this away?" about words nobody wrote.
+ */
+function blank(): boolean {
+    return body().trim() === "" && fields.value.attachmentIds.length === 0;
+}
+
 async function discard(): Promise<void> {
-    const sure = await props.ctx.ui.confirm("Throw this draft away?", {
-        description: "It has not been sent. This cannot be undone from here.",
-        confirmLabel: "Discard"
-    });
+    const sure =
+        blank() ||
+        (await props.ctx.ui.confirm("Throw this draft away?", {
+            description: "It has not been sent. This cannot be undone from here.",
+            confirmLabel: "Discard"
+        }));
     if (!sure) {
         return;
     }

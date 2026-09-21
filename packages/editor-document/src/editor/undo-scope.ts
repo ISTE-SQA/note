@@ -193,11 +193,20 @@ export class UndoHub implements UndoStep {
     private running = false;
     /** The caret the item just popped off a stack asks to be restored to. */
     private popped: Cursor[] = [];
+    /** Whether the last edit committed was typing, which is the one thing the next may join. */
+    private typing = false;
 
-    constructor(doc: LoroDoc, mergeInterval: number) {
+    constructor(
+        doc: LoroDoc,
+        private readonly mergeInterval: number
+    ) {
         this.manager = new UndoManager(doc, {
             mergeInterval,
             excludeOriginPrefixes: [SETUP_ORIGIN, FOREIGN_ORIGIN],
+            // Called for **every** commit, including one Loro then merges into the item below it —
+            // so a scope can hold more steps for this document than the manager holds items. That is
+            // harmless: a surplus step reaches a manager with nothing left, answers false, and
+            // `PageScope.step` drops it and moves on. Measured, 2026-09-21.
             onPush: () => {
                 if (!this.running) {
                     this.active?.scope()?.noteStep(this);
@@ -234,6 +243,27 @@ export class UndoHub implements UndoStep {
     /** Said by an editor as it writes into the document, so `onPush` can ask the right one for a caret. */
     editing(participant: UndoParticipant): void {
         this.active = participant;
+    }
+
+    /**
+     * Says, just before an edit is committed, whether it may join the step before it.
+     *
+     * **Loro merges by the clock alone**: anything committed within `mergeInterval` of the last step
+     * becomes part of it. That is right for typing — a word is one step, not five — and wrong for
+     * everything else, because a gesture folded into the edit before it is taken back *with* it. The
+     * reported shape: paste a picture, remove it from its menu within the second, press Ctrl-Z. The
+     * one step being undone was "insert the picture's line, then delete it", whose net effect is a
+     * newline — so the undo took a blank line away and the picture never came back. Found as a test
+     * that failed one run in four under load, which is where the second got short enough.
+     *
+     * So the rule CodeMirror's own history keeps: **typing joins typing, and nothing else joins
+     * anything.** A paste, a drop, a removal, a width, a menu — each is its own step, and the keystroke
+     * after one starts a new step rather than disappearing into it. Set per commit rather than once,
+     * because the interval is read when the step is recorded, and what may merge depends on both sides.
+     */
+    committing(typing: boolean): void {
+        this.manager.setMergeInterval(typing && this.typing ? this.mergeInterval : 0);
+        this.typing = typing;
     }
 
     /**

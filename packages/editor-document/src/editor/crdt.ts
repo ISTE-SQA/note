@@ -1,4 +1,4 @@
-import { Annotation, EditorSelection, Prec, type ChangeSpec, type Extension } from "@codemirror/state";
+import { Annotation, EditorSelection, Prec, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, keymap, type Command, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import type { Cursor, LoroDoc, LoroEventBatch, LoroText } from "loro-crdt";
@@ -81,6 +81,20 @@ let bindings = 0;
  */
 function loroSync(doc: LoroDoc, text: (doc: LoroDoc) => LoroText): Extension {
     return ViewPlugin.define((view) => new SyncBinding(view, doc, text));
+}
+
+/**
+ * Whether an edit is typing, in CodeMirror's sense — the keystrokes its own history joins into one
+ * step. A newline counts (a line typed and ended is one thought); a paste, a drop, a cut, a format and
+ * anything dispatched with no user event at all — a menu, a widget — do not.
+ */
+function isTyping(transaction: Transaction): boolean {
+    return (
+        transaction.isUserEvent("input.type") ||
+        transaction.isUserEvent("delete.backward") ||
+        transaction.isUserEvent("delete.forward") ||
+        transaction.annotation(Transaction.userEvent) === "input"
+    );
 }
 
 class SyncBinding implements PluginValue {
@@ -296,6 +310,9 @@ class UndoBinding implements PluginValue, UndoParticipant {
             // This editor is the one writing, so it is the one the shared manager should ask for a
             // caret when the step it is about to record is pushed.
             this.hub.editing(this);
+            // And whether what it is about to record may join the step before, which only typing may
+            // (`UndoHub.committing`). Said here because this runs just ahead of the commit.
+            this.hub.committing(update.transactions.every(isTyping));
         }
     }
 

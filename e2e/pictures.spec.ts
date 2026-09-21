@@ -395,7 +395,19 @@ test.describe("a picture in a page", () => {
         })();
         await page.keyboard.press("Control+z");
         expect(await watching, "the picture must never be reported as unreadable on its way back").toBe(0);
-        await expect.poll(state, { timeout: 20_000 }).toBe("live");
+        // The text first and the row second: the undo is the editor's and the restore is the server's,
+        // and a failure has to be able to say which of the two did not happen.
+        const text = async (): Promise<string> =>
+            ((await (await read(`${id}/content`)).json()) as { text: string }).text;
+        await expect
+            .poll(async () => (await text()).includes(pictureId), {
+                message: "the undo must put the embed back into the text",
+                timeout: 20_000
+            })
+            .toBe(true);
+        await expect
+            .poll(state, { message: "the page must restore what it holds again", timeout: 20_000 })
+            .toBe("live");
         await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 20_000 });
         // And comes back as a picture. It is the same picture on the same page, so anything else is
         // the page having forgotten what it is between the two keystrokes. Reported 2026-09-21.

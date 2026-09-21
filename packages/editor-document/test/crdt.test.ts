@@ -128,6 +128,60 @@ describe("undo over a Loro document", () => {
     });
 });
 
+/**
+ * What may be merged into one step, **at the interval the product runs with**.
+ *
+ * Every test above passes `mergeInterval: 0`, which switches merging off — and merging is where this
+ * was wrong. Loro merges by the clock alone, so a picture removed from its menu within a second of
+ * being written was folded into the step that wrote it: one Ctrl-Z took back "insert, then delete",
+ * whose net is a newline, and the picture never came back. Found as an end-to-end test that failed one
+ * run in four under load. Nothing here waits, so everything below lands inside the one second.
+ */
+describe("what one undo step holds", () => {
+    function openMerging(text: string): { view: EditorView; doc: LoroDoc } {
+        const doc = new LoroDoc();
+        doc.getText(CONTENT).insert(0, text);
+        doc.commit();
+        view?.destroy();
+        view = new EditorView({ doc: text, extensions: [loroCollab(doc, documentText, { mergeInterval: 1000 })] });
+        return { view, doc };
+    }
+
+    it("takes back a removal on its own, however soon it follows what it removed", () => {
+        const { view, doc } = openMerging("Here:\n");
+        // What a paste writes, and what the menu's Remove takes out: neither carries a typing event.
+        view.dispatch({ changes: { from: 6, insert: "\n!embed[picture]\n" } });
+        view.dispatch({ changes: { from: 7, to: 23 } });
+        expect(textOf(view, doc)).toBe("Here:\n\n");
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("Here:\n\n!embed[picture]\n");
+    });
+
+    it("still takes a typed word back in one step", () => {
+        const { view, doc } = openMerging("");
+        for (const [at, letter] of [..."word"].entries()) {
+            view.dispatch({
+                changes: { from: at, insert: letter },
+                selection: { anchor: at + 1 },
+                userEvent: "input.type"
+            });
+        }
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("");
+    });
+
+    it("does not let the keystroke after a paste disappear into it", () => {
+        const { view, doc } = openMerging("");
+        view.dispatch({ changes: { from: 0, insert: "pasted" }, selection: { anchor: 6 }, userEvent: "input.paste" });
+        view.dispatch({ changes: { from: 6, insert: "!" }, selection: { anchor: 7 }, userEvent: "input.type" });
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("pasted");
+    });
+});
+
 function undo(view: EditorView): void {
     press(view, "z");
 }

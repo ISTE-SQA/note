@@ -88,6 +88,34 @@ is dropped without its old parent ever being named. Closing that needs the serve
 parent a child left, and `cache` to take `hasChildren` from a pushed row — the feed computes it for
 real — which is a change to what every reader is sent, not to one window's bookkeeping.
 
+**And the flaky undo test was a real bug in undo.** The picture test failed one run in four under
+load and never alone, so it was taken apart rather than retried. First the half that failed: the
+test now checks the text before the row, and it was the **text** — Ctrl-Z never put the embed back,
+and the server had nothing to restore. Then two theories, both measured and both wrong (the removal
+did get its own page step; the keystroke did reach the editor and moved the stack). Then the log: every
+write came from the browser, and in every failing run the undo wrote a **97-byte** change — the size of
+a deletion — where every passing run wrote the 144 bytes of a re-insertion. Replayed, the failing undo
+turned `"Here:\n\n"` into `"Here:\n"`: it took away a newline. And the gap from the edit that wrote the
+picture to the Remove split the runs exactly — every failure under a second, the passes over it.
+
+Loro merges undo steps **by the clock alone** (`mergeInterval`, 1000ms). A picture removed from its
+menu within a second of being written was folded into the step that wrote it, so the one step undone
+was "insert the picture's line, then delete it" — whose net is a newline. Load only made the second
+short enough; a person pasting and changing their mind does it in the product. Reproduced in fifteen
+lines of plain Loro before touching anything.
+
+The rule is now CodeMirror's own: **typing joins typing, and nothing else joins anything** — a paste, a
+drop, a removal, a format, a menu, anything dispatched with no user event is its own step, and the
+keystroke after one starts a new step rather than disappearing into it (`UndoHub.committing`, set per
+commit because Loro reads the interval when it records the step). Every binding test ran with
+`mergeInterval: 0`, which switches merging off — which is why none of them saw it; three new ones run
+at the product's interval. 16 of 16 under the load that failed 1, 2 and 6 of 8 before.
+
+Measured on the way and written where it lives: Loro calls `onPush` for **every** commit, merged or
+not, so a page's undo order can hold more steps for a document than its manager has items. Harmless —
+a surplus step finds nothing, answers false and is dropped — but it is why the page count kept rising
+through a merge and briefly looked like proof that nothing had merged.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

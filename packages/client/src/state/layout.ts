@@ -69,25 +69,12 @@ const drafts = reactive(new Map<string, Layout>());
  * What each saved workspace looks like *as saved*, straight from the server and never overlaid.
  *
  * Kept because closing one throws the draft away and puts the saved arrangement back on screen, and
- * the only other copy of it is a request away — the layout in `groupsById` is the working one. It is
- * also the thing a draft is compared against to decide whether there is anything to save, which is
- * why it is reactive: that comparison is drawn.
- */
-const savedLayouts = reactive(new Map<string, Layout>());
-
-/**
- * Whether this workspace is holding an arrangement the account has not been told about.
+ * the only other copy of it is a request away — the layout in `groupsById` is the working one.
  *
- * A draft on its own does not mean that. Reading is a mutation of the layout document — the tab in
- * front of a pane, which pane has focus, whether a tab is still a preview all live in it — so a draft
- * exists after any click at all, and marking the workspace for that would mark it permanently.
- * The question is whether the *arrangement* differs: the panes, their sizes, the tabs they hold.
+ * There is no "unsaved" mark drawn from it any more: a workspace in use differs from its saved
+ * arrangement nearly all the time, so a tile marked for that was marked permanently and said nothing.
  */
-export function hasUnsavedLayout(id: string): boolean {
-    const draft = drafts.get(id);
-    const saved = savedLayouts.get(id);
-    return Boolean(draft && saved && !tree.sameArrangement(draft, saved));
-}
+const savedLayouts = new Map<string, Layout>();
 
 /** A workspace with nothing open in it. It cannot be saved, and there is never more than one. */
 export function isEmptyWorkspace(group: ViewGroup): boolean {

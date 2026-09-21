@@ -20,7 +20,6 @@ import {
     closeOtherViewGroups,
     closeViewGroup,
     deleteViewGroup,
-    hasUnsavedLayout,
     isEmptyWorkspace,
     openGroups,
     saveWorkspace,
@@ -166,7 +165,7 @@ function onDragOver(event: DragEvent): void {
 
 /**
  * Only when the pointer has actually left the tile — `dragleave` is `mouseout`, so it fires on the way
- * onto this tile's *own* icon, its initial, its unsaved dot.
+ * onto this tile's *own* icon or its initial.
  *
  * That is the whole of the flicker when one workspace is held over another. The middle of a tile means
  * "put these two in a folder" and says so with a ring, and the middle of a tile is exactly where the
@@ -204,7 +203,6 @@ function leaveFolder(): void {
  * to. An empty one has nothing to save.
  */
 const empty = computed(() => isEmptyWorkspace(props.group));
-const unsaved = computed(() => hasUnsavedLayout(props.group.id));
 
 function save(): void {
     void saveWorkspace(props.group.id);
@@ -318,14 +316,6 @@ function openSettings(): void {
                      is the case it helps most, since every untitled-icon tile is otherwise grey. -->
                 <component :is="icon" v-if="icon" class="size-5" :style="tint" />
                 <span v-else aria-hidden="true" :style="tint">{{ initial }}</span>
-                <!-- Something arranged here that the account has not been told about. A dot rather
-                     than a word, in the corner, for the same reason an editor puts one on a tab. -->
-                <span
-                    v-if="unsaved"
-                    class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-muted-foreground"
-                    aria-hidden="true"
-                    data-testid="rail-unsaved-dot"
-                />
             </button>
         </ContextMenuTrigger>
 

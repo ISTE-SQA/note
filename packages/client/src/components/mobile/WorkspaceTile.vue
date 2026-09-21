@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { resolveIcon } from "@/components/sidebar/icons";
-import { hasUnsavedLayout } from "@/state/layout";
 import type { ViewGroup } from "@note/protocol";
 import { cn } from "@note/ui/lib/utils";
 import { Plus } from "@lucide/vue";
@@ -10,9 +9,8 @@ import { computed } from "vue";
  * A workspace as the phone draws it: the rail's tile (`ViewGroupButton`), larger, in the same colours.
  *
  * Tinted in the workspace's own colour when it is current, brand blue when it is current and has none,
- * the neutral accent when it is merely open, and plain when it is a saved layout nobody has open. The
- * unsaved dot sits in the same corner. Without a group it is the `+` page's stand-in: a muted tile with
- * a plus, drawn as solid as the others.
+ * the neutral accent when it is merely open, and plain when it is a saved layout nobody has open.
+ * Without a group it is the `+` page's stand-in: a muted tile with a plus, drawn as solid as the others.
  */
 const props = defineProps<{
     group?: ViewGroup;
@@ -27,7 +25,6 @@ const tint = computed(() => (props.group?.color ? { color: `var(--note-label-${p
 const currentStyle = computed(() =>
     props.current && props.group?.color ? { "--tile-color": `var(--note-label-${props.group.color})` } : undefined
 );
-const unsaved = computed(() => (props.group ? hasUnsavedLayout(props.group.id) : false));
 
 const box = computed(
     () =>
@@ -67,10 +64,5 @@ const box = computed(
             </template>
             <Plus v-else />
         </slot>
-        <span
-            v-if="unsaved"
-            class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-muted-foreground"
-            data-testid="mobile-unsaved-dot"
-        />
     </span>
 </template>

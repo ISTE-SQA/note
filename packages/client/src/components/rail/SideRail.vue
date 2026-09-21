@@ -438,8 +438,7 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
                     <Settings class="size-5" />
                     <!--
                         Whether this window is talking to the server, on the tile that already stands
-                        for "this session and this machine" — the same corner the workspace tiles put
-                        their unsaved dot in, so the vocabulary is one a reader has already learnt.
+                        for "this session and this machine".
 
                         Green is drawn as well as red on purpose. An indicator that is only ever there
                         when something is wrong cannot be told apart from one that is broken, and the

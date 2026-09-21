@@ -40,6 +40,32 @@ found: the send navigation passed types and 235 unit tests, and the recipient co
 a throwaway instance whose every summary had been written by the new code. Neither is reachable from a
 unit test.
 
+**2026-09-21 — the tree can take back what was just done to it (ADR 0203).**
+
+Nothing done to the tree could be undone — a delete, a move, a rename, a colour — while text has had
+per-peer undo since ADR 0084. It can now, and **the server holds no state for it**: not a table, not a
+cache, not a row per session, nothing keyed by a connection, so a window opening, closing or losing
+its socket changes nothing anywhere. That was the user's constraint and it costs nothing, because
+every inverse is a call the window may already make with data it already had — it drew the row before
+it changed it.
+
+- `state/undo.ts` is a bounded stack of `Reversible` entries (a label, a guard, an undo, a redo) that
+  knows nothing about containers; `state/containers.ts` builds them in the six places it changes
+  anything. `asOneGesture` makes eleven deleted rows one Ctrl-Z, undone backwards.
+- The guard is asked **per direction** — an undo expects the world as the gesture left it, a redo
+  expects it as the undo left it. One answer for both means every redo is refused by the undo it is
+  undoing, which is exactly what it did in the browser before this was found.
+- `Mod+Z` is bound only while the sidebar has a focused row. The keybinding layer runs on capture and
+  stops propagation, so without that guard Ctrl-Z would be taken away from every editor in the
+  product; `e2e/undo.spec.ts` has the test that would catch it.
+- Undoing a **create** trashes and does not purge: this window cannot know whether something was typed
+  into the container, and a week in the trash is recoverable where a purge is not.
+
+Phases 2–4 of `docs/proposals/an-operation-can-be-taken-back.md` are **not** built: the optional
+`expect` precondition on `PATCH`/`move`, one order per page (the `PageScope` seam and compound steps),
+and recording what the assistant writes into a container this window has open. Undo dying with the
+window is a decision, pinned by a test.
+
 **2026-09-21 — a picture in a page is a picture, and a page collects the parts it stops holding
 (ADR 0200, ADR 0202).**
 

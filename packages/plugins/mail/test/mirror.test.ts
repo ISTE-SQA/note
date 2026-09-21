@@ -831,6 +831,50 @@ describe("a conversation across folders", () => {
         expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(2);
     });
 
+    it("reaches an undated link behind more dated ones than a pass may look at", async () => {
+        // cluster6 after the fix above: 223 link targets, the first 200 already dated, so every pass
+        // read those, dated nothing, stopped at its bound, and logged "dated 0 link(s)" for ever.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([{ path: "INBOX", messages: [message(1, "Quokka sighting")] }]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const inbox = ofType(platform, "mail-folder")[0]!;
+        const thread = ofType(platform, "mail-thread")[0]!;
+
+        const pointer = (index: number, dated: boolean): Container => {
+            const said = new Date(Date.UTC(2020, 0, 1, 0, index)).toISOString();
+            const target = platform.make({
+                type: "mail-message",
+                parentId: thread.id,
+                title: `Old ${index}`,
+                config: { date: said }
+            });
+            return platform.make({
+                type: "link",
+                parentId: inbox.id,
+                title: "",
+                linkTo: target.id,
+                config: { conversation: thread.id },
+                ...(dated ? { sourceCreatedAt: said, sourceUpdatedAt: said } : {})
+            });
+        };
+        for (let index = 0; index < 250; index += 1) {
+            pointer(index, true);
+        }
+        const behind = pointer(250, false);
+        await platform.client.updateContainer(account.id, {
+            config: { ...(platform.containers.get(account.id)!.config as Record<string, unknown>), linkDatesMended: 1 }
+        });
+
+        await mirror.syncAccount(account.id);
+
+        expect(platform.containers.get(behind.id)!.sourceUpdatedAt).toBe(
+            new Date(Date.UTC(2020, 0, 1, 4, 10)).toISOString()
+        );
+        expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(2);
+    });
+
     it("does not stack up a second link when the same window is read again", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

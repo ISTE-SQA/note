@@ -1879,15 +1879,24 @@ export class MailMirror {
     /**
      * Every link given the dates of the mail it stands for, and whether that was all of them.
      *
-     * One read per target and a write per link that disagrees, bounded at
-     * {@link LINK_DATES_PER_PASS} targets so that a mailbox with thousands of pointers in it is
-     * dated over a few passes rather than in one that holds the account's turn for a minute.
+     * One read per target and a write per link, bounded at {@link MENDED_PER_PASS} targets so that a
+     * mailbox with thousands of pointers in it is dated over a few passes rather than in one that
+     * holds the account's turn for a minute.
+     *
+     * **Only a link with no dates is looked at**, and that is what lets the bound make progress. A
+     * link that has them was given them from a message, and a message's date does not move. Counting
+     * those as well — which is what this did — walked the same first two hundred targets every pass,
+     * found them all dated, stopped at the bound, and never reached the undated links behind them.
      */
     private async mendLinkDates(links: Map<string, Container[]>): Promise<boolean> {
         let looked = 0;
         let dated = 0;
         let failed = false;
-        for (const [targetId, pointers] of links) {
+        for (const [targetId, all] of links) {
+            const pointers = all.filter((link) => !link.sourceCreatedAt || !link.sourceUpdatedAt);
+            if (pointers.length === 0) {
+                continue;
+            }
             if (looked >= MENDED_PER_PASS) {
                 this.deps.logger.info(`dated ${dated} link(s); more to do on the next pass`);
                 return false;

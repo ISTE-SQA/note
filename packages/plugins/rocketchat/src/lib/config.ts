@@ -178,7 +178,9 @@ export function fullLabel(iso: string): string {
  * The divider between one day and the next: "Today", "Yesterday", or the date.
  *
  * Every chat client has this, and it is not decoration — without it a conversation that paused for a
- * week reads as one continuous exchange, and the times beside the messages actively mislead.
+ * week reads as one continuous exchange, and the times beside the messages actively mislead. A day
+ * from an earlier year carries that year, for the same reason: "Tuesday, 3 June" in a room that has
+ * been running since 2023 names four different Tuesdays.
  */
 export function dayLabel(iso: string): string {
     const date = new Date(iso);
@@ -194,7 +196,12 @@ export function dayLabel(iso: string): string {
     if (date.toDateString() === yesterday.toDateString()) {
         return "Yesterday";
     }
-    return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    return date.toLocaleDateString(undefined, {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" })
+    });
 }
 
 /**

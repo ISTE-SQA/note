@@ -412,11 +412,29 @@ async function describeLink(link: Container): Promise<Row | undefined> {
         // what the reader was given: a Drafts folder is full of links to conversations in other
         // folders, and somebody who was shared the folder alone (ADR 0116) may read none of them.
         // The row is dropped either way; this drops it without a 404 in the console.
-        const target = await maybeContainer(props.ctx.containers, link.linkTo);
+        //
+        // The conversation is read beside it for one number: the row is drawn as the mail that
+        // arrived here, but the badge counts the exchange it belongs to. Drawn from the message
+        // alone, every reply that landed in INBOX to something you started in Sent said "one mail",
+        // while opening it showed the whole thread.
+        const conversationId = text(link, "conversation");
+        const [target, conversation] = await Promise.all([
+            maybeContainer(props.ctx.containers, link.linkTo),
+            conversationId ? maybeContainer(props.ctx.containers, conversationId) : undefined
+        ]);
         const row = target ? await describe(target) : undefined;
-        return row
-            ? { ...row, id: link.id, linked: true, reference: text(link, "conversation") || row.reference }
-            : undefined;
+        if (!row) {
+            return undefined;
+        }
+        // Only for a mail: a link to a draft is the draft, and counts as one whatever it answers.
+        const summary = target?.type === "mail-message" && conversation ? readSummary(conversation) : undefined;
+        return {
+            ...row,
+            id: link.id,
+            linked: true,
+            reference: conversationId || row.reference,
+            count: summary?.count ?? row.count
+        };
     } catch {
         return undefined;
     }

@@ -12,6 +12,7 @@ import {
     formatWhen,
     fromDayAndTime,
     isCancelled,
+    layOutDay,
     layOutWeek,
     monthGrid,
     movedToToday,
@@ -138,6 +139,47 @@ describe("timed events on a day", () => {
         const { top, height } = dayPlacement(fields, new Date(2026, 7, 20));
         expect(top).toBe(0);
         expect(height).toBeCloseTo(0.125, 5);
+    });
+});
+
+describe("side by side in a day column", () => {
+    const at = (from: number, to: number) => ({ top: from / 24, height: (to - from) / 24 });
+
+    it("leaves a block that overlaps nothing the whole width", () => {
+        expect(layOutDay([at(9, 10), at(11, 12)])).toEqual([
+            { left: 0, width: 1 },
+            { left: 0, width: 1 }
+        ]);
+    });
+
+    it("splits two overlapping blocks into halves", () => {
+        expect(layOutDay([at(10, 11), at(10.5, 12)])).toEqual([
+            { left: 0, width: 0.5 },
+            { left: 0.5, width: 0.5 }
+        ]);
+    });
+
+    it("lets a block reuse a column freed above it, and stretch over one nothing it meets is in", () => {
+        // 9–12 beside 9–10 and 11–12: two columns; then 10–11 fits under 9–10 in the second.
+        const [long, first, second, third] = layOutDay([at(9, 12), at(9, 10), at(11, 12), at(10, 11)]);
+        expect(long).toEqual({ left: 0, width: 0.5 });
+        expect(first).toEqual({ left: 0.5, width: 0.5 });
+        expect(second).toEqual({ left: 0.5, width: 0.5 });
+        expect(third).toEqual({ left: 0.5, width: 0.5 });
+    });
+
+    it("widens a block to the right when its neighbours there do not reach it", () => {
+        // Three at once take a third each; two at nine and one alone at eleven leave the last whole.
+        const [a, b, c] = layOutDay([at(9, 11), at(9, 10), at(9.5, 10.5)]);
+        expect(a).toEqual({ left: 0, width: 1 / 3 });
+        expect(b).toEqual({ left: 1 / 3, width: 1 / 3 });
+        expect(c).toEqual({ left: 2 / 3, width: 1 / 3 });
+        const [x, y, z] = layOutDay([at(9, 10), at(9, 10), at(11, 12)]);
+        expect([x, y, z]).toEqual([
+            { left: 0, width: 0.5 },
+            { left: 0.5, width: 0.5 },
+            { left: 0, width: 1 }
+        ]);
     });
 });
 

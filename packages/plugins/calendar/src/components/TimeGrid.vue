@@ -10,6 +10,7 @@ import {
     endsAt,
     formatWhen,
     isCancelled,
+    layOutDay,
     occursOn,
     sameDay,
     snapTime,
@@ -79,10 +80,31 @@ function allDayOn(day: Date): CalendarEntry[] {
     return entriesOn(props.entries, day).filter((entry) => entry.fields.allDay);
 }
 
-function blockStyle(entry: CalendarEntry, day: Date): Record<string, string> {
-    const { top, height } = dayPlacement(entry.fields, day);
-    return { top: `${top * 100}%`, height: `${height * 100}%` };
-}
+/**
+ * Each day's timed blocks with where they are drawn: down the column by time, and across it by
+ * `layOutDay`, so that overlapping events stand side by side instead of on top of one another.
+ * The inline left and right override `BLOCK_BASE`'s, keeping its hair of air on either side.
+ */
+const timedBlocks = computed(() =>
+    props.days.map((day) => {
+        const entries = timedOn(day);
+        const placements = entries.map((entry) => dayPlacement(entry.fields, day));
+        const columns = layOutDay(placements);
+        return entries.map((entry, index) => {
+            const { top, height } = placements[index]!;
+            const { left, width } = columns[index]!;
+            return {
+                entry,
+                style: {
+                    top: `${top * 100}%`,
+                    height: `${height * 100}%`,
+                    left: `calc(${left * 100}% + 0.125rem)`,
+                    right: `calc(${(1 - left - width) * 100}% + 0.125rem)`
+                }
+            };
+        });
+    })
+);
 
 /**
  * The label on a block and on an all-day chip, and the only place a cancellation is said in words.
@@ -466,7 +488,7 @@ onMounted(() => {
                     ></div>
 
                     <button
-                        v-for="entry in timedOn(day)"
+                        v-for="{ entry, style } in timedBlocks[index]"
                         :key="entryKey(entry)"
                         :data-entry="entry.container.id"
                         :class="
@@ -478,7 +500,7 @@ onMounted(() => {
                         :data-selected="entry.container.id === props.selected ? '' : undefined"
                         type="button"
                         :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
-                        :style="blockStyle(entry, day)"
+                        :style="style"
                         :title="blockLabel(entry)"
                         @pointerdown.stop
                         @click.stop="emit('open', entry.container.id, anchorOf($event))"

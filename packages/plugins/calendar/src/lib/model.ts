@@ -661,6 +661,70 @@ export function dayPlacement(fields: EventFields, day: Date): { top: number; hei
     return { top: (begins - from) / span, height: Math.max((ends - begins) / span, 0.015) };
 }
 
+/** Where one block sits across a day column: from `left` for `width`, both as fractions of the column. */
+export interface DayColumn {
+    left: number;
+    width: number;
+}
+
+/**
+ * Places a day's timed blocks side by side where they overlap, so that two meetings at ten are two
+ * narrower blocks rather than one block drawn over the other.
+ *
+ * Takes the placements `dayPlacement` gave, in the order they are drawn, and answers in the same
+ * order. Blocks that overlap, directly or through a chain of others, form a cluster; within it each
+ * block takes the leftmost column free at its top — the greedy interval colouring the month's lanes
+ * use — and the cluster's column count divides the width. A block then stretches right over any
+ * columns no block it overlaps is in, so a long event beside two short consecutive ones does not
+ * leave a hole.
+ *
+ * Overlap is decided on the drawn box rather than on the times: a quarter-hour block is drawn taller
+ * than a quarter hour, and two that touch on screen collide on screen.
+ */
+export function layOutDay(placements: { top: number; height: number }[]): DayColumn[] {
+    const order = placements
+        .map((placement, index) => ({ index, top: placement.top, bottom: placement.top + placement.height }))
+        .sort((a, b) => a.top - b.top || b.bottom - a.bottom || a.index - b.index);
+    const result: DayColumn[] = placements.map(() => ({ left: 0, width: 1 }));
+    // Fractions of a day do not add up exactly: 9/24 + 1/24 can land a hair past 10/24, and a
+    // meeting that ends as the next begins must not be pushed aside by the rounding.
+    const epsilon = 1e-9;
+    const overlaps = (a: { top: number; bottom: number }, b: { top: number; bottom: number }) =>
+        a.top < b.bottom - epsilon && b.top < a.bottom - epsilon;
+
+    let cluster: { index: number; top: number; bottom: number; column: number }[] = [];
+    let clusterBottom = -Infinity;
+    const flush = () => {
+        const count = Math.max(0, ...cluster.map((block) => block.column + 1));
+        for (const block of cluster) {
+            let span = 1;
+            while (
+                block.column + span < count &&
+                !cluster.some((other) => other.column === block.column + span && overlaps(block, other))
+            ) {
+                span += 1;
+            }
+            result[block.index] = { left: block.column / count, width: span / count };
+        }
+        cluster = [];
+        clusterBottom = -Infinity;
+    };
+
+    for (const block of order) {
+        if (block.top >= clusterBottom - epsilon) {
+            flush();
+        }
+        let column = 0;
+        while (cluster.some((other) => other.column === column && overlaps(block, other))) {
+            column += 1;
+        }
+        cluster.push({ ...block, column });
+        clusterBottom = Math.max(clusterBottom, block.bottom);
+    }
+    flush();
+    return result;
+}
+
 /**
  * One entry's run across one week of the month grid, as columns rather than as pixels.
  *

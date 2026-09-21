@@ -1,6 +1,7 @@
 # 0208 — A tab has a history, and a narrow view reads in one column
 
-- **Status:** accepted
+- **Status:** partially superseded by [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md) — the
+  tab history, its arrows and in-place wiki links are gone; the one-column mail and chat panes stay
 - **Date:** 2026-09-21
 - **Amends:** Note.md §6.3 (a tab gains back and forward), §7.6 and §7.7 (a pane too narrow to split
   no longer opens a tab), §7.8 (a wiki link is followed in place), §7.9 (a phone opens the event,

@@ -239,3 +239,4 @@ Nothing outstanding.
 | [0206](0206-what-a-page-derives-is-placed-like-anything-else.md)               | What a page derives is placed like anything else                                                         | accepted   |
 | [0207](0207-a-socket-message-is-stored-as-it-arrived.md)                       | A message off the socket is stored as it arrived                                                         | accepted   |
 | [0208](0208-a-tab-has-a-history.md)                                            | A tab has a history, and a narrow view reads in one column                                               | accepted   |
+| [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md)                    | A click inside a view opens a temporary tab                                                              | accepted   |

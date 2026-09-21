@@ -2,14 +2,15 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-21, late — a tab has a history; narrow mail, chat and calendar stay in their tab (ADR 0208).**
+**2026-09-21, late — a click inside a view opens a temporary tab (ADR 0209, after 0208).**
 
-Wiki links are followed in the same tab. The strip shows ← → once a tab has somewhere to go, and
-`Alt+←`/`Alt+→` and the mouse's back and forward buttons do the same. A mail folder or chat server too
-narrow to split now shows one column with back instead of opening a tab. The mail account below 420px
-swaps its rail for a folder menu. The calendar below 480px opens an event in the tab instead of the
-card. Checked in a real browser at 1280 and 390 wide, and against the calendar, chat and plugins e2e
-specs.
+ADR 0208's tab history (← → in the strip, wiki links followed in place) was tried and rejected the same
+evening, and removed. What replaced it: `ui.open` and the shell's embed and reference clicks open the
+italic temporary tab, and the next click replaces it. `{ permanent: true }` is for "Open in a tab" and
+for just-created containers. From 0208 these stay: mail and chat panes too narrow to split show one
+column with their own back arrow (`ui.backStep` + `Alt+←`/mouse back), the mail account under 420px
+has a folder menu instead of the rail, and the calendar under 480px opens an event in a temporary tab
+instead of the card. Checked in a real browser.
 
 **Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
 and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window

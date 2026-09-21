@@ -74,6 +74,12 @@ const props = withDefaults(
         roomId?: string;
         /** The room's own strip: its name, its topic and "check now". */
         showHeader?: boolean;
+        /**
+         * Where a back arrow at the head of the strip leads, when there is one: the rail draws the
+         * room *instead of* itself in a pane too narrow for both, and the way back to the rooms has
+         * to be on screen, where back always is. Absent otherwise, and the strip starts with the name.
+         */
+        backLabel?: string;
     }>(),
     // Spelled out, and load-bearing: Vue casts an *absent* boolean prop to `false`, so leaving this
     // implicit is how the header went missing everywhere the rail draws a conversation. `roomId` has
@@ -90,6 +96,8 @@ const emit = defineEmits<{
      * inside the conversation while the thing that chooses rooms is outside it.
      */
     openRoom: [containerId: string];
+    /** The back arrow was pressed ({@link backLabel}). */
+    back: [];
 }>();
 
 interface Entry {
@@ -2442,8 +2450,31 @@ defineExpose({
     >
         <header
             v-if="showHeader"
-            class="flex flex-none items-center gap-2 border-b border-border px-4 [block-size:var(--chat-head)]"
+            class="flex flex-none items-center gap-2 border-b border-border pr-4 [block-size:var(--chat-head)]"
+            :class="backLabel ? 'pl-1' : 'pl-4'"
         >
+            <Button
+                v-if="backLabel"
+                class="size-8 flex-none text-muted-foreground"
+                variant="ghost"
+                size="icon"
+                type="button"
+                :aria-label="`Back to ${backLabel}`"
+                :data-tip="`Back to ${backLabel}`"
+                data-testid="chat-room-back"
+                @click="emit('back')"
+            >
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path
+                        d="M19 12H5m7-7-7 7 7 7"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+            </Button>
             <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
                  height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
             <div class="flex min-w-0 flex-1 items-baseline gap-2">

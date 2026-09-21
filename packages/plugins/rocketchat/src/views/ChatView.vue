@@ -22,7 +22,7 @@ import { centreIn, settles } from "@note/ui/lib/reveal";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right
@@ -35,8 +35,13 @@ import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch }
  *
  * The **conversation is drawn here**, inside this view, rather than by asking the shell for a second
  * pane — the same line the mail list draws (§7.6). A plugin arranging its own surface is entitled to;
- * a plugin deciding where its successor goes in the shell's layout is not. `ui.open` remains the only
- * way out into a tab, and is what a pane too narrow for two columns gets instead.
+ * a plugin deciding where its successor goes in the shell's layout is not.
+ *
+ * **A pane too narrow for two columns shows one**: the room over the rail, the way a phone does chat,
+ * with a back arrow in the room's strip and the tab's back button (`ui.backStep`) both leading to the
+ * rooms. It used to open the room in a tab of its own, which on a phone-sized window meant a tab per
+ * room and no way back to the list but to find its tab. The rail is only covered, not unmounted, so
+ * it keeps its scroll, and widening the pane puts the two columns back with the same room open.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -61,7 +66,7 @@ const paneEl = ref<HTMLElement>();
 const paneWidth = ref(0);
 
 /**
- * Below this the pane holds one column, and a room opens in a tab of its own instead.
+ * Below this the pane holds one column, and a room is drawn over the rail instead of beside it.
  *
  * Halved from the 820 it was, which was a threshold set from a maximised window: a pane that is half
  * a laptop screen never reached it, so the split this view is *for* was something only a wide monitor
@@ -271,7 +276,26 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
  * unchanged: widen the pane again and the rail comes back to where it was left.
  */
 const railPx = computed(() => clampWidth(railWidth.value));
-const showing = computed(() => (canSplit.value ? selected.value : undefined));
+const showing = computed(() => selected.value);
+/** One column, and the room is the one on screen: the rail is underneath it. */
+const stacked = computed(() => !canSplit.value && showing.value !== undefined);
+/** What the rail is called, for where back leads from a room drawn over it. */
+const railLabel = computed(() => (isSection.value ? props.ctx.container.value.title : "the rooms"));
+
+let withdrawBack: (() => void) | undefined;
+watch(
+    [stacked, railLabel],
+    ([one, label]) => {
+        withdrawBack?.();
+        withdrawBack = one ? props.ctx.ui.backStep?.(label, closeRoom) : undefined;
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => withdrawBack?.());
+
+function closeRoom(): void {
+    selected.value = undefined;
+}
 const anyRooms = computed(() => groups.value.some((group) => group.rooms.length > 0));
 
 /**
@@ -417,17 +441,14 @@ async function refresh(): Promise<void> {
 }
 
 function openRoom(room: Container): void {
+    selected.value = room.id;
+    // Picking a room is picking who to write to, so the caret goes to its box — after the render,
+    // because the conversation is keyed by the room and the one on screen is about to be replaced. Not
+    // in one column: that is a phone, where a caret in the box is a keyboard over half the room before
+    // anybody has read what was said in it.
     if (canSplit.value) {
-        selected.value = room.id;
-        // Picking a room is picking who to write to, so the caret goes to its box — after the render,
-        // because the conversation is keyed by the room and the one on screen is about to be replaced.
         void nextTick(() => conversation.value?.focusComposer());
-        return;
     }
-    // `exact` (ADR 0087): this view **is** what captures the room, and it is here because the pane is
-    // too narrow to hold a list beside a conversation. Asking for the room without saying so would
-    // resolve back to this client, which would be handed the room it just failed to show.
-    props.ctx.ui.open(room.id, { exact: true });
 }
 
 /**
@@ -612,8 +633,9 @@ async function onDrop(event: DragEvent): Promise<void> {
 <template>
     <div
         ref="paneEl"
-        class="chat-pane flex h-full min-h-0 text-[0.875rem] text-foreground"
+        class="chat-pane relative flex h-full min-h-0 text-[0.875rem] text-foreground"
         :data-split="canSplit ? '' : undefined"
+        :data-stacked="stacked ? '' : undefined"
         data-slot="chat-view"
         @dragover="overDrop"
         @drop="onDrop"
@@ -627,6 +649,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             ref="railEl"
             class="flex min-h-0 min-w-0 flex-1 flex-col"
             :style="canSplit ? { flex: `0 0 ${railPx}px` } : undefined"
+            :inert="stacked || undefined"
         >
             <header
                 class="flex flex-none items-center gap-2 border-b border-border bg-background px-3 [block-size:var(--chat-head)]"
@@ -857,15 +880,25 @@ async function onDrop(event: DragEvent): Promise<void> {
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <Conversation
+        <!-- A box of its own for the one-column case, because the conversation's root is `relative`
+             and which of two position utilities wins is the stylesheet's order, not the markup's. -->
+        <div
             v-if="showing"
-            ref="conversation"
-            :key="showing"
-            :ctx="ctx"
-            :room-id="showing"
-            class="min-w-0 flex-1"
-            @open-room="selectRoom"
-        />
+            class="flex min-w-0"
+            :class="stacked ? 'absolute inset-0 z-10 bg-background' : 'flex-1'"
+            data-slot="chat-room-column"
+        >
+            <Conversation
+                ref="conversation"
+                :key="showing"
+                :ctx="ctx"
+                :room-id="showing"
+                class="min-w-0 flex-1"
+                :back-label="stacked ? railLabel : undefined"
+                @open-room="selectRoom"
+                @back="closeRoom"
+            />
+        </div>
         <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground select-none">
             Pick a room on the left.
         </p>

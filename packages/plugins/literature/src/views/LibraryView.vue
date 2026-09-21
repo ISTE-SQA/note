@@ -243,6 +243,12 @@ function open(row: LibraryRow): void {
     selected.value = row.container.id;
 }
 
+/** The source being read, as its row says it — which follows a rename, since the list reloads on one. */
+const readingTitle = computed(() => {
+    const row = rows.value.find((entry) => entry.container.id === reading.value);
+    return row ? row.title || "Untitled source" : "";
+});
+
 function closeReader(): void {
     selected.value = undefined;
 }
@@ -637,10 +643,10 @@ const chip =
             aria-label="Selected source"
         >
             <!--
-                No title in this strip. A source's own view opens with its title as an editable field
-                — that is how a record is renamed — so a caption above it would be the same words
-                twice, once as a heading and once as a box. The list says which row is selected; this
-                strip is only the two things you can do to what is in it.
+                The source's name, beside the way back and the way out — what the strip is about, as
+                the mail reader's subject is. The view below still opens with the title as an editable
+                field, because that is how a record is renamed; this is the label, one line and quiet,
+                and it follows a rename.
             -->
             <header
                 class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2"
@@ -669,7 +675,12 @@ const chip =
                         />
                     </svg>
                 </Button>
-                <span class="min-w-0 flex-1"></span>
+                <span
+                    class="min-w-0 flex-1 truncate font-semibold"
+                    :data-tip="readingTitle"
+                    data-testid="library-reader-title"
+                    >{{ readingTitle }}</span
+                >
                 <Button
                     variant="ghost"
                     size="icon"

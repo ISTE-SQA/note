@@ -145,6 +145,8 @@ describe("reference counting", () => {
         expect(store.openCount).toBe(1);
 
         second.release();
+        // Held for a moment first — see below — and then really closed.
+        vi.advanceTimersByTime(6_000);
         expect(transport.sent.filter((message) => message.type === "unsubscribe")).toHaveLength(1);
         expect(store.openCount).toBe(0);
     });
@@ -156,18 +158,45 @@ describe("reference counting", () => {
 
         first.release();
         first.release();
+        vi.advanceTimersByTime(6_000);
         expect(store.openCount).toBe(1);
 
         second.release();
+        vi.advanceTimersByTime(6_000);
         expect(store.openCount).toBe(0);
     });
 
-    it("re-opens a released container as a fresh document", () => {
+    /**
+     * **A view being rebuilt is not a document being closed** (ADR 0205).
+     *
+     * Splitting a pane, dragging a tab to another column and opening the assistant beside a document
+     * all tear the view down and put an identical one up in the same breath. Releasing the document
+     * there threw the `LoroDoc` away and asked the server for a snapshot of what this tab already
+     * had — and took the undo history with it, since a Loro `UndoManager` belongs to the document.
+     */
+    it("hands the same document back to a view that comes straight back for it", () => {
         const lease = store.open(containerId);
         transport.acknowledge(containerId);
+        const doc = lease.handle.doc;
         lease.release();
 
         const again = store.open(containerId);
+        expect(again.handle.doc).toBe(doc);
+        // And nothing was asked of the server: the subscription never lapsed.
+        expect(transport.subscribes(containerId)).toHaveLength(1);
+        expect(transport.sent.filter((message) => message.type === "unsubscribe")).toHaveLength(0);
+        again.release();
+    });
+
+    it("re-opens a container as a fresh document once the hold has passed", () => {
+        const lease = store.open(containerId);
+        transport.acknowledge(containerId);
+        const doc = lease.handle.doc;
+        lease.release();
+        vi.advanceTimersByTime(6_000);
+
+        const again = store.open(containerId);
+        expect(again.handle.doc).not.toBe(doc);
         expect(transport.subscribes(containerId)).toHaveLength(2);
         // Forgotten means forgotten: nothing to resume from, so no version vector is offered.
         expect(transport.subscribes(containerId)[1]).not.toHaveProperty("version");

@@ -235,3 +235,4 @@ Nothing outstanding.
 | [0202](0202-a-page-collects-its-parts-when-the-text-lets-go.md)                | A page collects its parts when its text lets go of them                                                  | accepted   |
 | [0203](0203-undo-is-a-stack-in-the-window.md)                                  | Undo is a stack in the window, and the server holds no state for it                                      | accepted   |
 | [0204](0204-the-assistants-edit-is-yours-to-take-back.md)                      | The assistant's edit into a document you have open is yours to take back                                 | accepted   |
+| [0205](0205-a-pages-undo-order-outlives-its-view.md)                           | A page's undo order belongs to the page, not to the view drawing it                                      | accepted   |

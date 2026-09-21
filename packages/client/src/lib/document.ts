@@ -44,6 +44,20 @@ const flushDelayMs = 5;
 const maxFlushDelayMs = 50;
 /** Presence is last-write-wins, so throttling it drops intermediate states rather than delaying them. */
 const presenceThrottleMs = 50;
+/**
+ * How long a document stays open after the last holder lets go of it.
+ *
+ * **Because a view being rebuilt is not a document being closed.** Splitting a pane, dragging a tab
+ * to another column and opening the assistant beside a document all tear the view down and put an
+ * identical one up in the same breath — and without this, that released the document, threw the
+ * `LoroDoc` away, and asked the server for a fresh snapshot of something this tab already had. The
+ * undo history went with it, because a Loro `UndoManager` belongs to the document: everything typed
+ * before the layout moved became unreachable by Ctrl-Z (ADR 0205).
+ *
+ * Short enough that a tab really closed is unsubscribed while somebody is still looking at the thing
+ * that replaced it, and long enough for a remount, which is immediate.
+ */
+const holdAfterReleaseMs = 5_000;
 
 export type DocumentStatus = "opening" | "open" | "forbidden" | "deleted";
 
@@ -101,6 +115,8 @@ interface Entry {
     /** There may be local ops beyond {@link sent} that no flush has managed to ship yet. */
     dirty: boolean;
     flushTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Counting down to {@link DocumentStore.close}, or absent while somebody holds this. */
+    closing: ReturnType<typeof setTimeout> | undefined;
     /** Wall clock by which a pending flush must happen regardless of further keystrokes. */
     flushDeadline: number | undefined;
     stopLocalUpdates: () => void;
@@ -153,6 +169,12 @@ export class DocumentStore {
      */
     open(containerId: string): DocumentLease {
         const entry = this.entries.get(containerId) ?? this.create(containerId);
+        if (entry.closing !== undefined) {
+            // A view rebuilt rather than a document reopened: this is the same `LoroDoc`, the same
+            // subscription and the same undo history, and nothing had to be fetched to say so.
+            clearTimeout(entry.closing);
+            entry.closing = undefined;
+        }
         entry.refs += 1;
         this.sendSubscribe(entry);
 
@@ -221,6 +243,7 @@ export class DocumentStore {
             sent: doc.oplogVersion(),
             dirty: false,
             flushTimer: undefined,
+            closing: undefined,
             flushDeadline: undefined,
             stopLocalUpdates: () => {},
             remoteListeners: new Set(),
@@ -251,6 +274,17 @@ export class DocumentStore {
             // down there is nowhere to put them and the document is about to be forgotten — an
             // offline edit only survives a close if something reconnects first.
             this.flush(entry);
+        }
+        // Not yet: see {@link holdAfterReleaseMs}. Everything below stays true of a document nobody
+        // is holding, and a view that comes back within the hold takes it over as it stands.
+        entry.closing = setTimeout(() => this.close(entry), holdAfterReleaseMs);
+    }
+
+    /** The document really is finished with: nothing is holding it and nothing came back for it. */
+    private close(entry: Entry): void {
+        entry.closing = undefined;
+        if (entry.refs > 0) {
+            return;
         }
         entry.stopLocalUpdates();
         clearTimeout(entry.flushTimer);

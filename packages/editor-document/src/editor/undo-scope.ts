@@ -92,15 +92,30 @@ export interface UndoStep {
 interface Registries {
     hubs: WeakMap<LoroDoc, UndoHub>;
     scopes: WeakMap<Element, PageScope>;
+    /** The same scopes, by container, so that one survives its view being rebuilt. See {@link scopeFor}. */
+    pages: Map<string, PageScope>;
     /** See {@link asIncoming}: set only for the duration of one `import`, never across a tick. */
     incoming?: IncomingWrite;
 }
 
 const REGISTRY = "__noteUndoRegistry__";
 
+/**
+ * The registries, filled in one field at a time.
+ *
+ * Not `??= { … }` as a whole, because **the bundles sharing this object are not always the same
+ * build**: a plugin's assets are cached by content hash and the shell caches itself (ADR 0039), so a
+ * window can hold one copy of this module from before an upgrade and one from after. Whichever runs
+ * first makes the object, and a field the other one added would then be missing rather than empty —
+ * which is a `TypeError` inside a keystroke, in the half of the product nobody would think to look at.
+ */
 function registries(): Registries {
-    const global = globalThis as unknown as Record<string, Registries | undefined>;
-    return (global[REGISTRY] ??= { hubs: new WeakMap(), scopes: new WeakMap() });
+    const global = globalThis as unknown as Record<string, Partial<Registries> | undefined>;
+    const registry = (global[REGISTRY] ??= {});
+    registry.hubs ??= new WeakMap();
+    registry.scopes ??= new WeakMap();
+    registry.pages ??= new Map();
+    return registry as Registries;
 }
 
 /**
@@ -336,17 +351,60 @@ export function pageRootOf(node: Node): Element | undefined {
     return undefined;
 }
 
-/** The one stack for this page, made on first use and kept for as long as the element lives. */
+/**
+ * How many pages keep their order after their view has gone. See {@link scopeFor}.
+ *
+ * A bound rather than a tuning knob: an entry is a few references and the cost is trivial, but a map
+ * keyed by a string cannot collect itself, and a window that is open for a working week (ADR 0039)
+ * would otherwise accumulate one per page anybody ever opened in it.
+ */
+const remembered = 16;
+
+/**
+ * The one stack for this page — **the page, not the element that happens to be drawing it**.
+ *
+ * It was keyed by the element alone, and that made the order as short-lived as the view. Anything
+ * that rebuilds a view starts one: opening the assistant beside a document puts the document in a
+ * column, which re-mounts it, and everything typed before that became unreachable by Ctrl-Z while the
+ * document's own manager still held every step of it. Measured in a browser on 2026-09-21, while
+ * writing the test for ADR 0204 — which had to be arranged around it to pass.
+ *
+ * So the container is the key where there is one, and the element is only the fast path. Two views of
+ * the same page then share an order, which is what they should do and very nearly what they did
+ * already: the undo manager belongs to the *document*, so a second view of it has always taken back
+ * what was typed in the first.
+ *
+ * Without a container id — a composer, an editor in a test — it stays per element, which is the
+ * behaviour those had.
+ */
 export function scopeFor(root: Element | undefined): PageScope | undefined {
     if (!root) {
         return undefined;
     }
-    const { scopes } = registries();
-    const existing = scopes.get(root);
+    const registry = registries();
+    const existing = registry.scopes.get(root);
     if (existing) {
         return existing;
     }
-    const scope = new PageScope();
-    scopes.set(root, scope);
+    const container = root.getAttribute("data-note-container") ?? undefined;
+    const scope = container === undefined ? new PageScope() : scopeOfContainer(registry, container);
+    registry.scopes.set(root, scope);
+    return scope;
+}
+
+/** The order this container's page already had, or a new one; least recently used goes first. */
+function scopeOfContainer(registry: Registries, container: string): PageScope {
+    const { pages } = registry;
+    const scope = pages.get(container) ?? new PageScope();
+    // Re-inserted rather than left where it was: a `Map` keeps insertion order, so this is what makes
+    // the first key the one nobody has looked at for longest.
+    pages.delete(container);
+    pages.set(container, scope);
+    for (const oldest of pages.keys()) {
+        if (pages.size <= remembered) {
+            break;
+        }
+        pages.delete(oldest);
+    }
     return scope;
 }

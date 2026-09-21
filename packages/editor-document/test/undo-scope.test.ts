@@ -36,9 +36,13 @@ function open(doc: LoroDoc, text: (doc: LoroDoc) => LoroText, page?: HTMLElement
     return view;
 }
 
-function page(): HTMLElement {
+/** A page, as the shell marks one: the container it is drawing, and the mark that it is a page. */
+function page(container?: string): HTMLElement {
     const element = document.createElement("div");
     element.setAttribute("data-note-page", "");
+    if (container !== undefined) {
+        element.setAttribute("data-note-container", container);
+    }
     document.body.append(element);
     return element;
 }
@@ -212,6 +216,61 @@ describe("one page, two documents", () => {
 
         undo(proseView);
         expect(documentText(prose).toString()).toBe("");
+    });
+});
+
+/**
+ * **The order belongs to the page, not to the element drawing it** (ADR 0205).
+ *
+ * Anything that rebuilds a view starts a new element, and the scope used to be keyed by the element
+ * alone — so opening the assistant beside a document, which puts the document in a column, left
+ * everything typed before it unreachable by Ctrl-Z while the document's own manager still held every
+ * step of it.
+ */
+describe("a page whose view is rebuilt", () => {
+    /** The layout changed around it: same container, same document, a new host and a new editor. */
+    function rebuild(host: HTMLElement, view: EditorView): void {
+        view.destroy();
+        views.splice(views.indexOf(view), 1);
+        host.remove();
+    }
+
+    it("can still take back what was typed before the view was replaced", () => {
+        const doc = made("");
+        const host = page("container-1");
+        const before = open(doc, documentText, host);
+        type(before, 0, "typed before the layout changed");
+        rebuild(host, before);
+
+        const after = open(doc, documentText, page("container-1"));
+        undo(after);
+        expect(documentText(doc).toString()).toBe("");
+    });
+
+    it("keeps two pages apart, however often either is rebuilt", () => {
+        const one = made("");
+        const two = made("");
+        const oneView = open(one, documentText, page("container-1"));
+        const twoView = open(two, documentText, page("container-2"));
+        type(oneView, 0, "first page");
+        type(twoView, 0, "second page");
+
+        undo(open(one, documentText, page("container-1")));
+        expect(documentText(one).toString()).toBe("");
+        expect(documentText(two).toString()).toBe("second page");
+    });
+
+    /** No container to be keyed by — a composer, an editor in a test — and the element is the key. */
+    it("starts a new order for a page that is not a container", () => {
+        const doc = made("");
+        const host = page();
+        const before = open(doc, documentText, host);
+        type(before, 0, "typed before");
+        rebuild(host, before);
+
+        const after = open(doc, documentText, page());
+        undo(after);
+        expect(documentText(doc).toString()).toBe("typed before");
     });
 });
 

@@ -118,13 +118,11 @@ further: it costs the scope nothing to hold something that is not a Loro manager
   the same is true of one document drawn twice on one page.
 - **The mock provider gained `append <id> <text>`** so that this path can be driven in a browser test
   without a model in the loop — for the same reason it gained `create ` when approvals arrived.
-- **A view that is re-mounted starts a new order, and that is older than this ADR.** `PageScope` is
-  keyed by the page's **element** (ADR 0084), so anything that rebuilds the view — opening the
-  assistant beside a document does exactly that, since it puts the document in a column — leaves the
-  steps recorded before it in a scope nothing points at any more. The document's own manager still
-  holds them and Ctrl-Z can no longer reach them. Found while writing `e2e/undo.spec.ts` for this, not
-  caused by it; worth fixing on its own terms (the key would have to be the page's container, not its
-  element) and not fixed here.
+- **A view that is re-mounted used to start a new order**, which is older than this ADR and was found
+  while writing `e2e/undo.spec.ts` for it: opening the assistant beside a document puts the document
+  in a column, which rebuilds the view, and everything typed before that became unreachable by Ctrl-Z.
+  [ADR 0205](0205-a-pages-undo-order-outlives-its-view.md) fixes it on its own terms, and this test
+  was written the other way round until it did.
 - **If the label is ever dropped from the frame, the feature silently stops**, and nothing else
   breaks. That is the shape to keep: everything here degrades to "the assistant's edit is somebody
   else's", which is what the product did before this ADR.

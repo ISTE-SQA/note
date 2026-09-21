@@ -324,23 +324,25 @@ test.describe("taking a change to the tree back", () => {
         // conversation.
         await resetWorkspaces(page, admin);
         await page.goto(`/c/${id}`);
-        await expect(page.locator(".cm-content").first()).toBeVisible({ timeout: 20_000 });
+        // The only editor on screen until the conversation opens beside it, and not yet inside a
+        // layout instance — which is why it is found twice, the second time by where it ends up.
+        const opened = page.locator(".cm-content").first();
+        await expect(opened).toBeVisible({ timeout: 20_000 });
+        await opened.click();
+        await page.keyboard.type(mine);
+        await expect(opened).toContainText(mine);
 
-        // **The agent first, and then the typing.** Opening it puts the document in a column beside
-        // the conversation, which re-mounts the view — and a page's order of steps is that view's
-        // (ADR 0084 keys it by the element). Typing afterwards is the sequence this test is about.
+        // **Then the assistant, which puts the document in a column and rebuilds the view.** The
+        // order of steps survives that since ADR 0205; before it, everything above this line became
+        // unreachable here and this test had to be written the other way round.
         await page.getByTestId("corner-agent").click();
         const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");
         await expect(panel).toBeVisible();
         await panel.getByTestId("agent-new").click();
-
         const content = page
             .locator("[data-testid=layout-instance][data-visible]:not([data-kind=chat]) .cm-content")
             .first();
-        await expect(content).toBeVisible({ timeout: 20_000 });
-        await content.click();
-        await page.keyboard.type(mine);
-        await expect(content).toContainText(mine);
+        await expect(content).toContainText(mine, { timeout: 20_000 });
 
         // `append <id> <text>` is the mock provider's way of making one edit_container call with no
         // model in the loop; changing anything asks first (ADR 0035), and this is a change.

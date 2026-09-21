@@ -89,11 +89,24 @@ step on the page's stack, beside the sentence you typed before it and in the sam
 - The mock provider gained `append <id> <text>`, so `e2e/undo.spec.ts` can drive one assistant edit
   into an open document with no model in the loop.
 
-**Found while testing it, and not caused by it:** a view that is re-mounted starts a **new page
-scope**, because ADR 0084 keys it by the page's element — so opening the assistant beside a document
-(which puts the document in a column) leaves everything typed before it unreachable by Ctrl-Z, while
-the document's own manager still holds it. Fixing it means keying the scope by the page's container
-rather than its element. Worth doing; not done here.
+**2026-09-21 — and a view being rebuilt no longer loses what you typed into it (ADR 0205).**
+
+Found while writing the browser test above — which had to open the assistant _before_ typing anything
+to pass. Opening it beside a document puts the document in a column, which rebuilds the view, and two
+separate things were keyed to that view's life:
+
+- **The order of steps.** `PageScope` was keyed by the page's element. It is now keyed by the
+  container the element is drawing (`data-note-container`, which the shell already sets), with the
+  element as the fast path and the sixteen most recent pages remembered — a `Map` of strings cannot
+  collect itself, and the target is a window left open for a working week.
+- **The document itself**, which is the half that made the first one look like the whole story. The
+  view released its lease, the `DocumentStore` dropped the `LoroDoc` and the next mount asked the
+  server for a fresh snapshot of what the tab already had — and the undo history went with it, since a
+  Loro `UndoManager` belongs to the document. A released document is now **held for five seconds**
+  before it is really closed, so a remount takes over the one it had, subscription and all.
+
+Measured in a browser both times: the hub the page's stack pointed at reported `views=0` after the
+remount, which is what said the document had been thrown away rather than merely re-drawn.
 
 **2026-09-21 — a picture in a page is a picture, and a page collects the parts it stops holding
 (ADR 0200, ADR 0202).**

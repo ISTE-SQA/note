@@ -136,23 +136,34 @@ const folderRole = ref<FolderRole>();
  * answers — which strikes nobody out, so the first paint of `Sent` is a sender's name for a moment
  * rather than a blank column.
  */
-const mine = ref("");
+const myAddress = ref("");
 /**
  * Which read of the folder is the current one. Folders are clicked faster than two requests answer,
  * and the loser of that race must not leave its role and its address on the winner's list.
  */
 let folderRead = 0;
+/**
+ * The same two facts as something a listing can **wait** for.
+ *
+ * Which folder this is decides what a row says, so a page described before the answer arrives is a
+ * page of wrong rows — and the listing starts on mount while this is still two requests away. The
+ * promise is per folder and never rejects: a folder that cannot be read leaves the role unset, which
+ * every reader here already treats as "an ordinary folder".
+ */
+let folderReady: Promise<void> = Promise.resolve();
 watch(
     folderId,
-    async (id) => {
+    (id) => {
         const attempt = (folderRead += 1);
-        const folder = await props.ctx.containers.get(id).catch(() => undefined);
-        const address = folder ? await ownAddress(props.ctx, folder).catch(() => "") : "";
-        if (attempt !== folderRead) {
-            return;
-        }
-        folderRole.value = folder ? roleOf(folder) : undefined;
-        mine.value = address;
+        folderReady = (async () => {
+            const folder = await props.ctx.containers.get(id).catch(() => undefined);
+            const address = folder ? await ownAddress(props.ctx, folder).catch(() => "") : "";
+            if (attempt !== folderRead) {
+                return;
+            }
+            folderRole.value = folder ? roleOf(folder) : undefined;
+            myAddress.value = address;
+        })();
     },
     { immediate: true }
 );
@@ -173,12 +184,12 @@ function party(row: Row): RowParty {
 
 /** The row's first column: the sender, or the other party in a folder of our own mail. */
 function labelFor(row: Row): string {
-    return namesRecipient.value ? partyLabel(party(row), mine.value) : row.from;
+    return namesRecipient.value ? partyLabel(party(row), myAddress.value) : row.from;
 }
 
 /** The circle beside it, of whoever that column names. */
 function avatarFor(row: Row): Pick<MessageInfo, "from" | "fromName"> | undefined {
-    return namesRecipient.value ? (partyAvatar(party(row), mine.value) ?? row.info) : row.info;
+    return namesRecipient.value ? (partyAvatar(party(row), myAddress.value) ?? row.info) : row.info;
 }
 const emptying = ref(false);
 
@@ -489,10 +500,35 @@ function describeMessage(container: Container): Row {
 async function describeThread(thread: Container): Promise<Row> {
     const stored = readSummary(thread);
     if (stored) {
-        return rowFor(thread, stored);
+        return rowFor(thread, await answering(stored));
     }
     const page = await props.ctx.containers.children(thread.id, { limit: 200 });
     return rowFor(thread, summarise(page.items));
+}
+
+/**
+ * The stored summary, with the recipients read back where this folder needs them and it has none.
+ *
+ * `ThreadSummary.latest` gained `to` after most summaries in any real mailbox were written, and a
+ * summary is only rewritten when something happens in the conversation. So without this, `Sent` on an
+ * established account goes on drawing the fallback — the account's own address, on every row — until
+ * the mirror happens to touch each thread, which for an exchange that ended in March is never. The
+ * change would be invisible exactly where it was asked for.
+ *
+ * One `get` of the one message the row is already drawn from, not a listing of the conversation: the
+ * summary names it. That is the cost `Sent` already pays per row for the links in it (`describeLink`),
+ * and it is bounded twice over — only in the two folders that name a recipient, and only for a summary
+ * written before they did, so it stops happening as the mirror catches up. A message that answers with
+ * no recipients at all is left alone rather than re-read on every pass.
+ */
+async function answering(summary: ThreadSummary): Promise<ThreadSummary> {
+    const latest = summary.latest;
+    if (!namesRecipient.value || !latest || latest.to.length > 0) {
+        return summary;
+    }
+    const message = await maybeContainer(props.ctx.containers, latest.id);
+    const to = message ? readMessage(message).to : [];
+    return to.length > 0 ? { ...summary, latest: { ...latest, to } } : summary;
 }
 
 /** One conversation's row, out of the summary — however that summary was arrived at. */
@@ -565,6 +601,10 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     const collected: Row[] = [];
     let cursor: string | undefined;
     try {
+        // Which folder this is decides what every row says, and the listing starts on mount while that
+        // is still two requests away. Waited for here rather than guarded at each row, because a page
+        // described before the answer arrives is a page that has to be described again.
+        await folderReady;
         for (let page = 0; page < wanted; page += 1) {
             const got = await fetchPage(cursor);
             if (mine !== listing) {

@@ -633,8 +633,9 @@ test.describe("the shell", () => {
         // Narrow, so that four tabs are far more than the strip can hold — a tab is capped at 13rem,
         // so the overflow here is several tabs wide however wide the sidebar happens to have been
         // left. Cheaper than opening the dozen it would take at the default width, and the overflow
-        // is the whole subject.
-        await page.setViewportSize({ width: 560, height: 720 });
+        // is the whole subject. Not below 768, where the phone's shell takes over and there is no
+        // strip at all (ADR 0210).
+        await page.setViewportSize({ width: 800, height: 720 });
         await openFixtures(page, titles[0]!);
         // Double-clicked, because a preview tab is replaced by the next one rather than joining it.
         for (const title of titles) {

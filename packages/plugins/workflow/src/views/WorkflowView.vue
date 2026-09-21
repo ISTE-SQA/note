@@ -16,7 +16,7 @@ import {
 } from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
-import { Maximize, Play, Sparkles } from "@lucide/vue";
+import { Maximize, PanelBottom, Play, Sparkles, X } from "@lucide/vue";
 import type { ContainerContext } from "@note/plugin-api";
 import type { ContainerPicking } from "@note/ui/schema-form";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -140,6 +140,20 @@ type Panel = "add" | "step" | "runs";
 const panel = ref<Panel>("add");
 
 /**
+ * Below this the panel is a sheet over the lower part of the pane rather than a column beside it.
+ *
+ * Beside the canvas it is 320px, which on a phone left the graph a strip 70px wide to be edited in.
+ * As a sheet it is only there when asked for — the toolbar's button, or tapping a box, which opens
+ * its properties — and tapping empty canvas puts it away again, so the graph gets the whole pane
+ * whenever nobody is using the panel.
+ */
+const SHEET_BELOW = 640;
+const paneWidth = ref(Number.POSITIVE_INFINITY);
+const narrow = computed(() => paneWidth.value < SHEET_BELOW);
+const sheetOpen = ref(false);
+const panelShown = computed(() => !narrow.value || sheetOpen.value);
+
+/**
  * Switching tabs by hand, which is not the same as the panel changing.
  *
  * Both selections are **drawn on the canvas** — a selected step has a ring, a selected run replays its
@@ -181,12 +195,26 @@ function selectNode(nodeId: string): void {
     selectedEdgeId.value = undefined;
     selectedRunId.value = undefined;
     panel.value = "step";
+    sheetOpen.value = true;
     focusCanvas();
 }
 
 const starting = ref(false);
 const simulating = ref(false);
 const root = ref<HTMLElement>();
+
+const resizes = new ResizeObserver((entries) => {
+    paneWidth.value = entries[0]?.contentRect.width ?? paneWidth.value;
+});
+watch(root, (element, previous) => {
+    if (previous) {
+        resizes.unobserve(previous);
+    }
+    if (element) {
+        resizes.observe(element);
+    }
+});
+onBeforeUnmount(() => resizes.disconnect());
 
 const graph = useWorkflowGraph(props.ctx, containerId, templates, containerTypes);
 const context = computed<NodeContext>(() => ({
@@ -823,7 +851,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
     <div
         ref="root"
         class="bg-background flex w-full outline-none"
-        :class="quoted ? 'aspect-[16/10] max-h-[70vh] min-h-56' : 'h-full min-h-0'"
+        :class="[quoted ? 'aspect-[16/10] max-h-[70vh] min-h-56' : 'h-full min-h-0', narrow && 'flex-col']"
         tabindex="-1"
         :data-quoted="quoted ? '' : undefined"
         data-testid="workflow-view"
@@ -832,7 +860,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         @keydown="onKeydown"
     >
         <!-- The canvas, which is also a drop target: see `onCanvasDrop`. -->
-        <div class="relative min-w-0 flex-1" @dragover="onCanvasDragOver" @drop="onCanvasDrop">
+        <div class="relative min-h-0 min-w-0 flex-1" @dragover="onCanvasDragOver" @drop="onCanvasDrop">
             <!--
                 Mounted only once the graph has arrived.
                 
@@ -863,6 +891,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 @pane-click="
                     selectedNodeId = undefined;
                     selectedEdgeId = undefined;
+                    sheetOpen = false;
                     focusCanvas();
                 "
                 @edge-click="selectEdge($event.edge.id)"
@@ -986,6 +1015,24 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 >
                     <Maximize class="size-4" />
                 </Button>
+
+                <!-- On a narrow pane the panel is a sheet, and this is the way to it. -->
+                <Button
+                    v-if="narrow && !quoted"
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Steps and runs"
+                    data-tip="Steps and runs"
+                    data-tip-side="bottom"
+                    data-testid="workflow-panel-toggle"
+                    :aria-expanded="sheetOpen"
+                    :data-selected="sheetOpen || undefined"
+                    class="data-[selected]:bg-accent"
+                    @click="sheetOpen = !sheetOpen"
+                >
+                    <PanelBottom class="size-4" />
+                </Button>
             </div>
 
             <!--
@@ -1012,7 +1059,13 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         <!-- The panel is chrome: tabs, a catalogue of steps to drag out, and the app's own sentences
              about the one that is selected. What a person types into it is a field, and a field says
              `user-select: text` for itself (`@note/ui/base.css`). -->
-        <aside v-if="!quoted" class="border-border flex w-80 shrink-0 select-none flex-col border-l">
+        <aside
+            v-if="!quoted"
+            v-show="panelShown"
+            class="border-border flex shrink-0 select-none flex-col"
+            :class="narrow ? 'h-[55%] w-full border-t' : 'w-80 border-l'"
+            data-testid="workflow-panel"
+        >
             <!--
                 The shell's tabs, not three buttons wearing an underline. They were hand-rolled here
                 and nowhere else in the product, so they were the one tab strip with no roving focus,
@@ -1023,16 +1076,28 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
             -->
             <Tabs
                 :model-value="shown"
-                class="shrink-0 gap-0 p-2 pb-0"
+                class="shrink-0 flex-row items-center gap-1 p-2 pb-0"
                 @update:model-value="show($event as 'add' | 'step' | 'runs')"
             >
-                <TabsList class="w-full">
+                <TabsList class="min-w-0 flex-1">
                     <TabsTrigger value="add" data-testid="workflow-tab-add">Add</TabsTrigger>
                     <TabsTrigger value="step" :disabled="!selectedNode" data-testid="workflow-tab-step">
                         Step
                     </TabsTrigger>
                     <TabsTrigger value="runs" data-testid="workflow-tab-runs">Runs</TabsTrigger>
                 </TabsList>
+                <Button
+                    v-if="narrow"
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    class="size-8 shrink-0 text-muted-foreground"
+                    aria-label="Close the panel"
+                    data-testid="workflow-panel-close"
+                    @click="sheetOpen = false"
+                >
+                    <X class="size-4" />
+                </Button>
             </Tabs>
 
             <div class="mt-2 min-h-0 flex-1">

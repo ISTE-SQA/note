@@ -72,7 +72,11 @@ const gap = 8;
 
 function point(template: WorkflowNodeTemplate, event: Event): void {
     const row = event.currentTarget as HTMLElement | null;
-    if (!row) {
+    // A finger has no hover: its `pointerenter`, and the focus its tap gives the row, are the tap
+    // that adds the step, and a card opening under it covered the rows being picked from. Focus from
+    // the keyboard is `:focus-visible` and still opens it.
+    const touched = event instanceof PointerEvent && event.pointerType === "touch";
+    if (!row || touched || (event.type === "focus" && !row.matches(":focus-visible"))) {
         return;
     }
     const box = row.getBoundingClientRect();

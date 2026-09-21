@@ -182,3 +182,44 @@ export function insideEventCard(element: Element | null | undefined): boolean {
     }
     return false;
 }
+
+/** How far a finger may travel and still have tapped, in CSS pixels. */
+const TAP_SLOP = 10;
+
+/**
+ * A finger on a grid, which is a tap or a scroll and is never a drag.
+ *
+ * The grids draw a new event by dragging, and on a touch screen the same movement is how the hours
+ * are scrolled: the browser takes the gesture over and says `pointercancel`, and the half-drawn block
+ * was left on the grid — then made into an event by the next release anywhere. So a touch draws
+ * nothing while it moves. `onTap` is called only when the finger comes up where it went down; a move
+ * past {@link TAP_SLOP}, or the browser claiming the gesture, drops it without a word.
+ */
+export function watchTap(down: PointerEvent, onTap: (up: PointerEvent) => void): void {
+    const { pointerId, clientX, clientY } = down;
+    const move = (event: PointerEvent): void => {
+        if (event.pointerId === pointerId && Math.hypot(event.clientX - clientX, event.clientY - clientY) > TAP_SLOP) {
+            stop();
+        }
+    };
+    const up = (event: PointerEvent): void => {
+        if (event.pointerId !== pointerId) {
+            return;
+        }
+        stop();
+        onTap(event);
+    };
+    const cancel = (event: PointerEvent): void => {
+        if (event.pointerId === pointerId) {
+            stop();
+        }
+    };
+    function stop(): void {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+}

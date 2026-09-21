@@ -4,7 +4,15 @@ import { Button } from "@note/ui/button";
 import { entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, chipTimeClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { anchorOf, untitled, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import {
+    anchorOf,
+    untitled,
+    watchTap,
+    type Anchor,
+    type Draft,
+    type MenuRequest,
+    type Pending
+} from "../lib/interaction";
 import {
     allDayRange,
     formatWhen,
@@ -143,8 +151,13 @@ function beginDrag(day: Date, event: PointerEvent): void {
     if (!props.canEdit || event.button !== 0) {
         return;
     }
-    // A touch drag would otherwise be captured by the cell it started in, and no other cell would
-    // ever hear about the pointer crossing it.
+    if (event.pointerType === "touch") {
+        // A finger scrolls the month; only a tap makes an event, on the day it landed on.
+        watchTap(event, (up) => emit("draft", { title: "", fields: draftFields(day, day), at: anchorOf(up) }));
+        return;
+    }
+    // A pen drag would otherwise be captured by the cell it started in, and no other cell would ever
+    // hear about the pointer crossing it.
     const target = event.target as Element;
     if (target.hasPointerCapture?.(event.pointerId)) {
         target.releasePointerCapture(event.pointerId);
@@ -205,7 +218,15 @@ function addOn(day: Date, event: MouseEvent): void {
 // Released anywhere: a drag that ends outside the grid still means the span it covered, and one that
 // ends over the shell's chrome must not leave the grid thinking a button is still down.
 window.addEventListener("pointerup", endDrag);
-onBeforeUnmount(() => window.removeEventListener("pointerup", endDrag));
+// Taken away by the browser rather than released: nothing was chosen.
+const cancelDrag = (): void => {
+    drag.value = null;
+};
+window.addEventListener("pointercancel", cancelDrag);
+onBeforeUnmount(() => {
+    window.removeEventListener("pointerup", endDrag);
+    window.removeEventListener("pointercancel", cancelDrag);
+});
 
 // --- what the lanes hold -------------------------------------------------------------------------
 
@@ -353,7 +374,9 @@ function openDayMenu(day: Date, event: MouseEvent): void {
          drag to span days — so a drag that misses a bar used to paint the weekday names and every
          day number blue. `select-none` here rather than only while a drag is running, which is what
          it used to be, because the selection begins on the gesture that starts the drag. -->
-    <div class="flex min-h-0 flex-1 flex-col select-none">
+    <div
+        class="flex min-h-0 flex-1 flex-col select-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none]"
+    >
         <div class="grid grid-cols-7">
             <div
                 v-for="name in weekdayNames"

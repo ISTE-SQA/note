@@ -2,7 +2,15 @@
 import { entriesOn, entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { anchorOf, untitled, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import {
+    anchorOf,
+    untitled,
+    watchTap,
+    type Anchor,
+    type Draft,
+    type MenuRequest,
+    type Pending
+} from "../lib/interaction";
 import { usesTwelveHourClock } from "@note/ui/date-time";
 import {
     allDayRange,
@@ -160,8 +168,16 @@ function beginDrag(day: Date, event: PointerEvent): void {
     if (target.hasPointerCapture?.(event.pointerId)) {
         target.releasePointerCapture(event.pointerId);
     }
-    columnRect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const at = timeAt(day, event.clientY, columnRect);
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = timeAt(day, event.clientY, rect);
+    if (event.pointerType === "touch") {
+        // A finger scrolls the hours; only a tap makes an event, an hour from where it landed.
+        watchTap(event, (up) =>
+            emit("draft", { title: "", fields: timedRange(at, new Date(at.getTime() + 3_600_000)), at: anchorOf(up) })
+        );
+        return;
+    }
+    columnRect = rect;
     drag.value = { day, from: at, to: at };
 }
 
@@ -189,11 +205,20 @@ function endDrag(event: PointerEvent): void {
     emit("draft", { title: "", fields: timedRange(range.from, to), at: anchorOf(event) });
 }
 
+/** The browser took the pointer away — a pen's scroll, a window losing focus: nothing was drawn. */
+function cancelDrag(): void {
+    drag.value = null;
+    columnRect = null;
+    bandDrag.value = null;
+}
+
 window.addEventListener("pointermove", trackDrag);
 window.addEventListener("pointerup", endDrag);
+window.addEventListener("pointercancel", cancelDrag);
 onBeforeUnmount(() => {
     window.removeEventListener("pointermove", trackDrag);
     window.removeEventListener("pointerup", endDrag);
+    window.removeEventListener("pointercancel", cancelDrag);
 });
 
 // --- the all-day band ----------------------------------------------------------------------------
@@ -202,6 +227,10 @@ const bandDrag = ref<{ from: Date; to: Date } | null>(null);
 
 function beginBandDrag(day: Date, event: PointerEvent): void {
     if (!props.canEdit || event.button !== 0) {
+        return;
+    }
+    if (event.pointerType === "touch") {
+        watchTap(event, (up) => emit("draft", { title: "", fields: allDayRange(day, day), at: anchorOf(up) }));
         return;
     }
     const target = event.target as Element;
@@ -389,7 +418,9 @@ onMounted(() => {
 <template>
     <!-- Chrome, not text, for the reason `MonthGrid` states: the whole grid is a pointer surface, and
          the selection a drag paints starts before the drag does. -->
-    <div class="flex min-h-0 flex-1 flex-col select-none">
+    <div
+        class="flex min-h-0 flex-1 flex-col select-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none]"
+    >
         <div class="grid" :class="track">
             <div class="px-2 py-1 text-right text-[0.6875rem] text-muted-foreground"></div>
             <!-- The weekday quietly over the number, and today's number in the same filled disc the

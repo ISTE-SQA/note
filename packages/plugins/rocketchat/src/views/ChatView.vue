@@ -16,7 +16,7 @@ import { readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
 import { drawnIndexOf, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
-import { copyRoomLink, markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
+import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { everyChild } from "@note/plugin-api";
@@ -837,11 +837,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                         >
                             <component :is="ctx.ui.icon(action.icon)" class="size-4 text-muted-foreground" />
                             {{ action.name }}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem @select="copyRoomLink(ctx, menuRoom.container)">
-                            <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
-                            Copy link
                         </ContextMenuItem>
                     </ContextMenuContent>
                 </ContextMenu>

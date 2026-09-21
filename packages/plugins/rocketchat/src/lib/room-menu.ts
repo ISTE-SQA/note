@@ -1,4 +1,3 @@
-import { containerUrl } from "@note/editor-document";
 import { permissionAtLeast, type Container, type PermissionLevel } from "@note/protocol";
 import type { ContainerContext } from "@note/plugin-api";
 import { manifest } from "../../manifest.js";
@@ -84,19 +83,6 @@ export async function markRoomRead(ctx: ContainerContext, room: Container): Prom
         await ctx.rpc({ containerId: room.id, action: "read" });
     } catch (error) {
         ctx.ui.toast("Could not mark the room as read", {
-            kind: "error",
-            description: error instanceof Error ? error.message : String(error)
-        });
-    }
-}
-
-/** The room's address in this product — the `/c/<id>` a document, a mail or another chat can follow. */
-export async function copyRoomLink(ctx: ContainerContext, room: Container): Promise<void> {
-    try {
-        await navigator.clipboard.writeText(containerUrl(room.id));
-        ctx.ui.toast("Link copied", { kind: "success" });
-    } catch (error) {
-        ctx.ui.toast("Could not copy the link", {
             kind: "error",
             description: error instanceof Error ? error.message : String(error)
         });

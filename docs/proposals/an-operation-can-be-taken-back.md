@@ -75,12 +75,11 @@ a week-long trash entry naming something the person never meant to keep — whic
 - **Undo dies with the window.** A reload, a crash, a second device: the stack is gone. This is what
   every editor does, it is what the text half already does (a Loro `UndoManager` is per session and
   in memory), and making the structure half behave differently from the text half would be the
-  surprising choice rather than the safe one.
-- **No "undo what the assistant just did" for free.** The agent runs on the server and the window
-  never made those calls. That is the one phase below that needs something else, and it can be built
-  on the chat turn's own record rather than on a general journal.
-- **No audit trail.** There was never going to be one here anyway: a journal for undo and a journal
-  for "who did what" are different retentions, different permissions and different tables.
+  surprising choice rather than the safe one. **Accepted, and less of a cost than it looks**: the
+  thing this is for is a desktop app somebody leaves open for days (ADR 0039), where "the life of the
+  window" is the life of the working week.
+- **Nothing can be taken back that this window did not watch happen.** Which is the wanted
+  behaviour, not a gap — see _Phase 4_.
 
 **What it gains beyond the saved code:** it works offline, because a compensating call queues in the
 outbox exactly as the original did; and "undo on my phone took back what my laptop did" is
@@ -164,27 +163,45 @@ Note what Phase 3 does **not** have to cover, thanks to ADR 0202: a picture past
 dropped into it, a table made on it. Those are collected and restored by the reference, so the text
 step alone is already the whole undo. Phase 3 is for the gestures where that is not true.
 
-## Phase 4 — undoing a turn of the assistant's (≈2 days)
+## Phase 4 — what the assistant did to something you are looking at (≈2 days)
 
-The one thing the window cannot do by itself, because it never made the calls. The agent already
-tracks what it made in a conversation (`ctx.own` in `packages/server/src/agent/operations/`), and a
-turn already has a row of its own: hang the list of containers it created, moved or deleted off
-**that**, and offer "undo this turn" in the chat where the turn is. A record scoped to a turn, with
-the turn's retention and the turn's permissions — not a general journal, and not a precedent for one.
+**There is no "undo the assistant's turn" feature, and there should not be.** What was asked for is
+narrower and better: _"only if the thing is open — and then the regular undo/redo log should capture
+it"_. An edit you watched arrive in a document you had open is part of the sequence of things that
+happened to that document in front of you, and Ctrl-Z is what walks back through that sequence.
+
+**It does not work that way today, in either half**, and the reason is worth understanding before
+changing it:
+
+- **Text.** A Loro `UndoManager` is _per peer_ — it records the local peer's operations and
+  deliberately leaves everybody else's alone, which is the whole reason two people can type in one
+  paragraph. The assistant writes through the server as another peer, so its edits are somebody
+  else's as far as the stack is concerned.
+- **Structure.** The stack holds calls _this window made_, and the window made none of these.
+
+So this phase is one rule, applied twice: **an assistant's write, into a container this window has
+open, is recorded as this window's own step.** For text, capture the diff the incoming update
+produced and push a `Reversible` that reverses it; for structure, turn the change frame into the same
+thing. The constraint is the entire design, and it must be stated in the ADR: **only the assistant's
+writes, and only while the container is open.** Widen it to a colleague's edits and Ctrl-Z starts
+taking back other people's typing, which is the one thing per-peer undo exists to prevent.
+
+Do it last. It is the only part that needs a rule about _whose_ edit an edit is, and the first three
+phases are worth having whatever is decided here.
 
 ## When to come back for a server-side journal
 
-Write it down so the door is not lost. Three things would call for one, and none of them has been
-asked for:
+Write it down so the door is not lost. Two things would call for one, and neither has been asked for:
 
-- undo that survives a reload or crosses devices;
-- undo by somebody other than the person who did it (an administrator putting back what a colleague
-  deleted);
-- an audit trail — which is a different feature with a different retention, and should not be smuggled
-  in as an undo table.
+- undo that survives a reload or crosses devices — explicitly **not** wanted: the target is a desktop
+  app that stays open, and a stack that outlived the window would be a different feature wearing the
+  same keystroke;
+- undo by somebody other than the person who did it — an administrator putting back what a colleague
+  deleted, which is a permissions feature and not this one.
 
-If two of the three ever arrive together, the first draft of this file is in the git history and the
-schema in it still stands.
+An audit trail is **not** on that list and should never be smuggled in as an undo table: different
+retention, different permissions, different readers. If a journal is ever wanted anyway, the first
+draft of this file is in the git history and the schema in it still stands.
 
 ## The hard parts
 

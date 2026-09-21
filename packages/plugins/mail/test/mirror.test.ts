@@ -731,7 +731,104 @@ describe("a conversation across folders", () => {
 
         const pointsAt = platform.containers.get(link.linkTo!)!;
         expect(platform.containers.get(link.id)!.sourceUpdatedAt).toBe((pointsAt.config as { date?: string }).date);
-        expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(1);
+        expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(2);
+    });
+
+    it("finishes dating conversations whose summaries predate the first date, and then writes nothing", async () => {
+        // Production, v1.0.15: 1,871 of 1,941 conversations carried a summary written before it
+        // recorded `first`, and a start the migration had backfilled. The repair read that silence as
+        // a disagreement, rewrote the same two hundred rows every minute for ten hours, and never
+        // reached the conversation behind them whose date really was wrong.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([{ path: "INBOX", messages: [message(1, "Quokka sighting")] }]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const inbox = ofType(platform, "mail-folder")[0]!;
+
+        const conversation = (index: number, stored: string, said: string): Container =>
+            platform.make({
+                type: "mail-thread",
+                parentId: inbox.id,
+                title: `Old ${index}`,
+                config: {
+                    threadKey: `<old-${index}@note.test>`,
+                    summary: {
+                        count: 1,
+                        unread: false,
+                        drafts: 0,
+                        latest: {
+                            id: `m${index}`,
+                            from: "bob@note.test",
+                            fromName: "Bob",
+                            to: [],
+                            date: said,
+                            preview: ""
+                        }
+                    }
+                },
+                sourceCreatedAt: stored,
+                sourceUpdatedAt: stored
+            });
+        for (let index = 0; index < 250; index += 1) {
+            // The same instant written another way, which is how the platform reads its column back.
+            const said = new Date(Date.UTC(2020, 0, 1, 0, index)).toISOString();
+            conversation(index, said.replace(".000Z", "Z"), said);
+        }
+        // Behind all of them: a conversation a reply was joined into without its dates moving.
+        const behind = conversation(250, "2026-09-18T17:42:17.000Z", "2026-09-20T16:14:11.000Z");
+        await platform.client.updateContainer(account.id, {
+            config: {
+                ...(platform.containers.get(account.id)!.config as Record<string, unknown>),
+                threadDatesMended: 0
+            }
+        });
+
+        const written: string[] = [];
+        const update = platform.client.updateContainer.bind(platform.client);
+        platform.client.updateContainer = (async (id: string, patch: never) => {
+            written.push(id);
+            return update(id, patch);
+        }) as typeof platform.client.updateContainer;
+
+        await mirror.syncAccount(account.id);
+        expect(platform.containers.get(behind.id)!.sourceUpdatedAt).toBe("2026-09-20T16:14:11.000Z");
+        expect((platform.containers.get(account.id)!.config as { threadDatesMended?: number }).threadDatesMended).toBe(
+            1
+        );
+
+        written.length = 0;
+        await mirror.syncAccount(account.id);
+        const threads = new Set(ofType(platform, "mail-thread").map((thread) => thread.id));
+        expect(written.filter((id) => threads.has(id))).toEqual([]);
+    });
+
+    it("dates the links the first link repair marked done and left undated", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const answered = "2026-08-21T12:08:43.000Z";
+        const { provider } = fakeMailbox([
+            {
+                path: "INBOX",
+                messages: [message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"], date: answered })]
+            },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        // What v1.0.14 left behind: a link with no dates, and the account marked as if it had them.
+        const link = ofType(platform, "link")[0]!;
+        await platform.client.updateContainer(link.id, { sourceCreatedAt: null, sourceUpdatedAt: null });
+        await platform.client.updateContainer(account.id, {
+            config: { ...(platform.containers.get(account.id)!.config as Record<string, unknown>), linkDatesMended: 1 }
+        });
+
+        await mirror.syncAccount(account.id);
+
+        const pointsAt = platform.containers.get(link.linkTo!)!;
+        expect(platform.containers.get(link.id)!.sourceUpdatedAt).toBe((pointsAt.config as { date?: string }).date);
+        expect((platform.containers.get(account.id)!.config as { linkDatesMended?: number }).linkDatesMended).toBe(2);
     });
 
     it("does not stack up a second link when the same window is read again", async () => {

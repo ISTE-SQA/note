@@ -192,8 +192,12 @@ const MENDED_KEYS = 1;
  * - **1**: links written before {@link linkDates}, which carry the moment the mirror created them.
  *   A folder asked for newest-first — which is how a mail list reads one — put every pointer to a
  *   mail imported this afternoon above mail that actually arrived today.
+ * - **2**: the links the first reading left undated. It marked an account done whether or not its
+ *   writes landed, and the links the conversation-joining repair wrote on the same night were created
+ *   without dates — so a folder kept a handful of mails from August above everything since Sunday,
+ *   with nothing left that would ever look at them again.
  */
-const MENDED_LINK_DATES = 1;
+const MENDED_LINK_DATES = 2;
 
 /**
  * How many rows one pass of a repair writes before leaving the rest to the next.
@@ -222,6 +226,25 @@ function configOf(container: Container): Record<string, unknown> {
 function textAt(container: Container, key: string): string | undefined {
     const value = configOf(container)[key];
     return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Whether the dates a repair would write are the ones already there, compared as instants.
+ *
+ * Only the fields it would write: a summary written before it recorded the first message says
+ * nothing about when a conversation started, and a start the migration backfilled is not a
+ * disagreement with that silence. And as instants, because the platform reads its own column back as
+ * `…T11:00:00.000Z` whatever it was written as (ADR 0184). Either mistake makes a row that is already
+ * right look wrong on every pass — which, under a per-pass bound, is a repair that rewrites the same
+ * two hundred rows every minute and never reaches the rest.
+ */
+function datedAlready(
+    row: { sourceCreatedAt?: string | null; sourceUpdatedAt?: string | null },
+    dates: { sourceCreatedAt?: string; sourceUpdatedAt?: string }
+): boolean {
+    const same = (stored: string | null | undefined, wanted: string | undefined): boolean =>
+        wanted === undefined || (!!stored && Date.parse(stored) === Date.parse(wanted));
+    return same(row.sourceCreatedAt, dates.sourceCreatedAt) && same(row.sourceUpdatedAt, dates.sourceUpdatedAt);
 }
 
 function numberAt(container: Container, key: string): number | undefined {
@@ -1809,11 +1832,7 @@ export class MailMirror {
                 summary = summarise(children);
             }
             const dates = threadDates(summary);
-            if (
-                !dates.sourceUpdatedAt ||
-                (thread.sourceCreatedAt === (dates.sourceCreatedAt ?? null) &&
-                    thread.sourceUpdatedAt === dates.sourceUpdatedAt)
-            ) {
+            if (!dates.sourceUpdatedAt || datedAlready(thread, dates)) {
                 continue;
             }
             looked += 1;
@@ -1877,7 +1896,7 @@ export class MailMirror {
                 continue;
             }
             for (const link of pointers) {
-                if (link.sourceCreatedAt === dates.sourceCreatedAt && link.sourceUpdatedAt === dates.sourceUpdatedAt) {
+                if (datedAlready(link, dates)) {
                     continue;
                 }
                 const wrote = await this.deps.client.updateContainer(link.id, dates).then(

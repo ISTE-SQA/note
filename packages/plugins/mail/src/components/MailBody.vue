@@ -112,8 +112,7 @@ const attachments = computed(() => children.value.filter((child) => !text(child,
  *
  * The detection is the calendar plugin's (`invitation.ts`), and the offer is a bar rather than an
  * action taken quietly, because "there is a date in this mail" is a guess and "put it in my
- * calendar" is a decision. An `.ics` attachment is a good guess; a date in the prose is a weaker one,
- * and the bar says which it is.
+ * calendar" is a decision. Only an `.ics` part counts — a date in the prose is not looked for.
  */
 const detected = ref<DetectedEvent | undefined>();
 const added = ref<string | undefined>();
@@ -175,7 +174,7 @@ async function detect(): Promise<void> {
     detected.value = undefined;
     added.value = undefined;
     recorded.value = "";
-    const found = await detectEvent(props.ctx, props.container, children.value, body.value);
+    const found = await detectEvent(props.ctx, props.container, children.value);
     detected.value = found;
     if (found) {
         // A reply or a cancellation is recorded rather than offered (ADR 0071): it is a statement the
@@ -395,7 +394,7 @@ watch(
         </p>
 
         <!-- The offer, for a date this product does not already have: an invitation from somebody
-             else's client, or a date noticed in the prose. Absent entirely with no calendar plugin. -->
+             else's client. Absent entirely with no calendar plugin. -->
         <div
             v-if="detected && !detected.containerId && !isResponse"
             class="mt-3 flex items-center justify-between gap-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2"
@@ -404,7 +403,6 @@ watch(
                 <p class="text-[0.875rem] font-medium">{{ detected.title }}</p>
                 <p class="text-[0.8125rem] text-muted-foreground">
                     {{ detected.label }}
-                    <span v-if="detected.source === 'text'" class="select-none italic">— found in the message</span>
                 </p>
             </div>
             <Button v-if="!added" variant="outline" size="sm" type="button" :disabled="adding" @click="onAddToCalendar">

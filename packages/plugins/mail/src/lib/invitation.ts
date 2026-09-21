@@ -3,12 +3,18 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
- * The mail half of `mail → calendar` (`Note.md` §7.6, §2.5): noticing that a message is about a
- * date, and offering to put it in a calendar.
+ * The mail half of `mail → calendar` (`Note.md` §7.6, §2.5): noticing that a message is an
+ * invitation, and offering to put it in a calendar.
+ *
+ * **Only a real invitation counts** (2026-09-21). This used to hand the body to the calendar as well,
+ * to find a date written in prose, and nearly every mail from Outlook tripped it — the quoted
+ * "Sent: Monday, 21 September 2026 09:14" header of a reply is a date in prose — so the bar was on
+ * every message and meant nothing. An appointment is a `text/calendar` part; a date in a sentence is
+ * not one, and the reader can still make an event themselves.
  *
  * **Nothing here knows what iCalendar is.** Reading an invitation is the calendar's business, so
- * this module finds the *bytes* — an attachment whose content type says `text/calendar`, or the
- * message body — and hands them to `calendar.readInvitation`. Two consequences, both deliberate:
+ * this module finds the *bytes* — an attachment whose content type says `text/calendar` — and hands
+ * them to `calendar.readInvitation`. Two consequences, both deliberate:
  * mail carries no second parser to drift out of step with the calendar's, and a platform with no
  * calendar plugin installed simply shows no bar, because `capabilities.get` answers `undefined`
  * (`client/src/lib/capabilities.ts`).
@@ -24,8 +30,6 @@ export interface DetectedEvent {
     label: string;
     /** Opaque here: the fields as the calendar plugin returns them, passed straight back to it. */
     fields: Record<string, unknown>;
-    /** Whether this came from a real invitation or from a date spotted in the prose. */
-    source: "invitation" | "text";
     /**
      * What the sender is doing (ADR 0071): `REQUEST`, `REPLY`, `CANCEL`, or empty.
      *
@@ -65,26 +69,23 @@ export function invitationAttachments(children: readonly Container[]): Container
     });
 }
 
-/**
- * What this message looks like it is about, or nothing.
- *
- * `body` is the mirrored markdown, which is what the platform stores and therefore the one form of
- * the message that is always there — an HTML-only mail has been converted by the time it is a
- * container.
- */
+/** The invitation this message carries, or nothing. A date in the body is not looked for. */
 export async function detectEvent(
     ctx: ContainerContext,
     container: Container,
-    children: readonly Container[],
-    body: string
+    children: readonly Container[]
 ): Promise<DetectedEvent | undefined> {
+    const attachments = invitationAttachments(children);
+    if (attachments.length === 0) {
+        return undefined;
+    }
     const calendar = await ctx.capabilities.get("calendar.readInvitation");
     if (!calendar) {
         return undefined;
     }
 
     let ics = "";
-    for (const attachment of invitationAttachments(children)) {
+    for (const attachment of attachments) {
         const blobId = text(attachment, "blobId");
         if (!blobId) {
             continue;
@@ -94,24 +95,25 @@ export async function detectEvent(
             ics = new TextDecoder().decode(bytes);
             break;
         } catch (error) {
-            // An attachment that cannot be read is not a reason to stop looking at the body.
+            // One attachment that cannot be read is not a reason to stop looking at the next.
             ctx.log.debug("could not read a calendar attachment", { error: String(error) });
         }
     }
 
+    if (!ics) {
+        return undefined;
+    }
     try {
-        const result = (await calendar.invoke({ ics, text: body.slice(0, 4000) })) as ReadResult;
+        const result = (await calendar.invoke({ ics })) as ReadResult;
         const first = result?.events?.[0];
         if (!first?.fields) {
             return undefined;
         }
         return {
-            // An invitation names itself; a date found in prose does not, so the subject is the
-            // best title there is — it is what the reader would have typed anyway.
+            // An invitation names itself, usually; the subject is the fallback.
             title: first.title?.trim() || container.title || "Event",
             label: first.label ?? "",
             fields: first.fields,
-            source: ics ? "invitation" : "text",
             method: (first.method ?? "").toUpperCase(),
             ics,
             ...(first.containerId ? { containerId: first.containerId } : {})

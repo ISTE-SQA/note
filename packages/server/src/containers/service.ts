@@ -143,6 +143,14 @@ export interface ContainerChangeEvent {
     change: "created" | "updated" | "moved" | "deleted" | "restored" | "aclChanged";
 }
 
+export interface RemoveOptions {
+    /**
+     * Whether this delete is a person's, and therefore an entry in their trash. Default `true`.
+     * See {@link ContainerService.remove}.
+     */
+    subject?: boolean;
+}
+
 export class ContainerService {
     /**
      * Everyone who wants to hear about a structural change. Registered by the app: the sync hub pushes
@@ -850,8 +858,17 @@ export class ContainerService {
      * message cannot be deleted; it goes to the trash without complaint when the account above it
      * does, exactly as the links pointing *into* a deleted subtree do, because a restore has to be
      * able to put back what a delete took.
+     *
+     * ### A delete with no subject
+     *
+     * `subject: false` says **nobody pressed anything**: this row is going the way the five hundred
+     * children of a deleted folder go, as collateral of something else. It is exactly what a plugin
+     * service's delete already is — `deleted_by` stays null, so the row is in nobody's trash listing
+     * and the retention sweep still collects it on the same clock as everything else — said by a
+     * caller that has a user to act *for* and no person to attribute it to. The projection collecting
+     * a part of a page whose text stopped holding it is the one such caller (ADR 0202).
      */
-    async remove(actor: Actor, containerId: string): Promise<void> {
+    async remove(actor: Actor, containerId: string, options: RemoveOptions = {}): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
         const row = await this.row(containerId);
         const descriptor = await this.types.describeType(row.type).catch(() => undefined);
@@ -897,7 +914,7 @@ export class ContainerService {
         // on the same clock as everything else.
         await this.db
             .update(containers)
-            .set({ deletedBy: byUser ? actor : null })
+            .set({ deletedBy: byUser && options.subject !== false ? actor : null })
             .where(eq(containers.id, containerId));
 
         // **A secret is never in the trash** (ADR 0123). A person deleting a mail account means the

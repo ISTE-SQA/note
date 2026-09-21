@@ -66,6 +66,35 @@ async function pasteAPicture(content: Locator): Promise<void> {
     }, picture);
 }
 
+/**
+ * Drops a PNG on the text, as dragging one in from a file manager does.
+ *
+ * The same synthetic route as {@link pasteAPicture} and for the same reason — Playwright can drive a
+ * drag between two elements it can see, and the thing being dragged here is a file on the desktop.
+ * `dragover` first, because the editor only takes a drop it offered to take.
+ */
+async function dropAPicture(content: Locator, filename: string, events = ["dragover", "drop"]): Promise<void> {
+    await content.evaluate(
+        (element, { data, filename: name, events: names }) => {
+            const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([bytes], name, { type: "image/png" }));
+            const box = element.getBoundingClientRect();
+            const where = {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer: transfer,
+                clientX: Math.round(box.left + box.width / 2),
+                clientY: Math.round(box.bottom - 4)
+            };
+            for (const name of names) {
+                element.dispatchEvent(new DragEvent(name, where));
+            }
+        },
+        { data: picture, filename, events }
+    );
+}
+
 /** How far down the page the reader is, asked of whichever scroller is actually scrolled. */
 async function scrolled(page: Page): Promise<number> {
     return page.evaluate(() => {
@@ -198,6 +227,47 @@ test.describe("a picture in a page", () => {
      * therefore said "this lives somewhere else" and gave it the card back — reported 2026-09-21
      * about a picture in a document with sections in it, which is most documents.
      */
+    /**
+     * **A file dragged in from outside the product** — the other half of the same gesture.
+     *
+     * It did nothing at all: the editor took a container dragged from the sidebar and nothing else,
+     * so a file from a file manager fell through to a page that had already decided the middle of the
+     * pane was the document's. The only ways in were the clipboard and making the container in the
+     * tree first. Reported 2026-09-21: *"dragging a document there should work too"*.
+     */
+    test("takes a picture dragged in from outside", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const id = await seedDocument(admin, `Dropped ${stamp}`, "A line to drop under.\n");
+        const filename = `dropped-${stamp}.png`;
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+
+        // The rule first: a drag that promises nothing is a drag nobody lets go of.
+        await dropAPicture(content, filename, ["dragover"]);
+        await expect(page.locator(".cm-note-block-drop-before, .cm-note-block-drop-after")).toHaveCount(1);
+        await dropAPicture(content, filename);
+
+        // Drawn as itself, exactly as a pasted one is: what it became does not depend on the door.
+        const shown = page.getByTestId("file-image").first();
+        await expect(shown).toBeVisible({ timeout: 30_000 });
+        await expect(page.locator(".cm-note-embed-block > .cm-note-embed").first()).toHaveAttribute(
+            "data-note-embed-chrome",
+            "none"
+        );
+
+        // And it is a container filed on the page, which is what makes it the page's to collect.
+        const children = await admin.api.get(`/api/containers/${id}/children`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        const filed = (await children.json()) as { items: { title: string; type: string }[] };
+        expect(filed.items.map((item) => item.title)).toContain(filename);
+        await admin.api.dispose();
+    });
+
     test("is still a picture when it was pasted under a heading", async ({ page }) => {
         const admin = await adminApi();
         const id = await seedDocument(
@@ -314,22 +384,30 @@ test.describe("a picture in a page", () => {
         await expect.poll(state, { timeout: 20_000 }).toBe("live");
         await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 20_000 });
 
-        // And gone for good once the undo history it could come back from has gone with the page.
+        // Taken out again, and this time left alone: nothing in the browser is holding it any more,
+        // and nothing needs to. The trash keeps it on the same clock as everything else.
         await remove();
         await expect.poll(state, { timeout: 20_000 }).toBe("trashed");
         await page.reload();
         await expect(content).toBeVisible({ timeout: 20_000 });
-        await expect.poll(state, { timeout: 20_000 }).toBe("purged");
+        expect(await state()).toBe("trashed");
+
+        // **And it is in nobody's trash listing** (ADR 0202): nobody deleted this picture, so being
+        // asked to tidy it up would be being asked about an edit that was already made.
+        const listed = await admin.api.get("/api/containers/trash", {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        const trash = (await listed.json()) as { items: { container: { id: string } }[] };
+        expect(trash.items.map((entry) => entry.container.id)).not.toContain(pictureId);
         await admin.api.dispose();
     });
 
     /**
-     * The condition that cannot be checked in the browser: **somebody else is drawing it**.
+     * The condition no client could check: **somebody else is drawing it**.
      *
      * An embed copied onto a second page makes that page a reader of this picture, and the page it
-     * happens to be filed under does not get to delete what another page is showing. The editor
-     * reports the edit and the platform decides, because the graph of who reads what is not something
-     * a client has a view of.
+     * happens to be filed under does not get to delete what another page is showing. The graph of who
+     * reads what lives on the server, which is why the decision does too (ADR 0202).
      */
     test("leaves a picture a second page is drawing", async ({ page }) => {
         const admin = await adminApi();

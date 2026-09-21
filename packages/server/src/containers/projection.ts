@@ -11,7 +11,7 @@ import {
     type DocumentSection,
     type EmbedMode
 } from "@note/editor-model";
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -37,6 +37,12 @@ import type { ContainerChangeEvent, ContainerService } from "./service.js";
  * a `mail-message` declares `document@1`, so everything derived from a document is derived from it
  * too, with no code here knowing that mail exists.
  */
+
+/** What one settle did to `container_reference`: the targets whose edge went, and whose edge came. */
+interface ReferenceChanges {
+    dropped: string[];
+    returned: string[];
+}
 
 /** The CRDT layout this projection understands. */
 const markdownSchema = "document@1";
@@ -164,96 +170,6 @@ export class DocumentProjection {
     }
 
     /**
-     * **A picture the page no longer holds** (ADR 0201): `from`'s text has stopped naming `:id`, so
-     * if nothing else names it and it lives nowhere but inside `from`, it goes in the trash.
-     *
-     * It is asked for by the editor that made the edit, because only the editor knows the edit is
-     * *finished* — a removal is undone with Ctrl-Z, so what is taken here is put back by a restore
-     * when the undo lands, and purged when the undo history it could be restored from goes away. And
-     * it is answered here, because only the platform can see the rest: whether some other page's text
-     * still names this container is a graph the client has no view of and often may not be given one.
-     *
-     * Every condition is a guard against deleting something somebody meant to keep, and each is
-     * deliberately narrow:
-     *
-     * - **A picture, and nothing else.** A PDF or an archive filed on a page may well be the copy
-     *   somebody keeps, and taking the embed out of the prose is not a statement about the file. A
-     *   picture pasted into a page *is* the page's, which is the whole of ADR 0200.
-     * - **Filed inside `from`**, through this document's own derived containers and nothing else: a
-     *   picture pasted under a heading is filed beneath that heading's section (ADR 0011), and a
-     *   picture that lives in a mail a page quotes belongs to the mail.
-     * - **Referenced by nothing but `from`.** An embed copied onto a second page makes that page a
-     *   reader of this picture, and the page it happens to be filed under does not get to delete what
-     *   another page is drawing. `from`'s own row is excluded because the client asks as it makes the
-     *   edit, before the projection has caught up with it.
-     *
-     * Anything that fails one of them answers `false`. Not an error: the caller is reporting an edit
-     * it was entitled to make, not asking for a deletion it claims a right to.
-     */
-    async collect(actor: Actor, containerId: string, from: string): Promise<boolean> {
-        // The page is what the caller speaks for, so the page is what it has to be able to edit.
-        await this.acl.requireActor(actor, from, "edit");
-        const [target] = await this.db
-            .select({
-                id: containers.id,
-                type: containers.type,
-                parentId: containers.parentId,
-                config: containers.config,
-                deletedAt: containers.deletedAt
-            })
-            .from(containers)
-            .where(eq(containers.id, containerId))
-            .limit(1);
-        if (!target || target.deletedAt !== null || target.type !== "file") {
-            return false;
-        }
-        const config = target.config as { contentType?: unknown } | null;
-        if (typeof config?.contentType !== "string" || !config.contentType.startsWith("image/")) {
-            return false;
-        }
-        if (!(await this.filedInside(target.parentId, from))) {
-            return false;
-        }
-        /*
-         * **The claim is checked, not believed.**
-         *
-         * "My text no longer holds this" is the whole premise, and the caller is an editor that could
-         * be wrong about it — a bug, a stale view, a request somebody wrote by hand. Being wrong here
-         * costs a picture a page is still drawing, which is the one outcome this must not have; being
-         * *slow* costs nothing, because a caller that asks before the edit has reached the server
-         * gets `false` and the picture stays where it is. Measured the hard way on 2026-09-21, with a
-         * hand-written request that took a live picture out of a document.
-         */
-        const [page] = await this.db
-            .select({ type: containers.type })
-            .from(containers)
-            .where(eq(containers.id, from))
-            .limit(1);
-        if (!page || !(await this.isMarkdown(page.type))) {
-            return false;
-        }
-        if (findEmbeds(await this.source(from)).some((found) => found.ref.containerId === containerId)) {
-            return false;
-        }
-        const [other] = await this.db
-            .select({ id: containerReferences.id })
-            .from(containerReferences)
-            .where(
-                and(
-                    eq(containerReferences.targetContainerId, containerId),
-                    ne(containerReferences.sourceContainerId, from)
-                )
-            )
-            .limit(1);
-        if (other) {
-            return false;
-        }
-        await this.containers.remove(actor, containerId);
-        this.log.debug({ containerId, from }, "collected a picture its page no longer holds");
-        return true;
-    }
-
-    /**
      * Whether `parentId` is `page`, or leads to it through containers the platform derives from
      * `page`'s own content — its sections and its code blocks, and nothing else.
      *
@@ -301,7 +217,9 @@ export class DocumentProjection {
 
         const source = await this.source(containerId);
         await this.applyDerivedTitle(row, source);
-        await this.reconcileReferences(containerId, source);
+        // Before the sections, so that a part coming back out of the trash is a live row by the time
+        // they are reconciled and can be filed under the heading it was put back under.
+        await this.collectParts(row, await this.reconcileReferences(containerId, source));
         await this.reconcileSections(row, source);
     }
 
@@ -351,8 +269,12 @@ export class DocumentProjection {
      * Brings `container_reference` into line with the embeds in the source (§3.3). Reconciled rather
      * than replaced: the rows carry ids and a `createdAt`, and deleting and reinserting an unchanged
      * edge would make every backlink look newly created on every keystroke burst.
+     *
+     * It answers with the edges that moved, because an edge appearing or disappearing is the only
+     * moment anything can become — or stop being — a part of this page. {@link collectParts} is what
+     * that means.
      */
-    private async reconcileReferences(sourceContainerId: string, source: string): Promise<void> {
+    private async reconcileReferences(sourceContainerId: string, source: string): Promise<ReferenceChanges> {
         // One row per target: the mirror answers "does this container reference that one", and a
         // document that embeds the same container twice references it once. The first occurrence
         // decides the mode, which is also the one a reader meets first.
@@ -362,6 +284,9 @@ export class DocumentProjection {
                 wanted.set(embed.ref.containerId, embed.ref.mode);
             }
         }
+
+        const dropped: string[] = [];
+        const returned: string[] = [];
 
         await this.db.transaction(async (tx) => {
             const existing = await tx
@@ -390,6 +315,7 @@ export class DocumentProjection {
             }
 
             const stale = existing.filter((row) => !live.has(row.targetContainerId));
+            dropped.push(...stale.map((row) => row.targetContainerId));
             if (stale.length > 0) {
                 await tx.delete(containerReferences).where(
                     inArray(
@@ -416,8 +342,138 @@ export class DocumentProjection {
                 // the reference — the embed in the text — is what says where it sits, so recording an
                 // offset here would only be a second answer that the next keystroke invalidates.
                 await tx.insert(containerReferences).values(added);
+                returned.push(...added.map((row) => row.targetContainerId));
             }
         });
+        return { dropped, returned };
+    }
+
+    /**
+     * **A part of a page goes with the text that held it** (ADR 0202, superseding ADR 0201).
+     *
+     * A picture pasted into a document, a file dropped into it, a table made on it: each is a
+     * container filed inside the page and drawn as part of it (ADR 0084, ADR 0200). Take it out of
+     * the text and the container stayed — a row in the sidebar for something that is on no page, one
+     * per paste, for ever. Reported 2026-09-21: *"a pasted image remains in the tree even after I
+     * delete it again from the document"*.
+     *
+     * ## Why an edge, and why here
+     *
+     * `container_reference` is already the answer to "which pages hold this", and this method runs on
+     * the one event that can change it: {@link reconcileReferences} inserting or deleting a row. So
+     * the question is asked exactly when it has a new answer, for **whoever** made the edit — an open
+     * editor, the agent, a second device, a copy that was offline until a minute ago — rather than
+     * only for the one client that happened to be watching. The first version of this asked an editor
+     * to report its own removals and to put them back on Ctrl-Z; that editor was the only thing that
+     * could collect anything, and the undo window was its own lifetime.
+     *
+     * **Undo needs nothing.** Ctrl-Z puts the embed back in the text, the settle puts the edge back in
+     * the table, and the edge coming back is what brings the row back — here, in the `returned` half.
+     * There is no step to replay and nothing that dies with a tab.
+     *
+     * ## What makes something a part
+     *
+     * - **An edge that was dropped.** Being a part is something a page's text *did*, not something a
+     *   parent implies: a container that never had a reference row never has one dropped, so a
+     *   document somebody created under a page from the sidebar is not a candidate here and cannot
+     *   become one by being filed where it is.
+     * - **Filed inside the page**, through the page's own derived containers and nothing else — a
+     *   picture pasted under a heading lives beneath that heading's section (ADR 0011). A picture that
+     *   lives in a mail the page quotes belongs to the mail.
+     * - **Named by nothing at all.** An embed copied onto a second page makes that page a reader, and
+     *   the page something is filed under does not get to delete what another page is drawing. This
+     *   runs after the transaction, so the page's own rows are already as the text says.
+     * - **Collectable**: a type whose delete can be taken back. Not `derived`, whose existence is
+     *   somebody else's decision; not `deletion: "immediate"`, which leaves nothing to restore; and
+     *   not one with secrets, because a delete destroys those at once and for good (ADR 0123 §2).
+     *
+     * ## It is a delete with no subject
+     *
+     * Nobody pressed anything, so `subject: false`: `deleted_by` stays null, the row is in nobody's
+     * trash listing, and the retention sweep collects it on the same clock as everything else. That
+     * is the whole of the lifecycle — the part is out of the tree the moment the text lets go of it,
+     * restorable for as long as the trash keeps anything, and then gone without anybody being asked
+     * about a picture they never filed.
+     */
+    private async collectParts(document: { id: string; ownerId: string }, moved: ReferenceChanges): Promise<void> {
+        for (const containerId of new Set(moved.dropped)) {
+            await this.collectPart(document, containerId);
+        }
+        for (const containerId of new Set(moved.returned)) {
+            await this.restorePart(document, containerId);
+        }
+    }
+
+    /** One dropped edge: the conditions {@link collectParts} lists, and then the trash. */
+    private async collectPart(document: { id: string; ownerId: string }, containerId: string): Promise<void> {
+        const [target] = await this.db
+            .select({ type: containers.type, parentId: containers.parentId, deletedAt: containers.deletedAt })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!target || target.deletedAt !== null || !(await this.collectable(target.type))) {
+            return;
+        }
+        if (!(await this.filedInside(target.parentId, document.id))) {
+            return;
+        }
+        const [reader] = await this.db
+            .select({ id: containerReferences.id })
+            .from(containerReferences)
+            .where(eq(containerReferences.targetContainerId, containerId))
+            .limit(1);
+        if (reader) {
+            return;
+        }
+        try {
+            await this.containers.remove(document.ownerId, containerId, { subject: false });
+        } catch (error) {
+            // Never fatal to a settle: everything else this projection derives is still correct, and
+            // a part that could not be collected is a row in the tree rather than a lost document.
+            this.log.warn({ err: error, containerId, document: document.id }, "could not collect a part");
+            return;
+        }
+        this.log.debug({ containerId, document: document.id }, "collected a part its page stopped holding");
+    }
+
+    /** One edge that came back: if this page collected it, this page puts it back. */
+    private async restorePart(document: { id: string; ownerId: string }, containerId: string): Promise<void> {
+        const [target] = await this.db
+            .select({
+                parentId: containers.parentId,
+                deletedAt: containers.deletedAt,
+                deletedBy: containers.deletedBy
+            })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        // `deleted_by` is the whole test: a row with one was put in the trash by a person, and an
+        // embed of it appearing somewhere is not their undo. Only a subjectless delete of something
+        // filed inside this very page is one this page made.
+        if (!target || target.deletedAt === null || target.deletedBy !== null) {
+            return;
+        }
+        if (!(await this.filedInside(target.parentId, document.id))) {
+            return;
+        }
+        try {
+            await this.containers.restore(document.ownerId, containerId);
+        } catch (error) {
+            this.log.warn({ err: error, containerId, document: document.id }, "could not restore a part");
+            return;
+        }
+        this.log.debug({ containerId, document: document.id }, "put back a part its page holds again");
+    }
+
+    /** Whether collecting one of these could be taken back. See {@link collectParts}. */
+    private async collectable(type: string): Promise<boolean> {
+        const descriptor = await this.types.describeType(type).catch(() => undefined);
+        return (
+            descriptor !== undefined &&
+            !descriptor.derived &&
+            descriptor.deletion !== "immediate" &&
+            descriptor.secrets.length === 0
+        );
     }
 
     /**

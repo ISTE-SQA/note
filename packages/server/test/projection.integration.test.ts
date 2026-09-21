@@ -391,17 +391,14 @@ describe("GET /api/containers/:id/can-embed", () => {
 });
 
 /**
- * Sections (ADR 0011). One container per heading, nested by heading level, reconciled on every settle.
+ * **The parts a page holds** (ADR 0202): a container filed inside a document, named by its text, goes
+ * to the trash when the text stops naming it and comes back when the text names it again.
  *
- * The point of every test here is **identity**: a section is only worth being a container because
- * embeds, links and open tabs point at its id, so the assertions are mostly "this is still the same
- * row after the document changed under it".
+ * Every test here is about a condition that keeps something *out* of the trash, because deleting
+ * what somebody meant to keep is the only outcome this must not have. Nothing calls a route: the
+ * settle is the whole trigger, which is the point of ADR 0202 over ADR 0201.
  */
-describe("POST /api/containers/:id/collect", () => {
-    /**
-     * A page saying it no longer holds a picture (ADR 0201), which is the only door to deleting one
-     * without a person asking — so every one of these is about what it refuses.
-     */
+describe("collecting the parts of a page", () => {
     async function newFile(parentId: string, contentType: string, title = "Pasted image.png"): Promise<string> {
         const id = uuidv7();
         sortKey += 1;
@@ -419,51 +416,48 @@ describe("POST /api/containers/:id/collect", () => {
         return id;
     }
 
-    async function collect(containerId: string, from: string, token = owner.token) {
-        return app.server.inject({
-            method: "POST",
-            url: `/api/containers/${containerId}/collect`,
-            headers: auth(token),
-            payload: { from }
-        });
+    /** A child of something other than the root, which {@link newContainer} always files there. */
+    async function newChild(parentId: string, type: string, title: string): Promise<string> {
+        const id = await newContainer(type, title);
+        await db.update(containers).set({ parentId }).where(eq(containers.id, id));
+        return id;
     }
 
-    async function trashed(containerId: string): Promise<boolean> {
+    async function stateOf(containerId: string): Promise<{ deleted: boolean; subject: string | null }> {
         const [row] = await db
-            .select({ deletedAt: containers.deletedAt })
+            .select({ deletedAt: containers.deletedAt, deletedBy: containers.deletedBy })
             .from(containers)
             .where(eq(containers.id, containerId))
             .limit(1);
-        return row?.deletedAt !== null;
+        return { deleted: row?.deletedAt !== null, subject: row?.deletedBy ?? null };
     }
 
-    it("takes a picture the page has stopped naming", async () => {
+    /**
+     * It is a delete with **no subject**: nobody pressed anything, so it is in nobody's trash listing
+     * and the retention sweep takes it on the same clock as everything else (ADR 0123).
+     */
+    it("takes a picture the page has stopped naming, as nobody's delete", async () => {
         const page = await newContainer("document", "Holder");
         const picture = await newFile(page, "image/png");
         const peer = documentPeer(4101);
         await edit(page, peer, `Here:\n\n!embed[${picture}]{mode=embed}\n`);
-        await edit(page, peer, "Here:\n\nand gone.\n");
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
 
-        const response = await collect(picture, page);
-        expect(response.statusCode).toBe(200);
-        expect(response.json().collected).toBe(true);
-        expect(await trashed(picture)).toBe(true);
+        await edit(page, peer, "Here:\n\nand gone.\n");
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
     });
 
-    /**
-     * The claim is checked rather than believed. A caller that asks before its edit has reached the
-     * server is the ordinary case — the editor asks a second after the keystroke — and being wrong
-     * in this direction costs a picture the page is still drawing.
-     */
     it("leaves one the page is still naming", async () => {
         const page = await newContainer("document", "Holder");
         const picture = await newFile(page, "image/png");
-        await edit(page, documentPeer(4102), `Still here:\n\n!embed[${picture}]{mode=embed}\n`);
+        const peer = documentPeer(4102);
+        await edit(page, peer, `Still here:\n\n!embed[${picture}]{mode=embed}\n`);
+        await edit(page, peer, `Still here, moved down:\n\n!embed[${picture}]{mode=embed}\n`);
 
-        expect((await collect(picture, page)).json().collected).toBe(false);
-        expect(await trashed(picture)).toBe(false);
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
     });
 
+    /** An embed copied onto a second page makes that page a reader, and a reader is a holder. */
     it("leaves one a second page is drawing", async () => {
         const page = await newContainer("document", "Holder");
         const quoting = await newContainer("document", "Quoting");
@@ -472,8 +466,7 @@ describe("POST /api/containers/:id/collect", () => {
         await edit(quoting, documentPeer(4104), `Look:\n\n!embed[${picture}]{mode=embed}\n`);
         await edit(page, documentPeer(4103), "gone from here\n");
 
-        expect((await collect(picture, page)).json().collected).toBe(false);
-        expect(await trashed(picture)).toBe(false);
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
     });
 
     /** A picture pasted under a heading is filed beneath that heading's section (ADR 0011). */
@@ -492,42 +485,94 @@ describe("POST /api/containers/:id/collect", () => {
         await edit(page, peer, `# One\n\n!embed[${picture}]{mode=embed}\n\n# Two\n\ntext\n`);
         await edit(page, peer, "# One\n\nbody\n\n# Two\n\ntext\n");
 
-        expect((await collect(picture, page)).json().collected).toBe(true);
-        expect(await trashed(picture)).toBe(true);
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
     });
 
-    it("leaves a file that is not a picture", async () => {
+    /** Not a picture rule: what a page holds is what a page holds, whatever type it is. */
+    it("takes a file that is not a picture", async () => {
         const page = await newContainer("document", "Holder");
         const report = await newFile(page, "application/pdf", "Report.pdf");
-        await edit(page, documentPeer(4106), `!embed[${report}]{mode=embed}\n`);
-        await edit(page, documentPeer(4106), "gone\n");
+        const peer = documentPeer(4106);
+        await edit(page, peer, `!embed[${report}]{mode=embed}\n`);
+        await edit(page, peer, "gone\n");
 
-        expect((await collect(report, page)).json().collected).toBe(false);
-        expect(await trashed(report)).toBe(false);
+        expect(await stateOf(report)).toEqual({ deleted: true, subject: null });
+    });
+
+    it("takes a document made on the page", async () => {
+        const page = await newContainer("document", "Holder");
+        const block = await newChild(page, "document", "A block");
+        const peer = documentPeer(4109);
+        await edit(page, peer, `!embed[${block}]{mode=embed}\n`);
+        await edit(page, peer, "gone\n");
+
+        expect(await stateOf(block)).toEqual({ deleted: true, subject: null });
     });
 
     it("leaves a picture that lives somewhere else", async () => {
         const page = await newContainer("document", "Holder");
         const elsewhere = await newContainer("document", "Elsewhere");
         const picture = await newFile(elsewhere, "image/png");
-        await edit(page, documentPeer(4107), `!embed[${picture}]{mode=embed}\n`);
-        await edit(page, documentPeer(4107), "gone\n");
+        const peer = documentPeer(4107);
+        await edit(page, peer, `!embed[${picture}]{mode=embed}\n`);
+        await edit(page, peer, "gone\n");
 
-        expect((await collect(picture, page)).json().collected).toBe(false);
-        expect(await trashed(picture)).toBe(false);
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
     });
 
-    it("refuses somebody who may not edit the page", async () => {
+    /**
+     * **Being a part is something the text did.** A container filed under a page that the page never
+     * named has no edge to lose, so nothing here can reach it — which is what keeps a document
+     * somebody created under a page in the sidebar.
+     */
+    it("leaves what the page never held", async () => {
+        const page = await newContainer("document", "Holder");
+        const filed = await newChild(page, "document", "Filed here, never embedded");
+        const picture = await newFile(page, "image/png");
+        const peer = documentPeer(4110);
+        await edit(page, peer, `!embed[${picture}]{mode=embed}\n`);
+        await edit(page, peer, "gone\n");
+
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
+        expect(await stateOf(filed)).toEqual({ deleted: false, subject: null });
+    });
+
+    /** Ctrl-Z, from the platform's side: the embed comes back, so the edge does, so the row does. */
+    it("puts one back when the text names it again", async () => {
         const page = await newContainer("document", "Holder");
         const picture = await newFile(page, "image/png");
-        await edit(page, documentPeer(4108), "nothing here\n");
+        const peer = documentPeer(4111);
+        const held = `Here:\n\n!embed[${picture}]{mode=embed}\n`;
+        await edit(page, peer, held);
+        await edit(page, peer, "Here:\n\nand gone.\n");
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
 
-        const response = await collect(picture, page, stranger.token);
-        expect(response.statusCode).toBeGreaterThanOrEqual(400);
-        expect(await trashed(picture)).toBe(false);
+        await edit(page, peer, held);
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
+    });
+
+    /**
+     * `deleted_by` is the whole test on the way back. A row a *person* put in the trash is their
+     * delete, and an embed of it turning up somewhere is not their undo.
+     */
+    it("leaves a container a person deleted in the trash", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        await containerService.remove(owner.id, picture);
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: owner.id });
+
+        await edit(page, documentPeer(4112), `!embed[${picture}]{mode=embed}\n`);
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: owner.id });
     });
 });
 
+/**
+ * Sections (ADR 0011). One container per heading, nested by heading level, reconciled on every settle.
+ *
+ * The point of every test here is **identity**: a section is only worth being a container because
+ * embeds, links and open tabs point at its id, so the assertions are mostly "this is still the same
+ * row after the document changed under it".
+ */
 describe("section derivation", () => {
     async function sectionsOf(parentId: string) {
         return db

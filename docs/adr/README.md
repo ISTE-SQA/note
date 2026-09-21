@@ -231,4 +231,5 @@ Nothing outstanding.
 | [0196](0196-deleting-mail-for-good-is-the-owners.md)                           | Deleting mail for good is the account owner's                                                            | accepted   |
 | [0199](0199-opening-a-wiki-page-checks-it.md)                                  | Opening a wiki page asks the wiki about that page                                                        | accepted   |
 | [0200](0200-a-pasted-picture-is-a-picture.md)                                  | A pasted picture is a picture, not a file in a box                                                       | accepted   |
-| [0201](0201-a-page-collects-the-picture-it-stops-holding.md)                   | A page collects the picture it stops holding                                                             | accepted   |
+| [0201](0201-a-page-collects-the-picture-it-stops-holding.md)                   | A page collects the picture it stops holding                                                             | superseded |
+| [0202](0202-a-page-collects-its-parts-when-the-text-lets-go.md)                | A page collects its parts when its text lets go of them                                                  | accepted   |

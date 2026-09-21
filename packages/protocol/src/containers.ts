@@ -462,35 +462,6 @@ export const embedCheckSchema = z.object({
 
 export type EmbedCheck = z.infer<typeof embedCheckSchema>;
 
-/**
- * "The text of `from` no longer holds this container" — the request behind `POST
- * /api/containers/:id/collect` (ADR 0201).
- *
- * A picture pasted into a page is filed on that page and drawn as part of it, so taking it out of the
- * text is the end of it: nothing points at it and nothing ever will. An editor says so here rather
- * than deleting it outright, because only the platform can see the whole of the answer — whether some
- * *other* page's text still names it, which is a graph the client has no view of and may not be
- * allowed one.
- */
-export const collectRequestSchema = z.object({
-    /** The container whose text the reference left. Its own reference is the one being forgotten. */
-    from: z.uuid()
-});
-
-export type CollectRequest = z.infer<typeof collectRequestSchema>;
-
-export const collectResultSchema = z.object({
-    /**
-     * Whether it was taken. False is the ordinary answer for everything this rule does not cover — a
-     * container something else still points at, one filed somewhere other than inside `from`, one
-     * that is not a picture — and it is never an error: the caller is reporting an edit, not asking
-     * for a deletion it is entitled to.
-     */
-    collected: z.boolean()
-});
-
-export type CollectResult = z.infer<typeof collectResultSchema>;
-
 // --- access control ---------------------------------------------------------------------------------
 
 export const subjectTypes = ["user", "group"] as const;

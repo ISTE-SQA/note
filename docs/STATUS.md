@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21, later — cluster6 on `v1.0.15`.**
+
+Same shape as the entry below and verified the same way: 12 changed, 0 destroyed, the plan carrying
+only the twelve image digests and the `note/revision` annotation; all twelve running digests compared
+against the registry's `v1.0.15` and matching; no unhealthy pod and no restart; `/api/health` `ok`
+and the shell 200. `drizzle.__drizzle_migrations` is still 8 rows at 2026-09-17 15:43, so this
+release brought no schema change either — `origin/main` carries exactly the eight `.sql` files the
+eight rows account for, so nothing failed to apply.
+
+**No desktop build, and this time proved from the source rather than inferred.** Since 1.0.18 was
+published at `c5f88b98` there are **no commits at all** touching `packages/desktop`, `preload.cjs`
+or either `native-contract.ts` — so the main process an installer would carry is byte-for-byte the
+one already published. The contract number agrees (the shell emits `3`, 1.0.18 declares `5`), but the
+commit range is the stronger statement: the contract only rules out a _refusal_, while a fix in
+`main.ts` would need an installer with the contract untouched.
+
+Built from `f90eb2a0`. That commit was in no ref this checkout had when it was deployed — the entry
+below says why — and arrived on the GitHub remote while the rollout was running, so `origin/main` is
+now exactly what is deployed. The gap is only closed for as long as somebody keeps pushing GitLab's
+`main` there; nothing does it automatically.
+
 **2026-09-21 — a picture dragged across a page moved twice as much as it should have.**
 
 Reported: an image inserted into the second section of a page, dragged into the first, left **two**

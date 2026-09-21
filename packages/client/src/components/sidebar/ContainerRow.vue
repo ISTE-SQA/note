@@ -1091,16 +1091,27 @@ async function onDrop(event: DragEvent): Promise<void> {
         }
         return;
     }
+    /**
+     * **One drop is one gesture**, however many rows it carried. Without this a selection of three
+     * dropped into a folder is three entries on the undo stack and three toasts, and taking it back
+     * means pressing Ctrl-Z once per row — which is not what the person did. A single row is left to
+     * `place`, which names itself ("Moved “Notes”") better than a count could.
+     */
+    const asTheDrop = async (run: () => Promise<void>): Promise<void> =>
+        carried.length > 1 ? asOneGesture(`Moved ${carried.length} items`, run, { offer: true }) : run();
+
     if (position === "inside") {
-        for (const id of carried) {
-            // Asked per container rather than once for the row: a folder that will hold a document may
-            // still refuse a chat, so a mixed selection is part moved and part linked, and part of it
-            // may be refused outright. Each answer is that container's own.
-            const outcome = dropInto(position, id, drag.origin !== "tree");
-            if (outcome) {
-                await place(outcome, id);
+        await asTheDrop(async () => {
+            for (const id of carried) {
+                // Asked per container rather than once for the row: a folder that will hold a document
+                // may still refuse a chat, so a mixed selection is part moved and part linked, and part
+                // of it may be refused outright. Each answer is that container's own.
+                const outcome = dropInto(position, id, drag.origin !== "tree");
+                if (outcome) {
+                    await place(outcome, id);
+                }
             }
-        }
+        });
         return;
     }
     /*
@@ -1117,15 +1128,21 @@ async function onDrop(event: DragEvent): Promise<void> {
      * row does not move — every container would land in the one slot immediately behind it, and the
      * selection would arrive reversed.
      */
-    for (const [offset, id] of carried.entries()) {
-        const outcome = dropInto(position, id, drag.origin !== "tree");
-        if (!outcome) {
-            continue;
+    await asTheDrop(async () => {
+        for (const [offset, id] of carried.entries()) {
+            const outcome = dropInto(position, id, drag.origin !== "tree");
+            if (!outcome) {
+                continue;
+            }
+            const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== id);
+            const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
+            await place(
+                outcome,
+                id,
+                targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 + offset : 0)
+            );
         }
-        const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== id);
-        const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
-        await place(outcome, id, targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 + offset : 0));
-    }
+    });
 }
 
 /**

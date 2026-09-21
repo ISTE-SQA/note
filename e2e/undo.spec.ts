@@ -78,6 +78,47 @@ test.describe("taking a change to the tree back", () => {
     });
 
     /**
+     * **One gesture is one Ctrl-Z, however many rows it took.** Three marked rows deleted at once are
+     * one entry and one toast; without that they would be three of each, and taking it back would
+     * mean pressing undo once per row — which is not what the person did.
+     */
+    test("puts back a whole selection that went at once", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const titles = [`Undo one ${stamp}`, `Undo two ${stamp}`, `Undo three ${stamp}`];
+        const parent = await createContainer(admin, await testsRootId(admin), "directory", `Undo many ${stamp}`);
+        for (const title of titles) {
+            await createContainer(admin, parent, "document", title);
+        }
+        await admin.api.dispose();
+
+        await signIn(page);
+        await openTests(page, `Undo many ${stamp}`);
+        await expandRow(page, `Undo many ${stamp}`);
+        for (const title of titles) {
+            await expect(row(page, title)).toBeVisible({ timeout: 15_000 });
+        }
+
+        await row(page, titles[0]!).click();
+        await row(page, titles[1]!).click({ modifiers: ["ControlOrMeta"] });
+        await row(page, titles[2]!).click({ modifiers: ["ControlOrMeta"] });
+        await row(page, titles[2]!).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Delete" }).click();
+        await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+        for (const title of titles) {
+            await expect(rows(page, title)).toHaveCount(0, { timeout: 15_000 });
+        }
+
+        // One toast for the gesture, and one press puts all three back.
+        const undoButtons = page.getByRole("button", { name: "Undo", exact: true });
+        await expect(undoButtons).toHaveCount(1);
+        await undoButtons.click();
+        for (const title of titles) {
+            await expect(row(page, title)).toBeVisible({ timeout: 15_000 });
+        }
+    });
+
+    /**
      * The keystroke, on a gesture that leaves the row where it was. `Mod+Z` then `Mod+Shift+Z`: the
      * title goes back to what it was, and forward again.
      */

@@ -6,6 +6,7 @@ import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
+import { ScrollArea } from "@note/ui/scroll-area";
 
 import { answerConfiguration, pendingConfigure } from "@/state/configure";
 import { createConfigured, reconfigure } from "@/state/containers";
@@ -145,29 +146,54 @@ async function submit(): Promise<void> {
 
             <!--
                 The padding is the focus ring, which `@note/ui`'s controls paint *outside* their
-                border box (3px). This form is the scroll container and every field is its full
-                width, so without room the ring is cut off flat down both sides — which reads as the
-                field being cropped rather than as a ring being clipped. The negative margin gives
-                the box the room and puts the fields back under the title; `scroll-p-1` is for the
-                same ring at the top and bottom, since focusing a control scrolls it flush to the
-                edge. A pixel more than the ring because the dialog is centred by a translate and
-                therefore lands on a fractional pixel: 3px of padding measured 2.9.
-            -->
-            <form class="-mx-1 flex flex-col gap-4 overflow-y-auto px-1 py-1 scroll-p-1" @submit.prevent="submit">
-                <div class="flex flex-col gap-1.5">
-                    <Label for="configure-title">Name</Label>
-                    <Input id="configure-title" ref="titleInput" v-model="title" autocomplete="off" />
-                </div>
+                border box (3px). Every field is the scroller's full width, so without room the ring is
+                cut off flat down both sides — which reads as the field being cropped rather than as a
+                ring being clipped. The negative margin gives the box the room and puts the fields back
+                under the title. A pixel more than the ring because the dialog is centred by a translate
+                and therefore lands on a fractional pixel: 3px of padding measured 2.9.
 
-                <SchemaFields
-                    ref="fields"
-                    :picking="picking"
-                    id-prefix="configure"
-                    :schema="schema"
-                    :values="stored"
-                    :secrets="secrets"
-                    :stored-secrets="storedSecrets"
-                />
+                **The scroller is a `ScrollArea` and no longer the form itself.** This was the last
+                dialog body in the shell drawing the browser's bar rather than the product's, and a mail
+                account's settings showed it beside a second one on the folder checklist inside
+                (`ChildrenField.vue`). Two things travel with the change:
+
+                - `scroll-p-1` belongs to whatever actually scrolls, which is now reka's viewport one
+                  level in, so it is written as a child variant. Focusing a control scrolls it flush to
+                  an edge and the ring needs the same room there as it does at the sides.
+                - The bound has to be a **length**. `DialogContent` is sized by `max-height`, so no
+                  height in the chain is definite and the viewport's `height: 100%` falls back to its
+                  content's — the failure `base.css` describes beside `.scroll-area-bounded`, where the
+                  box ends up exactly as tall as the thing it was meant to scroll. 80vh less the header,
+                  the footer and the dialog's own padding, floored so that a very short window leaves a
+                  small box rather than an invalid negative maximum.
+
+                The footer and the failure line are outside it, which they were not before: buttons that
+                scroll away from a long form are buttons somebody has to go looking for, and an error
+                message below the fold is one nobody is told about. The footer stays inside the `<form>`
+                so that `type="submit"` still is one.
+            -->
+            <form class="flex min-h-0 flex-col gap-4" @submit.prevent="submit">
+                <ScrollArea
+                    class="scroll-area-bounded -mx-1 [&>[data-slot=scroll-area-viewport]]:scroll-p-1"
+                    style="--scroll-area-bound: max(8rem, calc(80vh - 11rem))"
+                >
+                    <div class="flex flex-col gap-4 px-1 py-1">
+                        <div class="flex flex-col gap-1.5">
+                            <Label for="configure-title">Name</Label>
+                            <Input id="configure-title" ref="titleInput" v-model="title" autocomplete="off" />
+                        </div>
+
+                        <SchemaFields
+                            ref="fields"
+                            :picking="picking"
+                            id-prefix="configure"
+                            :schema="schema"
+                            :values="stored"
+                            :secrets="secrets"
+                            :stored-secrets="storedSecrets"
+                        />
+                    </div>
+                </ScrollArea>
 
                 <p v-if="failure" class="text-destructive text-xs">{{ failure }}</p>
 

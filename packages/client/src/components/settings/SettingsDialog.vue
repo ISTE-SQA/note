@@ -95,24 +95,33 @@ function show(key: SettingsSection): void {
             </DialogHeader>
 
             <div class="flex min-h-0 flex-1">
-                <nav class="flex w-52 shrink-0 flex-col gap-1 border-r p-2" aria-label="Settings sections">
-                    <button
-                        v-for="section in sections"
-                        :key="section.key"
-                        type="button"
-                        :aria-current="section.key === active.key ? 'page' : undefined"
-                        :class="
-                            cn(
-                                'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground',
-                                section.key === active.key && 'bg-accent font-medium text-accent-foreground'
-                            )
-                        "
-                        @click="show(section.key)"
-                    >
-                        <component :is="section.icon" class="size-4" />
-                        {{ section.label }}
-                    </button>
-                </nav>
+                <!--
+                    A `ScrollArea` for a column of ten buttons, because the dialog is `max-h-[92vh]` and
+                    the box above is `overflow-hidden`: on a short window — a laptop in a meeting, or a
+                    larger base font — the last sections were cut off flat with nothing to reach them
+                    with. It scrolls in the pane's own component like everything else here rather than
+                    growing a second kind of scrollbar for the one case that needs one.
+                -->
+                <ScrollArea class="w-52 shrink-0 border-r">
+                    <nav class="flex flex-col gap-1 p-2" aria-label="Settings sections">
+                        <button
+                            v-for="section in sections"
+                            :key="section.key"
+                            type="button"
+                            :aria-current="section.key === active.key ? 'page' : undefined"
+                            :class="
+                                cn(
+                                    'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground',
+                                    section.key === active.key && 'bg-accent font-medium text-accent-foreground'
+                                )
+                            "
+                            @click="show(section.key)"
+                        >
+                            <component :is="section.icon" class="size-4" />
+                            {{ section.label }}
+                        </button>
+                    </nav>
+                </ScrollArea>
 
                 <!--
                     `min-w-0` because this is the shrinking half of a row: without it the flex item's

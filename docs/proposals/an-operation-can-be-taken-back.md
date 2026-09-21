@@ -62,7 +62,10 @@ picture case needs no journal — and why the tree does: nothing derives the tre
 Do this first even though nothing is visible at the end of it. Every surface afterwards is a thin
 thing over it, and the whole design risk is here.
 
-**Schema** — `packages/server/src/db/schema.ts`, folded per CLAUDE.md's rule for the release line:
+**Schema** — `packages/server/src/db/schema.ts`, plus a **new migration file** (`0008_*.sql`). Not folded
+into `0000_init.sql`: 1.0.0 has shipped, and the migrator compares the journal's `when` against the
+last applied row rather than a hash, so an edited baseline is a migration the database believes
+it has already run (CLAUDE.md §5).
 
 ```
 operation

@@ -205,6 +205,34 @@ export function isNews(message: Pick<ChatMessage, "at" | "editedAt">, mark: stri
     return Number.isNaN(at) || Number.isNaN(since) || at > since;
 }
 
+/**
+ * When the oldest message a room holds was said — the start of its window — or `undefined` when it
+ * holds none. Read from `stored`, which reaches at least one page past the oldest message a pass is
+ * writing, so it either finds the window's start or a message older than everything being written.
+ *
+ * A message mirrored for a search hit is not the window (ADR 0062): it sits at the end of the tree
+ * however old it is, and counting it would open the window back to whenever it was said.
+ */
+export function windowStart(stored: Map<string, Container>): number | undefined {
+    let start: number | undefined;
+    for (const child of stored.values()) {
+        if (configOf(child).viaSearch === true) {
+            continue;
+        }
+        const at = Date.parse(textAt(child, "at") ?? "");
+        if (!Number.isNaN(at) && (start === undefined || at < start)) {
+            start = at;
+        }
+    }
+    return start;
+}
+
+/** Whether a message was said before the window starts, and so has no place in it. */
+export function before(message: Pick<ChatMessage, "at">, start: number | undefined): boolean {
+    const at = Date.parse(message.at);
+    return start !== undefined && !Number.isNaN(at) && at < start;
+}
+
 /** The reactions as they were last stored, with anything unrecognisable dropped. */
 function stored(value: unknown): { emoji: string; usernames: string[] }[] {
     if (!Array.isArray(value)) {
@@ -983,6 +1011,7 @@ export class ChatMirror {
                 stored.set(id, child);
             }
         }
+        const start = windowStart(stored);
         // Who this account is, so that what it did itself is stored but never announced: a message
         // you wrote is not news to you, whichever client you wrote it from. Free here — `fetchSince`
         // has just made the login `whoami` reads. Unknown means nothing is held back.
@@ -1014,6 +1043,12 @@ export class ChatMirror {
                     if (textAt(existing, "messageId") === message.id) {
                         await this.updateMessage(existing, message, stored, room, server, self);
                     }
+                } else if (before(message, start)) {
+                    // Older than anything this room holds: an old message whose `_updatedAt` moved —
+                    // somebody renamed, and RocketChat rewrote their name on everything they ever said.
+                    // Written now it would be appended, and the transcript would draw it as the newest
+                    // message in the room. The window is not backfilled into (ADR 0178).
+                    continue;
                 } else {
                     /*
                      * Announced here rather than inside `storeMessage`, because the *other* caller of

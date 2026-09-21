@@ -1562,7 +1562,7 @@ describe("fetching a whole room", () => {
         ]);
     });
 
-    it("does not announce an old message a rename touched, nor an edited one", async () => {
+    it("neither stores nor announces an old message a rename touched, nor announces an edited one", async () => {
         // Somebody changing their display name rewrites every message they ever wrote, and
         // `chat.syncMessages` hands all of them back — including ones outside the stored window.
         const platform = fakePlatform();
@@ -1588,7 +1588,13 @@ describe("fetching a whole room", () => {
         );
         await mirror.syncOneRoom(server.id, "GENERAL");
 
-        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toContain("@anna an old question");
+        // Not stored either: written now it would be appended, and tree order is the transcript's order
+        // (ADR 0178) — the renamed person's message from July drawn as the newest thing in the room.
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual([
+            "Morning",
+            "Said and corrected",
+            "Actually new"
+        ]);
         expect(platform.triggers.map((entry) => entry.payload.text)).toEqual(["Actually new"]);
     });
 

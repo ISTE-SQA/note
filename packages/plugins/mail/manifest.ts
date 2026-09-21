@@ -107,7 +107,14 @@ lives in a \`mail-folder\`.
 
 - **Replying** — create the \`mail-draft\` inside the \`mail-thread\` you are replying to. That is what
   makes it a reply: it is in the exchange, next to what it answers.
-- **A new mail to somebody you have no conversation with** — create it in a \`mail-folder\`.
+- **A new mail to somebody you have no conversation with** — create it in the account's **drafts
+  folder**, which is where the New message button puts one too. Never in the inbox, and never in
+  \`Sent\`: a draft there sits among received or sent mail looking like one of them. The server names
+  the folder — \`Drafts\`, \`Entwürfe\`, \`INBOX.Drafts\` — so do not go by the name: \`read_container\`
+  on the \`mail-account\` lists its folders and marks that one \`(drafts)\`. If the account has none,
+  say so rather than picking another folder.
+
+A reply filed in its thread shows up in the drafts folder by itself; do not make a second one there.
 
 ## What goes in which field
 

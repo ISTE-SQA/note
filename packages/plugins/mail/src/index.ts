@@ -6,6 +6,7 @@ import MailList from "./views/MailList.vue";
 import MailThread from "./views/MailThread.vue";
 import { readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
+import { roleOf } from "./lib/folders";
 import { searchContacts, sendInvitation } from "./lib/contacts";
 import { findInMail, isPlaceInMail, markMail, showInMail } from "./lib/finder";
 import { messageOf, navigatorFor, showInThread, targetOf } from "./lib/navigators";
@@ -87,9 +88,19 @@ const account: ContainerTypeImpl = {
     render(): Component {
         return MailAccount;
     },
+    /**
+     * The folder list, each marked with what the server declares it is for.
+     *
+     * The name will not say: it is `Drafts`, `Entwürfe` or `INBOX.Drafts`, and an agent told to put a
+     * new mail in the drafts folder picked `INBOX` for want of knowing which one that was.
+     */
     async toText(ctx): Promise<string> {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });
-        return [ctx.container.value.title, ...page.items.map((folder) => folder.title)].join("\n");
+        const folders = page.items.map((folder) => {
+            const role = roleOf(folder);
+            return role ? `${folder.title} (${role})` : folder.title;
+        });
+        return [ctx.container.value.title, ...folders].join("\n");
     },
     /**
      * Showing a mail somebody found somewhere else (ADR 0060).

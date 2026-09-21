@@ -1,4 +1,5 @@
 import type { Container } from "@note/protocol";
+import { WarnOnce } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { DraftIndex } from "./drafts.js";
 import { ImapMailProvider } from "./imap.js";
@@ -473,8 +474,12 @@ export class MailMirror {
      */
     readonly drafts: DraftIndex;
 
+    /** Said once per container and reason, not on every pass: see {@link WarnOnce}. */
+    private readonly unconfigured: WarnOnce;
+
     constructor(private readonly deps: MirrorDeps) {
         this.drafts = new DraftIndex(deps);
+        this.unconfigured = new WarnOnce(deps.logger);
     }
 
     /** Every account this service can see. What runs on connect, and on the poll timer. */
@@ -505,9 +510,10 @@ export class MailMirror {
         const secrets = await this.deps.client.getSecrets(accountId);
         const settings = readSettings(configOf(account), secrets);
         if (!settings.host || !settings.username) {
-            this.deps.logger.warn(`${account.title} is not configured yet; skipping`);
+            this.unconfigured.warn(account.id, `${account.title} is not configured yet; skipping`);
             return;
         }
+        this.unconfigured.clear(account.id);
 
         const provider = this.deps.connect?.(settings) ?? new ImapMailProvider(settings);
         try {

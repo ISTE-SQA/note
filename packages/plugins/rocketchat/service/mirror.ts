@@ -1,4 +1,4 @@
-import { sameConfig } from "@note/plugin-sdk-server";
+import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import type { RoomHints } from "./realtime.js";
@@ -471,7 +471,12 @@ export class ChatMirror {
     /** The first pages a pass queued, fetched one room after another, per server. */
     private readonly firstPageLine = new Map<string, Promise<unknown>>();
 
-    constructor(private readonly deps: MirrorDeps) {}
+    /** Said once per container and reason, not on every pass: see {@link WarnOnce}. */
+    private readonly unconfigured: WarnOnce;
+
+    constructor(private readonly deps: MirrorDeps) {
+        this.unconfigured = new WarnOnce(deps.logger);
+    }
 
     /** Runs `work` alone among this server's turns, after the `now` turns queued before it. */
     private serialize<T>(serverId: string, work: () => Promise<T>, lane: Lane = "now"): Promise<T> {
@@ -916,9 +921,10 @@ export class ChatMirror {
         const settings = readSettings(configOf(server), secrets);
         const missing = missingCredential(settings);
         if (missing) {
-            this.deps.logger.warn(`${server.title} is not configured yet: ${missing}; skipping`);
+            this.unconfigured.warn(serverId, `${server.title} is not configured yet: ${missing}; skipping`);
             return undefined;
         }
+        this.unconfigured.clear(serverId);
 
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
         try {

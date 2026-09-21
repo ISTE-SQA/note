@@ -12,7 +12,7 @@ import {
 } from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
 import { PAGE_FORMAT, articleUrl, normaliseTitle } from "../src/lib/config.js";
-import { sameConfig } from "@note/plugin-sdk-server";
+import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
@@ -292,7 +292,12 @@ export class WikiMirror {
      */
     private readonly chain = new Map<string, Promise<unknown>>();
 
-    constructor(private readonly deps: MirrorDeps) {}
+    /** Said once per container and reason, not on every pass: see {@link WarnOnce}. */
+    private readonly unconfigured: WarnOnce;
+
+    constructor(private readonly deps: MirrorDeps) {
+        this.unconfigured = new WarnOnce(deps.logger);
+    }
 
     /** Runs `work` after everything else queued for this site, whether that succeeded or not. */
     private serialize<T>(siteId: string, work: () => Promise<T>): Promise<T> {
@@ -375,9 +380,10 @@ export class WikiMirror {
     private async readSite(siteId: string): Promise<void> {
         const { site, settings, source } = await this.open(siteId);
         if (!settings.url) {
-            this.deps.logger.warn(`${site.title} is not configured yet; skipping`);
+            this.unconfigured.warn(siteId, `${site.title} is not configured yet; skipping`);
             return;
         }
+        this.unconfigured.clear(siteId);
         this.mirroredWith.set(siteId, await this.settingsMark(site));
 
         try {

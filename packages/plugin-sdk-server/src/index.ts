@@ -39,7 +39,7 @@ export {
     type WebSocketFactory,
     type WebSocketLike
 } from "./events.js";
-export { silentLogger, type Logger } from "./logger.js";
+export { WarnOnce, silentLogger, type Logger } from "./logger.js";
 export {
     assertAllowedHost,
     assertPublicUrl,

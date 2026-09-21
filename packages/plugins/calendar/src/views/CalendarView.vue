@@ -466,45 +466,36 @@ const preview = computed<Pending | null>(() =>
 );
 
 /**
- * Whether the pointer gesture under way began on the grid while a popup was up.
+ * **A press on the grid while a popup is up closes the popup, and that is all it does.**
  *
- * **A click outside a popup closes it, and that is all it does.** The grids draft on pointer *up*,
- * and reka dismisses on pointer *down*, so one click away from a card or an unsaved draft used to
- * close it and then open a fresh "New event" popup where the pointer landed — the reader wanted the
- * week back and got a question about an appointment they never asked for (reported 2026-09-21).
+ * The grids start a drag on pointer *down* and draw the span as the event about to be made, then
+ * draft on pointer *up*; reka dismisses the popup on pointer down too. So one click away from a card
+ * or an unsaved draft closed it and opened a fresh "New event" where the pointer landed (reported
+ * 2026-09-21) — and dropping only the draft at pointer up still left the span drawn for as long as
+ * the button was down, a flash of an appointment nobody asked for.
  *
- * Read in the window's capture phase, which runs before reka's own listener has closed anything, so
- * "was a popup up" is still answerable. Reset by every press, wherever it lands: a click on the bar's
- * button or in a menu is not a click on the grid.
+ * So the press never reaches the grid. Taken in the window's capture phase, before anything below has
+ * seen it: the popups are closed here, as reka would have closed them, and the event is stopped.
+ * Only the pointer *down*: the click that follows still lands, so a click on another event still
+ * opens that one, and the month's "+" still adds on its day.
  */
-let dismissing = false;
-
 function notePress(event: PointerEvent): void {
     const popupUp = draft.value !== null || card.value !== null || menu.value !== null || picker.value !== null;
-    dismissing = popupUp && surface.value !== undefined && event.composedPath().includes(surface.value);
-}
-
-/** The gesture is over once its click arrives, which is after the pointer-up the grids draft on.
- * Without this a press that drafted nothing — one on an event — would swallow the next draft made
- * from the keyboard. */
-function endPress(): void {
-    dismissing = false;
+    if (!popupUp || !surface.value || !event.composedPath().includes(surface.value)) {
+        return;
+    }
+    event.stopPropagation();
+    draft.value = null;
+    closeCard("a press on the grid");
+    menu.value = null;
+    picker.value = null;
 }
 
 window.addEventListener("pointerdown", notePress, true);
-window.addEventListener("click", endPress, true);
-window.addEventListener("pointercancel", endPress, true);
-onBeforeUnmount(() => {
-    window.removeEventListener("pointerdown", notePress, true);
-    window.removeEventListener("click", endPress, true);
-    window.removeEventListener("pointercancel", endPress, true);
-});
+onBeforeUnmount(() => window.removeEventListener("pointerdown", notePress, true));
 
 function openDraft(request: Draft): void {
     if (!canEdit.value) {
-        return;
-    }
-    if (dismissing) {
         return;
     }
     closeCard("a draft was opened");

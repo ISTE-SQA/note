@@ -19,6 +19,7 @@ import {
     tellInvitees
 } from "../lib/invitations";
 import { weekStartsOn as weekStartFor } from "@note/ui/date-time";
+import { insideEventCard, OPEN_FROM_CARD } from "../lib/interaction";
 import { refile } from "../lib/periods";
 import { isOverride, movedFrom } from "../lib/series";
 import {
@@ -179,6 +180,19 @@ async function carryOldNotes(): Promise<void> {
 }
 
 onMounted(() => void carryOldNotes());
+
+/** Whether this view is the inside of the calendar's event card (see `insideEventCard`). */
+const titleRow = ref<HTMLElement>();
+const inCard = ref(false);
+onMounted(() => {
+    inCard.value = insideEventCard(titleRow.value);
+});
+
+function openFromCard(event: MouseEvent): void {
+    (event.currentTarget as HTMLElement).dispatchEvent(
+        new CustomEvent(OPEN_FROM_CARD, { bubbles: true, composed: true })
+    );
+}
 
 /** The page was made, or emptied and taken away: either way the event records where it is. */
 function rememberNotes(id: string | null): void {
@@ -537,18 +551,42 @@ function openSeries(): void {
     -->
     <ScrollArea class="scroll-area-fill scroll-area-bounded h-full">
         <div class="flex flex-1 flex-col gap-3 bg-background p-4 text-foreground">
-            <!-- `pr-9` for the corner the card floats its "open in a tab" button in (`EventCard`): a
-             long title ran underneath it. In a tab it is a little air at the right-hand end of a box
-             that is already wider than anything anybody types into it. -->
-            <input
-                v-model="title"
-                class="border-0 border-b border-b-transparent bg-transparent py-0.5 pr-9 font-[inherit] text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
-                type="text"
-                :readonly="!canEdit"
-                aria-label="Title"
-                placeholder="Untitled event"
-                @input="touch"
-            />
+            <!-- In the card, the way out to a tab sits at the end of the title and scrolls with it
+             (`insideEventCard`); in a tab there is nowhere further to go, so there is no button. The
+             glyph is mail's, chat's and the library's own "open in a tab". -->
+            <div ref="titleRow" class="flex items-center gap-1">
+                <input
+                    v-model="title"
+                    class="min-w-0 flex-1 border-0 border-b border-b-transparent bg-transparent py-0.5 font-[inherit] text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
+                    type="text"
+                    :readonly="!canEdit"
+                    aria-label="Title"
+                    placeholder="Untitled event"
+                    @input="touch"
+                />
+                <Button
+                    v-if="inCard"
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="size-7 flex-none text-muted-foreground"
+                    aria-label="Open this event in a tab"
+                    data-tip="Open in a tab"
+                    data-testid="event-card-open"
+                    @click="openFromCard"
+                >
+                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                        <path
+                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
+            </div>
 
             <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
 

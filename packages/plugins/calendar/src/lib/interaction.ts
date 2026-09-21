@@ -152,3 +152,28 @@ function boxAround(root: HTMLElement | undefined, selector: string): Box | null 
 export function sideForBox(box: Box, panelWidth: number): "right" | "bottom" {
     return box.right - box.left > panelWidth ? "bottom" : "right";
 }
+
+/**
+ * The event card (`EventCard`) and the event's own view (`EventView`), which the card mounts through
+ * `ui.embed` into a shadow root of its own — so the two cannot share a component tree, and the card's
+ * "open in a tab" button has to be drawn by the view, inside what scrolls, rather than floated over it
+ * (reported 2026-09-21: a button fixed in the corner of a scrolling form looks stuck on top of it).
+ *
+ * The view finds out it is in a card from its host element, and asks the card to open the tab with a
+ * composed DOM event, which crosses the shadow boundary to the card that is listening for it.
+ */
+export const EVENT_CARD_SLOT = "calendar-event-card";
+export const OPEN_FROM_CARD = "calendar-open-from-card";
+
+/** Whether `element` is drawn inside an event card, looking out through every shadow root. */
+export function insideEventCard(element: Element | null | undefined): boolean {
+    let node: Node | null | undefined = element;
+    while (node) {
+        if (node instanceof Element && node.closest(`[data-slot="${EVENT_CARD_SLOT}"]`)) {
+            return true;
+        }
+        const root: Node = node.getRootNode();
+        node = root instanceof ShadowRoot ? root.host : null;
+    }
+    return false;
+}

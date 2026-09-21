@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
-import { entryBox, sideForBox, type Anchor } from "../lib/interaction";
+import { entryBox, EVENT_CARD_SLOT, OPEN_FROM_CARD, sideForBox, type Anchor } from "../lib/interaction";
 import { describeFocus, describeTarget, revealTrace } from "../lib/debug";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import type { ContainerContext } from "@note/plugin-api";
@@ -13,7 +12,8 @@ import type { ContainerContext } from "@note/plugin-api";
  * **Clicking an event is a question, not a journey.** "What is this, who is coming, where is it" is
  * asked of the week it is in, and answering it by replacing the week with a page — losing the day
  * either side, the tab that was there, and the place the reader had scrolled to — costs far more than
- * the answer is worth. So a click opens this, and the tab is what "Open" is for.
+ * the answer is worth. So a click opens this, and the tab is what "Open" is for — a button the event's
+ * view draws beside its title when it finds itself in here (`insideEventCard`).
  *
  * It is the same card as the one a click on an empty slot opens (`QuickCreate`), and deliberately: a
  * calendar with one shape for making an appointment and another for reading one is two calendars. The
@@ -175,7 +175,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             align="start"
             :side-offset="10"
             :aria-label="label ?? 'Event'"
-            data-slot="calendar-event-card"
+            :data-slot="EVENT_CARD_SLOT"
             data-testid="event-card"
             @open-auto-focus.prevent="ready($event)"
             @pointer-down-outside="insideANestedPopup"
@@ -183,44 +183,6 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             @focusin="markFocused"
             @escape-key-down="noteDismiss('escape', $event)"
         >
-            <!--
-                The way in, in the corner beside the name — and **no strip to hold it**.
-
-                A bar of its own was a row of chrome above a view that already begins with the event's
-                title, so the card opened with a title, a gap, and then the title again in the only
-                place a reader looks. One button, floated over the corner it would have sat in, is the
-                whole of what the card adds to the view.
-
-                No close button either: this is a popover, and Escape and a click anywhere outside
-                already dismiss it — reka's `DismissableLayer` keeps the stack, so it is the same
-                gesture that closes every other card in the product. A glyph for it would be a third
-                way to do what two already do, taking the corner the *useful* button wants.
-
-                The glyph is mail's, chat's and the library's own "open in a tab", because it is the
-                same act: a person who has learned it once in a mailbox has learned it here.
-            -->
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                class="absolute top-2.5 right-2.5 z-10 size-7 text-muted-foreground"
-                aria-label="Open this event in a tab"
-                data-tip="Open in a tab"
-                data-testid="event-card-open"
-                @click="emit('open')"
-            >
-                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                    <path
-                        d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
-            </Button>
-
             <!--
                 The event, in a box that grows to it and stops.
 
@@ -237,7 +199,13 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
                 carries the theme in. A `min()` of a viewport length and a fixed one keeps the card on
                 a short window as well as a tall one.
             -->
-            <div class="min-h-0 overflow-hidden rounded-lg [--scroll-area-bound:min(65vh,32rem)]">
+            <!-- The way out to a tab is the view's to draw, at the end of its title, so that it scrolls
+                 with the form rather than floating over it (`OPEN_FROM_CARD`, `lib/interaction.ts`).
+                 No close button either: Escape and a click outside dismiss a popover. -->
+            <div
+                class="min-h-0 overflow-hidden rounded-lg [--scroll-area-bound:min(65vh,32rem)]"
+                @[OPEN_FROM_CARD]="emit('open')"
+            >
                 <slot />
             </div>
         </PopoverContent>

@@ -33,6 +33,40 @@ instead of the card. Checked in a real browser.
 **Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
 and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window
 wants it as a drawer over the panes.
+**2026-09-22 — cluster6 is on `https://note.example.org` again (ADR 0198, back in
+effect).**
+
+The probe above proved the routing, so the four values went back into `terraform.tfvars` and were
+applied from this box: `public_host`, `gateway_load_balancer_ip = 192.0.2.51`,
+`tls_secret_name = "note-tls"`, `tls_ca_secret_name = ""`. **5 changed, 5 added, 2 destroyed** — the
+Gateway and the three HTTPRoutes re-pointed, the server's `PUBLIC_ORIGIN` updated, the five
+bootstrap Jobs re-run, and the two destroyed are the cert-manager `Issuer` and `Certificate` that
+issued the self-signed pair. The database, the object store, the Deployments' images and both TLS
+Secrets were not in the plan.
+
+Verified: the Gateway holds `192.0.2.51`, both listeners carry the real name and the https one
+references `note-tls`; `/api/health` is `ok` and the shell is 200 with `ssl_verify_result=0` and no
+hosts-file entry; `http://` answers **301** to `https://`; `PUBLIC_ORIGIN` in the server's
+environment is the real name. And from off-site — the half this box cannot speak for —
+`/api/health` answers `ok` too. `192.0.2.12` is now unclaimed and refuses 443, which is exactly
+what it should do.
+
+**Switching back is four values and an apply, and it was left that way on purpose.**
+`infra/tofu/rollback-212.tfvars` is a verbatim copy of the old block (gitignored, and deliberately
+not `*.auto.tfvars`, which terraform would load). Three things make the path back cheap, and each
+was checked rather than hoped for: `.212` is unclaimed in the `external` pool again; the `note-ca`
+Secret is written by hand and no apply touches it; and `note-internal-tls` has **no
+ownerReferences**, so destroying its `Certificate` left the Secret in the cluster. An apply back
+therefore re-creates the Issuer from the *same* CA and every machine that trusts `note-ca` still
+works. The `192.0.2.12 note.cluster6.internal` hosts entry stays for that reason.
+
+**What is now half-delivered, and it is the desktop app.** Every installer carries the address it
+was built for (ADR 0101), and the published **1.0.18 is built for `https://note.cluster6.internal`**
+— which as of this apply answers nothing. An installed app therefore cannot reach the instance until
+its server address is changed by hand, which the app allows, or until a **1.0.19** built for the
+real name is published. Not done here: `npm run desktop:build` needs a Docker daemon, and there was
+none running on this box. That is the one outstanding piece of this move.
+
 **2026-09-22 — 192.0.2.51 routes now, and `note.example.org` answers on it.**
 
 The 2026-09-20 entry below says the move back to `.212` was for routing broken _upstream of the

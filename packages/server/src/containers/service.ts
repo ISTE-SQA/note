@@ -18,6 +18,7 @@ import { containerRemovals, containers, type ContainerRow } from "../db/schema.j
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
+import type { ContentWriter } from "./content.js";
 import type { TreeService } from "./tree.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import { splitSecrets, type SecretStore } from "./secrets.js";
@@ -191,6 +192,17 @@ export class ContainerService {
      * is the reason a running server always attaches this.
      */
     private dereferenceBlobs: ((tx: Queryable, containerIds: readonly string[]) => Promise<number>) | undefined;
+
+    /**
+     * What writes a new container's markdown when the request carries it (`content`). Attached for the
+     * same reason as the tree: the writer publishes through the sync hub, which is built after this.
+     * Absent — the unit suites — a create that asks for content is refused rather than made blank.
+     */
+    private content: ContentWriter | undefined;
+
+    attachContent(content: ContentWriter): void {
+        this.content = content;
+    }
 
     attachBlobDereference(dereference: (tx: Queryable, containerIds: readonly string[]) => Promise<number>): void {
         this.dereferenceBlobs = dereference;
@@ -468,6 +480,13 @@ export class ContainerService {
             }
         }
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
+        // Asked before anything is written, so a text that cannot go in is a refusal, not a blank row.
+        const content = request.content;
+        if (content !== undefined && !(this.content && (await this.content.writable(descriptor.type)))) {
+            throw badRequest(
+                `A ${descriptor.type} container's content is not markdown, so the platform cannot write it`
+            );
+        }
 
         /*
          * **A container belongs to whoever owns the tree it is in** — always the parent's owner, for a
@@ -536,7 +555,17 @@ export class ContainerService {
             .returning();
 
         await this.writeSecrets(id, descriptor.pluginId, secrets);
-        this.emit({ containerId: id, parentId: parent.id, change: "created" });
+        try {
+            if (content !== undefined && content.length > 0) {
+                // Before the event, which is the point: whoever hears "created" and reads the text
+                // finds it there.
+                await this.content!.apply(id, content, "replace");
+            }
+        } finally {
+            // Announced even when the text failed: the row exists either way, and a tree that was
+            // never told about it would be wrong about more than one message.
+            this.emit({ containerId: id, parentId: parent.id, change: "created" });
+        }
         return toDto(created!, permission);
     }
 

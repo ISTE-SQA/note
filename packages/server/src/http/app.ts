@@ -421,6 +421,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // What was said in a chat, written into documents (ADR 0051). Attached rather than injected
     // because the writer above needs the sync hub and is therefore built long after the chat service.
     chatService.attachContent(contentWriter);
+    // A container created with its text has it written before the event goes out.
+    containerService.attachContent(contentWriter);
     /*
      * What the assistant remembers between conversations (ADR 0050) — a document in the user's own
      * tree, read into every turn and written by one operation. Built here because it needs the

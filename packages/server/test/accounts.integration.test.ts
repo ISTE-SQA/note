@@ -404,6 +404,68 @@ describe("content written by a service", () => {
     });
 
     /**
+     * Created **with** its text, which is written before the change event goes out. As two requests the
+     * event came between them, and a window that read the new message on hearing of it read it empty.
+     */
+    it("writes the text given with a create before announcing the container", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+
+        // The order things happened in, by the write finishing and the event going out.
+        const order: string[] = [];
+        const writer = app.server.contentWriter;
+        const apply = writer.apply.bind(writer);
+        writer.apply = async (...args) => {
+            const written = await apply(...args);
+            order.push("written");
+            return written;
+        };
+        const stop = app.server.containerService.onChange((event) => {
+            if (event.change === "created" && event.parentId === accountId) {
+                order.push("created");
+            }
+        });
+        try {
+            const message = await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-message", parentId: accountId, title: "Hi", content: "Said **at once**." }
+            });
+            expect(message.statusCode).toBe(201);
+            const content = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${message.json().id as string}/content`,
+                headers: auth(owner.token)
+            });
+            expect(content.json().text).toBe("Said **at once**.");
+        } finally {
+            stop();
+            writer.apply = apply;
+        }
+        expect(order).toEqual(["written", "created"]);
+    });
+
+    it("refuses text with a create for a type whose content is not markdown, and makes nothing", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+
+        const grid = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-grid", parentId: accountId, title: "Grid", content: "not a grid" }
+        });
+        expect(grid.statusCode).toBe(400);
+        const children = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/children`,
+            headers: auth(owner.token)
+        });
+        expect((children.json().items as { title: string }[]).map((item) => item.title)).not.toContain("Grid");
+    });
+
+    /**
      * The markdown back out, marks and all — what a mirror's reader draws from. `/text` is the §5
      * projection with the syntax taken out, which is right for search and wrong for rendering.
      */

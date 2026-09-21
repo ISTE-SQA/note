@@ -321,7 +321,17 @@ export const createContainerRequestSchema = z.object({
      * declares, and no manifest declares these.
      */
     sourceCreatedAt: z.iso.datetime().nullable().optional(),
-    sourceUpdatedAt: z.iso.datetime().nullable().optional()
+    sourceUpdatedAt: z.iso.datetime().nullable().optional(),
+    /**
+     * The container's markdown, written before anybody is told it exists.
+     *
+     * Only for a type whose content is markdown the platform writes (`document@1`), and refused
+     * otherwise. It exists for a mirror: creating a message and then writing its text was two
+     * requests, the change event went out between them, and every window that read the new container
+     * straight away read it empty — a chat message arrived blank and filled in two seconds later.
+     * The same text a `PUT /api/containers/:id/content` would write, with the same limit.
+     */
+    content: z.string().max(4_000_000).optional()
 });
 
 export type CreateContainerRequest = z.infer<typeof createContainerRequestSchema>;

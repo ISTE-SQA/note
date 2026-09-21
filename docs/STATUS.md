@@ -2,6 +2,44 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
+scrolling in the browser.**
+
+Four reports about the mail client, and one of them turned out to be a rule the whole shell states.
+
+- **`Sent` and `Drafts` name the other party**, not the sender — the sender there is this account on
+  every row. It is "the other party" rather than "the recipients" because a conversation started in
+  `Sent` collects the replies to it, so the newest message in one is routinely inbound: recipients
+  first, the sender behind them, our own address struck out (read from the account, the same walk
+  `reply all` already makes). The avatar follows the column, or a recipient's name sits against the
+  sender's colour. `ThreadSummary.latest` gained `to`, and because that field is younger than every
+  summary in a real mailbox, a row in those two folders reads the recipients back off the one message
+  the summary already names when it has none. That decays as the mirror rewrites summaries. Bare
+  addresses throughout: the mirror keeps `fromName` and has no `toName` to go with it, so `Sent` shows
+  `bob@note.test` where the inbox shows `Bob Fischer`. Storing recipient display names would only help
+  newly mirrored mail and is the obvious follow-up.
+- **A sent mail leaves the reader in the inbox.** It used to leave them on a blank reading pane in
+  `Drafts`. Two things had to be right and both failed silently first: _where_ (an embedded composer
+  cannot reach the client around it, so the request is offered to the mounted clients and taken by
+  whichever has the folder on its rail; a composer that is its own tab falls through to opening the
+  folder) and _when_ — `emit("sent")` reached nobody, because sending ends by deleting the draft and
+  the list disposes the embedded app the moment it hears about that. The shell's own APIs survive that
+  teardown and Vue's events do not, so the host passes a function the running `send()` calls. A reply
+  written inside a conversation deliberately stays where it is.
+- **`Copy link` is gone** from mail's row and folder menus and from RocketChat's room menu. It put
+  `${origin}/c/<id>` on the clipboard and nothing else in the product does; the shell's own menu on the
+  same container has never offered it. A pointer at a container here is `Paste reference` and the drag.
+- **Three boxes now scroll in the component** (CLAUDE.md §3): the account configure dialog's form body,
+  the folder checklist inside it (`ChildrenField`, where the bound had to move to the viewport — a
+  `max-h-` on a `ScrollArea` root does not scroll at all), and the settings dialog's section list,
+  which was not scrollable in the first place and clipped `Admin` on a short window. The configure
+  dialog's footer and its failure line came out of the scroller while it was open.
+
+**Two of these were green in every test and did nothing in a browser**, which is the reason both were
+found: the send navigation passed types and 235 unit tests, and the recipient column looked perfect on
+a throwaway instance whose every summary had been written by the new code. Neither is reachable from a
+unit test.
+
 **2026-09-21 — a picture in a page is a picture, and a page collects the parts it stops holding
 (ADR 0200, ADR 0202).**
 

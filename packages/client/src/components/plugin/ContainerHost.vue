@@ -457,11 +457,21 @@ watch(theme, () => {
             <Skeleton class="h-4 w-full max-w-sm" />
         </div>
 
+        <!--
+            `data-note-container` is how anything walking the DOM asks what it is inside (`state/
+            plugins.ts`): which containers are already open above an embed, and whether a container
+            drawn in this view is part of the page this view belongs to. A plugin's view gets it from
+            the mount point inside its shadow root; a **core view** is an ordinary component with
+            neither, so nothing above its contents said which container was being drawn — and a
+            picture of a page grew a card the moment one of that page's headings was opened on its own
+            (2026-09-21). Passed through as an attribute, so the view itself need not know.
+        -->
         <component
             :is="coreView"
             v-else-if="coreView"
             class="h-full"
             :container-id="containerId"
+            :data-note-container="containerId"
             :mode="mode"
             :view-key="viewKey"
         />

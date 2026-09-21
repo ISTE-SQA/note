@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21 — a picture dragged across a page moved twice as much as it should have.**
+
+Reported: an image inserted into the second section of a page, dragged into the first, left **two**
+pictures in the document and three rows in the tree — and the one in the section drew a card when the
+section was opened on its own. Three separate faults behind one gesture.
+
+- **A picture already on the page arrived at the editor as an incoming file.** Picking up a rendered
+  image raises a `dragstart` whose store holds `text/uri-list`, `text/html` and **one file**, with a
+  uuid for a name — measured under Chromium. The file drop ADR 0202 added took it as a screenshot from
+  the desktop and uploaded it again. A drag that started in this window is now never an incoming file:
+  a drag from outside raises no `dragstart` here, which is exactly what tells the two apart.
+- **And now the gesture does what it looks like.** A picture has no chrome to take hold of (ADR 0200),
+  so the grip in the margin is not what a person reaches for. The picture is its own grip, and the
+  drag is a block move like any other.
+- **A section opened on its own drew the picture as a card.** Two things: a **core view** — a section,
+  a code block, drawn by the platform rather than by a plugin — had no `data-note-container` above its
+  contents, so nothing could say which container was being drawn; and "part of this page" only climbed
+  from the picture, which a section can never satisfy because it is _below_ the page the picture is
+  filed on. Both sides climb now.
+
+The first two were measured in a browser both ways (`e2e/pictures.spec.ts` grew three tests, and each
+fails with its fix taken out). One thing was **not** reproduced: the reporter's tree also had the
+picture at the top level instead of under its section, which is the server's re-filing not having run
+on the final text. The rule itself is right — an embed that arrives in a later settle is re-filed, and
+that was checked directly — and the document was corrected by running the projection over it. If it
+happens again, the thing to look at is whether the settle for the last edit ran at all.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

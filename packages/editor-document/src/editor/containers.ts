@@ -613,10 +613,50 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
  * `types` rather than `files`, because a `dragover` may not read the store: the browser answers "are
  * there files" while a drag is in flight and hands over the files themselves only on the drop. A
  * container drag is checked first and carries no files, so the two can never be confused.
+ *
+ * **And it has to have come from outside**, which is the half that is not obvious. A picture already
+ * on the page is an `<img>`, and dragging an image is a gesture the browser knows: Chromium puts the
+ * image in the drag as a **file**, with a uuid for a name. So a picture dragged from one part of a
+ * page to another arrived here indistinguishable from a screenshot dropped in from the desktop, and
+ * was uploaded again — a second file container, a second embed, the same bytes. Reported 2026-09-21,
+ * one image dragged between two sections leaving two pictures and three rows in the tree.
  */
 function carriesFiles(event: DragEvent): boolean {
     const types = event.dataTransfer?.types;
-    return types !== undefined && types.includes("Files") && !types.includes(CONTAINER_DRAG_TYPE);
+    return (
+        types !== undefined && types.includes("Files") && !types.includes(CONTAINER_DRAG_TYPE) && !liftedInThisWindow()
+    );
+}
+
+/**
+ * Whether the drag in the air was **started in this window**, and therefore is not an incoming file.
+ *
+ * `dragstart` fires only for a drag that begins in this document — a drag from the desktop, from
+ * another application or from another tab never raises one — so the presence of one is exactly the
+ * question, and it needs no agreement between the editors about who started it. Read from `document`
+ * rather than from a view, because the drag may begin several shadow roots down in a plugin's own
+ * DOM (a picture is drawn by the file plugin) and will not pass through this editor's element at all.
+ *
+ * Cleared on **both** `dragend` and `drop`: `dragend` is the reliable one, and it does not arrive when
+ * the element the drag started from is taken away mid-gesture — a stuck flag would mean the next real
+ * file dropped on a page was silently ignored. Both clears run after this is read: the editors answer
+ * `dragover` and `drop` on elements below `document` in the bubble phase.
+ */
+let liftedHere = false;
+let watchingDrags = false;
+
+function watchLocalDrags(): void {
+    if (watchingDrags || typeof document === "undefined") {
+        return;
+    }
+    watchingDrags = true;
+    document.addEventListener("dragstart", () => (liftedHere = true), true);
+    document.addEventListener("dragend", () => (liftedHere = false));
+    document.addEventListener("drop", () => (liftedHere = false));
+}
+
+function liftedInThisWindow(): boolean {
+    return liftedHere;
 }
 
 /** Whether this editor would accept anything at all — a read-only pane offers nothing. */
@@ -626,6 +666,7 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
 
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
+    watchLocalDrags();
 
     /**
      * Whether this drag is one we would take, and therefore one the pointer should offer.

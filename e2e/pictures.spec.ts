@@ -4,7 +4,9 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    expandRow,
     pluginOrigin,
+    testsRoot,
     testsRootId,
     writeMarkdown,
     type Admin
@@ -442,6 +444,183 @@ test.describe("a picture in a page", () => {
         expect(row.ok(), "the picture the second page draws must still be there").toBeTruthy();
         expect(((await row.json()) as { deletedAt: string | null }).deletedAt).toBeNull();
         await admin.api.dispose();
+    });
+
+    /**
+     * **Dragging a picture from one part of a page to another moves it. It does not upload it again.**
+     *
+     * The gesture a person makes with a picture is to drag the picture — there is no chrome on one to
+     * take hold of (ADR 0200) — and that is a gesture the browser already knows: Chromium puts the
+     * image in the drag as a **file**, with a uuid for a name. So the drop arrived at the editor
+     * indistinguishable from a screenshot dropped in from the desktop and was taken as one: a second
+     * file container, a second embed, the same bytes twice. Reported 2026-09-21, one picture dragged
+     * between two sections leaving two pictures and three rows in the tree.
+     *
+     * Two rules together make it a move: a drag that **started in this window** is never an incoming
+     * file, and a picture is its own grip, so the block goes where blocks go.
+     */
+    test("takes nothing in when a picture already on the page is dragged across it", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const id = await seedDocument(
+            admin,
+            `Dragged picture ${stamp}`,
+            "# A page\n\n## First section\n\nUnder the first heading.\n\n## Second section\n\nUnder the second heading.\n"
+        );
+        const source = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}/content`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { text: string }).text;
+        };
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        // The end of the page, which is inside the second section.
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+        await expect.poll(source, { timeout: 30_000 }).toContain("!embed[");
+        const embeds = (text: string): number => text.split("!embed[").length - 1;
+        expect(embeds(await source())).toBe(1);
+
+        /*
+         * **The gesture, as the browser performs it.** Measured under Chromium on 2026-09-21: picking
+         * up the rendered picture raises a `dragstart` whose store holds `text/uri-list`, `text/html`
+         * **and one file** — so what arrives at the editor a moment later is shaped exactly like a
+         * screenshot dropped in from the desktop, and was taken as one.
+         *
+         * Driven by hand rather than by `page.dragAndDrop`, which is not able to show this: Playwright
+         * re-creates the drag store as it moves the pointer, and the file is not in the copy.
+         */
+        await page
+            .getByTestId("file-image")
+            .first()
+            .evaluate((image) => {
+                image.dispatchEvent(new DragEvent("dragstart", { bubbles: true, composed: true, cancelable: true }));
+            });
+        await dropAPicture(content, `${stamp}-ffff-4a4a-9b39-e178eb04628a.png`);
+
+        // Nothing arrived: one picture, one embed, and the tree has the one file it always had.
+        await expect(page.getByTestId("file-image")).toHaveCount(1, { timeout: 15_000 });
+        await page.waitForTimeout(2_000);
+        expect(embeds(await source())).toBe(1);
+        await admin.api.dispose();
+    });
+
+    /**
+     * **And the gesture does what it looks like: the picture moves.**
+     *
+     * A picture has no chrome to take hold of, so the grip in the margin is not the thing a person
+     * reaches for — the picture is. It is now its own grip, which makes the drag a block move like any
+     * other, and what the drop writes is one line of markdown in a different place.
+     *
+     * A real pointer drag rather than a synthesised one, which Chromium turns into a real drag: that
+     * is the whole point. What it cannot show is the file the browser puts in the store — Playwright
+     * re-creates the store as it moves — and that half is the test above.
+     */
+    test("moves a picture dragged across the page", async ({ page }) => {
+        const admin = await adminApi();
+        const id = await seedDocument(
+            admin,
+            `Moved picture ${Date.now()}`,
+            "# A page\n\n## First section\n\nUnder the first heading.\n\n## Second section\n\nUnder the second heading.\n"
+        );
+        const source = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}/content`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { text: string }).text;
+        };
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+        // Where it was pasted: at the end, under the second heading.
+        await expect
+            .poll(async () => (await source()).indexOf("!embed["), { timeout: 30_000 })
+            .toBeGreaterThan((await source()).indexOf("## Second section"));
+
+        const picture = (await page.getByTestId("file-image").first().boundingBox())!;
+        const text = (await content.boundingBox())!;
+        await page.mouse.move(picture.x + picture.width / 2, picture.y + picture.height / 2);
+        await page.mouse.down();
+        // Two moves before the target: the first is what the browser needs to start a drag at all.
+        await page.mouse.move(picture.x, picture.y - 60, { steps: 15 });
+        await page.mouse.move(text.x + 40, text.y + 70, { steps: 15 });
+        await page.mouse.up();
+
+        // Above the first heading now, and still the same one picture.
+        await expect
+            .poll(async () => (await source()).indexOf("!embed["), { timeout: 30_000 })
+            .toBeLessThan((await source()).indexOf("## First section"));
+        expect((await source()).split("!embed[").length - 1).toBe(1);
+        await expect(page.getByTestId("file-image")).toHaveCount(1);
+        await admin.api.dispose();
+    });
+
+    /**
+     * **A heading opened on its own is still the page**, as far as a picture written under it goes.
+     *
+     * A section is a container (ADR 0011) and can be opened from the tree, and what it draws is a
+     * range of the document's text. The picture in it is filed on the **document** — the page it is
+     * part of — and it grew a card the moment the section was opened, while having none in the page
+     * itself. Reported 2026-09-21.
+     *
+     * Two things were wrong and both are here. A section's view is a **core** view: mounted as an
+     * ordinary component with no shadow root and no plugin root, so nothing above the picture said
+     * which container was being drawn, and the question could not even be asked. And the question
+     * itself only climbed from the picture — "is this filed under the thing I am inside" — which a
+     * section can never satisfy, because it is *below* the page the picture is filed on.
+     *
+     * The picture is written twice on purpose: the first occurrence decides where it is filed, so the
+     * one in the lead keeps it on the document however often it is shown further down. That makes the
+     * case deterministic instead of a race with the server's re-filing.
+     */
+    test("draws a picture of the page as a picture when a section of it is opened", async ({ page }) => {
+        const admin = await adminApi();
+        const title = `Sectioned picture ${Date.now()}`;
+        const id = await seedDocument(admin, title, "# A page\n\n");
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+
+        const source = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}/content`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { text: string }).text;
+        };
+        await expect.poll(source, { timeout: 30_000 }).toContain("!embed[");
+        const embed = /!embed\[[0-9a-f-]+\]\{[^}]*\}/.exec(await source())![0];
+        await writeMarkdown(admin, id, `# A page\n\n${embed}\n\n## A section\n\n${embed}\n`);
+        await admin.api.dispose();
+
+        // Opened the way a person opens one: from the tree, under the document it belongs to.
+        await expandRow(page, testsRoot);
+        await expandRow(page, title);
+        const section = page.getByRole("treeitem", { name: "A section", exact: true }).first();
+        await expect(section).toBeVisible({ timeout: 30_000 });
+        await section.locator("[data-slot=container-row]").first().click();
+
+        const view = page.getByTestId("section-view").first();
+        await expect(view).toBeVisible({ timeout: 30_000 });
+        const drawn = view.locator("[data-note-embed-chrome]").first();
+        await expect(drawn).toHaveAttribute("data-note-embed-chrome", "none", { timeout: 30_000 });
     });
 
     /**

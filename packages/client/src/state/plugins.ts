@@ -1284,21 +1284,41 @@ const INSIDE_THE_PAGE = 8;
  */
 async function containedIn(container: { id: string; parentId: string | null }, element: HTMLElement): Promise<boolean> {
     const host = containerChain(element).find((id) => id !== container.id);
-    if (host === undefined) {
+    if (host === undefined || container.parentId === null) {
         return false;
     }
-    let parentId = container.parentId;
-    for (let step = 0; parentId !== null && step < INSIDE_THE_PAGE; step += 1) {
-        if (parentId === host) {
-            return true;
+    // **Both sides climb, and the answer is whether they meet on the same page.** Asking only whether
+    // the picture's parent is at or under the host was right for a page and wrong for one of its
+    // headings: open the *section* and the surface is the section, while the picture is filed on the
+    // document above it — so a picture that had no card in the page grew one the moment the section it
+    // is written in was opened on its own. Reported 2026-09-21. A section is the page's own content
+    // (`derived`), so the page either of them belongs to is found the same way from either end.
+    const page = await pageOf(container.parentId);
+    return page !== undefined && (page === host || page === (await pageOf(host)));
+}
+
+/**
+ * The container this one is *part of the content of* — itself, unless it is derived from a page above
+ * it, in which case that page (ADR 0011: a document's headings and code blocks are containers).
+ *
+ * Stops at anything the platform does not derive: a directory, a mail folder, another document. That
+ * is what keeps a picture that lives in a mail a card when a page quotes that mail, and a type nobody
+ * can identify stops the walk too, which is the safe direction — a card is what everything had before
+ * any of this.
+ */
+async function pageOf(containerId: string): Promise<string | undefined> {
+    let id = containerId;
+    for (let step = 0; step < INSIDE_THE_PAGE; step += 1) {
+        const row = containersById.get(id) ?? (await findContainer(id));
+        if (!row) {
+            return undefined;
         }
-        const parent = containersById.get(parentId) ?? (await findContainer(parentId));
-        if (!parent || !isDerived(parent.type)) {
-            return false;
+        if (!isDerived(row.type) || row.parentId === null) {
+            return id;
         }
-        parentId = parent.parentId;
+        id = row.parentId;
     }
-    return false;
+    return id;
 }
 
 async function embedShapeFor(containerId: string, element: HTMLElement | undefined): Promise<DrawnShape> {

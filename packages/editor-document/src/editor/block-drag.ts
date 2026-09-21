@@ -242,7 +242,14 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
                     return undefined;
                 }
                 const inside = path.slice(0, editor);
-                const grip = inside.find((element) => element.matches(".cm-note-block-handle, [data-note-embed-grip]"));
+                const grip =
+                    inside.find((element) => element.matches(".cm-note-block-handle, [data-note-embed-grip]")) ??
+                    // **A picture is its own grip.** Drawn without chrome (ADR 0200) it has no caption
+                    // to take hold of, so the gesture a person makes is to drag the picture — which is
+                    // a gesture the browser already knows, and answers by putting the image in the
+                    // drag as a file. Taken as a block here instead, it moves rather than arriving
+                    // back on the page as a second copy of itself.
+                    inside.find((element) => element.matches('.cm-note-embed-block [data-note-embed-chrome="none"]'));
                 if (!grip) {
                     return undefined;
                 }

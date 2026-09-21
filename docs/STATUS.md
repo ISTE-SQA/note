@@ -33,6 +33,56 @@ instead of the card. Checked in a real browser.
 **Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
 and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window
 wants it as a drawer over the panes.
+**2026-09-21, later still — cluster6 on `v1.0.16`.**
+
+Redeployed with `terraform -chdir=infra/tofu` from this box, after a `git pull` that brought the
+GitHub remote up to `d625fb1c`. The plan was the usual shape — **12 changed, 5 added, 0 destroyed**,
+the twelve Deployments re-pinned by digest plus the five per-version bootstrap Jobs, and nothing
+else: no Gateway, no TLS Secret, no Postgres, no namespace. All five `*-v1-0-16` Jobs completed;
+every pod is `1/1 Running` with **0 restarts**.
+
+Verified rather than assumed: all twelve running digests read back off the Deployments and compared
+against what the registry answers for `v1.0.16` — **twelve of twelve match**. `/api/health` is
+`{"status":"ok"}` and the shell is 200 on `https://note.cluster6.internal`.
+
+**No migration came with it**, checked in the database and not from the Job's log:
+`drizzle.__drizzle_migrations` is still **8 rows** with the newest at 2026-09-17 15:43, the
+`0000_init` + `0001`–`0007` this checkout carries. Consistent with the source: nothing under
+`packages/server/drizzle` changed between `f90eb2a0` (what `v1.0.15` was built from) and
+`origin/main`.
+
+**No desktop build.** No commit in that same range touches `packages/desktop`, `preload.cjs` or
+either `native-contract.ts`, so an installer would carry the main process already published; the
+contract agrees — the shell still emits `"contract": 3` (build `77641b95035803b4`) and 1.0.18
+declares 5, so nothing is refused.
+
+**What was not established: which commit `v1.0.16` was built from.** The releases are cut on GitLab
+and this checkout has no credential for that repository (the v1.0.14 entry below has the whole of
+it); the usual fallback — reading `org.opencontainers.image.revision` off the image config blob in
+the registry — was refused by this session's tooling, so the tag's source is inferred from the
+range and not read. It is the one thing in this entry that is not measured.
+
+No gate was run: the user asked for the redeploy and nothing else, and the only tracked change is
+this file. `infra/tofu/terraform.tfvars` now says `image_tag = "v1.0.16"` and is gitignored.
+
+**The mail repair is in this release, and it is still not finished — for a second reason.** The
+entry below says `f6df80bf` and `8add4ca9` were fixed but unreleased; `v1.0.16` carries them, and the
+service log proves it: `dated 24 conversation(s) by the mail in them` at 22:22:35 — exactly the 24
+that entry counted — and `dated 17 link(s); more to do on the next pass` two seconds later. The loop
+of 200 identical writes a minute is gone. But the link repair then said `dated 0 link(s); more to do on the next pass` at 22:23, 22:24
+and 22:25, and will go on saying it once a minute for ever.
+
+`mendLinkDates` (`packages/plugins/mail/service/mirror.ts:1886`) counts its budget in **targets
+inspected**, not in work owed: `looked += 1` happens for every entry of the map before anything
+checks whether its pointers need dating. The map holds *every* link in the account — 223 of them by
+the user's own query, of which 38 were undated — and `MENDED_PER_PASS` is 200. So each pass walks
+the same first 200 targets in the same insertion order, finds them all dated already, exhausts the
+budget, returns `false`, and never reaches the tail where the remaining undated links are. 200
+`getContainer` reads a minute, no writes, no progress, and the mark never set.
+
+Two shapes of fix, and either works: count the budget against targets that actually needed a write,
+or carry a cursor so the next pass resumes past where the last one stopped. **Not fixed here** — the
+ask was the redeploy, and a code change needs the container gate and a release to reach the cluster.
 
 **2026-09-21, evening — mail still out of order on cluster6; fixed, not yet released.**
 

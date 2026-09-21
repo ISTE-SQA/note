@@ -80,6 +80,22 @@ const props = defineProps<{
      * it — and only in `full` mode, because an embed's height belongs to whoever embedded it.
      */
     fill?: boolean;
+    /**
+     * Where to take the reader once the mail has gone, if the host has somewhere in mind.
+     *
+     * **A prop and not an event, and that is the whole point of it.** Sending ends by deleting the
+     * draft; the shell drops a deleted container, and a composer drawn in a folder's reading pane is
+     * embedded, so the list disposes the whole mounted app the moment that news arrives. Everything
+     * after the `await` below therefore runs inside a component tree that no longer exists — which the
+     * shell's own APIs survive (the toast still appears) and Vue's `emit` does not: the listener went
+     * with the tree, and `@sent` was delivered to nobody. It was silent, and it looked exactly like a
+     * destination that had failed to resolve.
+     *
+     * A function passed down is held by `props`, which the running `send()` closes over, so calling it
+     * is not a message to a parent but a call this component makes. {@link emit} still fires for the
+     * hosts that are only *told* — a conversation reloading itself is still mounted to hear it.
+     */
+    afterSend?: () => void | Promise<void>;
 }>();
 
 /**
@@ -437,6 +453,10 @@ async function send(): Promise<void> {
         forget();
         await props.ctx.containers.remove(props.draft.id);
         props.ctx.ui.toast("Sent", { kind: "success" });
+        // In that order: the reader is moved once the mail has gone and the draft with it, so nothing
+        // lands on a folder that still lists what was just sent. See {@link afterSend} for why this is
+        // a call rather than the event on the line below.
+        await props.afterSend?.();
         emit("sent");
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);

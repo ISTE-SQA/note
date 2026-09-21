@@ -56,13 +56,28 @@ export interface MailNavigator {
 const navigators = new WeakMap<ContainerContext, MailNavigator>();
 
 /**
+ * The same clients again, as a set — for a request that has no context to name one with.
+ *
+ * {@link navigatorFor} is right for a search hit: the shell knows which view captured it and hands that
+ * view's context over. A **composer** has nothing of the kind. A draft in a reading pane is mounted by
+ * `ui.embed` with a context of its own, and the client around it is not reachable from inside — so
+ * "take me back to the inbox once this has gone" cannot be addressed and has to be offered instead.
+ *
+ * Strong references, unlike the map's keys, and therefore unregistered rather than collected — which is
+ * what {@link registerNavigator}'s returned function already did for the map and now does for both.
+ */
+const clients = new Set<MailNavigator>();
+
+/**
  * **Exactly one registrar per context.** The account view mounts `MailList` with its own `ctx`, so
  * both would otherwise write the same key. The list registers only when it *is* the container's view
  * — when it was given no `folderId` — and the account always does.
  */
 export function registerNavigator(ctx: ContainerContext, navigator: MailNavigator): () => void {
     navigators.set(ctx, navigator);
+    clients.add(navigator);
     return () => {
+        clients.delete(navigator);
         if (navigators.get(ctx) === navigator) {
             navigators.delete(ctx);
         }
@@ -71,6 +86,27 @@ export function registerNavigator(ctx: ContainerContext, navigator: MailNavigato
 
 export function navigatorFor(ctx: ContainerContext): MailNavigator | undefined {
     return navigators.get(ctx);
+}
+
+/**
+ * Sends whichever mounted client is showing this folder's account to it, and says whether one went.
+ *
+ * Offered to each in turn rather than addressed to one, for the reason {@link clients} exists. The
+ * refusals do the discriminating and they are the refusals `reveal` already makes: a client showing a
+ * different account has this folder on no rail of its own, and a pane too narrow to hold a list has
+ * nowhere to show a folder at all. Both answer `false`, and a caller that runs out of clients has
+ * learnt that the folder has to be opened as a tab.
+ *
+ * `false` is therefore not a failure — it is the ordinary answer when the composer is a tab of its own,
+ * which is the case this cannot tell apart from the inside.
+ */
+export async function showFolder(target: MailTarget): Promise<boolean> {
+    for (const navigator of clients) {
+        if (await navigator.reveal(target)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** One conversation on screen, wherever it is drawn: a tab of its own, or a folder's reading pane. */

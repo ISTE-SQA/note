@@ -1,4 +1,7 @@
 import { text } from "./config";
+import { ancestorOfType } from "./draft";
+import { everyChild } from "@note/plugin-api";
+import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
@@ -92,4 +95,26 @@ export function railEntries(folders: Container[]): RailEntry[] {
         })
         .sort((left, right) => left.order[0] - right.order[0] || left.order[1] - right.order[1])
         .map(({ container, role, label, icon, initial }) => ({ container, role, label, icon, initial }));
+}
+
+/**
+ * The account's inbox, found from anywhere inside it.
+ *
+ * Where a reader belongs once they have stopped writing. A mail that has been sent is gone from
+ * `Drafts` along with the row it was, so a client that leaves you there leaves you looking at the gap
+ * where your work used to be and makes you find your own way back; the inbox is the one place a mail
+ * client is ever meant to be idle.
+ *
+ * Answers **nothing** rather than a guess for an account whose folders carry no roles — mirrored before
+ * ADR 0155, or a server with no `SPECIAL-USE` and a name this plugin does not recognise. A caller that
+ * gets nothing must stay where it is: picking "the first folder" would send somebody to `Archive`
+ * after every send, which is worse than not moving them at all.
+ */
+export async function inboxFor(ctx: ContainerContext, from: Container): Promise<Container | undefined> {
+    const account = await ancestorOfType(ctx, from, "mail-account");
+    if (!account) {
+        return undefined;
+    }
+    const children = await everyChild(ctx.containers, account.id).catch(() => [] as Container[]);
+    return children.find((child) => child.type === "mail-folder" && roleOf(child) === "inbox");
 }

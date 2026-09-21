@@ -151,6 +151,8 @@ let folderRead = 0;
  * every reader here already treats as "an ordinary folder".
  */
 let folderReady: Promise<void> = Promise.resolve();
+/** What the folder is called, for where the tab's back button leads from a conversation read on its own. */
+const folderTitle = ref("");
 watch(
     folderId,
     (id) => {
@@ -162,6 +164,7 @@ watch(
                 return;
             }
             folderRole.value = folder ? roleOf(folder) : undefined;
+            folderTitle.value = folder?.title ?? "";
             myAddress.value = address;
         })();
     },
@@ -858,9 +861,8 @@ async function showRevealed(): Promise<void> {
  * whichever folder happened to be on screen.
  */
 async function revealHere(target: MailTarget): Promise<boolean> {
-    if (target.folderId !== folderId.value || !canSplit.value) {
-        // Another folder entirely, or a pane with no room to read in. Either way this view cannot
-        // show it and the shell opens the mail in a tab, which is what a narrow pane gets anyway.
+    if (target.folderId !== folderId.value) {
+        // Another folder entirely: this view cannot show it, and the shell opens the mail in a tab.
         return false;
     }
     if (!target.rowId) {
@@ -901,14 +903,19 @@ async function refresh(): Promise<void> {
 }
 
 /**
- * Where a thread opens (§7.6: "clicking a thread splits the pane, or opens a new tab when the pane is
- * too narrow").
+ * Where a thread opens (§7.6: "clicking a thread splits the pane").
  *
  * The split is drawn **here**, inside the folder's own view, rather than by asking the shell for a
  * second pane. That is the difference between a plugin arranging its own surface — which this is, and
  * which it is entitled to do — and a plugin deciding where its successor goes in the shell's layout,
- * which is the thing the previous comment here refused to do and still refuses. `ui.open` remains the
- * only way out into a tab, and is what a narrow pane still gets.
+ * which is the thing the previous comment here refused to do and still refuses.
+ *
+ * **A pane too narrow for two columns reads in one** — the conversation over the list, the way a phone
+ * does mail — rather than in a tab of its own. It used to open a tab, which on a phone-sized window
+ * was a tab strip filling up with one mail each and no way back to the folder but to find its tab.
+ * Now it stays here, and the tab's back button returns to the list (`ui.backStep`), which is where it
+ * was left: the list is only covered, not unmounted, so it keeps its scroll and its window of rows.
+ * Widening the pane puts the two columns back with the same conversation open.
  *
  * The reader is mounted with `ui.embed`, so the thread is rendered by the platform in a shadow root of
  * its own: this list does not import `MailThread` for the reading pane, and would render a thread from
@@ -947,7 +954,27 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
  * the render too — without forgetting the width, which comes back when the pane widens again.
  */
 const listPx = computed(() => clampWidth(listWidth.value));
-const reading = computed(() => (canSplit.value ? selected.value : undefined));
+const reading = computed(() => selected.value);
+/** One column: the conversation, when there is one, drawn over the list instead of beside it. */
+const stacked = computed(() => !canSplit.value && reading.value !== undefined);
+/** Two columns: the list at its own width, the conversation beside it. */
+const besides = computed(() => canSplit.value && reading.value !== undefined);
+
+/**
+ * Back, from a conversation read on its own, goes to the list. Offered for exactly as long as that is
+ * what is on screen — closing the conversation, or widening the pane until the list is beside it,
+ * takes the step back again.
+ */
+let withdrawBack: (() => void) | undefined;
+watch(
+    [stacked, folderTitle],
+    ([one, title]) => {
+        withdrawBack?.();
+        withdrawBack = one ? props.ctx.ui.backStep?.(title || "the list", closeReader) : undefined;
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => withdrawBack?.());
 /** The row being read, for the reader's header — which is the only caption that conversation gets. */
 const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
 /** …falling back to what the row said when it was clicked, for a conversation that is not a row here. */
@@ -1012,16 +1039,11 @@ async function follow(): Promise<void> {
  * rows would otherwise be fifty conversations nobody has asked about yet.
  */
 function openThread(row: Row): void {
-    const target = row.reference;
-    if (canSplit.value) {
-        selected.value = target;
-        // What the reader's header says. A conversation opened from a link is not a row of this
-        // folder, so the header has nothing of its own to read — and an empty strip above a mail is
-        // worse than the subject that was on the row you clicked.
-        selectedSubject.value = row.subject;
-        return;
-    }
-    props.ctx.ui.open(target, { exact: true });
+    selected.value = row.reference;
+    // What the reader's header says. A conversation opened from a link is not a row of this folder, so
+    // the header has nothing of its own to read — and an empty strip above a mail is worse than the
+    // subject that was on the row you clicked.
+    selectedSubject.value = row.subject;
 }
 
 function closeReader(): void {
@@ -1372,8 +1394,9 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
 <template>
     <div
         ref="paneEl"
-        class="mail-pane flex h-full min-h-0"
-        :data-split="reading ? '' : undefined"
+        class="mail-pane relative flex h-full min-h-0"
+        :data-split="besides ? '' : undefined"
+        :data-stacked="stacked ? '' : undefined"
         data-slot="mail-list"
     >
         <!--
@@ -1390,12 +1413,15 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         -->
         <div
             class="mail-list-column flex min-h-0 min-w-0 flex-1 flex-col"
-            :style="reading ? { flex: `0 0 ${listPx}px` } : undefined"
+            :style="besides ? { flex: `0 0 ${listPx}px` } : undefined"
+            :inert="stacked || undefined"
         >
             <header
                 class="flex flex-none items-center gap-2 border-b border-border bg-background px-5 [block-size:var(--note-head,3.25rem)]"
-                :class="reading && 'pr-3'"
+                :class="[besides && 'pr-3', $slots.lead && 'pl-2']"
             >
+                <!-- What the account puts at the head of the list when it has no room for its rail. -->
+                <slot name="lead" />
                 <Input
                     v-model="filter"
                     class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
@@ -1444,7 +1470,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             <ScrollArea class="mail-list min-h-0 flex-1" @scroll.capture="onScroll">
                 <div
                     class="flex flex-col gap-3 px-5 pt-3 pb-8 text-[0.875rem] text-foreground"
-                    :class="reading && 'pr-3'"
+                    :class="besides && 'pr-3'"
                 >
                     <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
                     <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
@@ -1588,7 +1614,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
 
         <!-- The border between the two columns, and the handle that moves it. -->
         <div
-            v-if="reading"
+            v-if="besides"
             class="note-resizer"
             :data-dragging="dragging || undefined"
             role="separator"
@@ -1606,14 +1632,45 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             the pane with one open puts it back in a tab's worth of space rather than squeezing two
             columns into one.
         -->
-        <section v-if="reading" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Selected conversation">
+        <!-- In one column it covers the list rather than replacing it, so the list underneath keeps its
+             scroll offset and its rows for when back uncovers it. -->
+        <section
+            v-if="reading"
+            class="flex min-h-0 min-w-0 flex-1 flex-col"
+            :class="stacked && 'absolute inset-0 z-10 bg-background'"
+            aria-label="Selected conversation"
+        >
             <!--
                 One strip: what is being read, and the two things you can do to it. The embed below is
                 mounted with `chrome: "none"` precisely so that this is the only caption on screen.
             -->
             <header
-                class="flex items-center gap-2 border-b border-border pr-2 pl-3 [block-size:var(--note-head,3.25rem)]"
+                class="flex items-center gap-2 border-b border-border pr-2 [block-size:var(--note-head,3.25rem)]"
+                :class="stacked ? 'pl-1' : 'pl-3'"
             >
+                <!-- In one column the way out is back to the list, and it sits where back always does. -->
+                <Button
+                    v-if="stacked"
+                    :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    :aria-label="`Back to ${folderTitle || 'the list'}`"
+                    :data-tip="`Back to ${folderTitle || 'the list'}`"
+                    data-testid="mail-reader-back"
+                    @click="closeReader"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="m12 19-7-7 7-7M19 12H5"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
                 <span class="min-w-0 flex-1 truncate font-semibold" :data-tip="readingSubject">{{
                     readingSubject
                 }}</span>
@@ -1644,6 +1701,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     </svg>
                 </Button>
                 <Button
+                    v-if="!stacked"
                     :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
                     variant="ghost"
                     size="icon"

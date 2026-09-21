@@ -2,6 +2,13 @@
 import MailList from "./MailList.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger
+} from "@note/ui/dropdown-menu";
+import {
     ContextMenu,
     ContextMenuContent,
     ContextMenuItem,
@@ -47,12 +54,13 @@ const paneEl = ref<HTMLElement>();
 const paneWidth = ref(0);
 
 /**
- * Below this the pane holds the rail and nothing else, and a folder opens in a tab of its own — the
- * same rule `MailList` applies one level down, and the reason a narrow account pane is a usable folder
- * picker rather than two columns of forty pixels each.
+ * Below this there is no rail: the folder's list takes the whole pane, and the folders are a menu at
+ * the head of it (the dropdown in the template) — the way a phone does mail.
  *
- * Much lower than it was, because the rail is now a strip of icons rather than a column of names: what
- * has to fit beside it is one list, not a list and a caption.
+ * It used to be the other way round. A narrow pane held the rail and nothing else, and picking a
+ * folder opened it in a tab of its own, so the account opened on a phone was a column of icons beside
+ * an empty screen, and reading one mail took three tabs. The folder you are in is what a mail client
+ * is for, and a strip of fourteen icons is the part that can fold away.
  */
 const SPLIT_AT = 420;
 
@@ -65,7 +73,8 @@ const entries = computed(() =>
     railEntries(folders.value.filter((folder) => (folder.config as { hidden?: unknown } | null)?.hidden !== true))
 );
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
-const showing = computed(() => (canSplit.value ? selected.value : undefined));
+const showing = computed(() => selected.value);
+const showingEntry = computed(() => entries.value.find((entry) => entry.container.id === showing.value));
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 const draftsFolder = computed(() => entries.value.find((entry) => entry.role === "drafts")?.container);
 
@@ -98,14 +107,7 @@ async function load(): Promise<void> {
 }
 
 function select(entry: RailEntry): void {
-    if (canSplit.value) {
-        selected.value = entry.container.id;
-        return;
-    }
-    // Too narrow to hold a list beside the rail: the folder becomes a tab, which is what it was
-    // before this view existed and is still a perfectly good place for it. `exact` (ADR 0087) — this
-    // view is the account that captures the folder, and it is here because it cannot show it.
-    props.ctx.ui.open(entry.container.id, { exact: true });
+    selected.value = entry.container.id;
 }
 
 /**
@@ -173,12 +175,8 @@ async function compose(): Promise<void> {
                 attachmentIds: []
             })
         });
-        if (canSplit.value) {
-            props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value = draft.id;
-            selected.value = folder.id;
-        } else {
-            props.ctx.ui.open(draft.id, { exact: true });
-        }
+        props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value = draft.id;
+        selected.value = folder.id;
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -201,11 +199,6 @@ async function compose(): Promise<void> {
  */
 async function reveal(target: MailTarget): Promise<boolean> {
     await listed;
-    if (!canSplit.value) {
-        // The pane holds the rail and nothing else, so there is nowhere to show a conversation. The
-        // shell opens the mail in a tab, which is where a narrow pane sends everything anyway.
-        return false;
-    }
     if (!folders.value.some((folder) => folder.id === target.folderId)) {
         /**
          * Listed again before giving up, because of mirror-on-demand (ADR 0062).
@@ -261,8 +254,6 @@ function scopes(): SearchScope[] {
         label: props.ctx.container.value.title,
         upstream: true
     };
-    // `showing`, not `selected`: in a pane too narrow to split there is no list and no reading pane,
-    // and the rail is the whole of what is on screen.
     const folder = showing.value ? folders.value.find((entry) => entry.id === showing.value) : undefined;
     if (!folder) {
         return [account];
@@ -338,7 +329,7 @@ const WRITE_TILE =
         -->
         <!-- The rail is narrow and a permanent bar took a third of a tile's width off it and never
              went away, which is the clearest case in this plugin for an overlay that fades. -->
-        <ScrollArea class="flex-none border-r border-border [inline-size:3.5rem]">
+        <ScrollArea v-if="canSplit" class="flex-none border-r border-border [inline-size:3.5rem]">
             <nav class="flex flex-col items-center gap-1 py-1.5 select-none" aria-label="Folders">
                 <!--
                 The one control here that is not navigation, and first because writing a mail is what
@@ -465,12 +456,110 @@ const WRITE_TILE =
             keyed by folder id there, so coming back to the inbox comes back to the mail you were
             reading in it.
         -->
-        <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="min-w-0 flex-1" />
-        <p
-            v-else-if="canSplit && !loading"
-            class="flex flex-1 select-none items-center justify-center p-8 text-muted-foreground"
-        >
-            Pick a folder on the left.
+        <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="min-w-0 flex-1">
+            <!--
+                The rail, folded into the head of the list for a pane with no room for it: which folder
+                this is, as the button that changes it, and writing a mail beside it — the one action
+                the rail put first, still first.
+            -->
+            <template v-if="!canSplit" #lead>
+                <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                        <button
+                            type="button"
+                            class="flex h-8 max-w-40 min-w-0 flex-none cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-2 font-medium text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                            :aria-label="`Folder: ${showingEntry?.label ?? 'none'}. Change folder`"
+                            data-testid="mail-folder-switch"
+                        >
+                            <svg
+                                v-if="showingEntry?.icon"
+                                class="flex-none"
+                                viewBox="0 0 24 24"
+                                width="16"
+                                height="16"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    v-for="(d, index) in showingEntry.icon"
+                                    :key="index"
+                                    :d="d"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                            <span class="truncate">{{ showingEntry?.label ?? "Folders" }}</span>
+                            <svg
+                                class="flex-none opacity-60"
+                                viewBox="0 0 24 24"
+                                width="14"
+                                height="14"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="m6 9 6 6 6-6"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                        </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" class="w-60" data-testid="mail-folder-list">
+                        <template v-if="canEdit">
+                            <DropdownMenuItem :disabled="composing || !draftsFolder" @select="compose">
+                                <component :is="ctx.ui.icon('pencil')" class="size-4 text-muted-foreground" />
+                                Write a new mail
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                        </template>
+                        <DropdownMenuItem
+                            v-for="entry in entries"
+                            :key="entry.container.id"
+                            :data-folder-id="entry.container.id"
+                            :data-selected="entry.container.id === showing || undefined"
+                            :class="entry.container.id === showing && 'font-semibold'"
+                            @select="select(entry)"
+                        >
+                            <svg
+                                v-if="entry.icon"
+                                class="size-4 flex-none text-muted-foreground"
+                                viewBox="0 0 24 24"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    v-for="(d, index) in entry.icon"
+                                    :key="index"
+                                    :d="d"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                            <span
+                                v-else
+                                class="flex size-4 flex-none items-center justify-center text-xs text-muted-foreground"
+                                aria-hidden="true"
+                                >{{ entry.initial }}</span
+                            >
+                            <span class="truncate">{{ entry.label }}</span>
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </template>
+        </MailList>
+        <p v-else-if="!loading" class="flex flex-1 items-center justify-center p-8 text-muted-foreground select-none">
+            {{
+                canSplit
+                    ? "Pick a folder on the left."
+                    : failure || "No folders yet. The server is checked every minute."
+            }}
         </p>
     </div>
 </template>

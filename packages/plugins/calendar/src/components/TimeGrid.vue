@@ -3,7 +3,7 @@ import { entriesOn, entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
-import { usesTwelveHourClock } from "../lib/locale";
+import { usesTwelveHourClock } from "@note/ui/date-time";
 import {
     allDayRange,
     dayPlacement,

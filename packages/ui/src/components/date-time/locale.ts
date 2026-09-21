@@ -1,5 +1,5 @@
 /**
- * The two things about a calendar that are the locale's business and not this plugin's.
+ * The two things about a calendar that are the locale's business and not the component's.
  */
 
 /**

@@ -3,11 +3,11 @@ import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { elementOf } from "@note/ui/lib/element";
 import { Input } from "@note/ui/input";
-import { pickerCellClass } from "../lib/picker";
+import { pickerCellClass } from "@note/ui/date-time";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
 import { type Anchor } from "../lib/interaction";
-import MiniMonth from "./MiniMonth.vue";
+import { MiniMonth } from "@note/ui/date-time";
 import { addMonths, sameMonth } from "../lib/model";
 import { computed, nextTick, ref } from "vue";
 

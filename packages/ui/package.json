@@ -22,6 +22,10 @@
             "types": "./src/components/container-list/index.ts",
             "import": "./src/components/container-list/index.ts"
         },
+        "./date-time": {
+            "types": "./src/components/date-time/index.ts",
+            "import": "./src/components/date-time/index.ts"
+        },
         "./number-input": {
             "types": "./src/components/number-input/index.ts",
             "import": "./src/components/number-input/index.ts"

@@ -1,18 +1,18 @@
 /**
  * The card the date and go-to pickers are drawn on, and the two marks inside them.
  *
- * Shared for the same reason `chip.ts` is: these appear in three components (`DateField`,
- * `PeriodPicker`, `TimeField`) and are one thing seen three times. `TimeField`'s copy had already
+ * Shared because these appear in `DateField`, `TimeField`, `MiniMonth` and the calendar's go-to
+ * `PeriodPicker`, and are one thing seen four times. `TimeField`'s copy had already
  * drifted — a `rounded-lg` where the others use the plugin's own radius — which is what a class list
  * pasted a third time does.
  *
- * As in `chip.ts`, any property more than one state has an opinion about is decided by an `if` and
+ * As in the calendar's `chip.ts`, any property more than one state has an opinion about is decided by an `if` and
  * emitted once: two utilities for the same property in one class list are resolved by the order
  * Tailwind emits them in, not the order they are written.
  */
 
 /** Shared by every button in a picker: no chrome of its own, and figures of equal width. */
-const CELL = "cursor-pointer border border-transparent bg-transparent font-[inherit] tabular-nums";
+const CELL = "cursor-pointer border font-[inherit] tabular-nums";
 
 /** The ring both marks wear when tabbed to. `-outline-offset-1`, so it stays inside the cell. */
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring";
@@ -42,14 +42,23 @@ export function pickerCellClass(shape: "day" | "month", state: PickerCell = {}):
             : "rounded-[calc(var(--radius)-2px)] px-1 py-2 text-[0.8125rem]"
     );
 
+    // Every branch names its own border colour and background, and `CELL` names neither. It used to
+    // say `border-transparent bg-transparent` for all of them and let the active branch add
+    // `bg-primary` on top — which worked only while these classes were compiled into the calendar's
+    // own sheet, adopted after the shared one. Moved into `@note/ui`, both landed in one sheet,
+    // `bg-transparent` was emitted second, and the chosen day stopped being drawn at all.
     if (state.active) {
         out.push("border-primary bg-primary text-primary-foreground");
     } else if (state.today) {
-        out.push("border-primary font-bold text-primary opacity-100 hover:bg-accent hover:text-accent-foreground");
+        out.push(
+            "border-primary bg-transparent font-bold text-primary opacity-100 hover:bg-accent hover:text-accent-foreground"
+        );
     } else if (state.otherMonth) {
-        out.push("text-muted-foreground opacity-65 hover:bg-accent hover:text-accent-foreground");
+        out.push(
+            "border-transparent bg-transparent text-muted-foreground opacity-65 hover:bg-accent hover:text-accent-foreground"
+        );
     } else {
-        out.push("text-foreground hover:bg-accent hover:text-accent-foreground");
+        out.push("border-transparent bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground");
     }
     return out.join(" ");
 }

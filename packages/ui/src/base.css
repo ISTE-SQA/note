@@ -547,3 +547,66 @@
     max-width: min(var(--note-measure), 100% - 3rem);
     margin-inline: auto;
 }
+
+/* --- a picker's panes sliding (`date-time/DateField.vue`, the calendar's `PeriodPicker`) --------- */
+
+/*
+ * The leaving pane is taken out of the flow so the two occupy the same box and pass each other,
+ * rather than the old one pushing the new one down the card for the length of the animation.
+ */
+
+.picker-next-leave-active,
+.picker-previous-leave-active,
+.picker-fade-leave-active {
+    position: absolute;
+    inset: 0;
+}
+
+.picker-next-enter-active,
+.picker-next-leave-active,
+.picker-previous-enter-active,
+.picker-previous-leave-active,
+.picker-fade-enter-active,
+.picker-fade-leave-active {
+    transition:
+        transform 180ms ease,
+        opacity 180ms ease;
+}
+
+.picker-next-enter-from {
+    transform: translateX(100%);
+    opacity: 0;
+}
+
+.picker-next-leave-to {
+    transform: translateX(-100%);
+    opacity: 0;
+}
+
+.picker-previous-enter-from {
+    transform: translateX(-100%);
+    opacity: 0;
+}
+
+.picker-previous-leave-to {
+    transform: translateX(100%);
+    opacity: 0;
+}
+
+.picker-fade-enter-from,
+.picker-fade-leave-to {
+    opacity: 0;
+}
+
+/* Somebody who has asked for less movement gets the change, not the journey. */
+
+@media (prefers-reduced-motion: reduce) {
+    .picker-next-enter-active,
+    .picker-next-leave-active,
+    .picker-previous-enter-active,
+    .picker-previous-leave-active,
+    .picker-fade-enter-active,
+    .picker-fade-leave-active {
+        transition: none;
+    }
+}

@@ -5,8 +5,8 @@ import { Field, FieldLabel } from "@note/ui/field";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
-import DateField from "../components/DateField.vue";
-import TimeField from "../components/TimeField.vue";
+import { DateField } from "@note/ui/date-time";
+import { TimeField } from "@note/ui/date-time";
 import Invitees from "../components/Invitees.vue";
 import RepeatField from "../components/RepeatField.vue";
 import {
@@ -18,7 +18,7 @@ import {
     staleInvitees,
     tellInvitees
 } from "../lib/invitations";
-import { weekStartsOn as weekStartFor } from "../lib/locale";
+import { weekStartsOn as weekStartFor } from "@note/ui/date-time";
 import { refile } from "../lib/periods";
 import { isOverride, movedFrom } from "../lib/series";
 import {

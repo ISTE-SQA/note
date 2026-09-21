@@ -2,9 +2,9 @@
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
-import { PICKER_FIELD } from "../lib/picker";
+import { PICKER_FIELD } from "./picker.js";
 import MiniMonth from "./MiniMonth.vue";
-import { addMonths, formatDay, sameMonth } from "../lib/model";
+import { addMonths, formatDay, sameMonth } from "./dates.js";
 import { elementOf } from "@note/ui/lib/element";
 import { computed, ref, watch } from "vue";
 

@@ -2,7 +2,7 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { NumberInput } from "@note/ui/number-input";
 import { Button } from "@note/ui/button";
-import DateField from "./DateField.vue";
+import { DateField } from "@note/ui/date-time";
 import { codeOf, describeRule, parseRule, writeRule, type Freq, type Recurrence } from "../lib/recurrence";
 import { computed } from "vue";
 

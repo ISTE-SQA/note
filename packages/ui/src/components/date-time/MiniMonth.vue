@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { monthGrid, sameDay } from "../lib/model";
-import { pickerCellClass } from "../lib/picker";
+import { monthGrid, sameDay } from "./dates.js";
+import { pickerCellClass } from "./picker.js";
 import { computed } from "vue";
 
 /**

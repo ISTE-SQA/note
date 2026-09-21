@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { Input } from "@note/ui/input";
-import { PICKER_FIELD } from "../lib/picker";
+import { PICKER_FIELD } from "./picker.js";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { usesTwelveHourClock } from "../lib/locale";
+import { usesTwelveHourClock } from "./locale.js";
 import { elementOf } from "@note/ui/lib/element";
 import { computed, nextTick, ref, watch } from "vue";
 
@@ -176,9 +176,14 @@ function onFocus(): void {
     }
 }
 
-function onInput(): void {
+/**
+ * Read from the element, not from `typed`: `@note/ui`'s `Input` holds its model passively and emits it
+ * from a watcher, after this listener has run — so `typed` is still the value *before* this keystroke.
+ * Typing "14:30" and clicking away used to leave 14:03, the last thing the field had parsed.
+ */
+function onInput(event: Event): void {
     filtering.value = true;
-    const parsed = parse(typed.value);
+    const parsed = parse((event.target as HTMLInputElement).value);
     if (parsed) {
         emit("update:modelValue", parsed);
     }

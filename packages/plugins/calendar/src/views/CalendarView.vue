@@ -8,7 +8,7 @@ import QuickCreate from "../components/QuickCreate.vue";
 import { CANCELLED_TITLE } from "../lib/chip";
 import { entryKey, loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
 import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
-import { weekStartsOn as weekStartFor } from "../lib/locale";
+import { weekStartsOn as weekStartFor } from "@note/ui/date-time";
 import MonthGrid from "../components/MonthGrid.vue";
 import PeriodPicker from "../components/PeriodPicker.vue";
 import TimeGrid from "../components/TimeGrid.vue";

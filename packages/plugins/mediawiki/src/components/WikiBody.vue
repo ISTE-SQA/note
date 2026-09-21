@@ -32,8 +32,7 @@ const props = withDefaults(
         base: string;
         /** Normalised wiki title → the container mirroring it. */
         index: Map<string, string>;
-        /** `newTab` for the gestures that ask for one; a plain click follows the link in this tab. */
-        open: (containerId: string, newTab?: boolean) => void;
+        open: (containerId: string) => void;
         embed?: EmbedRenderer;
         /**
          * Whether to draw the reading column, which is what a page is: the document's own measure
@@ -164,35 +163,21 @@ watch(
 );
 
 /**
- * A link to a page that is mirrored opens the container, in this tab, the way a link does on the wiki.
+ * A link to a page that is mirrored opens the container, not a tab.
  *
  * Delegated rather than bound per link, because the links are the renderer's DOM and not this
- * component's. `Ctrl`/`⌘`-click and a middle click are the new-tab gestures, and get a tab of their
- * own beside this one. Shift and Alt are left to the browser, and so is a link to a page that is not
- * mirrored: its `href` is the wiki's, which is the only place it can be read.
+ * component's. A modified click is left alone: somebody asking for a new tab is asking for the wiki.
  */
-function follow(event: MouseEvent, newTab: boolean): void {
+function onClick(event: MouseEvent): void {
     const anchor = (event.target as Element | null)?.closest?.("a[href]");
-    if (!anchor || event.shiftKey || event.altKey) {
+    if (!anchor || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
     }
     const title = titleFromUrl(props.base, anchor.getAttribute("href") ?? "");
     const here = title === undefined ? undefined : props.index.get(normaliseTitle(title));
     if (here) {
         event.preventDefault();
-        props.open(here, newTab);
-    }
-}
-
-function onClick(event: MouseEvent): void {
-    if (event.button === 0) {
-        follow(event, event.metaKey || event.ctrlKey);
-    }
-}
-
-function onAuxClick(event: MouseEvent): void {
-    if (event.button === 1) {
-        follow(event, true);
+        props.open(here);
     }
 }
 </script>
@@ -205,7 +190,7 @@ function onAuxClick(event: MouseEvent): void {
         document at the new one. The class brings the gutter a narrow pane needs with it; the top
         padding is this page's, because the header above it is.
     -->
-    <div ref="root" class="w-full" :class="column && 'note-measured pt-5'" @click="onClick" @auxclick="onAuxClick">
+    <div ref="root" class="w-full" :class="column && 'note-measured pt-5'" @click="onClick">
         <Rendered />
     </div>
 </template>

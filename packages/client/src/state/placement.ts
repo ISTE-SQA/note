@@ -1,5 +1,6 @@
 import { canContain, isReferencable } from "@/state/container-types";
 import { containersById, link as linkContainer, move as moveContainer } from "@/state/containers";
+import { asOneGesture } from "@/state/undo";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast } from "@note/protocol";
 
@@ -80,12 +81,21 @@ export async function place(
     dragged: string,
     index?: number
 ): Promise<void> {
-    if (outcome.link) {
-        // A link to a link is a shortcut to a shortcut, and it breaks the first time somebody tidies
-        // the tree. The second name points at what the first one named.
-        const source = containersById.get(dragged);
-        await linkContainer(source?.linkTo ?? dragged, outcome.parentId, index);
-        return;
-    }
-    await moveContainer(dragged, outcome.parentId, index);
+    // **The toast is where the undo lives for a drag.** The row went somewhere else and took the
+    // focus with it, so there is nothing left under the keystroke to press Ctrl-Z at.
+    const title = containersById.get(dragged)?.title.trim() || "Untitled";
+    await asOneGesture(
+        outcome.link ? `Linked “${title}”` : `Moved “${title}”`,
+        async () => {
+            if (outcome.link) {
+                // A link to a link is a shortcut to a shortcut, and it breaks the first time somebody
+                // tidies the tree. The second name points at what the first one named.
+                const source = containersById.get(dragged);
+                await linkContainer(source?.linkTo ?? dragged, outcome.parentId, index);
+                return;
+            }
+            await moveContainer(dragged, outcome.parentId, index);
+        },
+        { offer: true }
+    );
 }

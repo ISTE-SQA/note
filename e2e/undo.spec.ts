@@ -1,0 +1,175 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    expandRow,
+    revealRow,
+    testsRoot,
+    testsRootId
+} from "./fixtures.js";
+
+/**
+ * **Taking back what was just done to the tree** — the window's own undo stack (`state/undo.ts`).
+ *
+ * The stack is per window and in memory: nothing on the server knows it exists, nothing is written
+ * down, and a reload throws it away. That last one is a documented property rather than a gap, and it
+ * is pinned here so nobody "fixes" it into a server-side journal by accident.
+ *
+ * The other thing this file exists to protect is the **guard**. The shell's keybindings run on the
+ * capture phase and stop propagation on a match, so an unguarded `Mod+Z` would take Ctrl-Z away from
+ * every editor in the product. It is bound only while the sidebar has a focused row, and the test
+ * that a document's own undo still works is the one that would catch it going wrong.
+ */
+
+async function signIn(page: Page): Promise<void> {
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(adminEmail);
+    await page.getByLabel("Password").fill(adminPassword);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByTestId("side-rail")).toBeVisible();
+}
+
+/** Everything this file makes lives in `Tests`, which has to be open before its rows are anywhere. */
+async function openTests(page: Page, title: string): Promise<void> {
+    await expandRow(page, testsRoot);
+    await revealRow(page, title);
+}
+
+function row(page: Page, title: string) {
+    return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+}
+
+function rows(page: Page, title: string) {
+    return page.getByRole("treeitem", { name: title, exact: true });
+}
+
+test.describe("taking a change to the tree back", () => {
+    /**
+     * A delete takes the row away and the focus with it, so the keystroke has nothing left to aim at.
+     * The toast is where the undo lives for a gesture like that, and it is the one a person meets.
+     */
+    test("puts a deleted folder back, with everything that went with it", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const folder = `Undo folder ${stamp}`;
+        const inside = `Undo child ${stamp}`;
+        const parent = await createContainer(admin, await testsRootId(admin), "directory", folder);
+        await createContainer(admin, parent, "document", inside);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await openTests(page, folder);
+        await row(page, folder).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Delete" }).click();
+        const confirm = page.getByRole("alertdialog");
+        if (await confirm.isVisible().catch(() => false)) {
+            await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+        }
+        await expect(rows(page, folder)).toHaveCount(0);
+
+        await page.getByRole("button", { name: "Undo", exact: true }).click();
+        await expect(row(page, folder)).toBeVisible({ timeout: 15_000 });
+
+        // What went with it comes back with it: the restore is the delete's own subtree, not one row.
+        await row(page, folder).getByRole("button").first().click();
+        await expect(row(page, inside)).toBeVisible({ timeout: 15_000 });
+    });
+
+    /**
+     * The keystroke, on a gesture that leaves the row where it was. `Mod+Z` then `Mod+Shift+Z`: the
+     * title goes back to what it was, and forward again.
+     */
+    test("takes back a rename with the keyboard, and puts it forward again", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const before = `Undo name ${stamp}`;
+        const after = `Renamed ${stamp}`;
+        await createContainer(admin, await testsRootId(admin), "directory", before);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await openTests(page, before);
+        await row(page, before).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused();
+        await editor.fill(after);
+        await editor.press("Enter");
+        await expect(row(page, after)).toBeVisible();
+
+        // The focus has to be on a row for the chord to be the tree's at all — which is the guard.
+        await row(page, after).click();
+        await page.keyboard.press("Control+z");
+        await expect(row(page, before)).toBeVisible({ timeout: 15_000 });
+
+        await row(page, before).click();
+        await page.keyboard.press("Control+Shift+Z");
+        await expect(row(page, after)).toBeVisible({ timeout: 15_000 });
+    });
+
+    /**
+     * **The guard.** The shell's layer runs on capture and stops propagation on a match, so this is
+     * the test that says the document still owns its own Ctrl-Z: with the caret in the text there is
+     * no focused row, the shell's binding stands down, and the keystroke reaches CodeMirror.
+     */
+    test("leaves Ctrl-Z to the editor when the caret is in a document", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const title = `Undo document ${stamp}`;
+        const id = await createContainer(admin, await testsRootId(admin), "document", title);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.type("Kept.");
+        await expect(content).toContainText("Kept.");
+        await page.keyboard.type(" Taken back.");
+        await expect(content).toContainText("Taken back.");
+
+        // The text going back is the proof: had the shell's layer taken the chord, nothing here would
+        // have changed at all. How *much* it takes back is Loro's merge interval and not this file's
+        // business — a burst of typing is one step.
+        await page.keyboard.press("Control+z");
+        await expect(content).not.toContainText("Taken back.", { timeout: 15_000 });
+        // And the tree is untouched: the keystroke never reached the shell's stack.
+        await expect(rows(page, title)).toHaveCount(1);
+    });
+
+    /**
+     * **A reload throws the stack away**, on purpose: undo is a keystroke, not a history, and nothing
+     * on the server remembers it. Pinned so that it stays a decision rather than becoming a bug
+     * report somebody answers with a table.
+     */
+    test("forgets what it could take back when the window is reloaded", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const before = `Undo reload ${stamp}`;
+        const after = `Reloaded ${stamp}`;
+        await createContainer(admin, await testsRootId(admin), "directory", before);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await openTests(page, before);
+        await row(page, before).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused();
+        await editor.fill(after);
+        await editor.press("Enter");
+        await expect(row(page, after)).toBeVisible();
+
+        await page.reload();
+        await openTests(page, after);
+        await row(page, after).click();
+        await page.keyboard.press("Control+z");
+
+        // Nothing happens, and nothing is claimed to have happened.
+        await expect(row(page, after)).toBeVisible();
+        await expect(rows(page, before)).toHaveCount(0);
+    });
+});

@@ -1,6 +1,7 @@
 # Proposal — an operation can be taken back
 
-- **Status:** not started. This is a plan for a session to pick up; nothing here exists yet.
+- **Status:** **Phase 1 is built** (2026-09-21, [ADR 0203](../adr/0203-undo-is-a-stack-in-the-window.md)).
+  Phases 2 to 4 are not, and remain a plan for a session to pick up.
 - **Date:** 2026-09-21, revised the same day — **undo lives in the window, not on the server** (see
   _Where undo lives_). The first draft put a journal table behind it; that is now the fallback rather
   than the plan.
@@ -131,7 +132,7 @@ This is the honest limit of the local design and it should be written into the A
 cannot be merged.** "Deleted" against "renamed" has no join, so the answer to a conflict is a refusal
 with a sentence a person can read, never a guess.
 
-## Phase 1 — the stack, and the tree can take it back (≈3 days)
+## Phase 1 — the stack, and the tree can take it back (≈3 days) — **done**
 
 One phase, because with no server work there is nothing to build before the surface.
 

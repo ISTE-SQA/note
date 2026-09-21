@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { containersById, remove as removeContainer, selectedContainerId, type TreeScope } from "@/state/containers";
 import { deletesImmediately, holdsSecrets } from "@/state/container-types";
+import { asOneGesture } from "@/state/undo";
 import { requestConfirmation } from "@/state/confirm";
 
 /**
@@ -232,12 +233,20 @@ export async function removeMarked(): Promise<void> {
         return;
     }
     clearMarks();
-    for (const id of ids) {
-        // A container the previous delete took with it — a child of a folder further up the list. It
-        // is already gone; asking the server again would only produce a toast about it.
-        if (!containersById.has(id)) {
-            continue;
-        }
-        await removeContainer(id);
-    }
+    // One gesture, one Ctrl-Z: eleven rows went at once and the person who takes it back means all
+    // eleven. `asOneGesture` collects what the loop records and pushes it as a single entry.
+    await asOneGesture(
+        `Deleted ${ids.length} items`,
+        async () => {
+            for (const id of ids) {
+                // A container the previous delete took with it — a child of a folder further up the
+                // list. It is already gone; asking the server again would only produce a toast.
+                if (!containersById.has(id)) {
+                    continue;
+                }
+                await removeContainer(id);
+            }
+        },
+        { offer: true }
+    );
 }

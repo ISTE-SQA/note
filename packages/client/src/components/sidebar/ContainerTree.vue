@@ -14,6 +14,7 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import { canContain, ensureContainerTypesLoaded, isReferencable } from "@/state/container-types";
 import { canPaste, canPasteLink, clipboardTitle, paste, pasteLink } from "@/state/clipboard";
+import { asOneGesture } from "@/state/undo";
 import {
     containersById,
     homeContainer,
@@ -377,12 +378,19 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (!dragged || !outcome) {
         return;
     }
-    if (outcome.link) {
-        const source = containersById.get(dragged);
-        await linkContainer(source?.linkTo ?? dragged, home.id);
-        return;
-    }
-    await moveContainer(dragged, home.id);
+    const title = containersById.get(dragged)?.title.trim() || "Untitled";
+    await asOneGesture(
+        outcome.link ? `Linked “${title}”` : `Moved “${title}”`,
+        async () => {
+            if (outcome.link) {
+                const source = containersById.get(dragged);
+                await linkContainer(source?.linkTo ?? dragged, home.id);
+                return;
+            }
+            await moveContainer(dragged, home.id);
+        },
+        { offer: true }
+    );
 }
 </script>
 

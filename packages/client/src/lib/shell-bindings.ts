@@ -11,6 +11,7 @@ import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
 import { toggleSidebar } from "@/state/shell";
 import { openStartPage } from "@/state/start";
+import { bringBack, canRedo, canUndo, take } from "@/state/undo";
 
 /**
  * What the shell itself binds, and what it puts in the palette (Note.md §6.1, §6.4, PLAN 5.3).
@@ -202,6 +203,38 @@ const actions: ShellAction[] = [
         when: () => focusedRow.value?.canDelete() ?? false,
         inPalette: false,
         run: () => focusedRow.value?.remove()
+    },
+    {
+        /**
+         * **`Mod+Z` in the tree takes back the last thing done to the tree**, and the guard is the
+         * whole safety of putting it on a capture-phase listener: this layer stops propagation on a
+         * match, so an unguarded `Mod+Z` would take Ctrl-Z away from every editor in the product.
+         *
+         * A focused row is the same test `Delete` above already uses, and it reads out loud: while a
+         * document's editor, a chat composer or a rename box holds the caret there is no focused row,
+         * the guard says no, and the key travels on to whoever was going to handle it. `canUndo` is
+         * the second half — with an empty stack the key is not ours either, so a window that has
+         * changed nothing yet never swallows one.
+         *
+         * Not in the palette: choosing it there would move the focus out of the tree on the way to
+         * the entry. The toast a delete or a drag raises is where this is discovered, and it carries
+         * its own button.
+         */
+        id: "undo",
+        label: "Take back the last change to the tree",
+        keys: ["Mod+Z"],
+        when: () => focusedRow.value !== undefined && canUndo.value,
+        inPalette: false,
+        run: () => take()
+    },
+    {
+        /** The same, the other way. Both chords the editor binds, so the two halves agree. */
+        id: "redo",
+        label: "Put back the last change to the tree",
+        keys: ["Mod+Shift+Z", "Mod+Y"],
+        when: () => focusedRow.value !== undefined && canRedo.value,
+        inPalette: false,
+        run: () => bringBack()
     }
 ];
 

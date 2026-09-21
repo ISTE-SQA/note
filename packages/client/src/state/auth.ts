@@ -1,6 +1,7 @@
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { runningInDesktop } from "@/lib/window-controls";
+import { forgetUndo } from "@/state/undo";
 import { isOfflineToken } from "@note/protocol";
 import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { computed, readonly, ref, shallowRef } from "vue";
@@ -240,4 +241,6 @@ export async function logout(): Promise<void> {
     }
     user.value = undefined;
     status.value = "anonymous";
+    // Every entry in it is a call about somebody else's containers now.
+    forgetUndo();
 }

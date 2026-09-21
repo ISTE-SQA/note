@@ -55,6 +55,7 @@ import {
     toggleExpanded,
     type TreeScope
 } from "@/state/containers";
+import { asOneGesture } from "@/state/undo";
 import { place, placeInside } from "@/state/placement";
 import { openContainer } from "@/components/search/navigate";
 import { noteTreeClick } from "./auto-reveal";
@@ -715,7 +716,10 @@ async function deleteSelf(): Promise<void> {
     if (ask && !(await requestConfirmation(ask.question, ask))) {
         return;
     }
-    await removeContainer(props.container.id);
+    // The row is about to stop existing, and with it the focus the keystroke would have aimed at —
+    // so the offer to take it back travels in the toast.
+    const title = props.container.title.trim() || "Untitled";
+    await asOneGesture(`Deleted “${title}”`, () => removeContainer(props.container.id), { offer: true });
 }
 
 /* --- the keyboard --------------------------------------------------------------------------------- */

@@ -31,7 +31,7 @@ describe("/time", () => {
         const results = timestampResults("tomorrow 3pm", NOW);
         expect(results.map((result) => result.id)).toEqual(["f", "R", "t", "d", "D", "T", "F"]);
         expect(results[0]).toMatchObject({
-            label: "Tuesday, September 22nd, 2026 3:00 PM",
+            label: new Date(2026, 8, 22, 15).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }),
             detail: "Full date and time"
         });
         expect(results[1]!.label).toBe("tomorrow");
@@ -65,8 +65,11 @@ describe("/time", () => {
             parent: document.body
         });
         const chip = view.dom.querySelector("time.note-timestamp");
-        expect(chip?.textContent).toBe("10:00 AM");
+        expect(chip?.textContent).toBe(NOW.toLocaleTimeString(undefined, { timeStyle: "short" }));
         expect(chip?.getAttribute("datetime")).toBe(NOW.toISOString());
+        // The shell's tooltip, as on every other timestamp (`@note/ui`'s `RelativeTime`).
+        expect(chip?.getAttribute("data-tip")).toBe(NOW.toLocaleString());
+        expect(chip?.hasAttribute("title")).toBe(false);
         expect(view.dom.textContent).not.toContain("<t:");
     });
 });

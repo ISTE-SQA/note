@@ -1,4 +1,3 @@
-import { format } from "date-fns/format";
 import { intlFormatDistance } from "date-fns/intlFormatDistance";
 
 /**
@@ -12,8 +11,14 @@ import { intlFormatDistance } from "date-fns/intlFormatDistance";
  *   time in seconds, an ISO date-time with or without milliseconds and with an optional `±HH:MM`
  *   offset, or a bare `HH:MM[:SS][±HH:MM]` meaning that time today. No `Z` — RocketChat does not read
  *   one, and a timestamp that only works on this side of the mirror is worse than none.
- * - **What it looks like** is `@rocket.chat/gazzodown`'s `Timestamp`: the same date-fns patterns per
- *   format letter, and `intlFormatDistance` for `R`. The format letter is optional and defaults to `t`.
+ * - **What it looks like** is the platform's, not RocketChat's. gazzodown draws the absolute formats
+ *   with date-fns and no locale, which is American English whatever the reader's clock says; every
+ *   other date here is `Intl` with the *default* locale, which the shell points at the system's region
+ *   and 12/24-hour setting (`packages/client/src/lib/system-clock.ts`). A timestamp that said "3:00 PM"
+ *   beside a calendar saying "15:00" would be the one date on screen ignoring the setting, so each
+ *   letter keeps RocketChat's shape (`STYLES`) and takes the platform's spelling. `R` is date-fns'
+ *   `intlFormatDistance`, as in gazzodown, which is `Intl.RelativeTimeFormat` underneath and so also
+ *   speaks the default locale. The format letter is optional and defaults to `t`.
  * - **An escaped one**, `\<t:…>`, is text. Markdown's `\<` escape already does that; nothing here
  *   needs to.
  */
@@ -33,14 +38,18 @@ export const TIMESTAMP_FORMAT_LABELS: Readonly<Record<TimestampFormat, string>> 
     R: "Relative time"
 };
 
-/** The date-fns pattern for each absolute format — `TIMESTAMP_FORMATS` in RocketChat's client. */
-const PATTERNS: Readonly<Record<Exclude<TimestampFormat, "R">, string>> = {
-    t: "p",
-    T: "pp",
-    d: "P",
-    D: "Pp",
-    f: "PPPP p",
-    F: "PPPP pp"
+/**
+ * What each absolute format asks `Intl` for — RocketChat's date-fns patterns (`p`, `pp`, `P`, `Pp`,
+ * `PPPP p`, `PPPP pp`) translated into the styles they correspond to, so that the *shape* of each
+ * letter is RocketChat's and the *spelling* is ours.
+ */
+const STYLES: Readonly<Record<Exclude<TimestampFormat, "R">, Intl.DateTimeFormatOptions>> = {
+    t: { timeStyle: "short" },
+    T: { timeStyle: "medium" },
+    d: { dateStyle: "short" },
+    D: { dateStyle: "short", timeStyle: "short" },
+    f: { dateStyle: "full", timeStyle: "short" },
+    F: { dateStyle: "full", timeStyle: "medium" }
 };
 
 export interface TimestampMatch {
@@ -93,9 +102,9 @@ export function matchTimestamp(text: string, pos = 0, now: Date = new Date()): T
 /**
  * The words a timestamp shows. `now` is only read by `R`.
  *
- * `locale` only reaches `R` as well, which is RocketChat's behaviour: its absolute formats call
- * date-fns with no locale and are therefore always American English, and only the relative one is
- * handed the reader's language. Left undefined it is the browser's.
+ * `locale` is for tests. Everything else leaves it undefined, which is the whole point: the default is
+ * what the shell has set to the system's clock. The formatter is built per call rather than once at
+ * import, because this module can be loaded before the shell installs that default.
  */
 export function formatTimestamp(
     time: number,
@@ -106,7 +115,7 @@ export function formatTimestamp(
     if (form === "R") {
         return intlFormatDistance(time, now, locale ? { locale } : {});
     }
-    return format(time, PATTERNS[form]);
+    return new Intl.DateTimeFormat(locale, STYLES[form]).format(time);
 }
 
 /**

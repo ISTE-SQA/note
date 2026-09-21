@@ -59,16 +59,41 @@ describe("timestamps", () => {
         expect(astToHtml(toAst(`<t:${SECONDS}:R>`))).toContain('<time datetime="2026-09-21T13:00:00.000Z">');
     });
 
-    // gazzodown's patterns: date-fns with no locale, so American English whatever the reader speaks.
-    it("formats with gazzodown's date-fns patterns", () => {
+    // RocketChat's shape per letter, in the locale's spelling — the same `Intl` every date here uses.
+    it("formats each letter in the locale's own conventions", () => {
         const local = new Date(2026, 8, 21, 15, 4, 5).getTime();
-        expect(formatTimestamp(local, "t")).toBe("3:04 PM");
-        expect(formatTimestamp(local, "T")).toBe("3:04:05 PM");
-        expect(formatTimestamp(local, "d")).toBe("09/21/2026");
-        expect(formatTimestamp(local, "D")).toBe("09/21/2026, 3:04 PM");
-        expect(formatTimestamp(local, "f")).toBe("Monday, September 21st, 2026 3:04 PM");
-        expect(formatTimestamp(local, "F")).toBe("Monday, September 21st, 2026 3:04:05 PM");
-        expect(formatTimestamp(local + 2 * 3_600_000, "R", local, "en")).toBe("in 2 hours");
+        const now = local;
+        expect(formatTimestamp(local, "t", now, "en-US")).toBe("3:04 PM");
+        expect(formatTimestamp(local, "T", now, "en-US")).toBe("3:04:05 PM");
+        expect(formatTimestamp(local, "d", now, "en-US")).toBe("9/21/26");
+        expect(formatTimestamp(local, "f", now, "en-US")).toBe("Monday, September 21, 2026 at 3:04 PM");
+
+        expect(formatTimestamp(local, "t", now, "de-DE")).toBe("15:04");
+        expect(formatTimestamp(local, "D", now, "de-DE")).toBe("21.09.26, 15:04");
+        expect(formatTimestamp(local, "F", now, "de-DE")).toBe("Montag, 21. September 2026 um 15:04:05");
+
+        // What the desktop app hands the shell for an English app on a German, 24-hour system.
+        expect(formatTimestamp(local, "t", now, "en-DE-u-hc-h23")).toBe("15:04");
+        expect(formatTimestamp(local, "d", now, "en-DE")).toBe("21/09/2026");
+
+        expect(formatTimestamp(local + 2 * 3_600_000, "R", now, "en")).toBe("in 2 hours");
+        expect(formatTimestamp(local + 2 * 3_600_000, "R", now, "de")).toBe("in 2 Stunden");
+    });
+
+    // The shell sets the system's clock by replacing the default `Intl.DateTimeFormat` at startup
+    // (`packages/client/src/lib/system-clock.ts`), after this module has long been imported.
+    it("follows a default locale installed after import, as the shell installs one", () => {
+        const local = new Date(2026, 8, 21, 15, 4, 5).getTime();
+        const Native = Intl.DateTimeFormat;
+        const Patched = function DateTimeFormat(locales?: string, options?: Intl.DateTimeFormatOptions) {
+            return new Native(locales ?? "en-US-u-hc-h23", options);
+        } as unknown as typeof Intl.DateTimeFormat;
+        Intl.DateTimeFormat = Patched;
+        try {
+            expect(formatTimestamp(local, "t")).toBe("15:04");
+        } finally {
+            Intl.DateTimeFormat = Native;
+        }
     });
 
     it("writes what RocketChat's picker writes, and reads it back", () => {

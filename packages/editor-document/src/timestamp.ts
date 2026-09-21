@@ -4,13 +4,14 @@ import { formatTimestamp, relativeRefreshMs, type TimestampFormat } from "@note/
  * A `<t:…>` on screen: the words, the exact moment on hover, and — for `R` — words that keep up.
  *
  * Shared by live preview's widget and the read-only renderer, so a timestamp in a document and the
- * same one in a chat message are one element drawn one way. A `<time>`, as gazzodown draws it, with
- * the reader's full local date and time as the tooltip.
+ * same one in a chat message are one element drawn one way. A `<time>`, as gazzodown draws it, and
+ * hovered the way `@note/ui`'s `RelativeTime` is — the full local date and time in `data-tip`, the
+ * shell's one tooltip (ADR 0018), rather than the browser's `title`.
  */
 export function drawTimestamp(element: HTMLElement, time: number, format: TimestampFormat): void {
     element.className = "note-timestamp";
     element.setAttribute("datetime", new Date(time).toISOString());
-    element.title = new Date(time).toLocaleString();
+    element.dataset.tip = new Date(time).toLocaleString();
     element.textContent = formatTimestamp(time, format);
     if (format === "R") {
         keepRelative(element, time);

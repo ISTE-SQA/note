@@ -121,7 +121,10 @@ const noView = ref(false);
  * second before its row landed said "That container is not here" until the tab was reloaded.
  */
 const presence = containerPresence(containerId);
-const missing = computed(() => presence.value === "absent");
+// A container in the trash counts as missing here, which is what a tab opened on one has always
+// shown: the sentence below already names deletion as one of the two reasons, and for a whole pane
+// there is nothing to be gained by waiting to see whether it comes back.
+const missing = computed(() => presence.value === "absent" || presence.value === "trashed");
 const fetching = computed(() => presence.value === "loading");
 
 /**

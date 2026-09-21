@@ -764,6 +764,24 @@ export async function findContainer(id: string): Promise<Container | undefined> 
     if (known) {
         return known;
     }
+    return (await lookUp(id)).row;
+}
+
+/**
+ * The same lookup, keeping the one answer {@link findContainer} throws away: a container that **is
+ * there and is in the trash**.
+ *
+ * Those are not the same thing and only one of them is a refusal. The platform answers "not yours"
+ * and "no such thing" identically and with nothing (ADR 0059), and a caller that cannot tell them
+ * from "in the trash" has to say the vaguest of the three about all of them — which is how an embed
+ * came to say *"This is not shared with you"* about a picture in the reader's own trash, for the
+ * half second between an undo putting the text back and the settle restoring the container.
+ *
+ * Knowing it is safe here and nowhere else: the row only reaches this window if the reader may read
+ * it, so there is nothing to disclose by saying what it says. A container this reader may not see is
+ * still simply absent.
+ */
+async function lookUp(id: string): Promise<{ row?: Container; trashed: boolean }> {
     let found: Container | undefined;
     let ahead = false;
     try {
@@ -777,17 +795,22 @@ export async function findContainer(id: string): Promise<Container | undefined> 
             found = await api.getContainer(id);
         } catch (error) {
             logger.debug("could not look up a container", id, error);
-            return undefined;
+            return { trashed: false };
         }
     }
-    if (!found || found.deletedAt) {
-        return undefined;
+    if (!found) {
+        return { trashed: false };
+    }
+    if (found.deletedAt) {
+        // Deliberately not cached: the store holds what a reader can be shown, and the trash is not
+        // that. This is an answer about the lookup, not a row to draw.
+        return { trashed: true };
     }
     cache(found);
     if (ahead) {
         void refreshRows([id]);
     }
-    return found;
+    return { row: found, trashed: false };
 }
 
 /** Whether an error is the platform refusing a container, as opposed to failing to answer. */
@@ -835,7 +858,15 @@ export async function containerAvailable(id: string): Promise<boolean> {
 }
 
 /** Whether a container is one this reader has: still being decided, yes, or no. */
-export type ContainerPresence = "loading" | "present" | "absent";
+/**
+ * What a lookup for a container on screen can answer.
+ *
+ * `trashed` is separate from `absent` because only one of them is about permission: see
+ * {@link lookUp}. What a caller should *draw* for it differs — a tab opened on one says it has been
+ * deleted, an embed of one waits, because the commonest reason a page still names a container in the
+ * trash is that it is on its way back out of it.
+ */
+export type ContainerPresence = "loading" | "present" | "trashed" | "absent";
 
 /**
  * Ids something on screen is waiting to see, with how many things are waiting.
@@ -872,7 +903,8 @@ function releaseRow(id: string): void {
 export function containerPresence(id: MaybeRefOrGetter<string>): Readonly<Ref<ContainerPresence>> {
     const presence = ref<ContainerPresence>("loading");
     let asked: string | undefined;
-    let answered = false;
+    /** What the lookup said, once it has said anything: `absent` or `trashed`. */
+    let answered: ContainerPresence | undefined;
 
     watch(
         [() => toValue(id), () => containersById.get(toValue(id))],
@@ -883,7 +915,7 @@ export function containerPresence(id: MaybeRefOrGetter<string>): Readonly<Ref<Co
             }
             if (asked === target) {
                 if (answered) {
-                    presence.value = "absent";
+                    presence.value = answered;
                 }
                 return;
             }
@@ -891,16 +923,16 @@ export function containerPresence(id: MaybeRefOrGetter<string>): Readonly<Ref<Co
                 releaseRow(asked);
             }
             asked = target;
-            answered = false;
+            answered = undefined;
             awaitRow(target);
             presence.value = "loading";
-            void findContainer(target).then((found) => {
+            void lookUp(target).then((found) => {
                 if (asked !== target) {
                     return;
                 }
-                answered = true;
-                if (!found && !containersById.has(target)) {
-                    presence.value = "absent";
+                answered = found.trashed ? "trashed" : "absent";
+                if (!found.row && !containersById.has(target)) {
+                    presence.value = answered;
                 }
             });
         },

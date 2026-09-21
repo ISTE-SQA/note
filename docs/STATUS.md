@@ -56,6 +56,22 @@ about a picture that is perfectly well filed, and the handles for resizing it va
 shape decided _with_ the row in hand is an answer and is not revisited; a shape decided without one
 is not an answer about that container at all. That is the whole rule, and it is narrow on purpose.
 
+**And the message it showed in that half second was wrong as well** — reported straight after. The
+client threw away a distinction: `findContainer` answered "nothing" both for a container the reader
+may not see and for one in the reader's own **trash**, so an embed said the vaguest of the three,
+_"This is not shared with you"_, about the reader's own picture on its way back. Telling them apart is
+safe here and only here, and that is the whole argument: the row reaches this window at all only if
+this reader may read it, so there is nothing to disclose by saying what it says. A container the
+reader may not see is still simply absent, and §3.3's rule that an embed must not tell a refusal from
+a deletion is untouched for it.
+
+So `ContainerPresence` gained `trashed`, and a page that still names a container in the trash waits a
+beat before concluding anything — the restore is one settle away. Bounded at 1.5s, because the other
+way into that state is somebody trashing a container a page embeds and leaving it there, and a page
+cannot wait for ever on an answer it has already had. A **tab** opened on one is unchanged: its
+sentence already names deletion as one of the two reasons. The undo test now samples the screen every
+50ms across the whole window and counts the refusal, which is how a flash gets asserted about at all.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

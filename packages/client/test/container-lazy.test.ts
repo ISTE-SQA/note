@@ -223,6 +223,24 @@ describe("an embed's presence", () => {
         scope.stop();
     });
 
+    /**
+     * A container in the reader's own trash is not a container the reader may not see, and an embed
+     * of one that is on its way back out — which is what an undo does (ADR 0202) — must not be told
+     * the vaguest of the three answers. Safe to distinguish because the row only arrives here at all
+     * if this reader may read it.
+     */
+    it("tells a container in the trash from one that is not there", async () => {
+        rows.set("binned", container("binned", "spec", { deletedAt: new Date(0).toISOString() }));
+        const scope = effectScope();
+        const presence = scope.run(() => containerPresence("binned"))!;
+        await settle();
+
+        expect(presence.value).toBe("trashed");
+        // And it is not put in the store on the way: the tree holds what can be drawn.
+        expect(containersById.has("binned")).toBe(false);
+        scope.stop();
+    });
+
     it("stops holding pushed rows for an embed once nothing is drawing it", async () => {
         const scope = effectScope();
         scope.run(() => containerPresence("table"));

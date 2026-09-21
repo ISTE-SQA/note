@@ -7,7 +7,7 @@ import { describeType } from "@/state/container-types";
 import { containerPresence, containersById, homeContainer, loadAncestors } from "@/state/containers";
 import type { Container, RenderMode } from "@note/protocol";
 import { Lock } from "@lucide/vue";
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 
 /**
  * What `UiApi.embed` mounts: one embedded container, inside its own shadow root inside the embedding
@@ -64,8 +64,42 @@ const props = defineProps<{
  * {@link containerPresence} is the same answer with the copy's reactivity left switched on.
  */
 const presence = containerPresence(() => props.containerId);
+
+/**
+ * **A container in the trash is drawn as nothing for a moment, rather than as a refusal.**
+ *
+ * Taking a picture out of a page puts it in the trash (ADR 0202), so the undo that puts the text back
+ * mounts this while the container is still in there — and the restore is a settle away, four hundred
+ * milliseconds that the reader spent looking at *"This is not shared with you"* about their own
+ * picture. It is the wrong sentence twice over: it is not a refusal, and it is about to stop being
+ * true. Reported 2026-09-21.
+ *
+ * So a page that still names a container in the trash waits a beat before concluding anything. The
+ * bound is there because the other way to reach this state is somebody trashing a container a page
+ * embeds and leaving it there, and a page cannot wait for ever on an answer it has already had.
+ */
+const restoreGraceMs = 1_500;
+const returning = ref(false);
+let waking: ReturnType<typeof setTimeout> | undefined;
+watch(
+    presence,
+    (now) => {
+        clearTimeout(waking);
+        returning.value = now === "trashed";
+        if (now === "trashed") {
+            waking = setTimeout(() => (returning.value = false), restoreGraceMs);
+        }
+    },
+    { immediate: true }
+);
+onUnmounted(() => clearTimeout(waking));
+
 const state = computed(() =>
-    presence.value === "present" ? "ready" : presence.value === "absent" ? "denied" : "loading"
+    presence.value === "present"
+        ? "ready"
+        : (presence.value === "absent" || presence.value === "trashed") && !returning.value
+          ? "denied"
+          : "loading"
 );
 const path = ref<Container[]>([]);
 

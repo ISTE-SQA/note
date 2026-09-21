@@ -382,7 +382,19 @@ test.describe("a picture in a page", () => {
 
         // Undone: the picture comes back keeping its id, which is what the restored embed names.
         await content.click();
+        // Watched across the whole window rather than looked at once after it: what is being checked
+        // is that a message never appeared, and the restore takes a settle to land.
+        const watching = (async (): Promise<number> => {
+            let seen = 0;
+            const until = Date.now() + 2_000;
+            while (Date.now() < until) {
+                seen += await page.getByTestId("embed-denied").count();
+                await page.waitForTimeout(50);
+            }
+            return seen;
+        })();
         await page.keyboard.press("Control+z");
+        expect(await watching, "the picture must never be reported as unreadable on its way back").toBe(0);
         await expect.poll(state, { timeout: 20_000 }).toBe("live");
         await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 20_000 });
         // And comes back as a picture. It is the same picture on the same page, so anything else is

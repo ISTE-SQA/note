@@ -2,6 +2,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { containersById, remove as removeContainer, selectedContainerId, type TreeScope } from "@/state/containers";
 import { deletesImmediately, holdsSecrets } from "@/state/container-types";
 import { asOneGesture } from "@/state/undo";
+import { focusRow, neighbourOf } from "./state";
 import { requestConfirmation } from "@/state/confirm";
 
 /**
@@ -232,6 +233,9 @@ export async function removeMarked(): Promise<void> {
     if (!(await requestConfirmation(ask.question, ask))) {
         return;
     }
+    // Read before anything goes: the row the keyboard lands on afterwards is a sibling of the first
+    // one deleted that is not itself being deleted.
+    const landing = neighbourOf(ids[0]!, ids);
     clearMarks();
     // One gesture, one Ctrl-Z: eleven rows went at once and the person who takes it back means all
     // eleven. `asOneGesture` collects what the loop records and pushes it as a single entry.
@@ -249,4 +253,5 @@ export async function removeMarked(): Promise<void> {
         },
         { offer: true }
     );
+    await focusRow(landing);
 }

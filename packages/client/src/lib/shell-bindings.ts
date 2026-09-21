@@ -1,5 +1,5 @@
 import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
-import { focusedRow } from "@/components/sidebar/state";
+import { focusedRow, focusRow } from "@/components/sidebar/state";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
 import { activeContainerId, activeTabId, closeActiveTab, newWorkspacePage } from "@/state/layout";
@@ -11,7 +11,7 @@ import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
 import { toggleSidebar } from "@/state/shell";
 import { openStartPage } from "@/state/start";
-import { bringBack, canRedo, canUndo, take } from "@/state/undo";
+import { bringBack, canRedo, canUndo, take, type UndoOutcome } from "@/state/undo";
 
 /**
  * What the shell itself binds, and what it puts in the palette (Note.md §6.1, §6.4, PLAN 5.3).
@@ -50,6 +50,18 @@ function searchTarget(): { tabId: string; containerId: string } | undefined {
     // what it points at — so the panel beside it must search the same subtree the pane is showing.
     const resolved = containersById.get(containerId)?.linkTo ?? containerId;
     return { tabId, containerId: resolved };
+}
+
+/**
+ * Puts the keyboard back on whatever the step was about.
+ *
+ * **This is what makes pressing Ctrl-Z twice work.** Undoing a rename moves the row — the level is
+ * sorted by title — and moving a DOM node blurs what was focused inside it, so without this the
+ * second press finds no focused row and the chord stops being the tree's halfway through a sequence
+ * somebody is still in the middle of.
+ */
+async function stepped(step: Promise<UndoOutcome>): Promise<void> {
+    await focusRow((await step).entry?.subject);
 }
 
 interface ShellAction {
@@ -225,7 +237,7 @@ const actions: ShellAction[] = [
         keys: ["Mod+Z"],
         when: () => focusedRow.value !== undefined && canUndo.value,
         inPalette: false,
-        run: () => take()
+        run: () => stepped(take())
     },
     {
         /** The same, the other way. Both chords the editor binds, so the two halves agree. */
@@ -234,7 +246,7 @@ const actions: ShellAction[] = [
         keys: ["Mod+Shift+Z", "Mod+Y"],
         when: () => focusedRow.value !== undefined && canRedo.value,
         inPalette: false,
-        run: () => bringBack()
+        run: () => stepped(bringBack())
     }
 ];
 

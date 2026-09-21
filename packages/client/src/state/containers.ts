@@ -1227,6 +1227,7 @@ async function must(attempt: Promise<boolean>): Promise<void> {
 function wasDeleted(row: Container): Reversible {
     return {
         label: `Deleted “${named(row)}”`,
+        subject: row.id,
         changed: (action) => (action === "undo" ? gone(row.id) : present(row.id)),
         undo: () => must(restore(row.id)),
         redo: () => must(remove(row.id))
@@ -1236,6 +1237,7 @@ function wasDeleted(row: Container): Reversible {
 function wasRestored(row: Container): Reversible {
     return {
         label: `Restored “${named(row)}”`,
+        subject: row.id,
         changed: (action) => (action === "undo" ? present(row.id) : gone(row.id)),
         undo: () => must(remove(row.id)),
         redo: () => must(restore(row.id))
@@ -1259,6 +1261,9 @@ function wasCreated(row: Container, again: () => Promise<Container | undefined>)
     let current = row.id;
     return {
         label: `Created “${named(row)}”`,
+        get subject() {
+            return current;
+        },
         changed: (action) => (action === "undo" ? present(current) : gone(current)),
         undo: () => must(remove(current)),
         async redo() {
@@ -1274,6 +1279,7 @@ function wasCreated(row: Container, again: () => Promise<Container | undefined>)
 function wasRenamed(id: string, before: string, after: string): Reversible {
     return {
         label: `Renamed “${after}”`,
+        subject: id,
         changed: (action) =>
             containersById.get(id)?.title === (action === "undo" ? after : before)
                 ? undefined
@@ -1296,6 +1302,7 @@ function wasAppearance(id: string, title: string, before: Appearance, after: App
     };
     return {
         label: `Changed the appearance of “${named({ title })}”`,
+        subject: id,
         changed: (action) =>
             looksLike(action === "undo" ? after : before) ? undefined : "Its appearance has been changed since",
         undo: () => must(setAppearance(id, before)),
@@ -1307,6 +1314,7 @@ function wasMoved(row: Container, from: string, fromIndex: number | undefined, t
     const to = row.parentId;
     return {
         label: `Moved “${named(row)}”`,
+        subject: row.id,
         changed: (action) =>
             containersById.get(row.id)?.parentId === (action === "undo" ? to : from)
                 ? undefined

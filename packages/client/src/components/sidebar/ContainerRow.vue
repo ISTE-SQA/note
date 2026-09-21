@@ -86,6 +86,8 @@ import { configureExisting, creatableTypes, createInto } from "./create";
 import { containerIcon, resolveIcon, typeIcon } from "./icons";
 import {
     clearRenameRequest,
+    focusRow,
+    neighbourOf,
     pointerLeftRecently,
     renameRequestId,
     rowBlurred,
@@ -716,10 +718,12 @@ async function deleteSelf(): Promise<void> {
     if (ask && !(await requestConfirmation(ask.question, ask))) {
         return;
     }
-    // The row is about to stop existing, and with it the focus the keystroke would have aimed at —
-    // so the offer to take it back travels in the toast.
+    // The row is about to stop existing. The toast carries the offer to take it back, and the focus
+    // goes to whatever row takes its place, so the keyboard keeps working — `Mod+Z` included.
     const title = props.container.title.trim() || "Untitled";
+    const neighbour = neighbourOf(props.container.id);
     await asOneGesture(`Deleted “${title}”`, () => removeContainer(props.container.id), { offer: true });
+    await focusRow(neighbour);
 }
 
 /* --- the keyboard --------------------------------------------------------------------------------- */

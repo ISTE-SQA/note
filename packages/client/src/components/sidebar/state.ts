@@ -1,4 +1,5 @@
-import { ref, shallowRef, type ShallowRef } from "vue";
+import { childrenOf, containersById } from "@/state/containers";
+import { nextTick, ref, shallowRef, type ShallowRef } from "vue";
 
 /**
  * The sidebar's own ephemeral state: which row should open its rename editor next, and when a pointer
@@ -99,5 +100,58 @@ export function rowFocused(row: FocusedRow): void {
 export function rowBlurred(id: string): void {
     if (focused.value?.id === id) {
         focused.value = undefined;
+    }
+}
+
+/**
+ * **The row the keyboard should land on once this one goes away**: the sibling above it, failing that
+ * the one below, failing that the container it was in.
+ *
+ * Deleting a row otherwise leaves the keyboard pointing at nothing — the row unmounts, the focus
+ * falls to the document, and the tree's own chords stop applying. `Mod+Z` is the one that makes this
+ * worth doing: pressing undo straight after a delete is the commonest reflex there is, and a guard
+ * that asks for a focused row has to be given one.
+ *
+ * `excluding` is the rest of a multiple delete — the sibling above may well be going too.
+ */
+export function neighbourOf(id: string, excluding: readonly string[] = []): string | undefined {
+    const parentId = containersById.get(id)?.parentId;
+    if (parentId === null || parentId === undefined) {
+        return undefined;
+    }
+    const going = new Set([id, ...excluding]);
+    const siblings = childrenOf(parentId);
+    const at = siblings.findIndex((sibling) => sibling.id === id);
+    if (at < 0) {
+        return parentId;
+    }
+    const above = siblings
+        .slice(0, at)
+        .reverse()
+        .find((sibling) => !going.has(sibling.id));
+    const below = siblings.slice(at + 1).find((sibling) => !going.has(sibling.id));
+    return (above ?? below)?.id ?? parentId;
+}
+
+/**
+ * Puts the keyboard on a row, once it is drawn.
+ *
+ * A few attempts rather than one `nextTick`: the row this is aimed at may be waiting on a listing
+ * that has not landed yet — the level refreshes after a delete — and a focus call against a node that
+ * does not exist is silently nothing. A row that never appears (the private root, which is the
+ * sidebar itself rather than a row in it) simply ends the loop.
+ */
+export async function focusRow(id: string | undefined): Promise<void> {
+    if (id === undefined || typeof document === "undefined") {
+        return;
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        await nextTick();
+        const element = document.querySelector(`[data-container-id="${CSS.escape(id)}"]`);
+        if (element instanceof HTMLElement) {
+            element.focus();
+            return;
+        }
+        await new Promise((frame) => requestAnimationFrame(frame));
     }
 }

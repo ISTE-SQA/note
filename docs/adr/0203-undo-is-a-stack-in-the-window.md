@@ -114,6 +114,14 @@ swallow a chord either.
 **A delete and a drag leave nothing to aim a keystroke at**, so those raise a toast carrying **Undo**.
 A rename does not: the row is still under the pointer and the keystroke reaches it.
 
+**The focus is handed on rather than dropped**, which is what makes the keystroke reachable at all.
+A delete moves it to the row that takes the deleted one's place — the sibling above, failing that the
+one below, failing that the container it was in — because pressing undo straight after deleting
+something is the commonest reflex there is and a guard that asks for a focused row has to be given
+one. And a step puts the focus back on **what it was about**: undoing a rename moves the row, since a
+level is sorted by title, and moving a DOM node blurs what was focused inside it — so without that,
+the second press of a sequence somebody is still in the middle of is no longer the tree's.
+
 ## Consequences
 
 - **Undo dies with the window**, and that is the decision rather than a gap. It is what the text half
@@ -128,5 +136,10 @@ A rename does not: the row is still under the pointer and the keystroke reaches 
   peer; the structural stack holds calls this window made, and it made none of these. Phase 4 of the
   plan is the narrow answer asked for — an assistant's write into a container this window has **open**
   is recorded as this window's own step — and it is not built.
+- **An undo pressed inside the round trip of the gesture it undoes can be refused.** The tree's rows
+  are written optimistically and confirmed by the socket, so for a moment the replica a guard reads
+  can be behind what the person is looking at. The refusal is the safe direction and it says so, but
+  it is the one rough edge worth knowing about; `e2e/undo.spec.ts` waits for the server rather than
+  pretending otherwise.
 - **Nothing the server does changes.** Delete `state/undo.ts` and the product still works; it can only
   ever cost somebody an undo.

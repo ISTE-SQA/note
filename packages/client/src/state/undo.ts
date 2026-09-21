@@ -33,6 +33,15 @@ export interface Reversible {
     /** What was done, in the words a toast would use: `Deleted “Notes”`, `Moved 3 items`. */
     label: string;
     /**
+     * The container this is about, for a caller that wants to put the keyboard back on it.
+     *
+     * **It is what makes pressing Ctrl-Z twice work.** Undoing a rename moves the row — the level is
+     * sorted by title — and moving a DOM node blurs whatever was focused inside it, so the second
+     * press finds no focused row and the chord is no longer the tree's. Absent for an entry that is
+     * not about one container.
+     */
+    subject?: string;
+    /**
      * Why the step about to be taken no longer makes sense, or `undefined` while it still does.
      *
      * Asked of the **window's own replica**, which the sync socket keeps current — so a colleague
@@ -160,25 +169,28 @@ export function offerUndo(label: string): void {
     });
 }
 
-/** The undo a person asked for by hand: it says why when it cannot. */
-export async function take(): Promise<void> {
+/** The undo a person asked for by hand: it says why when it cannot, and says what it did. */
+export async function take(): Promise<UndoOutcome> {
     const outcome = await undo();
     if (outcome.because !== undefined) {
         toast.error("That cannot be taken back", { description: outcome.because });
     }
+    return outcome;
 }
 
 /** The redo, with the same manners. */
-export async function bringBack(): Promise<void> {
+export async function bringBack(): Promise<UndoOutcome> {
     const outcome = await redo();
     if (outcome.because !== undefined) {
         toast.error("That cannot be put back", { description: outcome.because });
     }
+    return outcome;
 }
 
 function compound(label: string, parts: readonly Reversible[]): Reversible {
     return {
         label,
+        subject: parts[0]?.subject,
         changed: (action) => parts.map((part) => part.changed(action)).find((reason) => reason !== undefined),
         async undo() {
             for (const part of [...parts].reverse()) {

@@ -119,6 +119,38 @@ test.describe("taking a change to the tree back", () => {
     });
 
     /**
+     * **The keyboard has to survive the delete for the keystroke to be reachable at all.** Pressing
+     * undo straight after deleting something is the commonest reflex there is, and the chord is
+     * guarded by a focused row — so the row that went has to hand the focus to one that stayed.
+     * Nothing is clicked between the two presses here, which is the whole point of the test.
+     */
+    test("keeps the keyboard in the tree after a delete, so Ctrl-Z reaches it", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const folder = `Undo focus ${stamp}`;
+        const parent = await createContainer(admin, await testsRootId(admin), "directory", folder);
+        const names = [`Focus a ${stamp}`, `Focus b ${stamp}`, `Focus c ${stamp}`];
+        for (const name of names) {
+            await createContainer(admin, parent, "directory", name);
+        }
+        await admin.api.dispose();
+
+        await signIn(page);
+        await openTests(page, folder);
+        await expandRow(page, folder);
+        await expect(row(page, names[1]!)).toBeVisible({ timeout: 15_000 });
+
+        // Directories, so a click expands the row rather than opening a pane that would take the
+        // focus off the tree. An empty one with nothing to delete asks no question.
+        await row(page, names[1]!).click();
+        await page.keyboard.press("Delete");
+        await expect(rows(page, names[1]!)).toHaveCount(0, { timeout: 15_000 });
+
+        await page.keyboard.press("Control+z");
+        await expect(row(page, names[1]!)).toBeVisible({ timeout: 15_000 });
+    });
+
+    /**
      * The keystroke, on a gesture that leaves the row where it was. `Mod+Z` then `Mod+Shift+Z`: the
      * title goes back to what it was, and forward again.
      */
@@ -127,11 +159,23 @@ test.describe("taking a change to the tree back", () => {
         const stamp = Date.now();
         const before = `Undo name ${stamp}`;
         const after = `Renamed ${stamp}`;
-        await createContainer(admin, await testsRootId(admin), "directory", before);
-        await admin.api.dispose();
+        // In a folder of its own, so the row is the only one in its level: renaming re-sorts a level,
+        // and a row that moves far enough in a long one leaves the virtualised window altogether —
+        // which reads here as "the undo did nothing" and is nothing of the sort.
+        const folder = `Undo renames ${stamp}`;
+        const parent = await createContainer(admin, await testsRootId(admin), "directory", folder);
+        const id = await createContainer(admin, parent, "directory", before);
+        const titleOnTheServer = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { title: string }).title;
+        };
 
         await signIn(page);
-        await openTests(page, before);
+        await openTests(page, folder);
+        await expandRow(page, folder);
+        await expect(row(page, before)).toBeVisible({ timeout: 15_000 });
         await row(page, before).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Rename" }).click();
         const editor = page.getByLabel("Container name");
@@ -139,15 +183,26 @@ test.describe("taking a change to the tree back", () => {
         await editor.fill(after);
         await editor.press("Enter");
         await expect(row(page, after)).toBeVisible();
+        await expect.poll(titleOnTheServer, { timeout: 15_000 }).toBe(after);
 
         // The focus has to be on a row for the chord to be the tree's at all — which is the guard.
         await row(page, after).click();
+        await expect(row(page, after)).toBeFocused();
         await page.keyboard.press("Control+z");
         await expect(row(page, before)).toBeVisible({ timeout: 15_000 });
+        // Settled on the server before the redo is asked for. The row is written optimistically and
+        // the echo of the *first* rename can still be on its way, and a redo that arrives inside that
+        // window is refused by its own guard — correctly, since what it would be redoing is not what
+        // the tree is showing.
+        await expect.poll(titleOnTheServer, { timeout: 15_000 }).toBe(before);
 
-        await row(page, before).click();
+        // **And nothing is clicked for the redo.** Undoing a rename moves the row, because the level
+        // is sorted by title, and a moved node loses the focus — so the step has to hand it back or
+        // a second press is no longer the tree's at all.
+        await expect(row(page, before)).toBeFocused();
         await page.keyboard.press("Control+Shift+Z");
         await expect(row(page, after)).toBeVisible({ timeout: 15_000 });
+        await admin.api.dispose();
     });
 
     /**

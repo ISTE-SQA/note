@@ -2,6 +2,18 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21, evening — mail still out of order on cluster6; fixed, not yet released.**
+
+Diagnosed from the service log and read-only queries the user ran: the conversation repair looped
+(200 identical writes a minute since 11:29, never marking done), which also kept the link repair from
+running. 24 conversations joined by v1.0.14's key repair kept pre-join dates, and 38 links written by
+that join had none. `f6df80bf` fixes both repairs (instants, only the dates written, link repair at
+version 2); `8add4ca9` gives a link row its conversation's count. After a release the next pass or two
+should repair everything; check the log says `dated N link(s)` once and then goes quiet.
+
+On dev the link repair cannot be seen end to end: GreenMail lost its `Sent` mailbox with the reboot,
+so the mirror no longer walks `Sent` and its one link stays undated. That is the fixture, not the fix.
+
 **2026-09-21, later — cluster6 on `v1.0.15`.**
 
 Same shape as the entry below and verified the same way: 12 changed, 0 destroyed, the plan carrying

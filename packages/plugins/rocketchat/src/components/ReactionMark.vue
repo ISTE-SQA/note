@@ -59,10 +59,11 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
 </script>
 
 <template>
-    <span
-        class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary"
-        :data-tip="name"
-    >
+    <!-- No tooltip of its own: the reaction around it says **who** reacted, and a tip on the emoji
+         is the one the shell shows while the pointer is over it — which is most of the chip — so the
+         emoji's name hid the list of people. The name stays for a screen reader. -->
+    <span class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary">
+        <span v-if="glyph || mark" class="sr-only">{{ name }}</span>
         <!-- Sized like the icons it sits beside rather than like the text around it, and with a line
              height that stops the taller characters pushing the pill out of shape. -->
         <span v-if="glyph" class="text-[0.95rem] leading-none" aria-hidden="true">{{ glyph }}</span>

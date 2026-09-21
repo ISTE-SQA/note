@@ -568,6 +568,61 @@ test.describe("a picture in a page", () => {
     });
 
     /**
+     * **A picture filed under a heading stays under it**, however often anybody's tree settles.
+     *
+     * Where a container sits lives in its root's tree document (ADR 0040); `parent_id` is the
+     * denormalisation of it. The projection files an embedded picture under the heading it is
+     * written below (ADR 0020) — and did it in SQL alone, so the document went on saying the picture
+     * was a child of the page. Every settle of that document, which is every create and every move
+     * anybody makes anywhere in the root, then compared the two, believed the node and moved the
+     * picture back out to the top of the page; the next keystroke filed it again. The reporter saw
+     * one picture in the first heading, one in the second and one at the top, for a single file.
+     * Reported 2026-09-21.
+     */
+    test("leaves a picture filed under its heading when the tree settles", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const id = await seedDocument(
+            admin,
+            `Filed picture ${stamp}`,
+            "# A page\n\n## First section\n\nUnder the first heading.\n"
+        );
+        const childrenOf = async (containerId: string): Promise<{ id: string; title: string }[]> => {
+            const response = await admin.api.get(`/api/containers/${containerId}/children`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { items: { id: string; title: string }[] }).items;
+        };
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+
+        // The page holds one child, the heading, and the heading holds the picture.
+        await expect
+            .poll(async () => (await childrenOf(id)).map((row) => row.title), { timeout: 30_000 })
+            .toEqual(["First section"]);
+        const section = (await childrenOf(id))[0]!.id;
+        await expect.poll(async () => (await childrenOf(section)).length, { timeout: 30_000 }).toBe(1);
+
+        // Something else in the same root, which is what settles the tree document: a create writes
+        // it, and the reconciler that follows is the step that used to undo the filing.
+        await createContainer(admin, await testsRootId(admin), "directory", `Settling ${stamp}`);
+        // A bounded wait rather than a poll, because what is being waited for is a thing that must
+        // *not* happen: the quiet period is 400ms and the reconcile follows it.
+        await page.waitForTimeout(3_000);
+
+        expect((await childrenOf(section)).length).toBe(1);
+        expect((await childrenOf(id)).map((row) => row.title)).toEqual(["First section"]);
+        await admin.api.dispose();
+    });
+
+    /**
      * **A heading opened on its own is still the page**, as far as a picture written under it goes.
      *
      * A section is a container (ADR 0011) and can be opened from the tree, and what it draws is a

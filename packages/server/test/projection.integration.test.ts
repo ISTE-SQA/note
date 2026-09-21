@@ -1,3 +1,4 @@
+import { ContainerTree } from "@note/container-model";
 import { and, eq, sql } from "drizzle-orm";
 import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
@@ -884,6 +885,103 @@ describe("sections hold what is written under them", () => {
 
         const [row] = await db.select().from(containers).where(eq(containers.id, table));
         expect(row?.parentId).toBe(doc);
+    });
+});
+
+/**
+ * The other half of the two tests above: a section is a container, and a container's placement lives
+ * in its root's tree document (ADR 0040) rather than in `parent_id` alone.
+ *
+ * This is the bug they were written without. The projection filed an embedded picture under the
+ * heading it was written below — in SQL, and nowhere else — so the tree document went on saying the
+ * picture was a child of the page. The next settle of that document compared the two, believed the
+ * node, and moved the picture back out; the text put it back the next time somebody typed. Two
+ * authorities, disagreeing for ever, which reads as a picture that will not stay where it is dropped.
+ */
+describe("a page's structure is in the tree document too", () => {
+    const embed = (id: string): string => `!embed[${id}]{mode=embed}`;
+
+    async function placements(): Promise<Map<string, string | null>> {
+        const doc = await app.server.crdtService.document(rootId, "tree");
+        return new Map(
+            new ContainerTree(doc, rootId).placements().map((placement) => [placement.containerId, placement.parentId])
+        );
+    }
+
+    async function parentOf(containerId: string): Promise<string | null> {
+        const [row] = await db
+            .select({ parentId: containers.parentId })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        return row?.parentId ?? null;
+    }
+
+    async function tableIn(documentId: string, title: string): Promise<string> {
+        const id = await newContainer("table", title);
+        await db.update(containers).set({ parentId: documentId }).where(eq(containers.id, id));
+        return id;
+    }
+
+    it("places the sections it derives, and what is written under them", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        await edit(doc, documentPeer(530), `# Title\n\n## Carries\n${embed(table)}\n`);
+
+        const section = await parentOf(table);
+        expect(section).not.toBe(doc);
+        const held = await placements();
+        expect(held.get(section!)).toBe(doc);
+        expect(held.get(table)).toBe(section);
+    });
+
+    it("keeps an embed under its heading when the tree settles", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        // The rows here are inserted rather than created, so the document has never heard of them.
+        // Built first, because a tree document that knows nothing about a page cannot disagree with
+        // it — and a peer's tree, which is what this is standing in for, knows the whole root.
+        await app.server.treeService.rebuild(rootId);
+
+        await edit(doc, documentPeer(531), `# Title\n\n## Carries\n${embed(table)}\n`);
+        const section = await parentOf(table);
+
+        // What runs after any peer's structural update: the columns are written from the document.
+        // With the document told nothing, this is the step that used to undo the filing.
+        const changes = await app.server.treeService.reconcile(rootId);
+
+        expect(await parentOf(table)).toBe(section);
+        expect(changes.filter((change) => change.containerId === table)).toEqual([]);
+    });
+
+    it("takes a heading's node out when the heading goes, and hands back what it held", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        const peer = documentPeer(532);
+        await edit(doc, peer, `# Title\n\n## Carries\n${embed(table)}\n`);
+        const section = await parentOf(table);
+
+        await edit(doc, peer, `# Title\n\n${embed(table)}\n`);
+
+        expect(await parentOf(table)).toBe(doc);
+        const held = await placements();
+        expect(held.has(section!)).toBe(false);
+        expect(held.get(table)).toBe(doc);
+        // And the settle that follows agrees with the columns, rather than moving anything back.
+        expect(await app.server.treeService.reconcile(rootId)).toEqual([]);
+    });
+
+    it("says nothing to the tree about a page that has no structure", async () => {
+        // A structural write per burst of typing would put every open document's root on the sync
+        // bus every few seconds. A page with no headings, no fenced blocks and nothing of its own
+        // has nothing to say, and most pages are that.
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(533), "# Title\n\njust words\n");
+        const before = await app.server.crdtService.logPosition(rootId, "tree");
+
+        await edit(doc, documentPeer(533), "# Title\n\njust more words\n");
+
+        expect(await app.server.crdtService.logPosition(rootId, "tree")).toBe(before);
     });
 });
 

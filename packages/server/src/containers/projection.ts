@@ -21,6 +21,7 @@ import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent, ContainerService } from "./service.js";
+import type { TreeService } from "./tree.js";
 
 /**
  * What the server derives from a container's CRDT document without a browser in the loop (Note.md D2):
@@ -42,6 +43,16 @@ import type { ContainerChangeEvent, ContainerService } from "./service.js";
 interface ReferenceChanges {
     dropped: string[];
     returned: string[];
+}
+
+/**
+ * One level of a document's outline as the tree document should hold it: a parent and its live
+ * children, in the order the text puts them in. Filled as the level is reconciled and handed to
+ * {@link TreeService.arrange} once the columns are written.
+ */
+interface SectionLevel {
+    parentId: string;
+    children: string[];
 }
 
 /** The CRDT layout this projection understands. */
@@ -87,6 +98,17 @@ export class DocumentProjection {
         private readonly types: ContainerTypeRegistry,
         private readonly log: Logger
     ) {}
+
+    /**
+     * The tree documents (ADR 0040), which the sections this derives are placed in like everything
+     * else. Attached rather than injected for the reason `ContainerService` attaches it: the tree
+     * service needs a sync hub to publish through, and that is built after this.
+     */
+    private tree: TreeService | undefined;
+
+    attachTree(tree: TreeService): void {
+        this.tree = tree;
+    }
 
     /**
      * Whether this type's content is markdown the platform can read. An unknown type — a plugin
@@ -505,6 +527,11 @@ export class DocumentProjection {
         source: string
     ): Promise<void> {
         const changed: ContainerChangeEvent[] = [];
+        // What this settle wants the tree document to say, gathered as the levels are walked and
+        // written once the columns have been: parent-first, each level's live children in the order
+        // the text puts them in, and the ids the text no longer has.
+        const levels: SectionLevel[] = [];
+        const forgotten: string[] = [];
         await this.db.transaction(async (tx) => {
             // Where the containers this document holds are sitting now. An embed is a *reference*,
             // so only what already lives inside this document may be re-homed by it: a table kept in
@@ -535,14 +562,57 @@ export class DocumentProjection {
                 { from: 0, to: source.length },
                 { placed, inside },
                 code,
-                changed
+                changed,
+                levels,
+                forgotten
             );
         });
+        await this.arrangeSections(document, levels, forgotten);
         // Emitted after the transaction commits, so a sidebar that reacts by re-reading the level
         // cannot read it mid-rewrite and draw a document with half its sections.
         for (const event of changed) {
             this.containers.emit(event);
         }
+    }
+
+    /**
+     * Says in the tree document what the text decided, and writes back the keys it answers with.
+     *
+     * A container's placement lives in that document (ADR 0040) and `parent_id`/`sort_key` are the
+     * denormalisation of it. Everything above this works in the columns alone, which is invisible to
+     * every peer and undone by the next settle of the tree: a reconciler comparing the two has no way
+     * of telling a stale node from a correct one, so it believes the node and moves the row back.
+     *
+     * The keys come back from the document because Loro's fractional indices are not the ones
+     * {@link betweenMany} produced, and are written here rather than left for `TreeService.reconcile`
+     * to find: it would find every child of every level disagreeing, and announce each one as a move.
+     *
+     * Nothing to say is the ordinary case — a page with no headings, no fenced blocks and no children
+     * of its own — and costs no structural write at all.
+     */
+    private async arrangeSections(
+        document: { id: string; rootId: string },
+        levels: readonly SectionLevel[],
+        forgotten: readonly string[]
+    ): Promise<void> {
+        const empty = forgotten.length === 0 && levels.every((level) => level.children.length === 0);
+        if (this.tree === undefined || empty) {
+            return;
+        }
+        const keys = await this.tree.arrange(document.rootId, levels, forgotten);
+        if (keys.size === 0) {
+            return;
+        }
+        const values = sql.join(
+            [...keys].map(([id, key]) => sql`(${id}::uuid, ${key}::text)`),
+            sql`, `
+        );
+        await this.db.execute(sql`
+            update ${containers} as c
+            set sort_key = v.sort_key
+            from (values ${values}) as v(id, sort_key)
+            where c.id = v.id and c.sort_key <> v.sort_key
+        `);
     }
 
     private async reconcileSectionLevel(
@@ -557,7 +627,9 @@ export class DocumentProjection {
             inside: ReadonlyMap<string, { parentId: string; sortKey: string }>;
         },
         code: readonly { block: DocumentCodeBlock; index: number }[],
-        changed: ContainerChangeEvent[]
+        changed: ContainerChangeEvent[],
+        levels: SectionLevel[],
+        forgotten: string[]
     ): Promise<void> {
         // The whole level, not only its sections: the embedded containers written under this heading
         // are siblings of the subsections, and ordering the two independently is what let a table and
@@ -686,15 +758,24 @@ export class DocumentProjection {
 
         const keyOfSection = new Map<number, string>();
         const keyOfCode = new Map<number, string>();
+        // The same order, for the document: where a child sits among its siblings is the one thing
+        // both stores have to agree about, so it is worked out once and told to both.
+        const atOfSection = new Map<number, number>();
+        const atOfCode = new Map<number, number>();
+        const level: SectionLevel = { parentId, children: [] };
+        levels.push(level);
         for (const [position, slot] of slots.entries()) {
             if (slot.section !== undefined) {
                 keyOfSection.set(slot.section, keys[position]!);
+                atOfSection.set(slot.section, position);
                 continue;
             }
             if (slot.code !== undefined) {
                 keyOfCode.set(slot.code, keys[position]!);
+                atOfCode.set(slot.code, position);
                 continue;
             }
+            level.children[position] = slot.embed!;
             const current = embedded.inside.get(slot.embed!)!;
             const key = keys[position]!;
             if (current.parentId !== parentId) {
@@ -710,6 +791,7 @@ export class DocumentProjection {
         }
         for (const [index, row] of strays.entries()) {
             const key = keys[slots.length + index]!;
+            level.children[slots.length + index] = row.id;
             if (row.sortKey !== key) {
                 await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, row.id));
             }
@@ -724,6 +806,7 @@ export class DocumentProjection {
             const key = keyOfCode.get(slot)!;
 
             if (match) {
+                level.children[atOfCode.get(slot)!] = match.id;
                 const current = match.config as { index?: number; hash?: string } | null;
                 if (match.title !== title || current?.index !== config.index || current?.hash !== config.hash) {
                     await tx
@@ -738,6 +821,7 @@ export class DocumentProjection {
             }
 
             const id = uuidv7();
+            level.children[atOfCode.get(slot)!] = id;
             await tx.insert(containers).values({
                 id,
                 type: codeType,
@@ -758,6 +842,7 @@ export class DocumentProjection {
         // Whatever nothing matched is a fence that is gone. Deleted outright rather than trashed, and
         // with no subtree to walk: a code block holds characters, so it can have no children.
         const deadCode = existingCode.filter((row) => !takenCode.has(row.id));
+        forgotten.push(...deadCode.map((row) => row.id));
         if (deadCode.length > 0) {
             await tx.delete(containers).where(
                 inArray(
@@ -793,6 +878,7 @@ export class DocumentProjection {
             }
 
             const id = match?.id ?? uuidv7();
+            level.children[atOfSection.get(index)!] = id;
             if (!match) {
                 await tx.insert(containers).values({
                     id,
@@ -820,7 +906,9 @@ export class DocumentProjection {
                 { from: section.from, to: section.to },
                 embedded,
                 code,
-                changed
+                changed,
+                levels,
+                forgotten
             );
         }
 
@@ -831,7 +919,9 @@ export class DocumentProjection {
                 tx,
                 dead.map((row) => row.id),
                 parentId,
-                changed
+                changed,
+                level,
+                forgotten
             );
         }
     }
@@ -891,7 +981,9 @@ export class DocumentProjection {
         tx: Transaction,
         ids: readonly string[],
         rescueTo: string,
-        changed: ContainerChangeEvent[]
+        changed: ContainerChangeEvent[],
+        level: SectionLevel,
+        forgotten: string[]
     ): Promise<void> {
         const doomed: { id: string; parentId: string | null }[] = [];
         let frontier = [...ids];
@@ -919,6 +1011,9 @@ export class DocumentProjection {
                     );
                 for (const row of rescued) {
                     changed.push({ containerId: row.id, parentId: rescueTo, change: "moved" });
+                    // After everything the text placed: the document has nothing left to say about
+                    // where it goes, and the heading that did is gone.
+                    level.children.push(row.id);
                 }
             }
             frontier = children.filter((row) => row.type === sectionType).map((row) => row.id);
@@ -930,6 +1025,7 @@ export class DocumentProjection {
                 doomed.map((row) => row.id)
             )
         );
+        forgotten.push(...doomed.map((row) => row.id));
         for (const row of doomed) {
             changed.push({ containerId: row.id, parentId: rescueTo, change: "deleted" });
         }

@@ -359,6 +359,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         publish: (containerId, payload) => sync.publishServerUpdate(containerId, "tree", payload)
     });
     containerService.attachTree(treeService);
+    // And the projection, which derives sections from a document's headings and has to place them
+    // like anything else — the columns alone are a placement no peer can see and the next settle
+    // undoes (see `DocumentProjection.arrangeSections`).
+    documentProjection.attachTree(treeService);
     server.decorate("treeService", treeService);
     // How a hard delete drops the blob references of what it is about to remove (ADR 0123).
     // `blob_reference.container_id` cascades and `blob.refcount` is maintained in application code, so

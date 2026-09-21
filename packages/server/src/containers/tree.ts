@@ -220,6 +220,80 @@ export class TreeService {
         }
     }
 
+    // --- what a page's text says about its own children ------------------------------------------
+
+    /**
+     * Records the structure a document's **text** decides: the sections its headings stand for, the
+     * fenced blocks, and the containers whose embeds say which heading holds them (ADR 0011, ADR
+     * 0020). Called by `DocumentProjection` once a settle has worked all of that out.
+     *
+     * The projection wrote those rows in SQL and nowhere else, which left the document knowing
+     * nothing about any of it — and this document is the authority on placement (ADR 0040). So the
+     * next settle compared the two, found a picture whose row said "under the second heading" and
+     * whose node said "under the page", believed the node, and moved the picture back out. The text
+     * won whenever somebody typed and the document won whenever anybody's peer settled, which is a
+     * picture that will not stay where it was dropped, and a heading whose contents are not in any
+     * peer's tree.
+     *
+     * One write for the whole page. `levels` is parent-first — a section has to be in the document
+     * before what is written under it can be placed there — and each level carries its live children
+     * in the order the text puts them in. `forgotten` is what the text no longer has: a heading that
+     * is gone, taking its subsections with it.
+     *
+     * Answers with the key the document gave each of them, because Loro's fractional indices are not
+     * the keys the projection computed and the columns have to end up holding the document's.
+     */
+    async arrange(
+        docId: string,
+        levels: readonly { parentId: string; children: readonly string[] }[],
+        forgotten: readonly string[]
+    ): Promise<Map<string, string>> {
+        const apply = (): Promise<Map<string, string>> =>
+            this.write(docId, (tree) => {
+                for (const id of forgotten) {
+                    tree.detach(id);
+                }
+                const keys = new Map<string, string>();
+                for (const level of levels) {
+                    // Asked one by one rather than by listing the level: `placementOf` is an index
+                    // lookup, and this runs after every burst of typing in every open document.
+                    let held = level.children.map((id) => tree.placementOf(id));
+                    const settled = held.every(
+                        (placement, at) =>
+                            placement?.parentId === level.parentId &&
+                            (at === 0 || placement.sortKey > held[at - 1]!.sortKey)
+                    );
+                    if (!settled) {
+                        for (const [at, id] of level.children.entries()) {
+                            tree.place(id, level.parentId, at);
+                        }
+                        held = level.children.map((id) => tree.placementOf(id));
+                    }
+                    for (const [at, id] of level.children.entries()) {
+                        const key = held[at]?.sortKey;
+                        if (key !== undefined) {
+                            keys.set(id, key);
+                        }
+                    }
+                }
+                return keys;
+            });
+
+        try {
+            return await apply();
+        } catch (error) {
+            // The same recovery {@link placing} makes, for the same reason: a parent this document
+            // has never heard of means the document is missing something the columns know, and that
+            // is repairable on the spot.
+            if (!(error instanceof Error) || !error.message.startsWith("Not in this tree document")) {
+                throw error;
+            }
+            this.deps.log.warn({ docId }, "tree document did not know a page's parent; rebuilding it");
+            await this.rebuild(docId);
+            return apply();
+        }
+    }
+
     // --- document → columns ---------------------------------------------------------------------
 
     /**

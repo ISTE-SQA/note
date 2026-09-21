@@ -22,12 +22,24 @@ section was opened on its own. Three separate faults behind one gesture.
   from the picture, which a section can never satisfy because it is _below_ the page the picture is
   filed on. Both sides climb now.
 
-The first two were measured in a browser both ways (`e2e/pictures.spec.ts` grew three tests, and each
-fails with its fix taken out). One thing was **not** reproduced: the reporter's tree also had the
-picture at the top level instead of under its section, which is the server's re-filing not having run
-on the final text. The rule itself is right — an embed that arrives in a later settle is re-filed, and
-that was checked directly — and the document was corrected by running the projection over it. If it
-happens again, the thing to look at is whether the settle for the last edit ran at all.
+All three were measured in a browser both ways (`e2e/pictures.spec.ts` grew four tests, and each fails
+with its fix taken out).
+
+**The third row was a fourth fault, in the server** (ADR 0206). The reporter's tree also had the
+picture at the top of the page instead of under its heading, which was first written up here as a
+settle that had not run. It had run. `DocumentProjection` files an embedded container under the
+heading it is written below (ADR 0020) by writing `parent_id` — and a container's placement lives in
+its root's **tree document** (ADR 0040), which was told nothing about any of it. So every settle of
+that document, which is every create and every move anybody makes anywhere in that root, compared the
+two, believed the node that still said "a child of the page", and moved the picture back out; the
+next keystroke filed it again. Two authorities, one picture, and a sidebar drawn from whichever had
+written last. Sections were in no peer's tree at all, for the same reason.
+
+The projection now says what it worked out, through `TreeService.arrange`: one write for the whole
+page, parent-first, each level's children in the order the text puts them in, and the keys the
+document answers with written back into the columns — so the settle that follows finds the two
+agreeing and announces nothing. A page with no headings, no fenced blocks and no children of its own
+says nothing at all, which is most of them.
 
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**

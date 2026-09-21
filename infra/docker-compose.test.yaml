@@ -58,7 +58,19 @@ services:
     logging: *default-logging
     image: mongo:8.0
     restart: unless-stopped
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    # Quiet about connections: every RocketChat reconnect and health check wrote four JSON lines, about
+    # 3 MB an hour and nearly all of this log. `--quiet` drops accepted/ended; the parameter drops
+    # "not authenticating" and "first command", which `--quiet` does not cover on 8.0.
+    command:
+      [
+        "mongod",
+        "--replSet",
+        "rs0",
+        "--bind_ip_all",
+        "--quiet",
+        "--setParameter",
+        "enableDetailedConnectionHealthMetricLogLines=false"
+      ]
     volumes:
       - mongo-data:/data/db
     healthcheck:

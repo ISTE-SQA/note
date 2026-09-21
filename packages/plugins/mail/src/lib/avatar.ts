@@ -1,6 +1,15 @@
 import type { MessageInfo } from "./config";
 
 /**
+ * All an avatar is drawn from: an address, and a display name when the mail carried one.
+ *
+ * Not the whole of a `MessageInfo`, because a **recipient** gets a circle too — a folder of our own
+ * mail names the person it is *for* — and a recipient is a bare address and nothing else. Narrowing
+ * the parameter says so, instead of asking a caller to invent nine fields it has not got.
+ */
+export type AvatarSubject = Pick<MessageInfo, "from" | "fromName">;
+
+/**
  * A face for a sender, drawn rather than fetched.
  *
  * Every other mail client puts a photo here, and every one of them gets it by asking a third party —
@@ -40,7 +49,7 @@ function hash(value: string): number {
  * case distinction, or an address that begins with a digit, still yields its first character — an
  * avatar with something in it beats an empty circle.
  */
-export function initialsOf(info: MessageInfo): string {
+export function initialsOf(info: AvatarSubject): string {
     const name = info.fromName.trim();
     if (name.length > 0) {
         const words = name.split(/\s+/).filter((word) => /\p{L}|\p{N}/u.test(word));
@@ -65,7 +74,7 @@ function first(word: string): string {
  * it. `oklch` because its lightness is perceptual: fixing L across every hue gives circles of the same
  * apparent weight, where HSL would make the yellows glare and the blues disappear.
  */
-export function avatarColours(info: MessageInfo): { background: string; foreground: string } {
+export function avatarColours(info: AvatarSubject): { background: string; foreground: string } {
     const key = (info.from || info.fromName).toLowerCase();
     const hue = hash(key) % HUE_COUNT;
     return {

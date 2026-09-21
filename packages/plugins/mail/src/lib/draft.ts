@@ -114,8 +114,15 @@ export async function ancestorOfType(
     return undefined;
 }
 
-/** This account's own address, so a reply-all does not copy the conversation back to itself. */
-async function ownAddress(ctx: ContainerContext, from: Container): Promise<string> {
+/**
+ * This account's own address, so a reply-all does not copy the conversation back to itself — and so a
+ * folder of our own mail can strike us out of a row and name the other party (`otherThan`).
+ *
+ * Empty when the walk finds no account above `from`, which a caller must read as "not known" rather
+ * than as "we have no address": striking out the empty string would strike out nothing, which is the
+ * safe way round for both callers.
+ */
+export async function ownAddress(ctx: ContainerContext, from: Container): Promise<string> {
     const account = await ancestorOfType(ctx, from, "mail-account");
     return account ? text(account, "address") : "";
 }

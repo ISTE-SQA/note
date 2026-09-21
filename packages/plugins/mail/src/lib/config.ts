@@ -72,6 +72,76 @@ export function senderLabel(info: MessageInfo): string {
 }
 
 /**
+ * The addresses on a mail that are not this account's own, in the order they were given.
+ *
+ * What a folder of mail *we* sent has to name. "Who it is from" is the useless answer in `Sent` and
+ * `Drafts` — it is always this account — so those two name the other party instead, and the other
+ * party is whatever is left once our own address is struck out.
+ *
+ * It takes a list rather than a `MessageInfo` because the recipients are not always where the answer
+ * is. A conversation that started here collects the replies to it as well (ADR 0090), so the newest
+ * message in one is routinely **inbound**: its `to` is us, and the person the row is about is its
+ * sender. Handing the recipients in first and the sender behind them makes both directions come out
+ * the same way round.
+ *
+ * Folded and de-duplicated by address, because a mail that copies somebody twice is a mail and
+ * `Anna@x.de` is the same person as `anna@x.de`.
+ */
+export function otherThan(addresses: string[], own: string): string[] {
+    const mine = own.trim().toLowerCase();
+    const seen = new Set<string>();
+    const others: string[] = [];
+    for (const address of addresses) {
+        const key = address.trim().toLowerCase();
+        if (!key || key === mine || seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        others.push(address.trim());
+    }
+    return others;
+}
+
+/** What a folder listing has of the people on one of its rows, whichever of the four shapes it is. */
+export interface RowParty {
+    /** The sender as the row would say it: a display name if the mail carried one. */
+    from: string;
+    /** The sender's bare address, or nothing for a row with no message behind it — an unsent draft. */
+    sender: string;
+    /** Who the mail was addressed to, as bare addresses. */
+    to: string[];
+}
+
+/**
+ * The name in a folder listing's first column, for a folder that names the other party.
+ *
+ * Three answers in order of how much they are worth, and the fallbacks are not decoration. Striking
+ * ourselves out leaves nothing in two real cases — a mail sent to oneself, and a conversation whose
+ * stored summary predates recipients — and a column that is blank on some rows and filled on others
+ * reads as a list that is broken rather than as one being honest about a field it has not got.
+ */
+export function partyLabel(party: RowParty, own: string): string {
+    const others = otherThan([...party.to, party.sender], own);
+    return others.length > 0 ? others.join(", ") : party.to.join(", ") || party.from;
+}
+
+/**
+ * Who the circle beside that column is of — which has to be the same person the column names, or the
+ * row reads as somebody else's mail.
+ *
+ * Nothing when there is nobody left to name, and then the caller keeps the sender's own circle: an
+ * empty grey disc would make the row a different shape from the rest of the list.
+ *
+ * `fromName` is always empty because the mirror keeps no display name for a recipient — `To` is stored
+ * as bare addresses, with no `toName` beside `fromName` — so the initial comes off the address, which
+ * is what `initialsOf` already falls back to for a sender who sent no name.
+ */
+export function partyAvatar(party: RowParty, own: string): Pick<MessageInfo, "from" | "fromName"> | undefined {
+    const [first] = otherThan([...party.to, party.sender], own);
+    return first ? { from: first, fromName: "" } : undefined;
+}
+
+/**
  * A date as a person reads it: the time for today, the weekday for this week, the date beyond that.
  * A mail list that says "13 Aug 2026, 14:02" on every row makes the reader do the arithmetic.
  */

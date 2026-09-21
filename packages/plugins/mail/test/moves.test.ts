@@ -1,9 +1,6 @@
 import { emptyFolder, moveLabel, moveMail, movesFor } from "../src/lib/moves";
 import type { ContainerContext } from "@note/plugin-api";
-import { describe, expect, it, vi } from "vitest";
-
-// The editor's package only runs inside the shell; `containerUrl` is all `moves.ts` takes from it.
-vi.mock("@note/editor-document", () => ({ containerUrl: (id: string) => `/c/${id}` }));
+import { describe, expect, it } from "vitest";
 
 /**
  * Delete, Junk, Not junk and Empty, shared by the buttons under a mail and the right-click menus on a

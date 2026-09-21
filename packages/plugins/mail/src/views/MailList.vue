@@ -11,12 +11,21 @@ import {
 import { ScrollArea } from "@note/ui/scroll-area";
 import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
-import { readDraft } from "../lib/draft";
-import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
+import { ownAddress, readDraft } from "../lib/draft";
+import {
+    partyAvatar,
+    partyLabel,
+    readMessage,
+    senderLabel,
+    text,
+    whenLabel,
+    type MessageInfo,
+    type RowParty
+} from "../lib/config";
 import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
-import { copyLink, emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
+import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -70,6 +79,15 @@ interface Row {
     linked: boolean;
     subject: string;
     from: string;
+    /**
+     * Who the mail was addressed to, as the mail says — bare addresses, which is all the mirror keeps
+     * of a recipient (there is no `toName` to go with `fromName`).
+     *
+     * Drawn instead of {@link Row.from} in `Sent` and `Drafts`, where the sender is this account on
+     * every row and therefore tells the reader nothing. Empty when it is not known, which for a
+     * conversation means a summary written before it carried recipients.
+     */
+    to: string[];
     info: MessageInfo | undefined;
     preview: string;
     when: string;
@@ -112,13 +130,56 @@ const folderId = computed(() => props.folderId ?? props.ctx.containerId);
 
 /** Trash and Junk are emptied from their own header (ADR 0164); which folder this is, once read. */
 const folderRole = ref<FolderRole>();
+/**
+ * This account's own address, so a folder of our own mail can strike us out of a row and name the
+ * other party instead ({@link otherThan}). One read of the account per folder, and empty until it
+ * answers — which strikes nobody out, so the first paint of `Sent` is a sender's name for a moment
+ * rather than a blank column.
+ */
+const mine = ref("");
+/**
+ * Which read of the folder is the current one. Folders are clicked faster than two requests answer,
+ * and the loser of that race must not leave its role and its address on the winner's list.
+ */
+let folderRead = 0;
 watch(
     folderId,
     async (id) => {
-        folderRole.value = await props.ctx.containers.get(id).then(roleOf, () => undefined);
+        const attempt = (folderRead += 1);
+        const folder = await props.ctx.containers.get(id).catch(() => undefined);
+        const address = folder ? await ownAddress(props.ctx, folder).catch(() => "") : "";
+        if (attempt !== folderRead) {
+            return;
+        }
+        folderRole.value = folder ? roleOf(folder) : undefined;
+        mine.value = address;
     },
     { immediate: true }
 );
+
+/**
+ * Whether this folder names the person a mail is **with** rather than the person it is from.
+ *
+ * `Sent` and `Drafts` hold our own mail, so a sender column there is this account's own name on every
+ * row — forty rows saying the one thing the reader already knows. Every other folder keeps the sender,
+ * which is the useful half there.
+ */
+const namesRecipient = computed(() => folderRole.value === "sent" || folderRole.value === "drafts");
+
+/** The people on a row, as `lib/config` wants them: the answers live there so they can be tested. */
+function party(row: Row): RowParty {
+    return { from: row.from, sender: row.info?.from ?? "", to: row.to };
+}
+
+/** The row's first column: the sender, or the other party in a folder of our own mail. */
+function labelFor(row: Row): string {
+    return namesRecipient.value ? partyLabel(party(row), mine.value) : row.from;
+}
+
+/** The circle beside it, of whoever that column names. */
+function avatarFor(row: Row): Pick<MessageInfo, "from" | "fromName"> | undefined {
+    return namesRecipient.value ? (partyAvatar(party(row), mine.value) ?? row.info) : row.info;
+}
 const emptying = ref(false);
 
 async function emptyThisFolder(): Promise<void> {
@@ -366,7 +427,10 @@ function describeDraft(container: Container): Row {
         reference: container.id,
         linked: false,
         subject: fields.subject || container.title,
+        // An unsent mail has no sender to name — it has not been sent by anybody yet — so who it is
+        // *for* is the only answer either column can give, and both give it.
         from: fields.to.join(", "),
+        to: fields.to,
         info: undefined,
         preview: "",
         // A draft has no date worth showing — it is not an event — so it sorts by when it was last
@@ -398,6 +462,7 @@ function describeMessage(container: Container): Row {
         linked: false,
         subject: container.title,
         from: senderLabel(info),
+        to: info.to,
         info,
         preview: info.preview,
         when: whenLabel(info.date),
@@ -439,6 +504,7 @@ function rowFor(thread: Container, summary: ThreadSummary): Row {
               ...readMessage(thread),
               from: latest.from,
               fromName: latest.fromName,
+              to: latest.to,
               date: latest.date,
               preview: latest.preview,
               seen: !summary.unread
@@ -451,6 +517,7 @@ function rowFor(thread: Container, summary: ThreadSummary): Row {
         linked: false,
         subject: thread.title,
         from: info ? senderLabel(info) : "",
+        to: latest?.to ?? [],
         info,
         preview: latest?.preview ?? "",
         when: latest ? whenLabel(latest.date) : "",
@@ -1361,7 +1428,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                         @click="openThread(row)"
                                         @dragstart="startMailDrag($event, row.reference, row.subject)"
                                     >
-                                        <MailAvatar :info="row.info" />
+                                        <MailAvatar :info="avatarFor(row)" />
 
                                         <span class="mail-row-from">
                                             <!-- Said on the row, because a folder is where you go looking for the
@@ -1371,7 +1438,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                                 class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
                                                 >Draft</span
                                             >
-                                            {{ row.from }}
+                                            {{ labelFor(row) }}
                                         </span>
                                         <span class="mail-row-subject">{{ row.subject }}</span>
                                         <span class="mail-row-preview">{{ row.preview }}</span>
@@ -1441,11 +1508,6 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                     Discard draft
                                 </ContextMenuItem>
                             </template>
-                            <ContextMenuSeparator />
-                            <ContextMenuItem @select="copyLink(ctx, menuRow.reference)">
-                                <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
-                                Copy link
-                            </ContextMenuItem>
                         </ContextMenuContent>
                     </ContextMenu>
 

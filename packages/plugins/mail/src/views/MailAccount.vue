@@ -8,7 +8,7 @@ import {
     ContextMenuSeparator,
     ContextMenuTrigger
 } from "@note/ui/context-menu";
-import { copyLink, emptiable, emptyFolder, fromMenu } from "../lib/moves";
+import { emptiable, emptyFolder, fromMenu } from "../lib/moves";
 import { draftConfig } from "../lib/draft";
 import { railEntries, type RailEntry } from "../lib/folders";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
@@ -453,11 +453,6 @@ const WRITE_TILE =
                         >
                             <component :is="ctx.ui.icon('trash-2')" class="size-4" />
                             Empty {{ menuEntry.label }}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem @select="copyLink(ctx, menuEntry.container.id)">
-                            <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
-                            Copy link
                         </ContextMenuItem>
                     </ContextMenuContent>
                 </ContextMenu>

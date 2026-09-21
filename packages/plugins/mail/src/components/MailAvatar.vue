@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { avatarColours, initialsOf } from "../lib/avatar";
-import type { MessageInfo } from "../lib/config";
+import { avatarColours, initialsOf, type AvatarSubject } from "../lib/avatar";
 import { computed } from "vue";
 
 /**
@@ -23,7 +22,7 @@ import { computed } from "vue";
  * `null` info is a real state, not a missing prop — a row whose sender could not be read still needs a
  * circle, or the grid's first column collapses and every row below it is a different shape.
  */
-const props = defineProps<{ info?: MessageInfo | null }>();
+const props = defineProps<{ info?: AvatarSubject | null }>();
 
 const colours = computed(() => (props.info ? avatarColours(props.info) : null));
 </script>

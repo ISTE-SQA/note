@@ -1,4 +1,3 @@
-import { containerUrl } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { FolderRole } from "./folders";
 
@@ -109,12 +108,4 @@ export async function fromMenu(ctx: ContainerContext, what: string, run: () => P
             description: error instanceof Error ? error.message : String(error)
         });
     }
-}
-
-/** A mail, a conversation or a folder's address in this product: the `/c/<id>` anything here can follow. */
-export async function copyLink(ctx: ContainerContext, containerId: string): Promise<void> {
-    await fromMenu(ctx, "Copying the link", async () => {
-        await navigator.clipboard.writeText(containerUrl(containerId));
-        ctx.ui.toast("Link copied", { kind: "success" });
-    });
 }

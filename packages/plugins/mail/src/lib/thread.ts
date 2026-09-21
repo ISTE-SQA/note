@@ -63,6 +63,17 @@ export interface ThreadSummary {
         id: string;
         from: string;
         fromName: string;
+        /**
+         * Who that message was addressed to, which is the half of the row a folder of *our own* mail
+         * shows: `Sent` and `Drafts` name the other party, and the sender there is always this
+         * account (`otherThan`).
+         *
+         * Empty on a conversation summarised before this was here, which is a row that says nothing
+         * in that column until the next message or the daily reconcile rewrites the summary. That is
+         * the same tolerance every other field here has, and the alternative — listing the
+         * conversation to find one address — is the request per row this whole type exists to avoid.
+         */
+        to: string[];
         date: string;
         preview: string;
     };
@@ -111,6 +122,9 @@ export function readSummary(container: Container): ThreadSummary | undefined {
                       id: latest.id,
                       from: typeof latest.from === "string" ? latest.from : "",
                       fromName: typeof latest.fromName === "string" ? latest.fromName : "",
+                      to: Array.isArray(latest.to)
+                          ? latest.to.filter((entry): entry is string => typeof entry === "string")
+                          : [],
                       date: typeof latest.date === "string" ? latest.date : "",
                       preview: typeof latest.preview === "string" ? latest.preview : ""
                   }
@@ -124,6 +138,7 @@ function entryOf(container: Container, info: MessageInfo): NonNullable<ThreadSum
         id: container.id,
         from: info.from,
         fromName: info.fromName,
+        to: info.to,
         date: info.date,
         preview: info.preview
     };

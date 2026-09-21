@@ -33,6 +33,43 @@ instead of the card. Checked in a real browser.
 **Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
 and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window
 wants it as a drawer over the panes.
+**2026-09-22 — 192.0.2.51 routes now, and `note.example.org` answers on it.**
+
+The 2026-09-20 entry below says the move back to `.212` was for routing broken _upstream of the
+cluster_, and that the real name is wanted again in the week of 2026-09-21 once that routing works.
+It works. Measured with a throwaway probe rather than by moving the instance: a one-replica
+unprivileged nginx in the `note` namespace, mounting the existing HARICA `note-tls` Secret — so the
+key was never copied anywhere — behind a `LoadBalancer` Service claiming `.251` out of the `external`
+MetalLB pool.
+
+- **TCP 80 and 443 both open** on `192.0.2.51` from this box, where an hour earlier neither was.
+- **`curl https://note.example.org/` is 200** with no `-k` and no hosts-file entry, so
+  real DNS and the system trust store. `openssl s_client` says `Verify return code: 0 (ok)`, the
+  chain is the leaf plus `GEANT TLS ECC 1`, ALPN negotiates `h2`, 66 ms.
+- **And from outside the university**, which is the half this box cannot speak for: the same URL
+  fetched from off-site came back with the probe's body and a timestamp of its own. The path that
+  was broken is the path that now works.
+
+Two things learned on the way, both already written down elsewhere in this repo and both worth
+having cost nothing twice. MetalLB refuses a Service carrying **both** `spec.loadBalancerIP` and the
+`metallb.universe.tf/loadBalancerIPs` annotation — `AllocationFailed`, the Service sits at
+`<pending>` while the pod is perfectly healthy, and `gateway.tf:64` says so in the same words. And
+ICMP is filtered for `.212` as much as for `.251`, so a ping proves nothing about either; the TCP
+test is the only one that means anything here.
+
+**The probe is not the instance**, and it holds `.251` while it exists — the Gateway cannot take
+that address until it is deleted:
+`kubectl -n note delete cm,deploy,svc -l note.probe/purpose=reachability-test`. The manifest is not
+in the repository — it is twenty lines of nginx and a Service — and nothing about it is in OpenTofu
+state, so an apply neither changes nor removes it.
+
+**What this unblocks, and what it does not.** Restoring the real name is the four values ADR 0198
+names — `public_host`, `gateway_load_balancer_ip`, `tls_secret_name = "note-tls"`,
+`tls_ca_secret_name = ""` — and an apply. It is **not** done here, because ADR 0101's rule comes with
+it: every installer carries the address it was built for, so the move needs a desktop **1.0.19**
+built for the real name and published, or every installed app is pointed at a name that stops
+answering. That is a release, not a redeploy, and it is the user's call to make.
+
 **2026-09-21, later still — cluster6 on `v1.0.16`.**
 
 Redeployed with `terraform -chdir=infra/tofu` from this box, after a `git pull` that brought the

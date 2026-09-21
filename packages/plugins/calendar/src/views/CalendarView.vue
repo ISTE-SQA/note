@@ -547,8 +547,24 @@ function openEntry(containerId: string, at: Anchor): void {
         props.ctx.ui.open(containerId);
         return;
     }
+    /**
+     * **On a phone the event is the page**, and the week is what back returns to.
+     *
+     * The card is 26rem wide, and a pane that cannot hold it beside the chip — a phone, or a
+     * calendar squeezed into a side column — got a popup covering the whole grid with its edges cut
+     * off, which is the week taken away all the same, only worse. There the event takes the tab
+     * (`navigate`), and the tab's back button comes back to this calendar at the day it was left on,
+     * because the shell keeps this view's state (`ctx.view`: the mode and the day) with the history.
+     */
+    if ((surface.value?.clientWidth ?? Infinity) < CARD_ROOM) {
+        props.ctx.ui.open(containerId, { exact: true, navigate: true });
+        return;
+    }
     card.value = { containerId, at };
 }
+
+/** The narrowest pane the event card is drawn in: its own 26rem, and a margin either side of it. */
+const CARD_ROOM = 480;
 
 /** What the card is called, for anyone who cannot see it. The entries are already loaded here; the
  * card itself never asks the platform for a title it would then draw twice. */

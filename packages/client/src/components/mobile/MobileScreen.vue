@@ -3,21 +3,22 @@ import TabCountButton from "@/components/mobile/TabCountButton.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 
 /**
- * One full screen of the phone's shell, over the page: a header with a title, the screen's own
- * actions and the tab count in the corner, then the body.
+ * One full screen of the phone's shell, over the page: a header with a title and the screen's own
+ * actions, then the body.
  *
  * The body scrolls in a `ScrollArea`, as everything in the shell does; its viewport is a native
  * scroller, so the fling and the rubber band are the browser's. `scroll` off is for a body that
  * brings its own scroller, like the tree's virtual list.
  *
- * `tabs` off leaves the tab count out, for a screen that is not about this workspace's tabs at all —
- * the list of every workspace.
+ * `tabs` puts the tab count in the corner. Only the tab list itself asks for it, drawn filled as the
+ * way back to the page: the count is about the tabs that are open, and on the tree, the notifications
+ * or the workspaces it was a button about something else sitting in their header.
  *
  * It stops above the bottom bar (`--mobile-bar`), which stays on every screen.
  */
 const props = withDefaults(defineProps<{ title: string; scroll?: boolean; tabs?: boolean; testid?: string }>(), {
     scroll: true,
-    tabs: true
+    tabs: false
 });
 </script>
 

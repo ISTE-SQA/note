@@ -19,11 +19,18 @@ import { onBeforeUnmount, ref, watch, type Ref } from "vue";
  * aside by its size, so the order being made is visible before it is committed. On release the styles
  * are cleared and `onMove` is told the item's old and new index within its group. The store's change
  * then re-renders the list in its new order.
+ *
+ * **Dropping onto an item**, when `onDropOn` is given, is the other gesture — the one a phone's home
+ * screen uses to make a folder. The middle half of an item is "on it": held there, the item is marked
+ * (`data-sort-target`, for the list to draw a ring) and nothing else moves, and letting go there calls
+ * `onDropOn` instead of `onMove`. The quarters either side of it are still "beside it", and reorder.
  */
 export interface LongPressSortOptions {
     axis: "x" | "y";
     /** The item at `from` in `group` goes to `to`, counted in the group's order before the move. */
     onMove: (group: string, from: number, to: number) => void;
+    /** The item at `from` was let go over the middle of the item at `target`. */
+    onDropOn?: (group: string, from: number, target: number) => void;
     delay?: number;
 }
 
@@ -46,6 +53,8 @@ export function useLongPressSort(
               rects: DOMRect[];
               from: number;
               to: number;
+              on: number | undefined;
+              shifts: number[];
               start: number;
               step: number;
           }
@@ -107,6 +116,8 @@ export function useLongPressSort(
             rects,
             from,
             to: from,
+            on: undefined,
+            shifts: items.map(() => 0),
             start: horizontal ? pending.x : pending.y,
             step: (horizontal ? own.width : own.height) + gap
         };
@@ -139,6 +150,23 @@ export function useLongPressSort(
         const delta = coordinate(event) - lifted.start;
         lifted.item.style.transform = horizontal ? `translateX(${delta}px)` : `translateY(${delta}px)`;
         const centre = along(lifted.rects[lifted.from]!) + delta;
+
+        // Over the middle of another item, where it is drawn now: that item is the target, and the
+        // others stay exactly where they are so it does not slide out from under the finger.
+        const on = options.onDropOn
+            ? lifted.rects.findIndex((rect, index) => {
+                  if (index === lifted!.from) {
+                      return false;
+                  }
+                  const size = horizontal ? rect.width : rect.height;
+                  return Math.abs(centre - (along(rect) + lifted!.shifts[index]!)) < size / 4;
+              })
+            : -1;
+        setTarget(on >= 0 ? on : undefined);
+        if (on >= 0) {
+            return;
+        }
+
         let to = lifted.from;
         for (const [index, rect] of lifted.rects.entries()) {
             if (index > lifted.from && along(rect) < centre) {
@@ -158,7 +186,25 @@ export function useLongPressSort(
                     : index < lifted.from && index >= to
                       ? lifted.step
                       : 0;
+            lifted.shifts[index] = shift;
             element.style.transform = shift ? (horizontal ? `translateX(${shift}px)` : `translateY(${shift}px)`) : "";
+        }
+    }
+
+    function setTarget(index: number | undefined): void {
+        if (!lifted || lifted.on === index) {
+            return;
+        }
+        if (lifted.on !== undefined) {
+            delete lifted.items[lifted.on]?.dataset.sortTarget;
+        }
+        lifted.on = index;
+        if (index !== undefined) {
+            const target = lifted.items[index];
+            if (target) {
+                target.dataset.sortTarget = "";
+            }
+            navigator.vibrate?.(5);
         }
     }
 
@@ -170,7 +216,7 @@ export function useLongPressSort(
         if (!lifted) {
             return;
         }
-        const { group, from, to } = lifted;
+        const { group, from, to, on } = lifted;
         drop();
         // The release would otherwise click what was carried.
         const swallow = (event: Event): void => {
@@ -179,7 +225,9 @@ export function useLongPressSort(
         };
         window.addEventListener("click", swallow, { capture: true, once: true });
         window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
-        if (to !== from) {
+        if (on !== undefined) {
+            options.onDropOn?.(group, from, on);
+        } else if (to !== from) {
             options.onMove(group, from, to);
         }
     }
@@ -199,6 +247,7 @@ export function useLongPressSort(
                 element.style.scale = "";
                 element.style.boxShadow = "";
                 delete element.dataset.sortLifted;
+                delete element.dataset.sortTarget;
             }
             lifted = undefined;
         }

@@ -159,7 +159,8 @@ function onPointerCancel(): void {
             </span>
         </div>
 
-        <TabCountButton />
+        <!-- Only with something open: a count of nothing is a button with nowhere to go. -->
+        <TabCountButton v-if="flatTabs.length > 0" />
 
         <DropdownMenu>
             <DropdownMenuTrigger as-child>

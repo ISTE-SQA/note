@@ -14,9 +14,24 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
 import { currentUser } from "@/state/auth";
 import { offlineSupported } from "@/lib/offline";
+import { compact } from "@/state/mobile";
+import { Button } from "@note/ui/button";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
-import { Bell, HardDrive, KeyRound, MonitorDown, Network, Puzzle, Settings, Shield, Trash2, User } from "@lucide/vue";
-import { computed, type Component } from "vue";
+import {
+    Bell,
+    ChevronLeft,
+    ChevronRight,
+    HardDrive,
+    KeyRound,
+    MonitorDown,
+    Network,
+    Puzzle,
+    Settings,
+    Shield,
+    Trash2,
+    User
+} from "@lucide/vue";
+import { computed, ref, watch, type Component } from "vue";
 
 /**
  * The settings dialog (Note.md §6.4): a modal with its sections listed on the left.
@@ -70,7 +85,24 @@ const active = computed(
 
 function show(key: SettingsSection): void {
     settingsSection.value = key;
+    listing.value = false;
 }
+
+/**
+ * On a phone (`compact`) the two columns do not fit: the section list took half of 358 pixels and the
+ * section itself wrapped a word to a line beside it. There the dialog is the whole screen and the two
+ * columns are two steps — the list of sections, then the one picked, with a way back — which is how
+ * every phone's settings read.
+ *
+ * It opens on the list unless it was opened *at* a section (`openSettings("trash")`), which is a
+ * request to see that one.
+ */
+const listing = ref(true);
+watch(settingsOpen, (open) => {
+    if (open) {
+        listing.value = settingsSection.value === "general";
+    }
+});
 </script>
 
 <template>
@@ -84,17 +116,65 @@ function show(key: SettingsSection): void {
             this by being the child's own declaration rather than an inherited one.
         -->
         <DialogContent
-            class="flex h-[46rem] max-h-[92vh] w-full select-none flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
+            :class="
+                cn(
+                    'flex h-[46rem] max-h-[92vh] w-full select-none flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl',
+                    compact &&
+                        'top-0 left-0 h-dvh max-h-dvh max-w-full translate-x-0 translate-y-0 rounded-none border-0'
+                )
+            "
             data-slot="settings-dialog"
         >
-            <DialogHeader class="border-b px-5 py-3">
+            <DialogHeader v-if="!compact" class="border-b px-5 py-3">
                 <DialogTitle>Settings</DialogTitle>
                 <DialogDescription class="sr-only">
                     Theme, account, plugins and instance administration.
                 </DialogDescription>
             </DialogHeader>
 
-            <div class="flex min-h-0 flex-1">
+            <!-- The phone's two steps: the list, then one section with a way back to it. -->
+            <template v-if="compact">
+                <DialogHeader
+                    class="flex h-(--note-head) shrink-0 flex-row items-center gap-1 border-b pr-12 pl-2 text-left"
+                >
+                    <Button
+                        v-if="!listing"
+                        variant="ghost"
+                        size="icon"
+                        class="size-11 shrink-0"
+                        aria-label="All settings"
+                        data-testid="settings-back"
+                        @click="listing = true"
+                    >
+                        <ChevronLeft class="size-6" />
+                    </Button>
+                    <DialogTitle class="truncate px-2 text-lg">{{ listing ? "Settings" : active.label }}</DialogTitle>
+                    <DialogDescription class="sr-only">
+                        Theme, account, plugins and instance administration.
+                    </DialogDescription>
+                </DialogHeader>
+                <ScrollArea class="min-h-0 flex-1">
+                    <nav v-if="listing" class="flex flex-col p-2" aria-label="Settings sections">
+                        <button
+                            v-for="section in sections"
+                            :key="section.key"
+                            type="button"
+                            class="flex h-13 items-center gap-3 rounded-lg px-3 text-left text-[0.9375rem] active:bg-accent"
+                            :data-section="section.key"
+                            @click="show(section.key)"
+                        >
+                            <component :is="section.icon" class="size-5 text-muted-foreground" />
+                            <span class="flex-1">{{ section.label }}</span>
+                            <ChevronRight class="size-4 text-muted-foreground" />
+                        </button>
+                    </nav>
+                    <div v-else class="p-4">
+                        <component :is="active.component" />
+                    </div>
+                </ScrollArea>
+            </template>
+
+            <div v-else class="flex min-h-0 flex-1">
                 <!--
                     A `ScrollArea` for a column of ten buttons, because the dialog is `max-h-[92vh]` and
                     the box above is `overflow-hidden`: on a short window — a laptop in a meeting, or a

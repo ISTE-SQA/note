@@ -1,4 +1,4 @@
-import { moveViewGroup } from "@/state/layout";
+import { foldTogether, moveViewGroup } from "@/state/layout";
 import type { RailItem } from "@/state/rail";
 import type { ViewGroup } from "@note/protocol";
 
@@ -51,6 +51,44 @@ export async function reorderGroups(groups: readonly ViewGroup[], from: number, 
               ? moved.folder
               : null;
     await moveViewGroup(moved.id, previous?.id ?? null, folder);
+}
+
+/**
+ * The strip, dropped **onto** an item: the rail's "put these together". On a tile the two become a
+ * folder (`foldTogether`, one call, because the folder must never be seen with one member); on a
+ * folder the tile joins it at the end. A folder carried onto something does nothing — folders do not
+ * nest, on the rail either.
+ */
+export async function dropOnRailItem(items: readonly RailItem[], from: number, target: number): Promise<void> {
+    const moved = items[from];
+    const onto = items[target];
+    if (!moved || !onto || moved.kind !== "group") {
+        return;
+    }
+    if (onto.kind === "folder") {
+        await moveViewGroup(moved.group.id, onto.members.at(-1)?.id ?? null, onto.name);
+        return;
+    }
+    await foldTogether(moved.group.id, onto.group.id);
+}
+
+/**
+ * The full list, dropped onto a row: onto a member of a folder it joins that folder after it, onto a
+ * workspace at the top level the two become a folder. Onto its own folder's member, nothing changes.
+ */
+export async function dropOnGroup(groups: readonly ViewGroup[], from: number, target: number): Promise<void> {
+    const moved = groups[from];
+    const onto = groups[target];
+    if (!moved || !onto) {
+        return;
+    }
+    if (onto.folder) {
+        if (onto.folder !== moved.folder) {
+            await moveViewGroup(moved.id, onto.id, onto.folder);
+        }
+        return;
+    }
+    await foldTogether(moved.id, onto.id);
 }
 
 function lastIdOf(item: RailItem): string | null {

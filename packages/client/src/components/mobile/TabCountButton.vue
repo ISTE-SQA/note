@@ -7,8 +7,9 @@ import { computed } from "vue";
 /**
  * The tab count in the top right corner: the tabs of this workspace, and nothing else.
  *
- * It keeps that corner on every screen, which is what makes it a thing the hand learns. Outlined, it
- * opens the tab list; filled, on the tab list itself, it goes back to the page. Drawn in the
+ * It is on the page, while something is open, and on the tab list — nowhere else: on the tree, the
+ * notifications or the workspaces it would be a button about something that screen is not showing.
+ * Outlined, it opens the tab list; filled, on the tab list itself, it goes back to the page. Drawn in the
  * workspace's colour, so it also says whose tabs these are.
  */
 const active = computed(() => mobileScreen.value === "tabs");

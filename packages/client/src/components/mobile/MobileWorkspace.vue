@@ -14,7 +14,7 @@ import {
 } from "@/state/layout";
 import { flatTabs, showScreen } from "@/state/mobile";
 import { railItems } from "@/state/rail";
-import { reorderGroups, reorderRailItems } from "@/state/workspace-order";
+import { dropOnRailItem, reorderRailItems } from "@/state/workspace-order";
 import { useLongPressSort } from "@/lib/long-press-sort";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { Button } from "@note/ui/button";
@@ -34,18 +34,27 @@ import { computed, useTemplateRef } from "vue";
  * can be read; a strip has no room to open one in place.
  *
  * A long press lifts a tile or a folder to move it along its half of the strip (`reorderRailItems`).
+ * Let go over the middle of another tile and the two become a folder; over a folder, the tile joins it
+ * (`dropOnRailItem`) — the gesture the rail's tiles and every phone's home screen share.
  */
 ensureIcons();
 
-const saved = computed(() => railItems(savedGroups.value));
-const open = computed(() => openGroups.value.filter((group) => !group.pinned));
+/**
+ * The two halves, each as the rail draws it: tiles, and a folder as one box where its first member
+ * stood. The open half has folders too — a folder is a name on the workspace, saved or not.
+ */
+const sections = computed(() => [
+    { key: "saved", items: railItems(savedGroups.value) },
+    { key: "open", items: railItems(openGroups.value.filter((group) => !group.pinned)) }
+]);
+const itemsOf = (key: string) => sections.value.find((section) => section.key === key)?.items ?? [];
 const name = computed(() => activeGroup.value?.name.trim() || (activeGroup.value ? "Untitled" : "New workspace"));
 
 const strip = useTemplateRef<HTMLElement>("strip");
 useLongPressSort(strip, {
     axis: "x",
-    onMove: (group, from, to) =>
-        void (group === "saved" ? reorderRailItems(saved.value, from, to) : reorderGroups(open.value, from, to))
+    onMove: (group, from, to) => void reorderRailItems(itemsOf(group), from, to),
+    onDropOn: (group, from, target) => void dropOnRailItem(itemsOf(group), from, target)
 });
 
 async function pick(id: string): Promise<void> {
@@ -84,86 +93,71 @@ function newWorkspace(): void {
 
         <ScrollArea class="w-full">
             <div ref="strip" class="flex w-max gap-1 px-2 pt-1 pb-3" data-testid="mobile-workspace-strip">
-                <template v-for="item in saved" :key="item.kind === 'folder' ? `folder:${item.name}` : item.group.id">
-                    <button
-                        v-if="item.kind === 'folder'"
-                        type="button"
-                        class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 transition-transform"
-                        :aria-label="`Folder ${item.name}`"
-                        data-sort-group="saved"
-                        @click="showScreen('workspaces')"
+                <template v-for="(section, index) in sections" :key="section.key">
+                    <div
+                        v-if="index > 0 && section.items.length > 0 && sections[0]!.items.length > 0"
+                        class="flex shrink-0 items-start px-1 pt-2"
                     >
-                        <!-- The folder's first four, as colour: the same 2 × 2 the rail's folder draws. -->
-                        <span class="grid size-12 grid-cols-2 gap-1 rounded-xl bg-muted p-2">
-                            <span
-                                v-for="member in item.members.slice(0, 4)"
-                                :key="member.id"
-                                class="rounded-[3px]"
-                                :class="member.color ? '' : 'bg-foreground/20'"
-                                :style="member.color ? { background: `var(--note-label-${member.color})` } : undefined"
-                            />
-                        </span>
-                        <span class="max-w-16 truncate text-[0.6875rem] font-medium text-muted-foreground">{{
-                            item.name
-                        }}</span>
-                    </button>
-                    <button
-                        v-else
-                        type="button"
-                        class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 transition-transform"
-                        :aria-label="item.group.name.trim() || 'Untitled'"
-                        :aria-current="item.group.id === activeGroupId ? 'true' : undefined"
-                        data-testid="mobile-workspace-tile"
-                        :data-group-id="item.group.id"
-                        data-sort-group="saved"
-                        @click="pick(item.group.id)"
+                        <Separator orientation="vertical" class="h-10" />
+                    </div>
+                    <template
+                        v-for="item in section.items"
+                        :key="item.kind === 'folder' ? `folder:${item.name}` : item.group.id"
                     >
-                        <WorkspaceTile :group="item.group" :current="item.group.id === activeGroupId" size="lg" />
-                        <span
-                            class="max-w-16 truncate text-[0.6875rem]"
-                            :class="
-                                item.group.id === activeGroupId
-                                    ? 'font-semibold text-foreground'
-                                    : 'font-medium text-muted-foreground'
-                            "
+                        <button
+                            v-if="item.kind === 'folder'"
+                            type="button"
+                            class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none transition-transform [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 data-[sort-target]:bg-brand/15 data-[sort-target]:ring-2 data-[sort-target]:ring-brand"
+                            :aria-label="`Folder ${item.name}`"
+                            data-testid="mobile-workspace-folder"
+                            :data-sort-group="section.key"
+                            @click="showScreen('workspaces')"
                         >
-                            {{ item.group.name.trim() || "Untitled" }}
-                        </span>
-                    </button>
+                            <!-- The folder's first four, as colour: the same 2 × 2 the rail's folder draws. -->
+                            <span class="grid size-11 grid-cols-2 gap-1 rounded-xl bg-muted p-2">
+                                <span
+                                    v-for="member in item.members.slice(0, 4)"
+                                    :key="member.id"
+                                    class="rounded-[3px]"
+                                    :class="member.color ? '' : 'bg-foreground/20'"
+                                    :style="
+                                        member.color ? { background: `var(--note-label-${member.color})` } : undefined
+                                    "
+                                />
+                            </span>
+                            <span class="max-w-16 truncate text-[0.6875rem] font-medium text-muted-foreground">{{
+                                item.name
+                            }}</span>
+                        </button>
+                        <button
+                            v-else
+                            type="button"
+                            class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none transition-transform [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 data-[sort-target]:bg-brand/15 data-[sort-target]:ring-2 data-[sort-target]:ring-brand"
+                            :aria-label="item.group.name.trim() || 'Untitled'"
+                            :aria-current="item.group.id === activeGroupId ? 'true' : undefined"
+                            data-testid="mobile-workspace-tile"
+                            :data-group-id="item.group.id"
+                            :data-sort-group="section.key"
+                            @click="pick(item.group.id)"
+                        >
+                            <WorkspaceTile :group="item.group" :current="item.group.id === activeGroupId" size="lg" />
+                            <span
+                                class="max-w-16 truncate text-[0.6875rem]"
+                                :class="
+                                    item.group.id === activeGroupId
+                                        ? 'font-semibold text-foreground'
+                                        : 'font-medium text-muted-foreground'
+                                "
+                            >
+                                {{ item.group.name.trim() || "Untitled" }}
+                            </span>
+                        </button>
+                    </template>
                 </template>
 
-                <div v-if="saved.length > 0 && open.length > 0" class="flex shrink-0 items-start px-1 pt-2">
-                    <Separator orientation="vertical" class="h-10" />
-                </div>
-
-                <button
-                    v-for="group in open"
-                    :key="group.id"
-                    type="button"
-                    class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 transition-transform"
-                    :aria-label="group.name.trim() || 'Untitled'"
-                    :aria-current="group.id === activeGroupId ? 'true' : undefined"
-                    data-testid="mobile-workspace-tile"
-                    :data-group-id="group.id"
-                    data-sort-group="open"
-                    @click="pick(group.id)"
-                >
-                    <WorkspaceTile :group="group" :current="group.id === activeGroupId" size="lg" />
-                    <span
-                        class="max-w-16 truncate text-[0.6875rem]"
-                        :class="
-                            group.id === activeGroupId
-                                ? 'font-semibold text-foreground'
-                                : 'font-medium text-muted-foreground'
-                        "
-                    >
-                        {{ group.name.trim() || "Untitled" }}
-                    </span>
-                </button>
-
                 <button
                     type="button"
-                    class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 transition-transform"
+                    class="flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-xl bg-background py-1 outline-none select-none transition-transform [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95 data-[sort-target]:bg-brand/15 data-[sort-target]:ring-2 data-[sort-target]:ring-brand"
                     aria-label="New workspace"
                     data-testid="mobile-new-workspace"
                     @click="newWorkspace"

@@ -7,7 +7,7 @@ import { activeGroup } from "@/state/layout";
 </script>
 
 <template>
-    <MobileScreen title="Tabs" testid="mobile-tabs-screen">
+    <MobileScreen title="Tabs" tabs testid="mobile-tabs-screen">
         <p class="px-4 pb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase select-none">
             Open in {{ activeGroup?.name.trim() || "this workspace" }}
         </p>

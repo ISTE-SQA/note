@@ -102,8 +102,13 @@ const matches = computed(() => (hasMore.value ? undefined : items.value.length))
  */
 const EMBED_ROWS = 50;
 
-function open(containerId: string): void {
-    props.ctx.ui.open(containerId);
+/**
+ * Following a link: in this tab, with the tab's back button to return (`navigate`) — reading a wiki is
+ * going from page to page, and a tab per page was a strip nobody could find anything in. `newTab` for
+ * the gestures that ask for one.
+ */
+function open(containerId: string, newTab = false): void {
+    props.ctx.ui.open(containerId, newTab ? undefined : { navigate: true });
 }
 
 function openAll(): void {
@@ -277,7 +282,8 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                             v-if="chip.containerId"
                             type="button"
                             class="cursor-pointer rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            @click="open(chip.containerId)"
+                            @click="open(chip.containerId, $event.ctrlKey || $event.metaKey)"
+                            @auxclick="$event.button === 1 && open(chip.containerId, true)"
                         >
                             {{ chip.name }}
                         </button>

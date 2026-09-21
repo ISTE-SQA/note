@@ -8,8 +8,8 @@ import { ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { openStartPage } from "@/state/start";
 import { Badge } from "@note/ui/badge";
 import { cn } from "@note/ui/lib/utils";
-import { Bell, FolderTree, Search } from "@lucide/vue";
-import { computed, onMounted, toValue } from "vue";
+import { Bell, Folder, Search } from "@lucide/vue";
+import { computed, onMounted, ref, toValue, watch } from "vue";
 
 /**
  * The bottom bar: the rail, the sidebar, the bell and the corner button, turned into five places.
@@ -23,13 +23,28 @@ import { computed, onMounted, toValue } from "vue";
  * - **The last** is whatever a plugin asked the corner for (ADR 0052) — the agent, today. With nothing
  *   there the bar has four places, not an empty fifth.
  *
+ * The corner button's `hidden` is **not** obeyed here. On the desktop it hides the floating button
+ * while an empty conversation is in front, because a door cannot lead where you already are. A bar is
+ * not a floating button: a place that vanished while you stood in it would move the other four under
+ * the thumb. So it stays, drawn as current, and pressing it does what the plugin says it does there —
+ * for the agent, putting the caret in the box.
+ *
  * The one that is open is drawn in the brand colour, and pressing it again goes back to the page.
  */
 onMounted(() => {
     void ensureNotificationsLoaded();
 });
 
-const corner = computed(() => cornerButtons.find((button) => !toValue(button.hidden)));
+const corner = computed(() => cornerButtons[0]);
+/**
+ * The name under the corner's place, kept from when it is not current. The agent's button renames
+ * itself "New chat" while its conversation is in front, which is right for a floating button's tooltip
+ * and wrong for a place in a bar: the place you are standing in would change its name under you.
+ */
+const cornerName = ref<string>();
+const onCorner = computed(
+    () => mobileScreen.value === "page" && corner.value !== undefined && toValue(corner.value.hidden) === true
+);
 const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadCount.value)));
 const workspaceLabel = computed(() => (activeGroup.value ? activeGroup.value.name.trim() || "Untitled" : "Workspace"));
 
@@ -39,6 +54,16 @@ const workspaceLabel = computed(() => (activeGroup.value ? activeGroup.value.nam
  */
 const startInFront = computed(() => frontTab.value?.containerId === null && frontTab.value.kind === "start");
 const onSearch = computed(() => mobileScreen.value === "page" && startInFront.value);
+
+watch(
+    () => [corner.value?.id, corner.value ? toValue(corner.value.label) : undefined, onCorner.value] as const,
+    ([id, label, current], previous) => {
+        if (label && (!current || !cornerName.value || id !== previous?.[0])) {
+            cornerName.value = label;
+        }
+    },
+    { immediate: true }
+);
 
 async function search(): Promise<void> {
     if (!startInFront.value) {
@@ -55,7 +80,7 @@ function agent(): void {
 const item = cn(
     "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg pt-1.5 pb-1",
     "text-[0.6875rem] leading-none font-medium outline-none select-none",
-    "transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-6",
+    "transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-5",
     "[-webkit-tap-highlight-color:transparent] active:[&>*:first-child]:scale-90 [&>*:first-child]:transition-transform"
 );
 const idle = "text-muted-foreground";
@@ -82,7 +107,7 @@ const current = "text-brand";
             data-testid="mobile-bar-browse"
             @click="toggleScreen('browse')"
         >
-            <FolderTree />
+            <Folder />
             <span>Browse</span>
         </button>
 
@@ -105,7 +130,7 @@ const current = "text-brand";
             data-testid="mobile-bar-workspace"
             @click="toggleScreen('workspace')"
         >
-            <WorkspaceTile :group="activeGroup" current size="sm" class="-my-1" />
+            <WorkspaceTile :group="activeGroup" current size="xs" class="my-[-2px]" />
             <span class="max-w-full truncate px-1">{{ workspaceLabel }}</span>
         </button>
 
@@ -118,7 +143,7 @@ const current = "text-brand";
             @click="toggleScreen('activity')"
         >
             <span class="relative flex">
-                <Bell class="size-6" />
+                <Bell class="size-5" />
                 <Badge
                     v-if="unreadCount > 0"
                     class="absolute -top-1.5 -right-2.5 h-4 min-w-4 border-transparent bg-brand px-1 text-[0.625rem] leading-none font-semibold text-brand-foreground"
@@ -134,12 +159,13 @@ const current = "text-brand";
         <button
             v-if="corner"
             type="button"
-            :class="cn(item, idle)"
+            :class="cn(item, onCorner ? current : idle)"
+            :aria-pressed="onCorner"
             :data-testid="`mobile-bar-corner-${corner.id}`"
             @click="agent"
         >
             <component :is="resolveIcon(corner.icon)" />
-            <span class="max-w-full truncate px-1">{{ toValue(corner.label) }}</span>
+            <span class="max-w-full truncate px-1">{{ cornerName }}</span>
         </button>
     </nav>
 </template>

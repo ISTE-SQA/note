@@ -23,7 +23,8 @@ import { computed, ref, watch } from "vue";
  * The page's header: the workspace, the tab in front, the tab count and the tab's menu.
  *
  * The tile is the workspace and opens the workspace screen, as the middle of the bottom bar does. The
- * title is the tab, with the workspace's name under it. A sideways swipe across the title steps to the
+ * title is the tab and nothing else: the workspace is already named in the middle of the bar, and a
+ * position ("2 of 5") is a count nobody navigates by. A sideways swipe across the title steps to the
  * next or previous tab in the flat order the tab list shows, which is the one gesture a phone's tab
  * strip has always had.
  */
@@ -39,10 +40,6 @@ const title = computed(() =>
     frontTab.value ? tabTitle(frontTab.value) : activeGroup.value ? "New tab" : "New workspace"
 );
 const workspaceName = computed(() => (activeGroup.value ? activeGroup.value.name.trim() || "Untitled" : undefined));
-const position = computed(() => {
-    const index = flatTabs.value.findIndex((entry) => entry.tab.id === frontTab.value?.id);
-    return index >= 0 && flatTabs.value.length > 1 ? `${index + 1} of ${flatTabs.value.length}` : undefined;
-});
 
 function close(): void {
     const pane = frontPane.value;
@@ -157,11 +154,8 @@ function onPointerCancel(): void {
             @pointerup="onPointerUp"
             @pointercancel="onPointerCancel"
         >
-            <span :class="cn('truncate text-[0.9375rem] leading-tight font-semibold', frontTab?.preview && 'italic')">
+            <span :class="cn('truncate text-[0.9375rem] font-semibold', frontTab?.preview && 'italic')">
                 {{ title }}
-            </span>
-            <span v-if="workspaceName" class="truncate text-xs leading-tight text-muted-foreground">
-                {{ workspaceName }}<template v-if="position"> · {{ position }}</template>
             </span>
         </div>
 

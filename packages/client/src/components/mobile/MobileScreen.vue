@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import TabCountButton from "@/components/mobile/TabCountButton.vue";
-import { cn } from "@note/ui/lib/utils";
+import { ScrollArea } from "@note/ui/scroll-area";
 
 /**
  * One full screen of the phone's shell, over the page: a header with a title, the screen's own
- * actions and the tab count in the corner every screen keeps, then the body.
+ * actions and the tab count in the corner, then the body.
  *
- * The body scrolls natively rather than through `ScrollArea`: on a touch screen the overlay scrollbar
- * is nothing to grab, and native scrolling is what gives the fling and the rubber band. `scroll` off
- * is for a body that brings its own scroller, like the tree's virtual list.
+ * The body scrolls in a `ScrollArea`, as everything in the shell does; its viewport is a native
+ * scroller, so the fling and the rubber band are the browser's. `scroll` off is for a body that
+ * brings its own scroller, like the tree's virtual list.
+ *
+ * `tabs` off leaves the tab count out, for a screen that is not about this workspace's tabs at all —
+ * the list of every workspace.
  *
  * It stops above the bottom bar (`--mobile-bar`), which stays on every screen.
  */
-const props = withDefaults(defineProps<{ title: string; scroll?: boolean; testid?: string }>(), { scroll: true });
+const props = withDefaults(defineProps<{ title: string; scroll?: boolean; tabs?: boolean; testid?: string }>(), {
+    scroll: true,
+    tabs: true
+});
 </script>
 
 <template>
@@ -27,16 +33,12 @@ const props = withDefaults(defineProps<{ title: string; scroll?: boolean; testid
                 <slot name="title">{{ title }}</slot>
             </h1>
             <slot name="actions" />
-            <TabCountButton />
+            <TabCountButton v-if="props.tabs" />
         </header>
-        <div
-            :class="
-                cn(
-                    'min-h-0 flex-1',
-                    props.scroll ? 'overflow-y-auto overscroll-contain' : 'flex flex-col overflow-hidden'
-                )
-            "
-        >
+        <ScrollArea v-if="props.scroll" class="min-h-0 flex-1">
+            <slot />
+        </ScrollArea>
+        <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden">
             <slot />
         </div>
     </section>

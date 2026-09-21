@@ -11,12 +11,13 @@ import { computed } from "vue";
  *
  * Tinted in the workspace's own colour when it is current, brand blue when it is current and has none,
  * the neutral accent when it is merely open, and plain when it is a saved layout nobody has open. The
- * unsaved dot sits in the same corner. Without a group it is the `+` page's stand-in: a dashed tile.
+ * unsaved dot sits in the same corner. Without a group it is the `+` page's stand-in: a muted tile with
+ * a plus, drawn as solid as the others.
  */
 const props = defineProps<{
     group?: ViewGroup;
     current?: boolean;
-    size?: "sm" | "md" | "lg";
+    size?: "xs" | "sm" | "md" | "lg";
 }>();
 
 const displayName = computed(() => props.group?.name.trim() || "Untitled");
@@ -31,9 +32,10 @@ const unsaved = computed(() => (props.group ? hasUnsavedLayout(props.group.id) :
 const box = computed(
     () =>
         ({
-            sm: "size-8 rounded-lg text-sm [&_svg]:size-4.5",
+            xs: "size-6 rounded-md text-[0.6875rem] [&_svg]:size-3.5",
+            sm: "size-7 rounded-lg text-xs [&_svg]:size-4",
             md: "size-10 rounded-lg text-sm [&_svg]:size-5",
-            lg: "size-12 rounded-xl text-base [&_svg]:size-6"
+            lg: "size-11 rounded-xl text-base [&_svg]:size-5"
         })[props.size ?? "md"]
 );
 </script>
@@ -45,7 +47,7 @@ const box = computed(
                 'relative flex shrink-0 items-center justify-center font-semibold',
                 box,
                 !group
-                    ? 'border-2 border-dashed border-muted-foreground/40 text-muted-foreground'
+                    ? 'bg-muted text-muted-foreground'
                     : current && group.color
                       ? 'bg-[color-mix(in_oklab,var(--tile-color)_20%,transparent)] text-(--tile-color) dark:bg-[color-mix(in_oklab,var(--tile-color)_30%,transparent)]'
                       : current

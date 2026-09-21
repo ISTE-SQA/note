@@ -29,8 +29,8 @@ onMounted(() => {
 
 /**
  * The screens whose job is to open something come away when they have: the page comes forward as soon
- * as the tab in front changes. The workspace and tab screens are not among them — switching workspace
- * there changes the tab in front too, and the point of that screen is to pick a tab next.
+ * as the tab in front changes. The workspace and tab screens say for themselves where they go: a tab
+ * row and a workspace tile both lead to the page, but reordering or closing there must not.
  */
 watch(
     () => frontTab.value?.id,

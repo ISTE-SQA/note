@@ -1,7 +1,9 @@
 # Proposal — an operation can be taken back
 
-- **Status:** **Phase 1 is built** (2026-09-21, [ADR 0203](../adr/0203-undo-is-a-stack-in-the-window.md)).
-  Phases 2 to 4 are not, and remain a plan for a session to pick up.
+- **Status:** **Phases 1, 3 and 4 are built** (2026-09-21 —
+  [ADR 0203](../adr/0203-undo-is-a-stack-in-the-window.md) and
+  [ADR 0204](../adr/0204-the-assistants-edit-is-yours-to-take-back.md)).
+  Phase 2 is not, and is the one the plan says to build only when a real conflict is seen.
 - **Date:** 2026-09-21, revised the same day — **undo lives in the window, not on the server** (see
   _Where undo lives_). The first draft put a journal table behind it; that is now the fallback rather
   than the plan.
@@ -180,7 +182,7 @@ So build Phase 1, use it, and add this if a real conflict is ever seen. If it is
 else here changes — which is the test of whether a piece of server work belongs in a per-peer feature
 at all.
 
-## Phase 3 — one order per page (≈3 days, and the fiddly one)
+## Phase 3 — one order per page (≈3 days, and the fiddly one) — **done, in the half phase 4 needed**
 
 Extract the seam in `undo-scope.ts`: `PageScope` stops holding `UndoHub[]` and holds a small interface
 (`run(action, scope): boolean`) that `UndoHub` implements and a new step over `Reversible` also
@@ -196,7 +198,18 @@ Note what Phase 3 does **not** have to cover, thanks to ADR 0202: a picture past
 dropped into it, a table made on it. Those are collected and restored by the reference, so the text
 step alone is already the whole undo. Phase 3 is for the gestures where that is not true.
 
-## Phase 4 — what the assistant did to something you are looking at (≈2 days)
+**What was built (ADR 0204):** the seam, and only the seam. `PageScope` holds an `UndoStep` —
+`run(action, scope): boolean` — which `UndoHub` implements and so does the step an incoming write
+leaves behind. It cost a dozen lines, because the scope already treated a hub as "something that can
+run in a direction and say no".
+
+**Compound steps are still not built**, and ADR 0202 is why they can wait: nearly every gesture that
+is both text and structure on a page is already one undo, because the structure is derived from the
+text and the text step is the whole of it. Build them when a gesture turns up that ADR 0202 does not
+cover, and get the order right then: structure back before the text that names it on undo, text first
+on redo.
+
+## Phase 4 — what the assistant did to something you are looking at (≈2 days) — **done**
 
 **There is no "undo the assistant's turn" feature, and there should not be.** What was asked for is
 narrower and better: _"only if the thing is open — and then the regular undo/redo log should capture
@@ -221,6 +234,23 @@ taking back other people's typing, which is the one thing per-peer undo exists t
 
 Do it last. It is the only part that needs a rule about _whose_ edit an edit is, and the first three
 phases are worth having whatever is decided here.
+
+**What was built (ADR 0204), and the two things the plan above got wrong:**
+
+- **The text half only.** The structural half is not there and should not be: "only while it is open"
+  has nothing to attach to in a tree that is always on screen, and what would be left of the rule is
+  "undo the assistant's turn" — which is the feature that was explicitly not asked for.
+- **The rule needed one thing from the server after all**, and it is a label rather than state: an
+  update the server wrote carries `server:<instance>:assistant:<userId>` when the assistant wrote it.
+  The plan assumed the client could tell; it cannot. Loro raises an imported change with an empty
+  origin and `import` takes no argument that would fill one in, so the bytes know which _peer_
+  committed an operation and nothing about whose behalf it was on. Without the label the choice would
+  have been "every server write is undoable" — which would put a mail mirror's write and a colleague's
+  assistant on your Ctrl-Z — or nothing at all.
+
+The step itself is what the plan described: capture the diff the incoming update produced and push a
+reversible that reverses it, anchored on Loro cursors and refused when what it would remove is no
+longer there.
 
 ## When to come back for a server-side journal
 
@@ -266,6 +296,8 @@ draft of this file is in the git history and the schema in it still stands.
 
 End-to-end, in `e2e/undo.spec.ts`:
 
+- the assistant writes into a document you have open, Ctrl-Z, its line goes — **and is gone from the
+  server's copy too**, because the undo is an edit and not a redraw (built; `e2e/undo.spec.ts`);
 - delete a folder of three things from the tree, Ctrl-Z, all four rows are back where they were;
 - move a page into another folder, undo from the toast, it is back at its old position among its
   siblings and not merely under its old parent;

@@ -61,10 +61,39 @@ it changed it.
 - Undoing a **create** trashes and does not purge: this window cannot know whether something was typed
   into the container, and a week in the trash is recoverable where a purge is not.
 
-Phases 2–4 of `docs/proposals/an-operation-can-be-taken-back.md` are **not** built: the optional
-`expect` precondition on `PATCH`/`move`, one order per page (the `PageScope` seam and compound steps),
-and recording what the assistant writes into a container this window has open. Undo dying with the
-window is a decision, pinned by a test.
+Phase 2 of `docs/proposals/an-operation-can-be-taken-back.md` is **not** built — the optional `expect`
+precondition on `PATCH`/`move`, which the plan says to build only when a real conflict is seen. Undo
+dying with the window is a decision, pinned by a test.
+
+**2026-09-21 — and Ctrl-Z reaches what the assistant wrote into a document you have open (ADR 0204).**
+
+Phases 3 and 4 of the same plan, which turned out to be one piece of work: the assistant's edit is a
+step on the page's stack, beside the sentence you typed before it and in the same order.
+
+- **Loro's own undo cannot do it** — an `UndoManager` is per peer and the assistant writes as the
+  server's peer — so the step is built from the arriving change: what it put in, what stood there
+  before (which is in the view's own text a moment before it is redrawn), each replacement anchored on
+  a Loro cursor. Running it **checks the text is still there, character for character**, and then
+  edits as this peer, so the undo ships, merges and converges like any keystroke.
+- **The server does exactly one thing**: an update it wrote carries
+  `server:<instance>:assistant:<userId>` when the assistant wrote it. A label on a frame — nothing
+  stored, nothing per connection — because the bytes cannot say it: Loro raises an imported change
+  with an empty origin and `import` takes no argument that would fill one in. The shell holds the
+  answer for the duration of the import (`asIncoming` in `undo-scope.ts`, on the `globalThis` registry
+  the bundles already share).
+- **Only the assistant's, only for this person, only into something this window has open.** A mail
+  mirror's write, a wiki sync and a colleague's assistant all arrive unmarked and stay somebody
+  else's. The structural half is deliberately absent: "open" has no meaning for the tree.
+- `PageScope` now holds an `UndoStep` (`run(action, scope): boolean`) rather than an `UndoHub` — the
+  seam phase 3 described, extracted because phase 4 needed it and no further.
+- The mock provider gained `append <id> <text>`, so `e2e/undo.spec.ts` can drive one assistant edit
+  into an open document with no model in the loop.
+
+**Found while testing it, and not caused by it:** a view that is re-mounted starts a **new page
+scope**, because ADR 0084 keys it by the page's element — so opening the assistant beside a document
+(which puts the document in a column) leaves everything typed before it unreachable by Ctrl-Z, while
+the document's own manager still holds it. Fixing it means keying the scope by the page's container
+rather than its element. Worth doing; not done here.
 
 **2026-09-21 — a picture in a page is a picture, and a page collects the parts it stops holding
 (ADR 0200, ADR 0202).**

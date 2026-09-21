@@ -1,5 +1,6 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
+import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import { emojiNamed, searchEmoji } from "@note/editor-model";
 
@@ -26,12 +27,8 @@ export function emojiCompletions(context: CompletionContext): CompletionResult |
     if (!typed || (typed.length < 3 && !context.explicit)) {
         return null;
     }
-    let node: SyntaxNode | null = syntaxTree(context.state).resolveInner(context.pos, -1);
-    while (node) {
-        if (LITERAL.has(node.name)) {
-            return null;
-        }
-        node = node.parent;
+    if (inLiteral(context.state, context.pos)) {
+        return null;
     }
     const found = searchEmoji(typed.slice(1));
     if (found.length === 0) {
@@ -44,6 +41,18 @@ export function emojiCompletions(context: CompletionContext): CompletionResult |
         filter: false,
         options: found.map((emoji) => ({ label: `:${emoji.name}:`, apply: `:${emoji.name}:`, type: "emoji" }))
     };
+}
+
+/** Whether `pos` is inside code, a URL or an embed — somewhere a typed `:` or `@` is only a character. */
+export function inLiteral(state: EditorState, pos: number): boolean {
+    let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1);
+    while (node) {
+        if (LITERAL.has(node.name)) {
+            return true;
+        }
+        node = node.parent;
+    }
+    return false;
 }
 
 /** The character beside an emoji's name in the menu. Null for every other option — a slash command. */

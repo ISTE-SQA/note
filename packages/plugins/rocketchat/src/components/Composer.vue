@@ -11,9 +11,11 @@ import {
     containerCommands,
     containerDrop,
     editOnUp,
+    mentions,
     sendOnEnter,
     tableCommand,
-    tableImport
+    tableImport,
+    type Mentionable
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -99,6 +101,12 @@ const props = defineProps<{
      * has asked — falls back to a stock RocketChat's own answer rather than to "anything".
      */
     uploads?: UploadPolicy;
+    /**
+     * Who `@` offers, best first — asked each time the menu opens, because the people who spoke last
+     * change while the box is open. Decided by the conversation, which holds the transcript and the
+     * server's people folder.
+     */
+    mentionable?: () => readonly Mentionable[];
 }>();
 
 const emit = defineEmits<{
@@ -212,7 +220,8 @@ const extensions = computed(() => [
     // A markdown table pasted into a message becomes a table container, as it does on a page.
     tableImport(props.ctx, here.value),
     sendOnEnter((typed) => void send(typed)),
-    editOnUp(() => correct())
+    editOnUp(() => correct()),
+    mentions(() => props.mentionable?.() ?? [])
 ]);
 
 /**

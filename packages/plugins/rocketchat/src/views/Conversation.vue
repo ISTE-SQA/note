@@ -36,7 +36,7 @@ import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../
 import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
-import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
+import { containerFromDrag, isContainerDrag, openMenu, type Mentionable, type MenuItem } from "@note/editor-document";
 import { everyChild, maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -232,7 +232,7 @@ const avatars = computed(() => readAvatars(server.value));
  * the status dot beside a face, and the profile a click on that face opens. A room whose server has
  * no people folder yet simply has neither, which is what the mirror's first pass looks like.
  */
-const people = shallowRef(new Map<string, { containerId: string; status: string }>());
+const people = shallowRef(new Map<string, { containerId: string; status: string; name: string }>());
 
 /** The person card, and where it is pinned. One at a time: a second click moves this one. */
 const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
@@ -303,14 +303,15 @@ async function loadPeople(): Promise<void> {
         return;
     }
     try {
-        const found = new Map<string, { containerId: string; status: string }>();
+        const found = new Map<string, { containerId: string; status: string; name: string }>();
         for (const person of await everyChild(props.ctx.containers, folderId, { onUpdate: peopleChanged })) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             const username = typeof config.username === "string" ? config.username : "";
             if (username) {
                 found.set(username, {
                     containerId: person.id,
-                    status: typeof config.status === "string" ? config.status : "offline"
+                    status: typeof config.status === "string" ? config.status : "offline",
+                    name: typeof config.name === "string" ? config.name : person.title
                 });
             }
         }
@@ -331,6 +332,36 @@ function peopleChanged(): void {
 props.ctx.onDispose(() => clearTimeout(peopleSoon));
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
 const self = computed(() => readSelf(server.value));
+
+/**
+ * Who `@` offers in the box: the people who spoke here, the last to speak first, then everybody else
+ * in the server's people folder by name. Never this account — RocketChat offers nobody themselves.
+ */
+function mentionable(): Mentionable[] {
+    const offered: Mentionable[] = [];
+    for (let index = messages.value.length - 1; index >= 0; index -= 1) {
+        const { username, authorName } = messages.value[index]!.info;
+        if (username) {
+            offered.push({ username, name: people.value.get(username)?.name || authorName });
+        }
+    }
+    const everybody = [...people.value]
+        .map(([username, person]) => ({ username, name: person.name }))
+        .sort((left, right) =>
+            (left.name || left.username).localeCompare(right.name || right.username, undefined, { sensitivity: "base" })
+        );
+    // RocketChat's two words for the room itself, last — they notify everybody, so they are never the
+    // first thing a stray Enter takes. Not in a direct message, where there is nobody else to reach.
+    const room: Mentionable[] =
+        info.value?.kind === "d"
+            ? []
+            : [
+                  { username: "here", name: "Everybody here who is online" },
+                  { username: "all", name: "Everybody in this room" }
+              ];
+    // `matchMentions` keeps the first of each, so a speaker stays where speaking put them.
+    return [...offered, ...everybody, ...room].filter((person) => person.username !== self.value);
+}
 
 /**
  * Messages sent from here that are not messages yet (ADR 0190), drawn under the transcript as what was
@@ -2749,6 +2780,7 @@ defineExpose({
                     :correctable="correctable"
                     :site-url="siteUrl"
                     :uploads="uploads"
+                    :mentionable="mentionable"
                     @sent="stickToBottom(true)"
                     @edited="stickToBottom()"
                     @correcting="correctingId = $event"
@@ -2927,6 +2959,7 @@ defineExpose({
                         :thread-id="threadParent.info.messageId"
                         :site-url="siteUrl"
                         :uploads="uploads"
+                        :mentionable="mentionable"
                         placeholder="Reply in this thread…"
                         @correcting="correctingId = $event"
                     />

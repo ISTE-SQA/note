@@ -76,12 +76,15 @@ export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock 
 export { blockSource, type BlockSourceOptions } from "./editor/block-source.js";
 export {
     slashCommands,
+    completionSources,
     defaultSlashCommands,
     insert,
     CARET,
     type SlashCommand,
     type SlashResult
 } from "./editor/slash.js";
+export { inLiteral } from "./editor/emoji-complete.js";
+export { matchMentions, mentionCompletions, mentions, type Mentionable } from "./editor/mention-complete.js";
 export { CONTENT, documentText } from "./editor/collab.js";
 export { peerColorClass, presenceCarets } from "./editor/presence.js";
 /**

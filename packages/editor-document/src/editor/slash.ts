@@ -2,10 +2,11 @@ import {
     type Completion,
     type CompletionContext,
     type CompletionResult,
+    type CompletionSource,
     acceptCompletion,
     autocompletion
 } from "@codemirror/autocomplete";
-import { Prec, type Extension } from "@codemirror/state";
+import { Facet, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { emojiCompletions, emojiOptionGlyph } from "./emoji-complete.js";
 
@@ -164,14 +165,31 @@ const slashTheme = EditorView.theme({
 });
 
 /**
- * The editor's one completion menu: slash commands, and `:emoji:` (`emoji-complete.ts`). One
- * `autocompletion` for both, because two would be two configurations CodeMirror merges by taking
- * whichever it met first.
+ * Completions a host adds to the editor's one menu — a chat composer's `@mention`.
+ *
+ * A facet rather than a second `autocompletion`, because two of those are two configurations
+ * CodeMirror merges by taking whichever it met first, and one of them would lose its sources. A host
+ * passes `completionSources.of(source)` in its extensions; the menu below asks every one of them.
+ */
+export const completionSources = Facet.define<CompletionSource>();
+
+function fromHosts(context: CompletionContext): CompletionResult | Promise<CompletionResult | null> | null {
+    const results = context.state.facet(completionSources).map((source) => source(context));
+    if (results.some((result) => result instanceof Promise)) {
+        return Promise.all(results).then((settled) => settled.find((result) => result) ?? null);
+    }
+    return (results as (CompletionResult | null)[]).find((result) => result) ?? null;
+}
+
+/**
+ * The editor's one completion menu: slash commands, `:emoji:` (`emoji-complete.ts`) and whatever
+ * the host added through {@link completionSources}. One `autocompletion` for all of them, because
+ * two would be two configurations CodeMirror merges by taking whichever it met first.
  */
 export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): Extension {
     return [
         autocompletion({
-            override: [(context) => complete(context, commands), emojiCompletions],
+            override: [(context) => complete(context, commands), emojiCompletions, fromHosts],
             // The list is short and known; showing it the moment `/` is typed is the point.
             activateOnTyping: true,
             icons: false,

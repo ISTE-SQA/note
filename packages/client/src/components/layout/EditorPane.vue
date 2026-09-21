@@ -25,6 +25,8 @@ import {
     activePaneId,
     draggingTabId,
     focusPane,
+    goBack,
+    goForward,
     moveTab,
     openInLayout,
     openInSplit,
@@ -126,6 +128,19 @@ watch(
     },
     { flush: "pre" }
 );
+
+/**
+ * A mouse's back and forward buttons, over this pane, step through the history of the tab in it
+ * (`state/tab-history.ts`). Only when there is somewhere to go: otherwise the press is left to the
+ * browser, which is what it would have done before this existed.
+ */
+function onHistoryButton(event: MouseEvent): void {
+    const tabId = props.pane.activeTabId ?? undefined;
+    const went = event.button === 3 ? goBack(tabId) : event.button === 4 ? goForward(tabId) : false;
+    if (went) {
+        event.preventDefault();
+    }
+}
 
 /** The focused element for real, through however many shadow roots stand between it and the document. */
 function deepestActive(): HTMLElement | null {
@@ -496,6 +511,7 @@ function viewIdOf(kind: string): string | undefined {
         :data-focused="focused || undefined"
         @pointerdown.capture="focusPane(pane.id)"
         @focusin="focusPane(pane.id)"
+        @mouseup="onHistoryButton"
     >
         <!-- No tabs, no strip. A bar carrying nothing but a "+" over a page that is itself the offer
              to open something is furniture describing its own emptiness; the start page below is the

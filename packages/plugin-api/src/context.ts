@@ -467,8 +467,30 @@ export interface UiApi {
      * putting a room out into a tab of its own because its pane is too narrow to split is not asking
      * to be reopened at that room, it is asking for the room. Pass it when the target is inside the
      * container this plugin is already drawing.
+     *
+     * `navigate` **follows a link**: the container takes this view's place in its tab, and the back
+     * button the shell draws in the tab strip comes back here, with this view's state (`ctx.view`) as
+     * it was left. A wiki page's link to another page is the case it exists for — reading is going
+     * from page to page, and a tab per page is a tab strip nobody can find anything in. Unlike
+     * `replace`, what was here is remembered. Ignored where there is no tab — an embed, an export —
+     * which opens as it always did.
      */
-    open(containerId: string, options?: { replace?: boolean; exact?: boolean }): void;
+    open(containerId: string, options?: { replace?: boolean; exact?: boolean; navigate?: boolean }): void;
+    /**
+     * Offers the tab's back button **a step inside this view**, and returns the way to withdraw it.
+     *
+     * For a view that arranges itself by the room it has: a mail client too narrow for a list beside
+     * the conversation shows the conversation *instead of* the list, and the reader expects back to
+     * return to the list — although, as far as the shell can see, nothing happened, since the same
+     * container is on screen. `go` is what back does; call the returned function as soon as the step
+     * stops applying (the conversation was closed some other way, the pane widened into two columns),
+     * or back will do nothing on its first press. Steps stack and back takes the newest, so a view
+     * that is two levels deep offers two. `label` is where back leads — "Inbox" — for the tooltip.
+     *
+     * Only a view in a tab is heard; elsewhere this is a no-op. Optional, because a shell older than
+     * the plugin has no back button.
+     */
+    backStep?(label: string, go: () => void): () => void;
     /**
      * The containers this view is presenting **inside itself**, besides its own — the room a chat
      * client has open, the thread a mailbox is showing. Replaces what was said before; an empty list

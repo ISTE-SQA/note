@@ -53,17 +53,28 @@ export interface ViewScope {
     ref<T>(name: string, initial: T): Ref<T>;
 }
 
-/** The scope for a view key, created on demand. */
+/**
+ * The scope for a view key, created on demand.
+ *
+ * **The scope holds on to the state it first found**, rather than looking the key up on every ask.
+ * A tab that follows a link keeps its id and so its key (`state/tab-history.ts`), and the state of
+ * the page it leaves is set aside with the history entry, to be put back when the reader comes back.
+ * The instance being replaced is still alive for a moment after that — its dispose hooks run when
+ * the next one mounts — and whatever it writes then has to land in the state that was set aside,
+ * not in the fresh state the next page is about to read.
+ */
 export function viewScope(key: string): ViewScope {
+    let held: Map<string, Ref<unknown>> | undefined;
     return {
         key,
         ref<T>(name: string, initial: T): Ref<T> {
-            let entries = scopes.get(key);
+            let entries = held ?? scopes.get(key);
             if (!entries) {
                 entries = new Map();
                 scopes.set(key, entries);
                 evict();
             }
+            held = entries;
             const existing = entries.get(name);
             if (existing) {
                 return existing as Ref<T>;
@@ -135,6 +146,35 @@ export function retainViews(live: ReadonlySet<string>): void {
             scopes.delete(key);
         }
     }
+}
+
+/** What {@link detachViews} set aside: every scope under one root, by its full key. */
+export type DetachedViews = Map<string, Map<string, Ref<unknown>>>;
+
+/**
+ * Takes a view's state out of the store — its own and everything nested under it — and hands it back.
+ *
+ * For a tab that is about to show something else under the same key: what it held belongs to the page
+ * it is leaving, and the next page must start from nothing. {@link attachViews} puts it back.
+ */
+export function detachViews(root: string): DetachedViews {
+    const taken: DetachedViews = new Map();
+    for (const [key, entries] of [...scopes]) {
+        if (rootOf(key) === root) {
+            taken.set(key, entries);
+            scopes.delete(key);
+        }
+    }
+    return taken;
+}
+
+/** Puts back what {@link detachViews} took, replacing whatever the root holds now. */
+export function attachViews(root: string, saved: DetachedViews): void {
+    detachViews(root);
+    for (const [key, entries] of saved) {
+        scopes.set(key, entries);
+    }
+    evict();
 }
 
 /**

@@ -32,6 +32,7 @@ import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
 import { registerCorner, releaseCornersOf } from "@/state/corner";
 import { activeDrag, endDrag } from "@/state/drag";
 import { openContainerIds, presentInTab } from "@/state/layout";
+import { pushViewStep } from "@/state/tab-history";
 import { createViewApi, registerPluginViews, releasePluginViewsOf } from "@/state/plugin-views";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
@@ -1890,6 +1891,10 @@ function viewUi(viewKey: string | undefined, disposers: (() => void)[]): UiApi {
         return ui;
     }
     disposers.push(() => presentInTab(tabId, []));
+    // The tab's own view, and not something embedded in it (`tab:<id>/<containerId>`): a link followed
+    // inside an embed must not carry the page around it away, and a step offered by one is a step in
+    // a view the tab's back button cannot see.
+    const own = !tabId.includes("/");
     return {
         ...ui,
         showing(containerIds) {
@@ -1898,8 +1903,17 @@ function viewUi(viewKey: string | undefined, disposers: (() => void)[]): UiApi {
         open(containerId, openOptions) {
             void openContainer(containerId, {
                 exact: openOptions?.exact === true,
-                ...(openOptions?.replace ? { replace: tabId } : {})
+                ...(openOptions?.replace ? { replace: tabId } : {}),
+                ...(openOptions?.navigate && own ? { navigate: tabId } : {})
             });
+        },
+        backStep(label, go) {
+            if (!own) {
+                return () => {};
+            }
+            const withdraw = pushViewStep(tabId, { label, go });
+            disposers.push(withdraw);
+            return withdraw;
         }
     };
 }

@@ -2,7 +2,8 @@ import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId }
 import { focusedRow, focusRow } from "@/components/sidebar/state";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
-import { activeContainerId, activeTabId, closeActiveTab, newWorkspacePage } from "@/state/layout";
+import { activeContainerId, activeTabId, closeActiveTab, goBack, goForward, newWorkspacePage } from "@/state/layout";
+import { canGoBack, canGoForward } from "@/state/tab-history";
 import { containersById } from "@/state/containers";
 import { toggleContainerSearch } from "@/state/container-search";
 import { tabViewKey } from "@/state/view-state";
@@ -62,6 +63,18 @@ function searchTarget(): { tabId: string; containerId: string } | undefined {
  */
 async function stepped(step: Promise<UndoOutcome>): Promise<void> {
     await focusRow((await step).entry?.subject);
+}
+
+/** Whether the caret is somewhere text is being written, through however many shadow roots. */
+function typingInText(): boolean {
+    let node: Element | null = document.activeElement;
+    while (node?.shadowRoot?.activeElement) {
+        node = node.shadowRoot.activeElement;
+    }
+    return (
+        node instanceof HTMLElement &&
+        (node.isContentEditable || node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement)
+    );
 }
 
 interface ShellAction {
@@ -182,6 +195,28 @@ const actions: ShellAction[] = [
         label: "Close the current tab",
         keys: ["Alt+W"],
         run: () => closeActiveTab()
+    },
+    {
+        /**
+         * Back in the tab in front (`state/tab-history.ts`) — the browser's chord for the browser's
+         * gesture, and the browser's own back would only leave the application, since the shell
+         * replaces the URL rather than pushing one.
+         *
+         * Not while the caret is in text: on a Mac `Alt+←` is "a word to the left", which a person
+         * writing a mail wants far more often than they want to leave it.
+         */
+        id: "goBack",
+        label: "Go back",
+        keys: ["Alt+ArrowLeft"],
+        when: () => canGoBack(activeTabId.value) && !typingInText(),
+        run: () => void goBack()
+    },
+    {
+        id: "goForward",
+        label: "Go forward",
+        keys: ["Alt+ArrowRight"],
+        when: () => canGoForward(activeTabId.value) && !typingInText(),
+        run: () => void goForward()
     },
     {
         id: "settings",

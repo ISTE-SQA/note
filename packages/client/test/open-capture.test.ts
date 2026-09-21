@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const byId = new Map<string, Container>();
 const ancestry = new Map<string, Container[]>();
 const openInLayout = vi.fn();
+const navigateTab = vi.fn();
 
 vi.mock("@/state/containers", () => ({
     findContainer: (id: string) => Promise.resolve(byId.get(id)),
@@ -27,7 +28,8 @@ vi.mock("@/state/container-types", () => ({
 }));
 vi.mock("@/state/layout", () => ({
     ensureViewGroupsLoaded: () => Promise.resolve(),
-    openInLayout: (...args: unknown[]) => openInLayout(...args)
+    openInLayout: (...args: unknown[]) => openInLayout(...args),
+    navigateTab: (...args: unknown[]) => navigateTab(...args)
 }));
 vi.mock("@/router", () => ({ router: { currentRoute: { value: { name: "shell" } }, push: () => {} } }));
 vi.mock("@/state/recents", () => ({ rememberOpened: () => {}, forgetOpened: () => {} }));
@@ -90,6 +92,7 @@ afterEach(() => {
     byId.clear();
     ancestry.clear();
     openInLayout.mockReset();
+    navigateTab.mockReset();
 });
 
 describe("capture", () => {
@@ -138,5 +141,18 @@ describe("the view the open came from is not captured into", () => {
         mount("tab:b/mid", "mid");
         await openContainer("inner", { from: "tab:b/mid/inner" });
         expect(opened()).toEqual(["inner"]);
+    });
+});
+
+describe("a followed link", () => {
+    it("takes the place of what the tab was showing", async () => {
+        await openContainer("pageB", { navigate: "t1" });
+        expect(navigateTab.mock.calls).toEqual([["t1", "pageB"]]);
+        expect(opened()).toEqual([]);
+    });
+
+    it("lands on the application when that is what captures it", async () => {
+        await openContainer("message", { navigate: "t1" });
+        expect(navigateTab.mock.calls).toEqual([["t1", "server"]]);
     });
 });

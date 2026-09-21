@@ -22,6 +22,28 @@ and, on reading the first draft of this:
 
 > I would prefer if undo/redo remains a mostly local and not server side thing
 
+> the primary goal is that there is no server state that needs to be maintained for that, or even
+> managed when clients dynamically connect and unconnect / this should really be a per peer feature
+
+## The constraint, before anything else
+
+**Undo is a per-peer feature and the server holds no state for it. None.**
+
+Not a table, not a cache, not a row per session, not an entry in Redis, nothing keyed by connection.
+A window opening, closing, losing its socket for forty seconds in a tunnel or coming back three days
+later changes **nothing anywhere**, because there is nothing on the other side that knows its undo
+stack exists. There is no registration to do, no expiry to tune, no reconnection handshake to carry a
+stack across, and no sweep to write for the stacks of windows that never came back.
+
+That is not a concession: it is the shape the text half already has. A Loro `UndoManager` is per peer
+by construction — it records this peer's operations and leaves everybody else's alone — and a peer is
+a window. Making the structural half anything else would have been the inconsistency.
+
+Everything below is measured against this. The **one** thing in the plan that could be mistaken for a
+breach is `expect` in Phase 2, and it is not one: a precondition carried on a request and evaluated
+inside the write's own transaction stores nothing, remembers nothing between calls and has nothing to
+clean up — it is `If-Match`, not a session. It is also optional; see there.
+
 ## What exists, and what does not
 
 **Text undo is solved and is not this.** `packages/editor-document/src/editor/undo-scope.ts` holds a
@@ -142,10 +164,20 @@ already stopped looking.
 that answers `false` being walked past, the bound) and the e2e list at the end of this file for the
 rest.
 
-## Phase 2 — the conditional write (≈1 day)
+## Phase 2 — the conditional write (≈1 day, optional)
 
-`expect` on `PATCH` and `move`, as above, and the stack uses it. Separable and separately valuable;
-do it when the first conflict report arrives if not before.
+`expect` on `PATCH` and `move`, as above, and the stack uses it.
+
+**Check it against the constraint before building it.** It stores nothing and is keyed to no client —
+a field on a request, read inside the transaction that does the write, forgotten the moment the reply
+is sent — so it costs the server no state and no lifecycle. But it is also the only part of this plan
+that touches the server at all, and Phase 1 is already correct without it: the window's replica is
+kept current by the socket, so the race it closes is the few milliseconds between the check and the
+call.
+
+So build Phase 1, use it, and add this if a real conflict is ever seen. If it is never built, nothing
+else here changes — which is the test of whether a piece of server work belongs in a per-peer feature
+at all.
 
 ## Phase 3 — one order per page (≈3 days, and the fiddly one)
 
@@ -225,6 +257,9 @@ draft of this file is in the git history and the schema in it still stands.
 - **A refusal names what changed.** A silent no makes this feature feel broken.
 - **Nothing is the source of truth but the server.** The stack is a convenience that can be thrown
   away at any moment, and losing it can only ever cost somebody an undo.
+- **The server never learns that undo exists.** If a change ever seems to need a row, a session or a
+  cache on the server to make undo work, it is the wrong change — go back to _The constraint_ and
+  find the version that does not.
 
 ## How to know it worked
 

@@ -45,6 +45,13 @@ import { computed, onMounted, useTemplateRef, type ComponentPublicInstance } fro
  * (`packages/ui/src/components/ui/popover`, and CLAUDE.md §3 says to run the CLI).
  */
 
+/**
+ * `screen`: the phone's Activity screen (`MobileActivity`), which is a whole screen rather than a
+ * popover. Its own header carries the title and the bulk actions, so this one is left out, and the list
+ * is bounded by the screen instead of by the popover's available height.
+ */
+const props = defineProps<{ screen?: boolean }>();
+
 onMounted(() => {
     // Retries a first load that failed, which is the only thing `ensureNotificationsLoaded` still
     // does after it has succeeded once. The tray is mounted by the popover, so this runs on every
@@ -106,7 +113,7 @@ function close(): void {
     <div class="flex min-h-0 flex-col" data-testid="notification-panel">
         <!-- `h-10` is not decoration: the list's bound below is the popover's available height less
              this row, and a header of a stated height is what makes that subtraction checkable. -->
-        <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3 select-none">
+        <header v-if="!props.screen" class="flex h-10 shrink-0 items-center gap-2 border-b px-3 select-none">
             <h2 class="text-sm font-semibold">Notifications</h2>
             <!--
                 Unread is brand-coloured wherever it is counted — here and on the bell — so the number
@@ -174,8 +181,12 @@ function close(): void {
         -->
         <ScrollArea
             ref="listArea"
-            class="scroll-area-bounded min-h-0 flex-1"
-            style="--scroll-area-bound: calc(var(--reka-popover-content-available-height) - 2.5rem - 3px)"
+            :class="props.screen ? 'min-h-0 flex-1' : 'scroll-area-bounded min-h-0 flex-1'"
+            :style="
+                props.screen
+                    ? undefined
+                    : '--scroll-area-bound: calc(var(--reka-popover-content-available-height) - 2.5rem - 3px)'
+            "
         >
             <ul data-testid="notification-list">
                 <template v-if="loading && notifications.length === 0">

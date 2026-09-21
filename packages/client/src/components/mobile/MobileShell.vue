@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import MobileActivity from "@/components/mobile/MobileActivity.vue";
+import MobileBar from "@/components/mobile/MobileBar.vue";
+import MobileBrowse from "@/components/mobile/MobileBrowse.vue";
+import MobileHeader from "@/components/mobile/MobileHeader.vue";
+import MobilePage from "@/components/mobile/MobilePage.vue";
+import MobileTabs from "@/components/mobile/MobileTabs.vue";
+import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
+import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
+import { ensureViewGroupsLoaded } from "@/state/layout";
+import { barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
+import { centreOpen } from "@/state/notifications";
+import { onMounted, onBeforeUnmount, ref, watch } from "vue";
+
+/**
+ * The shell on a phone (`compact` in `state/mobile.ts`): one page, a header over it, a bar under it, and
+ * full screens that come up over it from the bar.
+ *
+ * The page stays mounted underneath every other screen, hidden the way a background tab is, so the
+ * views in it are not torn down and rebuilt every time somebody looks at their tabs. The other screens
+ * are mounted only while they are in front: they are lists, and cheap.
+ *
+ * Nothing here owns the layout. It is the desktop's, read as a flat list and never divided or
+ * rearranged, so a workspace arranged on a desktop comes back to the desktop exactly as it was left.
+ */
+onMounted(() => {
+    void ensureViewGroupsLoaded();
+});
+
+/**
+ * The screens whose job is to open something come away when they have: the page comes forward as soon
+ * as the tab in front changes. The workspace and tab screens are not among them — switching workspace
+ * there changes the tab in front too, and the point of that screen is to pick a tab next.
+ */
+watch(
+    () => frontTab.value?.id,
+    () => {
+        if (mobileScreen.value === "browse" || mobileScreen.value === "activity") {
+            showScreen("page");
+        }
+    }
+);
+
+/**
+ * Opening a notification closes the centre — that is the store's own signal that what it pointed at is
+ * now in front — and a notification that opens nothing new still means "I am done here".
+ */
+watch(centreOpen, (open) => {
+    if (!open && mobileScreen.value === "activity") {
+        showScreen("page");
+    }
+});
+
+/**
+ * Whether the last move was back out of "All" to the workspace screen, which slides the list away to
+ * the right instead of fading it. Read synchronously, so the transition sees it for the move it is.
+ */
+const back = ref(false);
+watch(
+    mobileScreen,
+    (now, before) => {
+        back.value = before === "workspaces" && now === "workspace";
+    },
+    { flush: "sync" }
+);
+
+onBeforeUnmount(() => {
+    // Back to the desktop's shell, e.g. a window widened past the breakpoint: nothing of this carries over.
+    mobileScreen.value = "page";
+    barsHidden.value = false;
+});
+</script>
+
+<template>
+    <!--
+        The three lengths every piece of this shell is placed by. The header matches the desktop pane's
+        top bar (`--note-head`), and the bar adds the phone's gesture area under its 56px, which is zero
+        in a browser and the home indicator on a device drawn edge to edge.
+    -->
+    <div
+        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)]"
+        data-testid="mobile-shell"
+        :data-screen="mobileScreen"
+    >
+        <MobilePage
+            :class="mobileScreen === 'page' ? '' : 'invisible'"
+            :inert="mobileScreen !== 'page'"
+            :aria-hidden="mobileScreen === 'page' ? undefined : 'true'"
+        />
+        <MobileHeader v-show="mobileScreen === 'page'" />
+
+        <!-- Up from the bar for the bar's own places; sideways for "All", which is a step further in
+             from the workspace screen and goes back the way it came. Transform and opacity only, so
+             the compositor runs them and nothing is laid out per frame. -->
+        <Transition
+            enter-active-class="transition duration-200 ease-out motion-reduce:transition-none"
+            :leave-active-class="
+                back
+                    ? 'z-15 transition duration-200 ease-in motion-reduce:transition-none'
+                    : 'transition duration-150 ease-in motion-reduce:transition-none'
+            "
+            :enter-from-class="
+                mobileScreen === 'workspaces' ? 'translate-x-full' : back ? '' : 'translate-y-3 opacity-0'
+            "
+            :leave-to-class="back ? 'translate-x-full' : 'opacity-0'"
+        >
+            <MobileBrowse v-if="mobileScreen === 'browse'" />
+            <MobileTabs v-else-if="mobileScreen === 'tabs'" />
+            <MobileWorkspace v-else-if="mobileScreen === 'workspace'" />
+            <MobileWorkspaces v-else-if="mobileScreen === 'workspaces'" />
+            <MobileActivity v-else-if="mobileScreen === 'activity'" />
+        </Transition>
+
+        <MobileBar />
+    </div>
+</template>

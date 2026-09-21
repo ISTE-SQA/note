@@ -45,7 +45,14 @@ import { computed, ref, useTemplateRef, watch } from "vue";
  * hierarchical sidebar. And the tabs it has shown recently stay mounted, which is the subject of the
  * comment on {@link liveTabs}.
  */
-const props = defineProps<{ pane: LayoutNode }>();
+const props = defineProps<{
+    pane: LayoutNode;
+    /**
+     * Without its tab strip: the phone's page (`MobilePage`), where one tab fills the screen and the
+     * tabs are a list behind a button rather than a row above the content.
+     */
+    bare?: boolean;
+}>();
 
 const focused = computed(() => activePaneId.value === props.pane.id);
 
@@ -512,10 +519,10 @@ function viewIdOf(kind: string): string | undefined {
         <!-- No tabs, no strip. A bar carrying nothing but a "+" over a page that is itself the offer
              to open something is furniture describing its own emptiness; the start page below is the
              whole of what a group with nothing in it has to say. -->
-        <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
+        <TabStrip v-if="pane.tabs.length > 0 && !bare" :pane="pane" :focused="focused" />
 
         <!-- Except in the desktop app, where the strip is also how the window is moved. -->
-        <WindowDragStrip v-else :pane-id="pane.id" />
+        <WindowDragStrip v-else-if="!bare" :pane-id="pane.id" />
 
         <div
             ref="body"

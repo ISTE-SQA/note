@@ -240,3 +240,4 @@ Nothing outstanding.
 | [0207](0207-a-socket-message-is-stored-as-it-arrived.md)                       | A message off the socket is stored as it arrived                                                         | accepted   |
 | [0208](0208-a-tab-has-a-history.md)                                            | A tab has a history, and a narrow view reads in one column                                               | accepted   |
 | [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md)                    | A click inside a view opens a temporary tab                                                              | accepted   |
+| [0210](0210-a-phone-reads-the-layout-it-does-not-divide-it.md)                 | A phone reads the layout; it does not divide it                                                          | accepted   |

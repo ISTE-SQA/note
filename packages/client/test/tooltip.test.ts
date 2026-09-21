@@ -69,6 +69,18 @@ describe("data-tip", () => {
         expect(activeTooltip.value?.label).toBe("Close");
     });
 
+    it("does not label what a finger taps: a touch has no hover", () => {
+        document.body.innerHTML = `<button data-tip="Close">x</button>`;
+        const tap = new MouseEvent("pointerover", { bubbles: true, composed: true });
+        // jsdom has no PointerEvent; the field is all the listener reads.
+        Object.defineProperty(tap, "pointerType", { value: "touch" });
+
+        document.querySelector("button")!.dispatchEvent(tap);
+        waitForOpen();
+
+        expect(activeTooltip.value).toBeUndefined();
+    });
+
     it("takes the label away when the pointer moves to something else", () => {
         document.body.innerHTML = `<button data-tip="Close">x</button><span>elsewhere</span>`;
         hover(document.querySelector("button")!);

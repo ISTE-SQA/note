@@ -79,7 +79,13 @@ export function attachTooltip(
     const open = (immediate: boolean): void => openTip(element, read, side, immediate);
     const close = (): void => closeTip(element);
 
-    const onEnter = (): void => open(false);
+    // Not for a finger: a touch has no hover, and the `pointerenter` a tap fires on its way to the click
+    // would leave a label standing over whatever the tap opened.
+    const onEnter = (event: PointerEvent): void => {
+        if (event.pointerType !== "touch") {
+            open(false);
+        }
+    };
     const onFocus = (event: FocusEvent): void => {
         // Focus the *keyboard walked here*, only. A tooltip popping up on the button you just clicked
         // is noise — you know what it does, you did it — and one that appears because a dialog gave
@@ -227,6 +233,10 @@ export function installTips(): () => void {
      * walk of `composedPath()` that stops at the first labelled node.
      */
     const onOver = (event: PointerEvent): void => {
+        // A finger has no hover: see `onEnter` in the per-element binding above.
+        if (event.pointerType === "touch") {
+            return;
+        }
         const element = tipped(event);
         if (element === hovered) {
             return;

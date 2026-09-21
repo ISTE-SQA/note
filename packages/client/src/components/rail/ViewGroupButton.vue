@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import IconPickerDialog from "@/components/IconPickerDialog.vue";
-import ColorSwatches from "@/components/ColorSwatches.vue";
-import { Label } from "@note/ui/label";
-import type { LabelColor } from "@note/protocol";
+import WorkspaceSettingsDialog from "@/components/rail/WorkspaceSettingsDialog.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
-import { Button } from "@note/ui/button";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -13,8 +9,6 @@ import {
     ContextMenuSeparator,
     ContextMenuTrigger
 } from "@note/ui/context-menu";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
-import { Input } from "@note/ui/input";
 import { cn } from "@note/ui/lib/utils";
 import { Bookmark, CopyX, FolderMinus, ListX, Settings2, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
@@ -30,8 +24,7 @@ import {
     isEmptyWorkspace,
     openGroups,
     saveWorkspace,
-    setViewGroupFolder,
-    updateViewGroupAppearance
+    setViewGroupFolder
 } from "@/state/layout";
 import {
     beginGroupDrag,
@@ -257,43 +250,13 @@ async function remove(): Promise<void> {
     }
 }
 
-// --- settings -----------------------------------------------------------------------------------
+// --- settings ---------------------------------------------------------------------------------
 
-/**
- * Name, icon and colour, in one dialog.
- *
- * A dialog rather than the rail's own surface for the reason the rename always needed one: the rail
- * is one icon wide, and an `Input` in it would be about four characters of visible text, which is
- * not a rename, it is a guess. They are together because they are one question — what is this
- * workspace called and what does it look like — and were three menu entries and two dialogs.
- *
- * The icon grid stays a dialog of its own behind a button. Seventeen hundred icons is not a field.
- */
+/** Name, icon and colour — see `WorkspaceSettingsDialog`. */
 const settingsOpen = ref(false);
-const draft = ref("");
-const draftIcon = ref<string | null>(null);
-const draftColor = ref<LabelColor | null>(null);
-const pickingIcon = ref(false);
 
 function openSettings(): void {
-    draft.value = props.group.name;
-    draftIcon.value = props.group.icon;
-    draftColor.value = props.group.color;
     settingsOpen.value = true;
-}
-
-function commitSettings(): void {
-    const name = draft.value.trim();
-    settingsOpen.value = false;
-    void updateViewGroupAppearance(props.group.id, {
-        ...(name.length > 0 && name !== props.group.name && { name }),
-        ...(draftIcon.value !== props.group.icon && { icon: draftIcon.value }),
-        ...(draftColor.value !== props.group.color && { color: draftColor.value })
-    });
-}
-
-function chooseIcon(name: string | null): void {
-    draftIcon.value = name;
 }
 </script>
 
@@ -406,55 +369,5 @@ function chooseIcon(name: string | null): void {
         </ContextMenuContent>
     </ContextMenu>
 
-    <Dialog v-model:open="settingsOpen">
-        <DialogContent class="sm:max-w-sm" data-testid="rail-settings-dialog">
-            <DialogHeader>
-                <DialogTitle>Workspace settings</DialogTitle>
-            </DialogHeader>
-
-            <div class="flex flex-col gap-4">
-                <div class="flex flex-col gap-2">
-                    <Label for="workspace-name">Name</Label>
-                    <Input
-                        id="workspace-name"
-                        v-model="draft"
-                        autofocus
-                        data-testid="rail-rename-input"
-                        @keydown.enter.prevent="commitSettings"
-                    />
-                </div>
-
-                <div class="flex flex-col gap-2">
-                    <Label>Icon</Label>
-                    <button
-                        type="button"
-                        class="flex w-fit items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent"
-                        data-testid="rail-settings-icon"
-                        @click="pickingIcon = true"
-                    >
-                        <component
-                            :is="resolveIcon(draftIcon)"
-                            v-if="draftIcon"
-                            class="size-4"
-                            :style="draftColor ? { color: `var(--note-label-${draftColor})` } : undefined"
-                        />
-                        <span v-else class="text-muted-foreground">No icon</span>
-                        <span v-if="draftIcon" class="text-muted-foreground">Change…</span>
-                    </button>
-                </div>
-
-                <div class="flex flex-col gap-2">
-                    <Label>Colour</Label>
-                    <ColorSwatches :color="draftColor" @select="draftColor = $event" />
-                </div>
-            </div>
-
-            <DialogFooter>
-                <Button variant="ghost" @click="settingsOpen = false">Cancel</Button>
-                <Button data-testid="rail-rename-save" @click="commitSettings">Save</Button>
-            </DialogFooter>
-        </DialogContent>
-    </Dialog>
-
-    <IconPickerDialog v-model:open="pickingIcon" :icon="group.icon" :subject="displayName" @select="chooseIcon" />
+    <WorkspaceSettingsDialog v-model:open="settingsOpen" :group="group" />
 </template>

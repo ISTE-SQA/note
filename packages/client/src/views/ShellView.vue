@@ -2,6 +2,7 @@
 import CornerDock from "@/components/CornerDock.vue";
 import DownloadsButton from "@/components/layout/DownloadsButton.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
+import MobileShell from "@/components/mobile/MobileShell.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
@@ -28,6 +29,7 @@ import {
     sidebarWidth,
     toggleSidebar
 } from "@/state/shell";
+import { compact } from "@/state/mobile";
 import { useElementSize } from "@vueuse/core";
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -173,12 +175,19 @@ const cornerBottom = computed(() => {
     );
 });
 
+/**
+ * Watched rather than read on mount: below the phone breakpoint the pane area is not drawn at all
+ * (`MobileShell`), and a window widened past it gets one later.
+ */
 let stopLayoutWatch: (() => void) | undefined;
-onMounted(() => {
-    if (paneArea.value) {
-        stopLayoutWatch = observeLayout(paneArea.value);
-    }
-});
+watch(
+    paneArea,
+    (element) => {
+        stopLayoutWatch?.();
+        stopLayoutWatch = element ? observeLayout(element) : undefined;
+    },
+    { immediate: true }
+);
 onBeforeUnmount(() => stopLayoutWatch?.());
 
 /**
@@ -201,7 +210,14 @@ watch(
         shell sideways and leaves the rail somewhere off screen. Clipping here means a cramped window
         squeezes the panes (which do shrink) and never slides the furniture around.
     -->
-    <div class="flex h-full overflow-hidden bg-background text-foreground">
+    <!--
+        A phone gets a shell of its own (`state/mobile.ts`): one page, a header and a bottom bar, and
+        full screens for the tree, the tabs, the workspaces and the notifications. The layout under it
+        is this one's, read and never rearranged.
+    -->
+    <MobileShell v-if="compact" />
+
+    <div v-else class="flex h-full overflow-hidden bg-background text-foreground">
         <SideRail />
 
         <div class="flex min-h-0 min-w-0 flex-1">
@@ -255,11 +271,11 @@ watch(
         <!-- Beside the window controls (ADR 0194). Fixed to the window's corner, so where it is in
              this tree only decides that it exists while the shell does. -->
         <DownloadsButton />
-
-        <SettingsDialog />
-        <!-- One of it, mounted here rather than on a row: the doors are many (a tree row, a shared
-             row, a tab) and a dialog owned by a row would be unmounted the moment the virtual list
-             scrolled that row out of the window. -->
-        <ShareDialog />
     </div>
+
+    <SettingsDialog />
+    <!-- One of it, mounted here rather than on a row: the doors are many (a tree row, a shared
+         row, a tab) and a dialog owned by a row would be unmounted the moment the virtual list
+         scrolled that row out of the window. -->
+    <ShareDialog />
 </template>

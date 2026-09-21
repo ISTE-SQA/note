@@ -640,6 +640,56 @@ test.describe("a picture in a page", () => {
     });
 
     /**
+     * **A heading that loses the last thing under it stops offering to open**, without a reload.
+     *
+     * The sidebar draws a chevron on a row whose level it has not loaded from the row's own
+     * `hasChildren`, and until this nothing could ever take one away: a pushed child sets it, the
+     * store's `cache` refuses to clear it (a create answers `false` whatever is under it), and a live
+     * change pushes only the container it is about — the picture, not the heading it left. So moving
+     * the one picture out of a section left the section with a chevron that opened onto nothing.
+     * Reported 2026-09-21.
+     */
+    test("takes the chevron off a heading when the picture under it moves to another", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const first = `Keeps ${stamp}`;
+        const second = `Empties ${stamp}`;
+        const title = `Chevron ${stamp}`;
+        const id = await seedDocument(admin, title, `# A page\n\n## ${first}\n\nfirst.\n\n## ${second}\n\nsecond.\n`);
+        const source = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}/content`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { text: string }).text;
+        };
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.press("Control+End");
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+
+        // The page open in the tree and its headings showing — but the headings themselves never
+        // opened, which is the state every row the reader has not clicked is in.
+        await expandRow(page, title);
+        const heading = (name: string) => page.getByRole("treeitem", { name, exact: true }).first();
+        await expect(heading(second)).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 });
+
+        // The picture's line moved under the other heading, as a drag in the text leaves it.
+        const text = await source();
+        const line = /!embed\[[0-9a-f-]+\]\{[^}]*\}\n?/.exec(text)![0];
+        const moved = text.replace(line, "").replace(`## ${first}\n\n`, `## ${first}\n\n${line.trimEnd()}\n\n`);
+        await writeMarkdown(admin, id, moved);
+
+        await expect(heading(first)).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 });
+        await expect(heading(second)).not.toHaveAttribute("aria-expanded", /.*/, { timeout: 30_000 });
+        await admin.api.dispose();
+    });
+
+    /**
      * **A heading opened on its own is still the page**, as far as a picture written under it goes.
      *
      * A section is a container (ADR 0011) and can be opened from the tree, and what it draws is a

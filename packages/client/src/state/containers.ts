@@ -1468,6 +1468,7 @@ function relink(row: Container, previousParentId: string | null, wasKnown: boole
                 siblings.filter((siblingId) => siblingId !== row.id)
             );
         }
+        doubtChildren(previousParentId);
     }
     if (row.parentId === null) {
         // A root, and deliberately not added: `rootIds` is what `GET /api/containers/roots` answers, in
@@ -1600,6 +1601,8 @@ export function resetContainers(): void {
     nextChildCursor.clear();
     childPages.clear();
     outOfReach.clear();
+    toAskWhetherEmpty.clear();
+    askedWhetherEmpty.clear();
     rootsLoaded.value = false;
     selectedId.value = undefined;
     forgetWhatTheServerAnswered();
@@ -1659,9 +1662,78 @@ function cache(container: Container): void {
  * changes — a document that grew a section should offer to be opened, not open itself.
  */
 function markHasChildren(id: string): void {
+    // Whatever the server was going to be asked, or is about to answer, about this one is older than
+    // the child that has just arrived.
+    toAskWhetherEmpty.delete(id);
+    askedWhetherEmpty.delete(id);
     const container = containersById.get(id);
     if (container && !container.hasChildren) {
         containersById.set(id, { ...container, hasChildren: true });
+    }
+}
+
+/** Parents to ask about on the next tick, and parents whose answer is on its way. */
+const toAskWhetherEmpty = new Set<string>();
+const askedWhetherEmpty = new Set<string>();
+
+/**
+ * Something left this container, and this window cannot see whether it was the last thing in it.
+ *
+ * A row whose level has not been loaded draws its chevron from its own `hasChildren`, and until this
+ * nothing could take one away: a pushed child sets it ({@link markHasChildren}), {@link cache} refuses
+ * to clear it because a create answers `false` whatever is under it, and a live change pushes only the
+ * container it is about — the picture that moved, never the heading it left. So a section whose one
+ * picture was moved to another heading went on offering to open onto nothing until a reload.
+ * Reported 2026-09-21.
+ *
+ * The window knows exactly when the question arises and the server knows the answer, so it is asked
+ * then and only then: a parent the reader has not opened, that says it has something in it, losing a
+ * child. One request for every parent that lost one in the same tick. A parent whose level *is*
+ * loaded needs none of this — its listing is the truth, and it has already been updated.
+ */
+function doubtChildren(id: string): void {
+    const container = containersById.get(id);
+    if (!container?.hasChildren || loadedChildren.has(id)) {
+        return;
+    }
+    if (toAskWhetherEmpty.size === 0) {
+        queueMicrotask(() => void askWhetherEmpty());
+    }
+    toAskWhetherEmpty.add(id);
+}
+
+async function askWhetherEmpty(): Promise<void> {
+    const ids = [...toAskWhetherEmpty];
+    toAskWhetherEmpty.clear();
+    for (const id of ids) {
+        askedWhetherEmpty.add(id);
+    }
+    let answer: Map<string, Container>;
+    try {
+        // Not copy-first: the copy is exactly what may not know yet, and a window that cannot reach
+        // the server is better off keeping a chevron than guessing one away.
+        answer = await api.getContainers(ids);
+    } catch (error) {
+        logger.debug("could not ask whether containers still hold anything", ids, error);
+        for (const id of ids) {
+            askedWhetherEmpty.delete(id);
+        }
+        return;
+    }
+    for (const id of ids) {
+        // Gone from the set means a child arrived while the question was out: that answer is older
+        // than what this window has since been told.
+        if (!askedWhetherEmpty.delete(id)) {
+            continue;
+        }
+        const current = containersById.get(id);
+        const fresh = answer.get(id);
+        if (!current || !fresh || loadedChildren.has(id) || current.hasChildren === fresh.hasChildren) {
+            continue;
+        }
+        // Past `cache` on purpose: its guard is against answers that do not know, and this one was
+        // asked for exactly this.
+        containersById.set(id, { ...current, hasChildren: fresh.hasChildren });
     }
 }
 
@@ -1689,6 +1761,9 @@ function forget(id: string): void {
                 siblings.filter((siblingId) => siblingId !== id)
             );
         }
+        // The same question as a move out: a picture a page stopped holding goes to the trash (ADR
+        // 0202), and the heading it was under is as empty as if it had been moved.
+        doubtChildren(parentId);
     } else {
         rootIds.value = rootIds.value.filter((rootId) => rootId !== id);
     }

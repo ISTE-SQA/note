@@ -72,6 +72,22 @@ cannot wait for ever on an answer it has already had. A **tab** opened on one is
 sentence already names deletion as one of the two reasons. The undo test now samples the screen every
 50ms across the whole window and counts the refusal, which is how a flash gets asserted about at all.
 
+**And a heading emptied by a move kept its chevron until a reload**, reported next. A row whose level
+this window has not opened draws its chevron from its own `hasChildren`, and nothing could take one
+away: a pushed child sets it, `cache` refuses to clear it (a create answers `false` whatever is under
+it, and the guard is right about that), and a live change pushes only the container it is about — the
+picture that moved, never the heading it left. So the window now asks, at the one moment the question
+exists: a parent it has not opened, that says it holds something, losing a child — moved out, or
+forgotten, which is what a picture collected into the trash is. One batched request for every parent
+that lost one in the same tick, and a child arriving while the question is out wins over the answer.
+
+**Not covered:** a window that never held the child at all. A picture drawn on screen is held (the
+embed looked it up), which is the reported case and the common one; but a container moved out of a
+folder this window has not opened, by another device, arrives as a row for a level nobody opened and
+is dropped without its old parent ever being named. Closing that needs the server to announce the
+parent a child left, and `cache` to take `hasChildren` from a pushed row — the feed computes it for
+real — which is a change to what every reader is sent, not to one window's bookkeeping.
+
 **2026-09-21 — mail says who a mail is to, sending goes back to the inbox, and three boxes stopped
 scrolling in the browser.**
 

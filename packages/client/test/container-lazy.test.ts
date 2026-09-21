@@ -4,6 +4,7 @@ import {
     containersById,
     findContainer,
     findContainers,
+    isExpandable,
     listChildrenPage,
     loadRoots,
     resetContainers,
@@ -194,6 +195,43 @@ describe("pushed rows", () => {
         await loadRoots();
         push([container("archive", "home")]);
         expect(topLevel.value.map((row) => row.id)).toEqual(["archive", "notes", "projects"]);
+    });
+});
+
+/**
+ * A row whose level this window never opened draws its chevron from its own `hasChildren`, and a live
+ * change pushes only the container it is about — so a parent that lost its last child went on
+ * offering to open onto nothing until a reload. Reported 2026-09-21, as a document's heading whose
+ * one picture was moved under another heading.
+ */
+describe("a container whose last child leaves", () => {
+    it("stops offering to open once the server says it is empty", async () => {
+        await loadRoots();
+        // Held without its level being listed, as an embed on screen holds the picture it draws.
+        await findContainer("spec");
+        expect(isExpandable(containersById.get("projects")!)).toBe(true);
+
+        rows.set("spec", container("spec", "notes"));
+        rows.set("projects", container("projects", "home", { hasChildren: false }));
+        push([rows.get("spec")!]);
+        await settle();
+
+        expect(isExpandable(containersById.get("projects")!)).toBe(false);
+        expect(requests.at(-1)).toBe("batch:projects");
+    });
+
+    it("asks nothing about a parent whose level it has open, whose listing already says", async () => {
+        await loadRoots();
+        toggleExpanded("projects");
+        await settle();
+        requests.length = 0;
+
+        push([container("spec", "notes")]);
+        await settle();
+
+        expect(requests).toEqual([]);
+        toggleExpanded("projects");
+        expect(isExpandable(containersById.get("projects")!)).toBe(false);
     });
 });
 

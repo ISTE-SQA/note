@@ -324,8 +324,9 @@ test.describe("taking a change to the tree back", () => {
         // conversation.
         await resetWorkspaces(page, admin);
         await page.goto(`/c/${id}`);
-        // The only editor on screen until the conversation opens beside it, and not yet inside a
-        // layout instance — which is why it is found twice, the second time by where it ends up.
+        // The only editor on screen until the conversation opens beside it. The locator further down
+        // does not match it yet, so it is found here by being the only one, and again by where it
+        // ends up — where it has to be exact, because the composer is an editor too.
         const opened = page.locator(".cm-content").first();
         await expect(opened).toBeVisible({ timeout: 20_000 });
         await opened.click();

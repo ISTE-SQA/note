@@ -1147,6 +1147,14 @@ async function mountReader(containerId: string | undefined): Promise<void> {
 }
 
 watch(reading, (containerId) => void mountReader(containerId));
+// And whatever was selected before this list existed: a new mail written from another folder switches
+// to Drafts with the draft already chosen (`MailAccount.compose`), and a watcher never hears a value
+// that was there from the start — the reader opened with its header and nothing under it.
+onMounted(() => {
+    if (reading.value) {
+        void mountReader(reading.value);
+    }
+});
 
 /**
  * A reveal written while this list is already up — the account showing a hit in the folder on screen,

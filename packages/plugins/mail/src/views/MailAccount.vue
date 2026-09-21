@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import MailList from "./MailList.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger
-} from "@note/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -23,7 +17,7 @@ import { startMailDrag } from "../lib/drag";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * A mail account, as the thing you open to do mail: the folders on the left, the list beside them, and
@@ -305,6 +299,24 @@ const RAIL_TILE =
     "data-[selected]:bg-[var(--brand-tint,color-mix(in_oklch,var(--brand,currentColor)_18%,transparent))] " +
     "data-[selected]:text-[var(--brand,currentColor)]";
 
+/**
+ * Writing a mail, for a pane with no rail: a round button in the bottom right corner, where a phone's
+ * mail client keeps it, rather than an item in the folder menu that nobody opens to write.
+ *
+ * Reserved (`ui.reserve`), because the shell floats the agent's button in that same corner of a
+ * desktop pane — a narrow one is still a desktop pane — and the two would sit on top of each other.
+ * The phone's shell has no corner button, and the reservation then costs nothing. Hidden while a
+ * conversation covers the list (`data-stacked` on `MailList`): that is reading, and the button would
+ * sit over the mail.
+ */
+const fab = ref<HTMLElement>();
+let releaseFab: (() => void) | undefined;
+watch(fab, (element) => {
+    releaseFab?.();
+    releaseFab = element ? props.ctx.ui.reserve(element) : undefined;
+});
+onBeforeUnmount(() => releaseFab?.());
+
 /** The one filled control on the rail: writing a mail is an action, not a place. */
 const WRITE_TILE =
     "bg-[var(--brand,var(--primary))] text-[var(--brand-foreground,var(--primary-foreground))] " +
@@ -315,7 +327,7 @@ const WRITE_TILE =
 <template>
     <div
         ref="paneEl"
-        class="mail-account flex h-full min-h-0 text-[0.875rem] text-foreground"
+        class="mail-account relative flex h-full min-h-0 text-[0.875rem] text-foreground"
         :data-split="canSplit ? '' : undefined"
         data-slot="mail-account"
     >
@@ -512,13 +524,6 @@ const WRITE_TILE =
                         </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" class="w-60" data-testid="mail-folder-list">
-                        <template v-if="canEdit">
-                            <DropdownMenuItem :disabled="composing || !draftsFolder" @select="compose">
-                                <component :is="ctx.ui.icon('pencil')" class="size-4 text-muted-foreground" />
-                                Write a new mail
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                        </template>
                         <DropdownMenuItem
                             v-for="entry in entries"
                             :key="entry.container.id"
@@ -563,5 +568,33 @@ const WRITE_TILE =
                     : failure || "No folders yet. The server is checked every minute."
             }}
         </p>
+        <button
+            v-if="!canSplit && canEdit"
+            ref="fab"
+            type="button"
+            :class="[
+                WRITE_TILE,
+                'absolute right-4 bottom-4 z-20 flex size-14 cursor-pointer items-center justify-center rounded-2xl border-0 shadow-lg transition-colors',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50',
+                '[.mail-account:has([data-stacked])_&]:hidden'
+            ]"
+            :disabled="composing || !draftsFolder"
+            aria-label="Write a new mail"
+            data-tip="Write a new mail"
+            data-tip-side="left"
+            data-testid="mail-write-fab"
+            @click="compose"
+        >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path
+                    d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+            </svg>
+        </button>
     </div>
 </template>

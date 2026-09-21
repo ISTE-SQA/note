@@ -3,6 +3,7 @@ import type { EmbedRenderer } from "../editor/widgets.js";
 import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
 import { containerIdOfLink } from "../container-link.js";
+import { drawTimestamp } from "../timestamp.js";
 import { toAst, type Block, type Inline } from "@note/editor-model";
 import { Fragment, h, type VNode } from "vue";
 
@@ -292,6 +293,19 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 { key, class: "note-emoji", role: "img", "aria-label": inline.name, "data-tip": `:${inline.name}:` },
                 inline.char
             );
+        case "timestamp": {
+            const { time, format } = inline;
+            // Drawn by the same function as the editor's widget, through a ref, because a relative
+            // one rewrites its own words as time passes and that is not a re-render of the message.
+            return h("time", {
+                key: `${key}:${time}:${format}`,
+                ref: (element) => {
+                    if (element instanceof HTMLElement) {
+                        drawTimestamp(element, time, format);
+                    }
+                }
+            });
+        }
         case "break":
             return h("br", { key });
     }

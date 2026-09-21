@@ -3,6 +3,7 @@ import type { EmbedMode, EmbedRef } from "./embeds.js";
 import { decodeEmbed, encodeEmbed } from "./embeds.js";
 import { decodeEntities, escapeHtmlAttribute, escapeHtmlText } from "./entities.js";
 import { encodeWidth, readWidth } from "./options.js";
+import { formatTimestamp } from "./timestamp.js";
 
 /**
  * The `text/html` clipboard flavour, and the way back in from a paste that did not come from us.
@@ -136,6 +137,10 @@ function inlineToHtml(inline: Inline, embed: EmbedRenderer): string {
         // come through here — it carries the source (`fragment.ts`) — so the name is not lost.
         case "emoji":
             return escapeHtmlText(inline.char);
+        // Written out, because a mail client has no clock of ours. A relative one is written in full
+        // too: "in 2 hours" is wrong by the time anybody reads the mail.
+        case "timestamp":
+            return `<time datetime="${new Date(inline.time).toISOString()}">${escapeHtmlText(formatTimestamp(inline.time, inline.format === "R" ? "f" : inline.format))}</time>`;
         case "break":
             return "<br>";
     }

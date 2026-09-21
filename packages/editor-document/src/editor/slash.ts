@@ -9,6 +9,7 @@ import {
 import { Facet, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { emojiCompletions, emojiOptionGlyph } from "./emoji-complete.js";
+import { timestampCommand } from "./timestamp-command.js";
 
 /**
  * Slash commands (§7.1), built on CodeMirror's completion machinery rather than a bespoke popup.
@@ -85,7 +86,8 @@ export const defaultSlashCommands: SlashCommand[] = [
     { id: "code", label: "Code block", keywords: ["fence", "pre"], apply: insert(`\`\`\`\n${CARET}\n\`\`\``) },
     // No table here. A table is a container (`@note/plugin-table`), so inserting one means creating
     // it, which needs the host's `ContainerContext` — the command lives in `embedCommands` instead.
-    { id: "rule", label: "Divider", keywords: ["hr", "horizontal"], apply: insert("---\n") }
+    { id: "rule", label: "Divider", keywords: ["hr", "horizontal"], apply: insert("---\n") },
+    timestampCommand
 ];
 
 /**

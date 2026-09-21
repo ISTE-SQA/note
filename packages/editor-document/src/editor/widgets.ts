@@ -6,7 +6,8 @@ import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
-import { decodeEmbed, encodeEmbed, type EmbedRef } from "@note/editor-model";
+import { decodeEmbed, encodeEmbed, type EmbedRef, type TimestampFormat } from "@note/editor-model";
+import { drawTimestamp } from "../timestamp.js";
 import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
 import { acceptableExport, negotiateExport, type ExportOffer } from "@note/protocol";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
@@ -115,6 +116,30 @@ export class EmojiWidget extends WidgetType {
         span.setAttribute("aria-label", this.name);
         span.textContent = this.char;
         return span;
+    }
+
+    override ignoreEvent(): boolean {
+        return false;
+    }
+}
+
+/** `<t:…>` off the line being edited: the moment in the reader's clock (`timestamp.ts`). */
+export class TimestampWidget extends WidgetType {
+    constructor(
+        private readonly time: number,
+        private readonly format: TimestampFormat
+    ) {
+        super();
+    }
+
+    override eq(other: TimestampWidget): boolean {
+        return other.time === this.time && other.format === this.format;
+    }
+
+    override toDOM(): HTMLElement {
+        const element = document.createElement("time");
+        drawTimestamp(element, this.time, this.format);
+        return element;
     }
 
     override ignoreEvent(): boolean {

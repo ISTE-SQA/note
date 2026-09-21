@@ -621,6 +621,20 @@
     font-weight: normal;
 }
 
+/* `<t:…>` — a pill, as RocketChat draws one (a fuselage `Tag`), so a moment reads as a value rather
+   than as words somebody typed. The tooltip is the exact local time. */
+.note-timestamp {
+    display: inline-block;
+    padding: 0 0.35em;
+    border-radius: calc(var(--radius, 0.625rem) - 4px);
+    background: var(--muted, #f4f4f5);
+    color: var(--foreground, inherit);
+    font-size: 0.925em;
+    line-height: 1.45;
+    white-space: nowrap;
+    cursor: default;
+}
+
 /* Markup that is still visible — the active line. Dimmed so the eye keeps its place in the prose. */
 .cm-note-markup,
 .cm-note-url {

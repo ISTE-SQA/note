@@ -3,6 +3,7 @@ import type { MarkdownConfig, MarkdownExtension, MarkdownParser } from "@lezer/m
 import { Autolink, parser, Strikethrough, TaskList } from "@lezer/markdown";
 import { EMOJI_NAME_LIMIT, matchShortcode } from "./emoji.js";
 import { matchOptions } from "./options.js";
+import { matchTimestamp, TIMESTAMP_LIMIT } from "./timestamp.js";
 import { idSchema } from "@note/protocol";
 
 /**
@@ -11,8 +12,8 @@ import { idSchema } from "@note/protocol";
  * built here; a second dialect anywhere means the editor and the search index slowly disagree about
  * what a document says.
  *
- * Beyond GFM the dialect has two additions, the embed and the emoji shortcode, because every addition
- * is a compatibility commitment to documents already stored.
+ * Beyond GFM the dialect has three additions — the embed, the emoji shortcode and RocketChat's
+ * timestamp — because every addition is a compatibility commitment to documents already stored.
  */
 
 /** `!embed[<containerId>]` with an optional `{key=value,…}` tail. */
@@ -128,6 +129,34 @@ export const EmojiShortcode: MarkdownConfig = {
 const COLON = 58;
 
 /**
+ * `<t:1758441600:R>` — a moment, drawn in the reader's clock (`timestamp.ts`).
+ *
+ * The dialect's third addition, and RocketChat's syntax for the same reason the emoji is: a chat
+ * composer here writes what RocketChat reads. Before `HTMLTag` so that nothing else can claim the `<`;
+ * nothing would today — a one-letter scheme is not an autolink, and `t:` is not a tag name.
+ *
+ * A leaf, like the emoji: the line being edited shows the source, every other line the words.
+ */
+export const Timestamp: MarkdownConfig = {
+    defineNodes: [{ name: "Timestamp" }],
+    parseInline: [
+        {
+            name: "Timestamp",
+            before: "HTMLTag",
+            parse(cx, next, pos) {
+                if (next !== LESS_THAN) {
+                    return -1;
+                }
+                const match = matchTimestamp(cx.slice(pos, Math.min(cx.end, pos + TIMESTAMP_LIMIT)), 0);
+                return match ? cx.addElement(cx.elt("Timestamp", pos, pos + match.to)) : -1;
+            }
+        }
+    ]
+};
+
+const LESS_THAN = 60;
+
+/**
  * Indented code is removed from the dialect.
  *
  * It is the one CommonMark block that has no syntax of its own — four spaces, which is also how a
@@ -158,13 +187,14 @@ const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
  * real one. Nothing here parses it, which is what makes that conversion the only path.
  */
 
-/** GFM minus indented code and tables, plus the embed and emoji. Subset it for a smaller surface (chat compose). */
+/** GFM minus indented code and tables, plus the embed, emoji and timestamp. Subset it for a smaller surface (chat compose). */
 export const noteMarkdownExtensions: MarkdownExtension[] = [
     TaskList,
     Strikethrough,
     Autolink,
     Embed,
     EmojiShortcode,
+    Timestamp,
     NoIndentedCode
 ];
 

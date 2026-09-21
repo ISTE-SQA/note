@@ -29,8 +29,8 @@ function node(source: string, name: string): { from: number; to: number } {
 }
 
 describe("the dialect", () => {
-    it("is gfm plus the embed and emoji, minus indented code and tables", () => {
-        expect(noteMarkdownExtensions).toHaveLength(6);
+    it("is gfm plus the embed, emoji and timestamp, minus indented code and tables", () => {
+        expect(noteMarkdownExtensions).toHaveLength(7);
     });
 
     it("does not parse indented code — four spaces are prose", () => {

@@ -69,6 +69,11 @@ export function inlinesToText(inlines: readonly Inline[]): string {
             case "emoji":
                 text += inline.char;
                 break;
+            // ISO, in UTC: the reader of this has no clock to draw it in — the agent, search, a title
+            // made on the server — and a format with a weekday in it would be the server's time zone.
+            case "timestamp":
+                text += new Date(inline.time).toISOString();
+                break;
             // A line of its own in the words as well: the agent and search read a message as it was written.
             case "break":
                 text += "\n";

@@ -9,7 +9,8 @@ import {
     ImageWidget,
     OrderedMarkWidget,
     RuleWidget,
-    TaskHandleWidget
+    TaskHandleWidget,
+    TimestampWidget
 } from "./widgets.js";
 import type { EmbedRenderer } from "./widgets.js";
 import { syntaxTree } from "@codemirror/language";
@@ -23,7 +24,7 @@ import {
     StateField
 } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { decodeEmbed, emojiNamed, safeUrl, widthTail } from "@note/editor-model";
+import { decodeEmbed, emojiNamed, matchTimestamp, safeUrl, widthTail } from "@note/editor-model";
 import type { SyntaxNodeRef } from "@lezer/common";
 
 /**
@@ -537,6 +538,17 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         if (emoji) {
             out.solid(
                 Decoration.replace({ widget: new EmojiWidget(emoji.char, emoji.name) }).range(node.from, node.to)
+            );
+        }
+        return;
+    }
+
+    if (name === "Timestamp") {
+        // The same bargain as the emoji: the source on the line being edited, the words everywhere else.
+        const match = lineIsActive(state, node.from) ? null : matchTimestamp(state.doc.sliceString(node.from, node.to));
+        if (match) {
+            out.solid(
+                Decoration.replace({ widget: new TimestampWidget(match.time, match.format) }).range(node.from, node.to)
             );
         }
         return;

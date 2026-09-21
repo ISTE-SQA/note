@@ -5,6 +5,7 @@ import { embedRefFromNode } from "./embeds.js";
 import { emojiNamed } from "./emoji.js";
 import { decodeEntities } from "./entities.js";
 import { widthTail } from "./options.js";
+import { matchTimestamp, type TimestampFormat } from "./timestamp.js";
 import { safeUrl } from "./urls.js";
 
 /**
@@ -35,6 +36,8 @@ export type Inline = Span &
         | { kind: "embed"; ref: EmbedRef }
         /** `:tada:` — `name` is the canonical one even when an alternate was written. */
         | { kind: "emoji"; name: string; char: string }
+        /** `<t:…:R>` — `time` in epoch milliseconds (`timestamp.ts`). */
+        | { kind: "timestamp"; time: number; format: TimestampFormat }
         | { kind: "break" }
     );
 
@@ -360,6 +363,12 @@ function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
             const emoji = emojiNamed(source.slice(node.from, node.to));
             return emoji
                 ? { kind: "emoji", ...span, name: emoji.name, char: emoji.char }
+                : { kind: "text", ...span, value: source.slice(node.from, node.to) };
+        }
+        case "Timestamp": {
+            const match = matchTimestamp(source.slice(node.from, node.to));
+            return match
+                ? { kind: "timestamp", ...span, time: match.time, format: match.format }
                 : { kind: "text", ...span, value: source.slice(node.from, node.to) };
         }
         case "HardBreak":

@@ -52,6 +52,7 @@
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",
         "@vue/tsconfig": "^0.9.1",
+        "chrono-node": "^2.10.1",
         "loro-crdt": "^1.14.1",
         "vue": "^3.5.41",
         "vue-tsc": "^3.3.9"

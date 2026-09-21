@@ -744,6 +744,53 @@ describe("the tools", () => {
         expect(await stored()).toContain("See below.");
     });
 
+    /**
+     * **Whose assistant wrote it, on the frame that carries the bytes** (ADR 0204).
+     *
+     * A window may take back an edit the assistant made into a document it has open, and it may take
+     * back only that: a plugin service mirroring a mail message and a colleague's assistant are
+     * somebody else's writes. Nothing here is stored — the marker is a label on one frame, read as it
+     * arrives and forgotten — which is what keeps undo a per-peer feature with no server state.
+     */
+    it("says whose assistant wrote an edit, on the frame that carries it", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const doc = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Whose write",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+        const hub = app.server.syncHub as unknown as {
+            publishServerUpdate: (id: string, kind: string, payload: Uint8Array, assistantFor?: string) => void;
+        };
+        const original = hub.publishServerUpdate.bind(hub);
+        const published: (string | undefined)[] = [];
+        hub.publishServerUpdate = (id, kind, payload, assistantFor) => {
+            if (id === doc.id) {
+                published.push(assistantFor);
+            }
+            original(id, kind, payload, assistantFor);
+        };
+        try {
+            await registry.get("edit_container")!.run(asUser(owner.id), {
+                containerId: doc.id,
+                fields: { content: "A line the assistant wrote." }
+            });
+            await registry.get("edit_document")!.run(asUser(owner.id), {
+                containerId: doc.id,
+                edits: [{ find: "A line", replace: "The line" }]
+            });
+            // The same writer, for a plugin service filling a container it mirrored: nobody's undo.
+            await app.server.contentWriter.apply(doc.id, "Mirrored.", "replace");
+        } finally {
+            hub.publishServerUpdate = original;
+        }
+
+        expect(published).toEqual([owner.id, owner.id, undefined]);
+    });
+
     // A reference is an ordinary thing to write into a page, and for one day it was not: ADR 0159 had
     // `create_container` rewrite one as a markdown link and `edit_document` refuse to introduce one.
     // ADR 0176 puts the badge back in the editor, so the agent may write what a person can drop.

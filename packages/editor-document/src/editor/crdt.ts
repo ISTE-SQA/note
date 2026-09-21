@@ -2,7 +2,16 @@ import { Annotation, EditorSelection, Prec, type ChangeSpec, type Extension } fr
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, keymap, type Command, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import type { Cursor, LoroDoc, LoroEventBatch, LoroText } from "loro-crdt";
-import { hubFor, pageRootOf, scopeFor, type PageScope, type UndoHub, type UndoParticipant } from "./undo-scope.js";
+import { stepFor, type IncomingChange } from "./incoming-undo.js";
+import {
+    hubFor,
+    incomingWrite,
+    pageRootOf,
+    scopeFor,
+    type PageScope,
+    type UndoHub,
+    type UndoParticipant
+} from "./undo-scope.js";
 
 /**
  * The binding between a CodeMirror view and a Loro text container: the CRDT *is* the document.
@@ -76,6 +85,8 @@ function loroSync(doc: LoroDoc, text: (doc: LoroDoc) => LoroText): Extension {
 
 class SyncBinding implements PluginValue {
     private readonly unsubscribe: () => void;
+    /** So a step captured here does not dispatch into a view that has since been taken down. */
+    private destroyed = false;
     /**
      * What this binding stamps on its own commits.
      *
@@ -114,9 +125,15 @@ class SyncBinding implements PluginValue {
                 return;
             }
             const changes = changesOf(event, this.text(this.doc));
-            if (changes.length > 0) {
-                this.view.dispatch({ changes, annotations: loroChanges.of("remote") });
+            if (changes.length === 0) {
+                return;
             }
+            // **Before the dispatch, because the view still holds the text as it was**, and what was
+            // removed is only there. See {@link noteIncoming}.
+            if (event.by === "import") {
+                this.noteIncoming(changes);
+            }
+            this.view.dispatch({ changes, annotations: loroChanges.of("remote") });
         });
     }
 
@@ -141,7 +158,47 @@ class SyncBinding implements PluginValue {
         this.doc.commit({ origin: this.origin });
     }
 
+    /**
+     * Remembers an arriving write as something this page can take back — when it is one (ADR 0204).
+     *
+     * The rule, and the whole of it: **the assistant's writes, into a container this window has open,
+     * and nothing else.** A colleague typing, a mail mirror filling a message and another person's
+     * assistant all arrive here as ordinary remote edits and stay that way, because Ctrl-Z reaching
+     * somebody else's work is the one thing per-peer undo exists to prevent. The shell is what knows
+     * the difference — it reads the frame that carried the bytes — and `asIncoming` is how it says so.
+     *
+     * Without a page there is nowhere to put the step: a composer, an editor in a test. Those keep the
+     * behaviour they had, which is that an incoming write is simply somebody else's.
+     */
+    private noteIncoming(changes: readonly IncomingChange[]): void {
+        // Asked of an `import` only, by the caller. A local commit made *during* one — an extension
+        // reacting to the change this is about to draw — is this peer's own work and the document's
+        // own manager already has it.
+        if (incomingWrite() === undefined) {
+            return;
+        }
+        const scope = scopeFor(pageRootOf(this.view.contentDOM));
+        if (!scope) {
+            return;
+        }
+        const step = stepFor(
+            this.doc,
+            () => this.text(this.doc),
+            changes,
+            this.view.state.doc,
+            (at) => {
+                if (!this.destroyed) {
+                    this.view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+                }
+            }
+        );
+        if (step) {
+            scope.noteStep(step);
+        }
+    }
+
     destroy(): void {
+        this.destroyed = true;
         this.unsubscribe();
     }
 }
@@ -343,8 +400,8 @@ function derivedSelection(changes: ChangeSpec[]): EditorSelection | undefined {
  * Positions are in the document *before* the change, which is what a `ChangeSpec` means: `retain` and
  * `delete` walk that document forward, and an insertion does not move it.
  */
-function changesOf(event: LoroEventBatch, text: LoroText): ChangeSpec[] {
-    const changes: ChangeSpec[] = [];
+function changesOf(event: LoroEventBatch, text: LoroText): IncomingChange[] {
+    const changes: IncomingChange[] = [];
     for (const { diff, target } of event.events) {
         if (diff.type !== "text" || target !== text.id) {
             continue;

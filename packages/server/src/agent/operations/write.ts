@@ -115,7 +115,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                 ctx.own.add(created.id);
 
                 if (fields.content) {
-                    await writeMarkdown(deps, created.id, created.type, fields.content, "replace");
+                    await writeMarkdown(deps, ctx.userId, created.id, created.type, fields.content, "replace");
                 }
                 /*
                  * `title` is never actually ignored, so it is never reported as ignored.
@@ -195,11 +195,11 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                     changed.push(...Object.keys(fields.config));
                 }
                 if (fields.content !== undefined) {
-                    await writeMarkdown(deps, containerId, container.type, fields.content, "replace");
+                    await writeMarkdown(deps, ctx.userId, containerId, container.type, fields.content, "replace");
                     changed.push("content");
                 }
                 if (fields.append !== undefined) {
-                    await writeMarkdown(deps, containerId, container.type, fields.append, "append");
+                    await writeMarkdown(deps, ctx.userId, containerId, container.type, fields.append, "append");
                     changed.push("append");
                 }
                 if (changed.length === 0) {
@@ -590,9 +590,13 @@ async function title(deps: OperationDeps, containerId: string): Promise<string> 
  * platform writes `document@1` and nothing else (ADR 0001) — is stated once, there.
  *
  * The permission check is not repeated here because the caller has already made one.
+ *
+ * `assistantFor` rides along on the frame this produces: a window with the document open may take this
+ * edit back with Ctrl-Z, and only this window's own person's assistant qualifies (ADR 0204).
  */
 async function writeMarkdown(
     deps: OperationDeps,
+    userId: string,
     containerId: string,
     type: string,
     content: string,
@@ -601,7 +605,7 @@ async function writeMarkdown(
     if (!(await deps.content.writable(type))) {
         throw new Error(`A ${type} container's content is not markdown; the assistant cannot write it directly.`);
     }
-    return deps.content.apply(containerId, content, mode);
+    return deps.content.apply(containerId, content, mode, { assistantFor: userId });
 }
 
 /** Exported for the tests, which assert the escalation table rather than re-deriving it. */

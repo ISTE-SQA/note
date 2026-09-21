@@ -71,6 +71,37 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
 export type BinaryHeader = z.infer<typeof binaryHeaderSchema>;
 
 /**
+ * The `origin` the server puts on an update it wrote **itself** — and the one thing a browser reads
+ * back out of it.
+ *
+ * It was `server:<instanceId>` and nothing more, for one reason: a browser must not mistake relayed
+ * bytes for the echo of its own. That is still all a client needs to keep its version vectors honest.
+ *
+ * `assistantFor` is the second reason, and it exists for undo (ADR 0204). A window may take back a
+ * write the assistant made into a document it has open, and it may take back **only** that: a mail
+ * mirror filling a message, a wiki sync, a colleague's assistant working in the same document are all
+ * somebody else's edits, and Ctrl-Z that reaches them is the one thing per-peer undo exists to
+ * prevent. Neither of those can be told from the other by the bytes, so the writer says which it is.
+ *
+ * It names the person the assistant acted for rather than saying `assistant`, because "was this mine"
+ * is the question the window actually asks. Nothing is disclosed by it that presence does not already
+ * carry: the frame only reaches subscribers of the document, and a `state` frame names the userId of
+ * everyone editing it.
+ */
+export function serverWriteOrigin(instanceId: string, assistantFor?: string): string {
+    return assistantFor === undefined ? `server:${instanceId}` : `server:${instanceId}:assistant:${assistantFor}`;
+}
+
+/** The person an assistant's write was made for, or `undefined` for every other kind of update. */
+export function assistantWriteFor(origin: string | undefined): string | undefined {
+    if (origin === undefined || !origin.startsWith("server:")) {
+        return undefined;
+    }
+    const marker = origin.indexOf(":assistant:");
+    return marker === -1 ? undefined : origin.slice(marker + ":assistant:".length) || undefined;
+}
+
+/**
  * What an encoder passes in: `kind` is defaulted by the schema, so a caller that only ever means the
  * content document does not have to say so. The decoded header always carries it.
  */

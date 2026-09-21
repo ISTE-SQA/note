@@ -1,7 +1,10 @@
 import { connection, type ConnectionState } from "@/lib/connection";
 import { logger } from "@/lib/logger";
+import { currentUser } from "@/state/auth";
+import { asIncoming } from "@note/editor-document/undo";
 import type { DocumentHandle, PresenceHandle, PresencePeer } from "@note/plugin-api";
 import {
+    assistantWriteFor,
     decodeVersion,
     encodeBinaryFrame,
     encodeVersion,
@@ -452,7 +455,7 @@ export class DocumentStore {
             this.flush(entry);
         }
         try {
-            entry.doc.import(frame.payload);
+            this.applying(frame, () => entry.doc.import(frame.payload));
         } catch (error) {
             logger.warn(`could not apply a CRDT update for ${entry.containerId}`, error);
             return;
@@ -463,6 +466,29 @@ export class DocumentStore {
             entry.synced = true;
         }
         this.notify(entry);
+    }
+
+    /**
+     * Applies the bytes, saying what they are while they land — **the assistant's, or nothing**.
+     *
+     * An editor may let you take back an edit the assistant wrote into a document you have open
+     * (ADR 0204), and the provenance can only come from here: Loro raises an imported change with an
+     * empty origin and no argument to `import` would fill one in, so the frame that carried the bytes
+     * is the only thing that knows. `asIncoming` holds the answer for exactly as long as the import
+     * runs, which is when the editors bound to this document are drawing it.
+     *
+     * **Only this window's own person's assistant.** Another person's assistant working in a document
+     * we share is somebody else's edit and arrives here as one, which is the same rule that keeps
+     * Ctrl-Z off a colleague's typing.
+     */
+    private applying(frame: BinaryFrame, apply: () => void): void {
+        const origin = frame.header.type === "update" ? frame.header.origin : undefined;
+        const assistantFor = assistantWriteFor(origin);
+        if (assistantFor !== undefined && assistantFor === currentUser.value?.id) {
+            asIncoming("assistant", apply);
+            return;
+        }
+        apply();
     }
 
     /**

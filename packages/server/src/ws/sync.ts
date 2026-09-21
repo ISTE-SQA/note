@@ -3,6 +3,7 @@ import {
     decodeVersion,
     encodeBinaryFrame,
     encodeVersion,
+    serverWriteOrigin,
     type DocKind,
     type PresenceFrame,
     type PresenceUpdate,
@@ -677,10 +678,16 @@ export class SyncHub {
      * It takes the same two steps a client update does: the local subscribers, then the bus for the
      * other instances. The `origin` is this instance rather than a client id, which is what stops a
      * browser from mistaking the bytes for its own echo and skipping them.
+     *
+     * `assistantFor` names the person whose assistant wrote it, when one did, and is how a window
+     * knows it may take this edit back with Ctrl-Z (ADR 0204). It is the only thing the server does
+     * for undo and it is a label on a frame: nothing is stored, nothing is remembered between calls,
+     * and a window that never asks is unaffected.
      */
-    publishServerUpdate(containerId: string, kind: DocKind, payload: Uint8Array): void {
-        this.fanOutUpdate(containerId, kind, payload, `server:${this.bus.instanceId}`, undefined);
-        this.bus.publish(topics.update, { containerId, kind, origin: `server:${this.bus.instanceId}` }, payload);
+    publishServerUpdate(containerId: string, kind: DocKind, payload: Uint8Array, assistantFor?: string): void {
+        const origin = serverWriteOrigin(this.bus.instanceId, assistantFor);
+        this.fanOutUpdate(containerId, kind, payload, origin, undefined);
+        this.bus.publish(topics.update, { containerId, kind, origin }, payload);
     }
 
     private fanOutUpdate(

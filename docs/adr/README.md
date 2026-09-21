@@ -234,3 +234,4 @@ Nothing outstanding.
 | [0201](0201-a-page-collects-the-picture-it-stops-holding.md)                   | A page collects the picture it stops holding                                                             | superseded |
 | [0202](0202-a-page-collects-its-parts-when-the-text-lets-go.md)                | A page collects its parts when its text lets go of them                                                  | accepted   |
 | [0203](0203-undo-is-a-stack-in-the-window.md)                                  | Undo is a stack in the window, and the server holds no state for it                                      | accepted   |
+| [0204](0204-the-assistants-edit-is-yours-to-take-back.md)                      | The assistant's edit into a document you have open is yours to take back                                 | accepted   |

@@ -5,9 +5,11 @@ import {
     adminPassword,
     createContainer,
     expandRow,
+    resetWorkspaces,
     revealRow,
     testsRoot,
-    testsRootId
+    testsRootId,
+    type Admin
 } from "./fixtures.js";
 
 /**
@@ -43,6 +45,24 @@ function row(page: Page, title: string) {
 
 function rows(page: Page, title: string) {
     return page.getByRole("treeitem", { name: title, exact: true });
+}
+
+/**
+ * Which provider the server under test is running: the assistant test below describes the mock one.
+ *
+ * Anything other than a plain answer counts as "not the mock", the request failing included — a
+ * gateway that is down answers the question by not answering it, and that is the same news.
+ */
+async function providerName(admin: Admin): Promise<string> {
+    try {
+        const response = await admin.api.get("/api/agent/models", {
+            headers: { authorization: `Bearer ${admin.token}` },
+            timeout: 10_000
+        });
+        return response.ok() ? ((await response.json()) as { provider: string }).provider : `unavailable`;
+    } catch {
+        return "unavailable";
+    }
 }
 
 test.describe("taking a change to the tree back", () => {
@@ -267,5 +287,88 @@ test.describe("taking a change to the tree back", () => {
         // Nothing happens, and nothing is claimed to have happened.
         await expect(row(page, after)).toBeVisible();
         await expect(rows(page, before)).toHaveCount(0);
+    });
+
+    /**
+     * **What the assistant wrote into a document you are looking at** (ADR 0204).
+     *
+     * Not "undo the assistant's turn", which is a different and worse feature: this is one edit, into
+     * one container this window has open, taken back by the same keystroke that takes back the
+     * sentence you typed before it — and in the same order, which is the half a unit test cannot see.
+     *
+     * The write arrives as the server's peer, so Loro's own per-peer undo cannot touch it and the step
+     * is built out of the change itself. What proves it landed as an ordinary edit of *this* peer is
+     * the **server's** copy afterwards: an undo that only redrew the screen would leave the
+     * assistant's line in the document for the next window to open.
+     */
+    test("takes back what the assistant wrote into a document that is open", async ({ page }) => {
+        const admin = await adminApi();
+        const provider = await providerName(admin);
+        test.skip(provider !== "mock", `this server runs "${provider}"; start it with LLM_PROVIDER=mock`);
+
+        const stamp = Date.now();
+        const title = `Undo assistant ${stamp}`;
+        const written = `Written by the assistant ${stamp}.`;
+        const mine = `Mine ${stamp}.`;
+        const id = await createContainer(admin, await testsRootId(admin), "document", title);
+        const sourceOnTheServer = async (): Promise<string> => {
+            const response = await admin.api.get(`/api/containers/${id}/text`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { text: string }).text;
+        };
+
+        await signIn(page);
+        // Nothing this file opened earlier, and nothing this browser remembers: a restored layout
+        // wins over `goto`, and "the document" below has to be the only thing open that is not the
+        // conversation.
+        await resetWorkspaces(page, admin);
+        await page.goto(`/c/${id}`);
+        await expect(page.locator(".cm-content").first()).toBeVisible({ timeout: 20_000 });
+
+        // **The agent first, and then the typing.** Opening it puts the document in a column beside
+        // the conversation, which re-mounts the view — and a page's order of steps is that view's
+        // (ADR 0084 keys it by the element). Typing afterwards is the sequence this test is about.
+        await page.getByTestId("corner-agent").click();
+        const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");
+        await expect(panel).toBeVisible();
+        await panel.getByTestId("agent-new").click();
+
+        const content = page
+            .locator("[data-testid=layout-instance][data-visible]:not([data-kind=chat]) .cm-content")
+            .first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.type(mine);
+        await expect(content).toContainText(mine);
+
+        // `append <id> <text>` is the mock provider's way of making one edit_container call with no
+        // model in the loop; changing anything asks first (ADR 0035), and this is a change.
+        await panel.getByTestId("agent-composer").locator(".cm-content").click();
+        await page.keyboard.type(`append ${id} ${written}`);
+        await page.keyboard.press("Enter");
+        await expect(panel.getByTestId("agent-approval")).toBeVisible({ timeout: 30_000 });
+        await panel.getByTestId("agent-approval-approve").click();
+        await expect(content).toContainText(written, { timeout: 30_000 });
+
+        // And now the keystroke, where the person is looking: in the document, not in the chat.
+        await content.click();
+        await page.keyboard.press("Control+z");
+        await expect(content).not.toContainText(written, { timeout: 15_000 });
+        await expect(content).toContainText(mine);
+        // The server's copy, not the screen's: this is an edit of this peer like any other.
+        await expect.poll(sourceOnTheServer, { timeout: 15_000 }).not.toContain(written);
+
+        // One order, whoever did it: the next press takes back what this peer typed before it.
+        await page.keyboard.press("Control+z");
+        await expect(content).not.toContainText(mine, { timeout: 15_000 });
+
+        // And back up the same order — the assistant's line included.
+        await page.keyboard.press("Control+Shift+Z");
+        await expect(content).toContainText(mine, { timeout: 15_000 });
+        await page.keyboard.press("Control+Shift+Z");
+        await expect(content).toContainText(written, { timeout: 15_000 });
+        await expect.poll(sourceOnTheServer, { timeout: 15_000 }).toContain(written);
+        await admin.api.dispose();
     });
 });

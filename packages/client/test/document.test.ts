@@ -3,14 +3,27 @@ import type { ConnectionState } from "@/lib/connection";
 import {
     decodeBinaryFrame,
     encodeVersion,
+    serverWriteOrigin,
     type BinaryFrame,
     type BinaryHeader,
     type ClientMessage,
     type ServerMessage
 } from "@note/protocol";
+import { incomingWrite } from "@note/editor-document/undo";
 import { LoroDoc } from "loro-crdt";
 import { ref, type Ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Who is signed in, for the one question this store asks about a frame: was that assistant mine?
+ *
+ * The rest of the module is left alone — `lib/connection` is built from its API client, and a bare
+ * stub here takes the socket out with it.
+ */
+vi.mock("@/state/auth", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    currentUser: { value: { id: "me" } }
+}));
 
 /**
  * The client's CRDT transport, driven through a fake socket. What is worth testing here is not that
@@ -297,6 +310,52 @@ describe("remote updates", () => {
         );
         expect(first.handle.doc.getText("body").toString()).toBe("");
         expect(second.handle.doc.getText("body").toString()).toBe("only here");
+    });
+});
+
+/**
+ * **Whose write is arriving** — the one thing this store says about an update beyond its bytes.
+ *
+ * An editor may let a person take back an edit the assistant wrote into a document they have open
+ * (ADR 0204), and the provenance cannot come from the CRDT: Loro raises an imported change with an
+ * empty origin and no argument to `import` would fill one in. So it comes from the frame, and this is
+ * where the two meet. The assertions are what an editor sees *while the change is landing*, because
+ * that is the only moment the answer exists.
+ */
+describe("who wrote an arriving update", () => {
+    /** A peer of its own each time: the same ops from the same peer twice are an import of nothing. */
+    let peers = 20;
+
+    function applyingAs(origin: string): (string | undefined)[] {
+        const lease = store.open(containerId);
+        transport.acknowledge(containerId);
+        const seen: (string | undefined)[] = [];
+        lease.handle.doc.subscribe(() => seen.push(incomingWrite()));
+
+        const peer = remotePeer((peers += 1));
+        transport.deliverBinary(
+            { channel: "sync", type: "update", containerId, kind: "content", origin },
+            peer.type(`a sentence from ${peers}`)
+        );
+        return seen;
+    }
+
+    it("says so while the assistant's own write lands", () => {
+        expect(applyingAs(serverWriteOrigin("note-1", "me"))).toEqual(["assistant"]);
+        // And not a moment longer: nothing after the import may read it as provenance.
+        expect(incomingWrite()).toBeUndefined();
+    });
+
+    it("says nothing about somebody else's assistant", () => {
+        // A document two people share. Their assistant's edit is their work, and Ctrl-Z here must not
+        // reach it — the same rule that keeps it off a colleague's typing.
+        expect(applyingAs(serverWriteOrigin("note-1", "somebody-else"))).toEqual([undefined]);
+    });
+
+    it("says nothing about the server's other writes, or another tab's", () => {
+        // A mail mirror filling a message, a wiki sync, a projection: the server, but nobody's undo.
+        expect(applyingAs(serverWriteOrigin("note-1"))).toEqual([undefined]);
+        expect(applyingAs("another-tab")).toEqual([undefined]);
     });
 });
 

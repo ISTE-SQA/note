@@ -20,6 +20,10 @@
             "types": "./src/editor/crdt.ts",
             "import": "./src/editor/crdt.ts"
         },
+        "./undo": {
+            "types": "./src/editor/undo-scope.ts",
+            "import": "./src/editor/undo-scope.ts"
+        },
         "./style.css": "./src/style.css"
     },
     "files": [

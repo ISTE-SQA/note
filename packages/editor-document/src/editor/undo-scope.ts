@@ -60,9 +60,40 @@ import { UndoManager } from "loro-crdt";
  */
 export const SETUP_ORIGIN = "note-setup";
 
+/**
+ * The origin on the commit a step makes when it takes back a write **this peer did not make** — an
+ * edit the assistant wrote into a document you have open (ADR 0204).
+ *
+ * Such a step is an ordinary local edit as far as Loro is concerned: it deletes the assistant's
+ * sentence and puts back what stood there, as operations of this peer. So without this prefix the
+ * document's own `UndoManager` would record it as a new thing that happened, the redo that should put
+ * the assistant's sentence back would be cleared by the very undo that took it away, and Ctrl-Z would
+ * alternate between two states for ever. It is the same exclusion {@link SETUP_ORIGIN} exists for, for
+ * the same reason: a write that is bookkeeping rather than typing.
+ */
+export const FOREIGN_ORIGIN = "note-foreign";
+
+/**
+ * A step on a page's stack: something that can be run in a direction, and says so when it cannot.
+ *
+ * **`false` is the important half.** A step can be stale — a document whose editors were unmounted, a
+ * manager whose history was trimmed, an incoming edit somebody else has since taken back — and one
+ * that answers `false` has nothing to give, so {@link PageScope.step} drops it and tries the one
+ * below rather than stopping dead.
+ *
+ * Two things implement it: {@link UndoHub}, which is text this peer typed, and the step an incoming
+ * write leaves behind (`incoming-undo.ts`). The scope does not know the difference, and that is the
+ * point of the interface — one order per page, whatever the steps in it are made of.
+ */
+export interface UndoStep {
+    run(action: "undo" | "redo", scope: PageScope | undefined): boolean;
+}
+
 interface Registries {
     hubs: WeakMap<LoroDoc, UndoHub>;
     scopes: WeakMap<Element, PageScope>;
+    /** See {@link asIncoming}: set only for the duration of one `import`, never across a tick. */
+    incoming?: IncomingWrite;
 }
 
 const REGISTRY = "__noteUndoRegistry__";
@@ -70,6 +101,42 @@ const REGISTRY = "__noteUndoRegistry__";
 function registries(): Registries {
     const global = globalThis as unknown as Record<string, Registries | undefined>;
     return (global[REGISTRY] ??= { hubs: new WeakMap(), scopes: new WeakMap() });
+}
+
+/**
+ * What an arriving update is, when it is something the window may take back.
+ *
+ * One value, deliberately. It is **not** a provenance channel for edits in general: a colleague's
+ * typing, a mirror's write and another person's assistant all arrive here as nothing at all, because
+ * Ctrl-Z reaching somebody else's work is the one thing per-peer undo exists to prevent.
+ */
+export type IncomingWrite = "assistant";
+
+/**
+ * Applies an update that arrived from the server, saying what it is while it lands.
+ *
+ * The shell calls this around `doc.import`, because **Loro cannot carry the answer**: an imported
+ * change raises an event with `by: "import"` and an empty origin, and there is no argument to `import`
+ * that would fill it in. The bytes themselves say who committed them at the CRDT level (the server's
+ * peer) and nothing about whose behalf that was on, which is the question undo asks. So the provenance
+ * comes from the frame that carried them, and this is the one place the two meet.
+ *
+ * Synchronous, and narrow on purpose: Loro delivers subscriptions *during* `import`, so the value is
+ * readable exactly by the editors drawing this change and by nobody afterwards.
+ */
+export function asIncoming<T>(source: IncomingWrite, apply: () => T): T {
+    const registry = registries();
+    registry.incoming = source;
+    try {
+        return apply();
+    } finally {
+        registry.incoming = undefined;
+    }
+}
+
+/** What the update currently being applied is, or `undefined` outside {@link asIncoming}. */
+export function incomingWrite(): IncomingWrite | undefined {
+    return registries().incoming;
 }
 
 /**
@@ -97,7 +164,7 @@ export interface UndoParticipant {
  * the work. `active` is the last editor to have changed the document, which is the right answer
  * during the push that change causes; focus is the tie-breaker for everything else.
  */
-export class UndoHub {
+export class UndoHub implements UndoStep {
     readonly manager: UndoManager;
     private readonly participants = new Set<UndoParticipant>();
     private active: UndoParticipant | undefined;
@@ -115,7 +182,7 @@ export class UndoHub {
     constructor(doc: LoroDoc, mergeInterval: number) {
         this.manager = new UndoManager(doc, {
             mergeInterval,
-            excludeOriginPrefixes: [SETUP_ORIGIN],
+            excludeOriginPrefixes: [SETUP_ORIGIN, FOREIGN_ORIGIN],
             onPush: () => {
                 if (!this.running) {
                     this.active?.scope()?.noteStep(this);
@@ -182,20 +249,24 @@ export class UndoHub {
 }
 
 /**
- * The order of steps on one page: which document each of them landed in, most recent last.
+ * The order of steps on one page: who can reverse each of them, most recent last.
  *
- * It holds hubs rather than operations, and that division is the whole reason this is small. What an
- * undo *does* stays where it was — a document's own manager, undoing this peer's operations and
- * leaving a colleague's alone, with the caret carried on Loro cursors. All the scope knows is that the
- * last thing that happened on this page happened over there.
+ * It holds {@link UndoStep}s rather than operations, and that division is the whole reason this is
+ * small. What an undo *does* stays where it was — a document's own manager, undoing this peer's
+ * operations and leaving a colleague's alone, with the caret carried on Loro cursors. All the scope
+ * knows is that the last thing that happened on this page happened over there.
+ *
+ * The interface rather than the hub, since ADR 0204: an edit the assistant wrote into a document you
+ * have open is a step on this page too, and it is not a Loro undo manager — it is one replacement in
+ * the text, anchored where it landed. The order is the point, and it is one order.
  */
 export class PageScope {
-    private readonly undone: UndoHub[] = [];
-    private readonly redone: UndoHub[] = [];
+    private readonly undone: UndoStep[] = [];
+    private readonly redone: UndoStep[] = [];
 
     /** A new edit: it goes on top, and everything that had been undone is no longer reachable. */
-    noteStep(hub: UndoHub): void {
-        this.undone.push(hub);
+    noteStep(step: UndoStep): void {
+        this.undone.push(step);
         this.redone.length = 0;
     }
 
@@ -212,10 +283,10 @@ export class PageScope {
         const from = action === "undo" ? this.undone : this.redone;
         const to = action === "undo" ? this.redone : this.undone;
         while (from.length > 0) {
-            const hub = from[from.length - 1]!;
-            if (hub.run(action, this)) {
+            const step = from[from.length - 1]!;
+            if (step.run(action, this)) {
                 from.pop();
-                to.push(hub);
+                to.push(step);
                 return true;
             }
             from.pop();

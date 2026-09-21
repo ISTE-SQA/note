@@ -25,7 +25,19 @@ export interface ContentWriterDeps {
     acl: AclService;
     types: ContainerTypeRegistry;
     /** Publishes the resulting update to open sockets, so the change is live rather than on reload. */
-    publish: (containerId: string, payload: Uint8Array) => void;
+    publish: (containerId: string, payload: Uint8Array, assistantFor?: string) => void;
+}
+
+/**
+ * Who is writing, for the frame that carries the result to the windows watching the document.
+ *
+ * The one case that has an answer is the assistant: a window may take back an edit the assistant made
+ * into a document it has open, and it may take back only that (ADR 0204). A plugin service mirroring a
+ * mail message passes nothing, which is what every other write here is.
+ */
+export interface WriteBy {
+    /** The person whose assistant made this write, when one did. */
+    assistantFor?: string;
 }
 
 const markdownSchema = "document@1";
@@ -91,7 +103,7 @@ export class ContentWriter {
      * know the type, which is the agent's tools and nothing else. Kept separate so that "who may do
      * this" and "what it does" do not have to be answered in the same place twice.
      */
-    async apply(containerId: string, content: string, mode: "replace" | "append"): Promise<number> {
+    async apply(containerId: string, content: string, mode: "replace" | "append", by: WriteBy = {}): Promise<number> {
         const applied = await this.deps.crdt.mutate(containerId, "content", (doc) => {
             const text = doc.getText("content");
             if (mode === "replace") {
@@ -105,7 +117,7 @@ export class ContentWriter {
             }
         });
         if (applied) {
-            this.deps.publish(containerId, applied.payload);
+            this.deps.publish(containerId, applied.payload, by.assistantFor);
         }
         return content.length;
     }
@@ -120,7 +132,8 @@ export class ContentWriter {
      */
     async edit(
         containerId: string,
-        edits: readonly TextEdit[]
+        edits: readonly TextEdit[],
+        by: WriteBy = {}
     ): Promise<{ result: string; changed: { from: number; to: number }[] }> {
         let refused: string | undefined;
         let outcome: { result: string; changed: { from: number; to: number }[] } = { result: "", changed: [] };
@@ -140,7 +153,7 @@ export class ContentWriter {
             throw badRequest(refused);
         }
         if (applied) {
-            this.deps.publish(containerId, applied.payload);
+            this.deps.publish(containerId, applied.payload, by.assistantFor);
         }
         return outcome;
     }

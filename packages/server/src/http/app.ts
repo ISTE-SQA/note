@@ -410,7 +410,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         crdt,
         acl,
         types: containerTypes,
-        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
+        publish: (containerId, payload, assistantFor) =>
+            sync.publishServerUpdate(containerId, "content", payload, assistantFor)
     });
     server.decorate("contentWriter", contentWriter);
     // What was said in a chat, written into documents (ADR 0051). Attached rather than injected

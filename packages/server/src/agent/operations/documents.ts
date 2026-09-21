@@ -227,7 +227,7 @@ export function documentOperations(deps: OperationDeps): Operation[] {
                 const containerId = requireId(args.containerId);
                 const edits = readEdits(args.edits);
                 const container = await markdownContainer(ctx, containerId, "edit");
-                const { result, changed } = await deps.content.edit(containerId, edits);
+                const { result, changed } = await deps.content.edit(containerId, edits, { assistantFor: ctx.userId });
 
                 // What the changed lines say now, numbered as read_document numbers them, so the model
                 // can see the edit landed where it meant — and has the new text if it edits again.

@@ -238,3 +238,4 @@ Nothing outstanding.
 | [0205](0205-a-pages-undo-order-outlives-its-view.md)                           | A page's undo order belongs to the page, not to the view drawing it                                      | accepted   |
 | [0206](0206-what-a-page-derives-is-placed-like-anything-else.md)               | What a page derives is placed like anything else                                                         | accepted   |
 | [0207](0207-a-socket-message-is-stored-as-it-arrived.md)                       | A message off the socket is stored as it arrived                                                         | accepted   |
+| [0208](0208-a-tab-has-a-history.md)                                            | A tab has a history, and a narrow view reads in one column                                               | accepted   |

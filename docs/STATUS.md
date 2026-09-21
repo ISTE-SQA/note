@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-21, late — a tab has a history; narrow mail, chat and calendar stay in their tab (ADR 0208).**
+
+Wiki links are followed in the same tab. The strip shows ← → once a tab has somewhere to go, and
+`Alt+←`/`Alt+→` and the mouse's back and forward buttons do the same. A mail folder or chat server too
+narrow to split now shows one column with back instead of opening a tab. The mail account below 420px
+swaps its rail for a folder menu. The calendar below 480px opens an event in the tab instead of the
+card. Checked in a real browser at 1280 and 390 wide, and against the calendar, chat and plugins e2e
+specs.
+
+**Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
+and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window
+wants it as a drawer over the panes.
+
 **2026-09-21, evening — mail still out of order on cluster6; fixed, not yet released.**
 
 Diagnosed from the service log and read-only queries the user ran: the conversation repair looped

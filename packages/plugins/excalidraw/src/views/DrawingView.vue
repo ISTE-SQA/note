@@ -384,7 +384,7 @@ onBeforeUnmount(
                 // Deleted between the search and the click, or a rendering with no editor in it.
                 return false;
             }
-            api.scrollToContent(element, { fitToContent: true, animate: true });
+            api.setViewport({ target: element, fit: "contain", animation: true });
             api.updateScene({ appState: { selectedElementIds: { [elementId]: true } } });
             return true;
         }

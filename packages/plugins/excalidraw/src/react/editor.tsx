@@ -162,7 +162,11 @@ function Editor(options: EditorOptions): JSX.Element {
 
     return (
         <Excalidraw
-            excalidrawAPI={(instance) => {
+            // Handed `null` when the editor goes away; nothing here keeps a handle past that.
+            onExcalidrawAPI={(instance) => {
+                if (!instance) {
+                    return;
+                }
                 setApi(instance);
                 options.onApi(instance);
             }}

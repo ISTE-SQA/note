@@ -95,6 +95,14 @@
     border-radius: var(--radius);
 }
 
+/*
+ * …except the phone's row above the toolbar (undo, redo, and the selection's actions), which is an
+ * island only in name: no fill and no shadow, so a border drew an empty box across the canvas.
+ */
+.excalidraw.excalidraw .Island.mobile-shape-actions {
+    border: 0;
+}
+
 .excalidraw.excalidraw .dropdown-menu-container,
 .excalidraw.excalidraw .picker,
 .excalidraw.excalidraw .Stack.popover,

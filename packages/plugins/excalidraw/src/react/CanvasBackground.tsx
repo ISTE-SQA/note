@@ -56,6 +56,9 @@ export function CanvasBackground({ api }: { api: ExcalidrawImperativeAPI | undef
                             data-testid={`canvas-background-${pick.colour}`}
                             className={[
                                 "color-picker__button",
+                                // Every pick is a pale paper, and Paper is white on a white menu:
+                                // Excalidraw draws the hairline only for a swatch that asks for it.
+                                "has-outline",
                                 pick.colour === colour ? "active" : "",
                                 pick.colour === TRANSPARENT ? "is-transparent" : ""
                             ]

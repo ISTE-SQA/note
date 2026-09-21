@@ -46,7 +46,8 @@ import {
     findContainer,
     findContainers,
     listChildrenPage,
-    placeWritten
+    placeWritten,
+    restore as restoreContainer
 } from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
@@ -708,6 +709,16 @@ const containerApi: ContainerApi = {
     },
     async remove(id) {
         await api.deleteContainer(id);
+        dropContainer(id);
+    },
+    async collect(id, from) {
+        return api.collectContainer(id, from);
+    },
+    async restore(id) {
+        await restoreContainer(id);
+    },
+    async purge(id) {
+        await api.purgeContainer(id);
         dropContainer(id);
     },
     /**

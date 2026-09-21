@@ -123,7 +123,9 @@ test.describe("a picture in a page", () => {
         await expect(card).toHaveAttribute("data-note-embed-size", "natural");
         await expect(card).toHaveAttribute("data-note-embed-aspect", "");
         await expect(card.locator(".note-embedded-head")).toHaveCount(0);
-        expect(Math.round((await card.boundingBox())!.width)).toBe(320);
+        // Polled: the frame is the picture's own size, and the picture has one only once it has
+        // arrived and been laid out.
+        await expect.poll(async () => Math.round((await card.boundingBox())!.width), { timeout: 15_000 }).toBe(320);
 
         /*
          * **It rounds its own corners**, because the ring drawn around a selected embed is rounded
@@ -212,6 +214,16 @@ test.describe("a picture in a page", () => {
         await page.keyboard.press("Control+End");
         await pasteAPicture(content);
         await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+        /*
+         * One more keystroke, and it is not padding.
+         *
+         * The re-filing happens when the server settles the document and looks at where each embed
+         * sits among the headings, and the paste's own settle can run *before* the embed reaches it —
+         * so whether a picture is filed under its section a second later is a race. A further edit is
+         * a further settle, and this is a test about where the picture ends up rather than about how
+         * quickly it gets there.
+         */
+        await page.keyboard.type("and a word after it.");
 
         const read = async (path: string): Promise<Record<string, string>> => {
             const response = await admin.api.get(`/api/containers/${path}`, {
@@ -227,8 +239,15 @@ test.describe("a picture in a page", () => {
          */
         const source = (await read(`${id}/content`)).text;
         const fileId = /!embed\[([0-9a-f-]+)\]/.exec(source)![1];
-        await expect.poll(async () => (await read(fileId)).parentId, { timeout: 30_000 }).not.toBe(id);
-        expect((await read((await read(fileId)).parentId)).type).toBe("document.section");
+        await expect
+            .poll(
+                async () => {
+                    const parentId = (await read(fileId)).parentId;
+                    return parentId === id ? "the page itself" : (await read(parentId)).type;
+                },
+                { timeout: 30_000 }
+            )
+            .toBe("document.section");
         await admin.api.dispose();
 
         // Reloaded, because what matters is what a reader opening the page later sees rather than
@@ -238,6 +257,113 @@ test.describe("a picture in a page", () => {
         const card = page.locator(".cm-note-embed-block > .cm-note-embed").first();
         await expect(card).toHaveAttribute("data-note-embed-chrome", "none", { timeout: 20_000 });
         await expect(card.locator(".note-embedded-head")).toHaveCount(0);
+    });
+
+    /**
+     * **Taking the picture out of the page takes it out of the tree** (ADR 0201), and putting the
+     * edit back puts it back.
+     *
+     * A picture pasted into a page is filed on that page and drawn as part of it, so a row in the
+     * sidebar for one the page no longer holds is a row for something on no page at all — one per
+     * paste, for ever. Reported 2026-09-21. Deleting it outright is the wrong answer, because the
+     * removal is an ordinary edit and an ordinary edit is undone; the trash is the state in between,
+     * and the purge is what keeps it from becoming somewhere to tidy up.
+     */
+    test("takes a picture out of the tree with the text, and back with an undo", async ({ page }) => {
+        const admin = await adminApi();
+        const id = await seedDocument(admin, `Collected ${Date.now()}`);
+
+        await signIn(page);
+        await page.goto(`/c/${id}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await page.keyboard.type("Here:");
+        await page.keyboard.press("Enter");
+        await pasteAPicture(content);
+        const shown = page.getByTestId("file-image").first();
+        await expect(shown).toBeVisible({ timeout: 30_000 });
+
+        const read = async (path: string) => {
+            return admin.api.get(`/api/containers/${path}`, { headers: { authorization: `Bearer ${admin.token}` } });
+        };
+        const source = ((await (await read(`${id}/content`)).json()) as { text: string }).text;
+        const pictureId = /!embed\[([0-9a-f-]+)\]/.exec(source)![1];
+        /** "live", "trashed", or gone for good. */
+        const state = async (): Promise<string> => {
+            const response = await read(pictureId);
+            if (!response.ok()) {
+                return "purged";
+            }
+            return ((await response.json()) as { deletedAt: string | null }).deletedAt ? "trashed" : "live";
+        };
+        expect(await state()).toBe("live");
+
+        const remove = async (): Promise<void> => {
+            await page.getByTestId("file-image").first().hover();
+            await page.locator(".cm-note-embed-menu").first().click();
+            await page.getByRole("menuitem", { name: "Remove" }).click();
+        };
+
+        await remove();
+        await expect.poll(state, { timeout: 20_000 }).toBe("trashed");
+
+        // Undone: the picture comes back keeping its id, which is what the restored embed names.
+        await content.click();
+        await page.keyboard.press("Control+z");
+        await expect.poll(state, { timeout: 20_000 }).toBe("live");
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 20_000 });
+
+        // And gone for good once the undo history it could come back from has gone with the page.
+        await remove();
+        await expect.poll(state, { timeout: 20_000 }).toBe("trashed");
+        await page.reload();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await expect.poll(state, { timeout: 20_000 }).toBe("purged");
+        await admin.api.dispose();
+    });
+
+    /**
+     * The condition that cannot be checked in the browser: **somebody else is drawing it**.
+     *
+     * An embed copied onto a second page makes that page a reader of this picture, and the page it
+     * happens to be filed under does not get to delete what another page is showing. The editor
+     * reports the edit and the platform decides, because the graph of who reads what is not something
+     * a client has a view of.
+     */
+    test("leaves a picture a second page is drawing", async ({ page }) => {
+        const admin = await adminApi();
+        const stamp = Date.now();
+        const here = await seedDocument(admin, `Owner ${stamp}`);
+        const quoting = await seedDocument(admin, `Quoting ${stamp}`);
+
+        await signIn(page);
+        await page.goto(`/c/${here}`);
+        const content = page.locator(".cm-content").first();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await content.click();
+        await pasteAPicture(content);
+        await expect(page.getByTestId("file-image").first()).toBeVisible({ timeout: 30_000 });
+
+        const written = await admin.api.get(`/api/containers/${here}/content`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        const pictureId = /!embed\[([0-9a-f-]+)\]/.exec(((await written.json()) as { text: string }).text)![1];
+        await writeMarkdown(admin, quoting, `Look at this:\n\n!embed[${pictureId}]{mode=embed}\n`);
+
+        await page.getByTestId("file-image").first().hover();
+        await page.locator(".cm-note-embed-menu").first().click();
+        await page.getByRole("menuitem", { name: "Remove" }).click();
+        await page.reload();
+        await expect(content).toBeVisible({ timeout: 20_000 });
+        await page.waitForTimeout(3_000);
+
+        const row = await admin.api.get(`/api/containers/${pictureId}`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        expect(row.ok(), "the picture the second page draws must still be there").toBeTruthy();
+        expect(((await row.json()) as { deletedAt: string | null }).deletedAt).toBeNull();
+        await admin.api.dispose();
     });
 
     /**

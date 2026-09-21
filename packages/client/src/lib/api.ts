@@ -12,6 +12,8 @@ import type {
     ChatSummary,
     ChatTranscript,
     ChildrenSort,
+    CollectRequest,
+    CollectResult,
     Container,
     ContainerAction,
     ContainerMirrorRequest,
@@ -846,6 +848,18 @@ export class ApiClient {
         );
     }
 
+    /**
+     * "The text of `from` no longer holds this container" (ADR 0201). The platform decides whether
+     * that means anything — see `DocumentProjection.collect` — and answers with what it did.
+     */
+    async collectContainer(id: string, from: string): Promise<boolean> {
+        const result = await this.request<CollectResult>(url("containerCollectCreate", { id }), {
+            method: "POST",
+            body: { from } satisfies CollectRequest
+        });
+        return result.collected;
+    }
+
     async restoreContainer(id: string): Promise<Container> {
         return this.request<Container>(url("containerRestoreCreate", { id }), { method: "POST" });
     }
@@ -878,9 +892,16 @@ export class ApiClient {
         return this.request<AccountStorage>(url("storage"));
     }
 
-    /** Deletes one trash entry for good. There is no undo, and the caller has confirmed. */
+    /**
+     * Deletes one trash entry for good. There is no undo, and the caller has confirmed.
+     *
+     * `keepalive`, always: the other caller of this is a page closing down (`editor-document`'s
+     * picture collector, which purges what an edit orphaned once no undo can reach it), and without
+     * the flag the browser cancels the request on the way out — leaving in the trash exactly the
+     * thing the collector exists to keep out of it. It costs an ordinary purge nothing.
+     */
     async purgeContainer(id: string): Promise<PurgeResult> {
-        return this.request<PurgeResult>(url("containerPurgeCreate", { id }), { method: "POST" });
+        return this.request<PurgeResult>(url("containerPurgeCreate", { id }), { method: "POST", keepalive: true });
     }
 
     /** The same for everything in it. */

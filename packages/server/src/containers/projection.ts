@@ -11,7 +11,7 @@ import {
     type DocumentSection,
     type EmbedMode
 } from "@note/editor-model";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -161,6 +161,123 @@ export class DocumentProjection {
         `);
         // postgres.js hands back the rows themselves rather than a result object wrapping them.
         return reached.length === 0;
+    }
+
+    /**
+     * **A picture the page no longer holds** (ADR 0201): `from`'s text has stopped naming `:id`, so
+     * if nothing else names it and it lives nowhere but inside `from`, it goes in the trash.
+     *
+     * It is asked for by the editor that made the edit, because only the editor knows the edit is
+     * *finished* — a removal is undone with Ctrl-Z, so what is taken here is put back by a restore
+     * when the undo lands, and purged when the undo history it could be restored from goes away. And
+     * it is answered here, because only the platform can see the rest: whether some other page's text
+     * still names this container is a graph the client has no view of and often may not be given one.
+     *
+     * Every condition is a guard against deleting something somebody meant to keep, and each is
+     * deliberately narrow:
+     *
+     * - **A picture, and nothing else.** A PDF or an archive filed on a page may well be the copy
+     *   somebody keeps, and taking the embed out of the prose is not a statement about the file. A
+     *   picture pasted into a page *is* the page's, which is the whole of ADR 0200.
+     * - **Filed inside `from`**, through this document's own derived containers and nothing else: a
+     *   picture pasted under a heading is filed beneath that heading's section (ADR 0011), and a
+     *   picture that lives in a mail a page quotes belongs to the mail.
+     * - **Referenced by nothing but `from`.** An embed copied onto a second page makes that page a
+     *   reader of this picture, and the page it happens to be filed under does not get to delete what
+     *   another page is drawing. `from`'s own row is excluded because the client asks as it makes the
+     *   edit, before the projection has caught up with it.
+     *
+     * Anything that fails one of them answers `false`. Not an error: the caller is reporting an edit
+     * it was entitled to make, not asking for a deletion it claims a right to.
+     */
+    async collect(actor: Actor, containerId: string, from: string): Promise<boolean> {
+        // The page is what the caller speaks for, so the page is what it has to be able to edit.
+        await this.acl.requireActor(actor, from, "edit");
+        const [target] = await this.db
+            .select({
+                id: containers.id,
+                type: containers.type,
+                parentId: containers.parentId,
+                config: containers.config,
+                deletedAt: containers.deletedAt
+            })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!target || target.deletedAt !== null || target.type !== "file") {
+            return false;
+        }
+        const config = target.config as { contentType?: unknown } | null;
+        if (typeof config?.contentType !== "string" || !config.contentType.startsWith("image/")) {
+            return false;
+        }
+        if (!(await this.filedInside(target.parentId, from))) {
+            return false;
+        }
+        /*
+         * **The claim is checked, not believed.**
+         *
+         * "My text no longer holds this" is the whole premise, and the caller is an editor that could
+         * be wrong about it — a bug, a stale view, a request somebody wrote by hand. Being wrong here
+         * costs a picture a page is still drawing, which is the one outcome this must not have; being
+         * *slow* costs nothing, because a caller that asks before the edit has reached the server
+         * gets `false` and the picture stays where it is. Measured the hard way on 2026-09-21, with a
+         * hand-written request that took a live picture out of a document.
+         */
+        const [page] = await this.db
+            .select({ type: containers.type })
+            .from(containers)
+            .where(eq(containers.id, from))
+            .limit(1);
+        if (!page || !(await this.isMarkdown(page.type))) {
+            return false;
+        }
+        if (findEmbeds(await this.source(from)).some((found) => found.ref.containerId === containerId)) {
+            return false;
+        }
+        const [other] = await this.db
+            .select({ id: containerReferences.id })
+            .from(containerReferences)
+            .where(
+                and(
+                    eq(containerReferences.targetContainerId, containerId),
+                    ne(containerReferences.sourceContainerId, from)
+                )
+            )
+            .limit(1);
+        if (other) {
+            return false;
+        }
+        await this.containers.remove(actor, containerId);
+        this.log.debug({ containerId, from }, "collected a picture its page no longer holds");
+        return true;
+    }
+
+    /**
+     * Whether `parentId` is `page`, or leads to it through containers the platform derives from
+     * `page`'s own content — its sections and its code blocks, and nothing else.
+     *
+     * The bound is what makes this safe on a tree somebody has built a loop into by hand: a document
+     * nested past it is not a document anybody is reading, and stopping is the same answer as saying
+     * no. A parent that cannot be read stops it too.
+     */
+    private async filedInside(parentId: string | null, page: string): Promise<boolean> {
+        let next = parentId;
+        for (let step = 0; next !== null && step < 8; step += 1) {
+            if (next === page) {
+                return true;
+            }
+            const [parent] = await this.db
+                .select({ type: containers.type, parentId: containers.parentId })
+                .from(containers)
+                .where(eq(containers.id, next))
+                .limit(1);
+            if (!parent || (parent.type !== sectionType && parent.type !== codeType)) {
+                return false;
+            }
+            next = parent.parentId;
+        }
+        return false;
     }
 
     /** Recomputes everything derived from one document. Safe to run again at any time. */

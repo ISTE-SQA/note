@@ -27,6 +27,8 @@ import {
     containersQuerySchema,
     contentsQuerySchema,
     CONTENTS_LIMIT,
+    collectRequestSchema,
+    collectResultSchema,
     copyContainerRequestSchema,
     createContainerRequestSchema,
     discardChildrenRequestSchema,
@@ -463,6 +465,28 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         },
         async (request) => ({
             allowed: await app.documentProjection.canEmbed(actorOf(request), request.params.id, request.query.target)
+        })
+    );
+
+    /**
+     * "This page's text no longer holds `:id`" — see `DocumentProjection.collect` (ADR 0201).
+     *
+     * A report of an edit rather than a request to delete, which is why the ordinary answer to
+     * everything the rule does not cover is `{ collected: false }` and not a refusal.
+     */
+    routes.post(
+        "/api/containers/:id/collect",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: collectRequestSchema,
+                response: { 200: collectResultSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            collected: await app.documentProjection.collect(actorOf(request), request.params.id, request.body.from)
         })
     );
 

@@ -397,6 +397,137 @@ describe("GET /api/containers/:id/can-embed", () => {
  * embeds, links and open tabs point at its id, so the assertions are mostly "this is still the same
  * row after the document changed under it".
  */
+describe("POST /api/containers/:id/collect", () => {
+    /**
+     * A page saying it no longer holds a picture (ADR 0201), which is the only door to deleting one
+     * without a person asking — so every one of these is about what it refuses.
+     */
+    async function newFile(parentId: string, contentType: string, title = "Pasted image.png"): Promise<string> {
+        const id = uuidv7();
+        sortKey += 1;
+        await db.insert(containers).values({
+            id,
+            type: "file",
+            pluginId: "dev.note.file",
+            parentId,
+            rootId,
+            sortKey: `a${sortKey}`,
+            title,
+            ownerId: owner.id,
+            config: { blobId: uuidv7(), filename: title, contentType, size: 1 }
+        });
+        return id;
+    }
+
+    async function collect(containerId: string, from: string, token = owner.token) {
+        return app.server.inject({
+            method: "POST",
+            url: `/api/containers/${containerId}/collect`,
+            headers: auth(token),
+            payload: { from }
+        });
+    }
+
+    async function trashed(containerId: string): Promise<boolean> {
+        const [row] = await db
+            .select({ deletedAt: containers.deletedAt })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        return row?.deletedAt !== null;
+    }
+
+    it("takes a picture the page has stopped naming", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        const peer = documentPeer(4101);
+        await edit(page, peer, `Here:\n\n!embed[${picture}]{mode=embed}\n`);
+        await edit(page, peer, "Here:\n\nand gone.\n");
+
+        const response = await collect(picture, page);
+        expect(response.statusCode).toBe(200);
+        expect(response.json().collected).toBe(true);
+        expect(await trashed(picture)).toBe(true);
+    });
+
+    /**
+     * The claim is checked rather than believed. A caller that asks before its edit has reached the
+     * server is the ordinary case — the editor asks a second after the keystroke — and being wrong
+     * in this direction costs a picture the page is still drawing.
+     */
+    it("leaves one the page is still naming", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        await edit(page, documentPeer(4102), `Still here:\n\n!embed[${picture}]{mode=embed}\n`);
+
+        expect((await collect(picture, page)).json().collected).toBe(false);
+        expect(await trashed(picture)).toBe(false);
+    });
+
+    it("leaves one a second page is drawing", async () => {
+        const page = await newContainer("document", "Holder");
+        const quoting = await newContainer("document", "Quoting");
+        const picture = await newFile(page, "image/png");
+        await edit(page, documentPeer(4103), `!embed[${picture}]{mode=embed}\n`);
+        await edit(quoting, documentPeer(4104), `Look:\n\n!embed[${picture}]{mode=embed}\n`);
+        await edit(page, documentPeer(4103), "gone from here\n");
+
+        expect((await collect(picture, page)).json().collected).toBe(false);
+        expect(await trashed(picture)).toBe(false);
+    });
+
+    /** A picture pasted under a heading is filed beneath that heading's section (ADR 0011). */
+    it("takes one filed under a section of the page", async () => {
+        const page = await newContainer("document", "Holder");
+        const peer = documentPeer(4105);
+        // Two headings: a single leading one is the document's own title and makes no section.
+        await edit(page, peer, "# One\n\nbody\n\n# Two\n\ntext\n");
+        const [section] = await db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(and(eq(containers.parentId, page), eq(containers.type, "document.section")))
+            .orderBy(containers.sortKey)
+            .limit(1);
+        const picture = await newFile(section!.id, "image/jpeg");
+        await edit(page, peer, `# One\n\n!embed[${picture}]{mode=embed}\n\n# Two\n\ntext\n`);
+        await edit(page, peer, "# One\n\nbody\n\n# Two\n\ntext\n");
+
+        expect((await collect(picture, page)).json().collected).toBe(true);
+        expect(await trashed(picture)).toBe(true);
+    });
+
+    it("leaves a file that is not a picture", async () => {
+        const page = await newContainer("document", "Holder");
+        const report = await newFile(page, "application/pdf", "Report.pdf");
+        await edit(page, documentPeer(4106), `!embed[${report}]{mode=embed}\n`);
+        await edit(page, documentPeer(4106), "gone\n");
+
+        expect((await collect(report, page)).json().collected).toBe(false);
+        expect(await trashed(report)).toBe(false);
+    });
+
+    it("leaves a picture that lives somewhere else", async () => {
+        const page = await newContainer("document", "Holder");
+        const elsewhere = await newContainer("document", "Elsewhere");
+        const picture = await newFile(elsewhere, "image/png");
+        await edit(page, documentPeer(4107), `!embed[${picture}]{mode=embed}\n`);
+        await edit(page, documentPeer(4107), "gone\n");
+
+        expect((await collect(picture, page)).json().collected).toBe(false);
+        expect(await trashed(picture)).toBe(false);
+    });
+
+    it("refuses somebody who may not edit the page", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        await edit(page, documentPeer(4108), "nothing here\n");
+
+        const response = await collect(picture, page, stranger.token);
+        expect(response.statusCode).toBeGreaterThanOrEqual(400);
+        expect(await trashed(picture)).toBe(false);
+    });
+});
+
 describe("section derivation", () => {
     async function sectionsOf(parentId: string) {
         return db

@@ -1,8 +1,8 @@
-import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
+import { decodeEmbed, encodeEmbed, findEmbeds, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { EditorView, ViewPlugin } from "@codemirror/view";
+import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
@@ -691,8 +691,143 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
             }
         }),
         marginDrop(offered, accept),
-        filePaste(ctx, into)
+        filePaste(ctx, into),
+        collectPictures(ctx, into)
     ];
+}
+
+/**
+ * **A picture a page holds is deleted with the text that holds it, and comes back with an undo.**
+ *
+ * A screenshot pasted into a document is a file container filed on that page and drawn as part of it
+ * (ADR 0200). Take it out of the text and the container stayed: a row in the sidebar for something
+ * that is on no page, one per paste, for ever. Reported 2026-09-21 — *"a pasted image remains in the
+ * tree even after I delete it again from the document"*.
+ *
+ * Deleting it outright is the obvious answer and the wrong one, because the removal is an ordinary
+ * edit and an ordinary edit is undone with Ctrl-Z. So this uses the **trash as the state in between**:
+ *
+ * - the embed leaves the text — the picture goes to the trash, and therefore out of the tree;
+ * - the edit is undone and the embed comes back — the picture comes back with it, **keeping its id**,
+ *   which is what the restored `!embed[…]` is pointing at;
+ * - the editor goes away, taking the undo history with it — the picture is purged, because the trash
+ *   is where a *person's* deletions live and nobody deleted this.
+ *
+ * The purge also fires on the way out of the page (`pagehide`), with `keepalive` on the request, so a
+ * reload lands on an instance with nothing left over rather than on a trash with something in it.
+ *
+ * ## What is taken is not this file's decision
+ *
+ * `ContainerApi.collect` reports the edit and the **platform** decides (ADR 0201): a picture, filed
+ * inside this page, named by no other page's text. That last condition is the reason the decision
+ * cannot be made here — an embed copied onto a second page makes that page a reader of this picture,
+ * and the graph of who reads what is not something an editor can see. Deciding locally would have
+ * deleted the picture out from under the page that copied it, silently, on an ordinary edit.
+ */
+
+/**
+ * How long a removal has to stand before it is reported, in milliseconds.
+ *
+ * Long enough for the edit to have reached the server, which is what `collect` checks against, and
+ * short enough that the row is out of the sidebar by the time anybody looks for it there.
+ */
+const SETTLE_BEFORE_COLLECTING = 1200;
+
+/** Every embed in a piece of text that was just added to, or taken out of, the document. */
+function embedsIn(text: string): string[] {
+    // The cheap test first: this runs on the changed range of every keystroke, and all but a handful
+    // of them are a letter in a word.
+    return text.includes("!embed[") ? findEmbeds(text).map((found) => found.ref.containerId) : [];
+}
+
+function collectPictures(ctx: ContainerContext, into: string): Extension {
+    return ViewPlugin.fromClass(
+        class {
+            /**
+             * Pictures this editor has put in the trash, and what it owes each of them: a restore if
+             * the edit comes back, a purge if the editor goes first.
+             */
+            private readonly held = new Set<string>();
+            private readonly leaving = (): void => this.purge();
+
+            constructor(private readonly view: EditorView) {
+                window.addEventListener("pagehide", this.leaving);
+            }
+
+            update(update: ViewUpdate): void {
+                if (!update.docChanged || update.state.readOnly || ctx.permission.value === "view") {
+                    return;
+                }
+                const gone: string[] = [];
+                const back: string[] = [];
+                update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+                    gone.push(...embedsIn(update.startState.doc.sliceString(fromA, toA)));
+                    back.push(...embedsIn(inserted.toString()));
+                });
+                if (gone.length === 0 && back.length === 0) {
+                    return;
+                }
+                // Read once, and only when something moved: an embed cut from one line and pasted onto
+                // another is in both lists and has not left the document at all.
+                const source = update.state.doc.toString();
+                for (const containerId of back) {
+                    if (this.held.delete(containerId)) {
+                        void ctx.containers.restore(containerId).catch(() => this.held.add(containerId));
+                    }
+                }
+                for (const containerId of gone) {
+                    if (!this.held.has(containerId) && !source.includes(containerId)) {
+                        void this.hold(containerId);
+                    }
+                }
+            }
+
+            /** Reports the removal, and remembers what the platform took. */
+            private async hold(containerId: string): Promise<void> {
+                /*
+                 * A beat first, and the platform checks anyway.
+                 *
+                 * `collect` verifies that this page's text really has stopped naming the picture, and
+                 * what it reads is the *server's* copy of the document — which is a socket behind the
+                 * keystroke that made the change. Asking immediately therefore answers "it is still
+                 * there", truthfully, and nothing is ever collected. A second also means an edit
+                 * taken back straight away never leaves the tree at all.
+                 */
+                await new Promise((settle) => setTimeout(settle, SETTLE_BEFORE_COLLECTING));
+                if (!this.view.dom.isConnected || this.view.state.doc.toString().includes(containerId)) {
+                    return;
+                }
+                try {
+                    if (!(await ctx.containers.collect(containerId, into))) {
+                        return;
+                    }
+                } catch (error) {
+                    ctx.log.warn("could not report a removed picture", { containerId, error: String(error) });
+                    return;
+                }
+                // Asked again after the await: the document has moved on, and an undo that landed
+                // meanwhile has put the embed back — so the picture has to go back with it.
+                if (this.view.state.doc.toString().includes(containerId)) {
+                    void ctx.containers.restore(containerId).catch(() => undefined);
+                    return;
+                }
+                this.held.add(containerId);
+            }
+
+            /** The undo history is going or gone; what is still out of the text is not coming back. */
+            private purge(): void {
+                for (const containerId of this.held) {
+                    void ctx.containers.purge(containerId).catch(() => undefined);
+                }
+                this.held.clear();
+            }
+
+            destroy(): void {
+                window.removeEventListener("pagehide", this.leaving);
+                this.purge();
+            }
+        }
+    );
 }
 
 /**

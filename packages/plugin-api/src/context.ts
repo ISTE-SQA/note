@@ -138,7 +138,37 @@ export interface ContainerApi {
         patch: { title?: string; icon?: string | null; config?: Record<string, unknown> | null }
     ): Promise<Container>;
     move(id: string, request: { parentId: string | null; index?: number }): Promise<Container>;
+    /** Soft: the container and everything under it go to the trash, where they can be restored. */
     remove(id: string): Promise<void>;
+    /**
+     * Tells the platform that **`from`'s text no longer holds this container**, and answers with
+     * whether that turned out to mean anything (ADR 0201).
+     *
+     * A report of an edit, not a deletion. The platform decides: a picture filed inside `from` and
+     * named by no other page's text goes to the trash and the answer is `true`; anything else is left
+     * alone and the answer is `false`. It has to be the platform's decision, because the whole of it
+     * is a graph — who else points at this — that a plugin has no view of and often may not be given
+     * one.
+     */
+    collect(id: string, from: string): Promise<boolean>;
+    /**
+     * Takes one back out of the trash.
+     *
+     * The pair {@link remove} makes with, and the reason it is here: a container the *text* owns is
+     * deleted and undeleted by editing that text, and an undo has to put back exactly what was taken
+     * rather than something like it. Restoring keeps the id, which is what the `!embed[…]` the undo
+     * restored is pointing at.
+     */
+    restore(id: string): Promise<void>;
+    /**
+     * Deletes a trashed container **for good**. There is no undo.
+     *
+     * For the case where the trash would be the wrong place to leave something: a picture that lives
+     * only inside one page, taken out of that page, and now past the point where any undo could put
+     * it back. Leaving that in the trash is asking somebody to tidy up after an edit they already
+     * made. Anything a *person* deleted belongs in the trash, and this is not that.
+     */
+    purge(id: string): Promise<void>;
     /**
      * Full-text search across everything the *user* may read, scoped by type where a plugin only
      * wants its own. The platform's index and the platform's ACL, so a plugin cannot see further

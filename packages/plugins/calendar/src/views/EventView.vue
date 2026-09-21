@@ -426,12 +426,23 @@ async function respond(partstat: Partstat): Promise<void> {
  *
  * The event is **kept**, not deleted. A cancelled meeting is a thing that was in your week, and the
  * record of it being called off is what makes the empty afternoon legible.
+ *
+ * **Any event can be marked cancelled**, not only one with guests (2026-09-21): a dentist appointment
+ * that fell through, or somebody else's meeting called off by word of mouth, is as worth keeping as a
+ * struck-through entry as any. With nobody to tell it is just the mark — no question asked, because
+ * the banner's "Not cancelled" takes it back — and no `SEQUENCE` bump, which is a number only the
+ * organizer's messages may move.
  */
 async function cancelEvent(): Promise<void> {
     if (sending.value || !canEdit.value) {
         return;
     }
     const recipients = alreadyInvited.value;
+    if (invited.value || recipients.length === 0) {
+        fields.value.status = "CANCELLED";
+        schedule();
+        return;
+    }
     const confirmed = await props.ctx.ui.confirm("Cancel this event?", {
         description:
             recipients.length > 0
@@ -464,6 +475,23 @@ async function cancelEvent(): Promise<void> {
         );
     } finally {
         sending.value = false;
+    }
+}
+
+/**
+ * Takes the mark back. When guests were told it was off, the change is stamped like any other, so the
+ * "this has changed since it was sent" bar offers to tell them it is on again — an update at a higher
+ * `SEQUENCE`, which every client reads as the meeting reinstated. Nobody is mailed from here.
+ */
+function uncancelEvent(): void {
+    if (!canEdit.value || !cancelled.value) {
+        return;
+    }
+    fields.value.status = "";
+    if (!invited.value && alreadyInvited.value.length > 0) {
+        touch();
+    } else {
+        schedule();
     }
 }
 
@@ -539,12 +567,23 @@ function openSeries(): void {
 
             <!-- The event was called off. Said once, at the top, because everything below it is now a
              description of something that is not happening. -->
-            <p
+            <div
                 v-if="cancelled"
-                class="m-0 rounded-md bg-destructive/10 px-2.5 py-1.5 text-[0.8125rem] text-destructive"
+                class="m-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-destructive/10 px-2.5 py-1.5 text-[0.8125rem] text-destructive"
+                data-testid="event-cancelled-bar"
             >
-                This event has been cancelled.
-            </p>
+                <span class="flex-1">This event has been cancelled.</span>
+                <Button
+                    v-if="canEdit"
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    data-testid="event-uncancel"
+                    @click="uncancelEvent"
+                >
+                    Not cancelled
+                </Button>
+            </div>
 
             <!-- The appointment moved after it was sent out, and the people holding it do not know
              (ADR 0080). Above the fields rather than beside the guest list, because it is a fact about
@@ -732,11 +771,18 @@ function openSeries(): void {
                 </Field>
             </div>
 
-            <!-- Ours to call off, which is the other end of the same conversation. Only offered when
-             there is somebody to tell, because an event with no guests is deleted, not cancelled. -->
-            <p v-if="!invited && !cancelled && fields.invitees.length > 0" class="m-0">
-                <Button variant="outline" size="sm" type="button" :disabled="!canEdit || sending" @click="cancelEvent">
-                    Cancel this event
+            <!-- Calling it off. For a meeting of ours with guests who were told, that tells them; for
+             anything else it is only the mark, and the banner above takes it back. -->
+            <p v-if="!cancelled" class="m-0">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :disabled="!canEdit || sending"
+                    data-testid="event-cancel"
+                    @click="cancelEvent"
+                >
+                    {{ !invited && alreadyInvited.length > 0 ? "Cancel and tell guests" : "Mark as cancelled" }}
                 </Button>
             </p>
 

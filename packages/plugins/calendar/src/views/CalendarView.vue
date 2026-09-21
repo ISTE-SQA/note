@@ -465,8 +465,46 @@ const preview = computed<Pending | null>(() =>
     draft.value ? { fields: draft.value.fields, title: draft.value.title } : writing.value
 );
 
+/**
+ * Whether the pointer gesture under way began on the grid while a popup was up.
+ *
+ * **A click outside a popup closes it, and that is all it does.** The grids draft on pointer *up*,
+ * and reka dismisses on pointer *down*, so one click away from a card or an unsaved draft used to
+ * close it and then open a fresh "New event" popup where the pointer landed — the reader wanted the
+ * week back and got a question about an appointment they never asked for (reported 2026-09-21).
+ *
+ * Read in the window's capture phase, which runs before reka's own listener has closed anything, so
+ * "was a popup up" is still answerable. Reset by every press, wherever it lands: a click on the bar's
+ * button or in a menu is not a click on the grid.
+ */
+let dismissing = false;
+
+function notePress(event: PointerEvent): void {
+    const popupUp = draft.value !== null || card.value !== null || menu.value !== null || picker.value !== null;
+    dismissing = popupUp && surface.value !== undefined && event.composedPath().includes(surface.value);
+}
+
+/** The gesture is over once its click arrives, which is after the pointer-up the grids draft on.
+ * Without this a press that drafted nothing — one on an event — would swallow the next draft made
+ * from the keyboard. */
+function endPress(): void {
+    dismissing = false;
+}
+
+window.addEventListener("pointerdown", notePress, true);
+window.addEventListener("click", endPress, true);
+window.addEventListener("pointercancel", endPress, true);
+onBeforeUnmount(() => {
+    window.removeEventListener("pointerdown", notePress, true);
+    window.removeEventListener("click", endPress, true);
+    window.removeEventListener("pointercancel", endPress, true);
+});
+
 function openDraft(request: Draft): void {
     if (!canEdit.value) {
+        return;
+    }
+    if (dismissing) {
         return;
     }
     closeCard("a draft was opened");
@@ -714,14 +752,19 @@ const menuItems = computed<MenuItem[]>(() => {
         // says so rather than deleting quietly and leaving everybody holding a meeting that no longer
         // exists — which is what this menu did, and it is the one place a calendar can lie to other
         // people's calendars. Deleting is still what happens to an event nobody was told about.
-        const told = invitedAlready(entry.fields).length > 0;
+        // Any other event can be marked cancelled too, and kept struck through (2026-09-21).
+        const told = invitedAlready(entry.fields).length > 0 && !entry.fields.organizer;
+        const cancelling: MenuItem = isCancelled(entry.fields)
+            ? { id: "uncancel", label: "Not cancelled", disabled: !canEdit.value }
+            : told
+              ? { id: "cancel", label: "Cancel and tell guests", danger: true, disabled: !canEdit.value }
+              : { id: "cancel", label: "Mark as cancelled", disabled: !canEdit.value };
         return [
             { id: "open", label: "Open" },
             { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
             { id: "today", label: "Move to today", disabled: !canEdit.value },
-            told
-                ? { id: "cancel", label: "Cancel the event", danger: true, disabled: !canEdit.value }
-                : { id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }
+            cancelling,
+            ...(told ? [] : [{ id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }])
         ];
     }
     return [
@@ -802,6 +845,8 @@ async function act(id: string, request: MenuRequest): Promise<void> {
                 await offerUpdate(entry, moved);
             } else if (id === "cancel") {
                 await cancelEntry(entry);
+            } else if (id === "uncancel") {
+                await uncancelEntry(entry);
             } else if (id === "delete") {
                 if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
                     await props.ctx.containers.remove(entry.container.id);
@@ -985,7 +1030,15 @@ async function offerUpdate(entry: CalendarEntry, moved: EventFields): Promise<vo
  * kept and marked rather than deleted (ADR 0071).
  */
 async function cancelEntry(entry: CalendarEntry): Promise<void> {
-    const recipients = invitedAlready(entry.fields);
+    const recipients = entry.fields.organizer ? [] : invitedAlready(entry.fields);
+    if (recipients.length === 0) {
+        // Nobody to tell: only the mark, which "Not cancelled" takes back, so no question first.
+        await props.ctx.containers.update(entry.container.id, {
+            config: eventConfig({ ...readEvent(entry.container.config), status: "CANCELLED" })
+        });
+        await load();
+        return;
+    }
     const yes = await props.ctx.ui.confirm(`Cancel “${entry.title}”?`, {
         description:
             `${recipients.length === 1 ? "One person" : `${recipients.length} people`} will be told it is off. ` +
@@ -1012,6 +1065,19 @@ async function cancelEntry(entry: CalendarEntry): Promise<void> {
             : `Cancelled — ${outcome.failed} could not be told`,
         { kind: outcome.failed === 0 ? "success" : "warning" }
     );
+}
+
+/**
+ * Takes the mark back. Guests who were told it was off are not mailed from a menu: the change is
+ * stamped, so the event's own "send update" bar offers to tell them it is on again (ADR 0080).
+ */
+async function uncancelEntry(entry: CalendarEntry): Promise<void> {
+    const fields = readEvent(entry.container.config);
+    const told = !fields.organizer && invitedAlready(fields).length > 0;
+    await props.ctx.containers.update(entry.container.id, {
+        config: eventConfig({ ...fields, status: "", ...(told ? { changedAt: new Date().toISOString() } : {}) })
+    });
+    await load();
 }
 
 /** An agenda row has the same menu as anything else that draws an event. */

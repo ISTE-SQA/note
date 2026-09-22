@@ -154,6 +154,22 @@
 }
 
 /*
+ * **In a document, the whole column** — the same share of the page on every screen.
+ *
+ * Five eighths of the measure is a length, and a length is a different share of the page on every
+ * screen: a card was 68% of the column on a wide monitor, all of it at 1000px and on a phone, so the
+ * same page had a different shape wherever it was read (reported 2026-09-22 — "the size should not
+ * be sth absolute in pixels, but more in screen size"). The column already has a measure of its own,
+ * so a card as wide as it is never a card the width of the room. A picture inside the card is sized as
+ * a share of it too (`@note/ui/lib/embed-scale`), and a width dragged onto one is a percentage.
+ *
+ * A chat message keeps the ratio above: a bubble has no column of its own to be the width of.
+ */
+.cm-note-host {
+    --note-embed-measure: 100%;
+}
+
+/*
  * The measure, and the margin the grips live in.
  *
  * The block handle stands `1.25rem` to the left of the line it belongs to (`.cm-note-block-handle`),
@@ -1352,6 +1368,23 @@
     pointer-events: none;
 }
 
+/*
+ * A card a finger selected holds the focus itself (`touchSelectsFirst` in `embed-select.ts`), so that
+ * the keyboard stays down. The ring is what says it is selected; the browser's focus outline around
+ * it would be a second one.
+ */
+.cm-note-embed-block:focus {
+    outline: none;
+}
+
+/*
+ * A finger's drag is the handle's, not the page's. Without this the browser takes the first few
+ * millimetres of travel as the start of a scroll, cancels the pointer, and the resize ends there.
+ */
+.cm-note-size-grip {
+    touch-action: none;
+}
+
 .cm-note-size-grip-inline {
     inset-block: var(--cm-note-embed-drawn-top, 0.5rem) var(--cm-note-embed-drawn-bottom, 0.5rem);
     inset-inline-end: var(--cm-note-embed-drawn-right, 0px);
@@ -1410,6 +1443,17 @@
     inset-inline: 0;
     inset-block: -4px;
     z-index: 20;
+}
+
+/* A fingertip is not a mouse pointer: the same edges, three times the reach. */
+@media (pointer: coarse) {
+    .cm-note-size-grip-inline::before {
+        inset-inline: -12px;
+    }
+
+    .cm-note-size-grip-block::before {
+        inset-block: -12px;
+    }
 }
 
 /* The corner's whole box is its hit area; it is already the right size and in the right place. */

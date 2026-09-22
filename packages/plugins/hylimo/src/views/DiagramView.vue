@@ -12,6 +12,7 @@ import { defaultEditorConfig, defaultSharedSettings } from "../lib/defaults.js";
 import { acquireLanguageServer, documentUri, type HylimoLanguageServer } from "../lib/language-server.js";
 import { starters } from "../lib/source.js";
 import { diagramConfig } from "../lib/theme.js";
+import { embedInlineSize } from "@note/ui/lib/embed-scale";
 
 /**
  * A HyLiMo diagram: the source and the picture, side by side, both live.
@@ -134,14 +135,20 @@ const embedBox = computed(() =>
     isEmbed && starting.value
         ? { minHeight: "20rem" }
         : isEmbed || props.forExport
-          ? {
-                aspectRatio: `${natural.value.width} / ${natural.value.height}`,
-                minHeight: "9rem",
-                // On a page, no taller than the diagram at its own size (`DiagramCanvas`'s
-                // `naturalScale`): a wide column no longer means a tall card with the picture blown up
-                // to fill it. The ratio still applies below that, so a narrow column shrinks both.
-                maxHeight: props.forExport ? "60rem" : `min(32rem, ${Math.ceil(natural.value.height) + 2 * 16}px)`
-            }
+          ? props.forExport
+              ? {
+                    aspectRatio: `${natural.value.width} / ${natural.value.height}`,
+                    minHeight: "9rem",
+                    maxHeight: "60rem"
+                }
+              : {
+                    // On a page, a share of the column rather than the diagram's own pixels
+                    // (`embed-scale.ts`), and the picture fitted to it (`DiagramCanvas`'s
+                    // `naturalScale`): the same diagram is the same part of the page on any screen.
+                    aspectRatio: `${natural.value.width + 2 * 16} / ${natural.value.height + 2 * 16}`,
+                    inlineSize: embedInlineSize(natural.value.width + 2 * 16, natural.value.height + 2 * 16),
+                    marginInline: "auto"
+                }
           : undefined
 );
 

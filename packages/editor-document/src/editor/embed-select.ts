@@ -461,6 +461,18 @@ function touchSelectsFirst(): Extension {
                 }
                 event.stopPropagation();
                 event.preventDefault();
+                // The ring and the size grips are only drawn while the focus is in this editor
+                // (`focusIsInside`), and the text is not where it should be: that is the keyboard.
+                // The card itself is in the editor and types nothing, so it takes the focus instead.
+                const block =
+                    event.target instanceof Element ? event.target.closest<HTMLElement>(".cm-note-embed-block") : null;
+                if (block) {
+                    if (!block.hasAttribute("tabindex")) {
+                        block.tabIndex = -1;
+                    }
+                    block.focus({ preventScroll: true });
+                }
+                // After the focus, so the ring is drawn by the transaction that selects the card.
                 selectEmbed(this.view, card, { focus: false });
             };
 

@@ -38,22 +38,23 @@ const props = defineProps<{
     redo: () => boolean;
     focusEditor: () => void;
     /**
-     * Draw the diagram at its own size, never larger: an embed on a page. See {@link fitNatural}.
+     * Fit the diagram to the card, which is sized as a share of the page: an embed. See {@link fitNatural}.
      */
     naturalScale?: boolean;
 }>();
 
-/** The margin inside the card when the diagram is drawn at its own size, in screen pixels. */
+/** The margin inside the card, in screen pixels. The card's ratio allows for it at 1:1, near enough. */
 const NATURAL_PADDING = 16;
 
 /**
- * **An embed draws the diagram at its own size**, and smaller only when the column is narrower.
+ * **An embed fills its card**, and the card is what is sized: a share of the column, the same share on
+ * every screen (`DiagramView`'s `embedBox`, `@note/ui/lib/embed-scale`).
  *
- * HyLiMo fits on every model with up to twice the zoom (`createFitToScreenAction`), which is right in
- * a tab — the pane is the diagram's — and wrong on a page: the same class box came out half again as
- * large on a wide monitor as on a phone, so the size of the picture said how wide the screen was and
- * nothing about the diagram. Refitted here, after upstream's, with the zoom held at 1; the card is
- * given the diagram's own height (`DiagramView`'s `embedBox`), so that fit is 1:1 whenever it fits.
+ * HyLiMo fits on every model with up to twice the zoom (`createFitToScreenAction`), and the card used
+ * to be as wide as the column whatever was in it, so the size of the picture said how wide the screen
+ * was. Pinning the zoom at 1 instead made it say nothing about the page — a third of it on a monitor,
+ * nine tenths on a phone. Refitted here, after upstream's, with the card already the diagram's shape,
+ * so the fit fills it; the cap only stops a runaway zoom while the card is still the placeholder.
  */
 function fitNatural(): void {
     if (!props.naturalScale) {
@@ -64,7 +65,7 @@ function fitNatural(): void {
             kind: "fit",
             elementIds: [],
             padding: NATURAL_PADDING,
-            maxZoom: 1,
+            maxZoom: 4,
             animate: false
         } as Action);
     }, 0);

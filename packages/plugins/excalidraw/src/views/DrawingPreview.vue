@@ -5,6 +5,7 @@ import "../react/fonts.js";
 import { loadFiles } from "../lib/files.js";
 import { EXPORT_PADDING, readBackground, readElements, sceneBounds, TRANSPARENT } from "../lib/scene.js";
 import type { ContainerContext } from "@note/plugin-api";
+import { embedInlineSize } from "@note/ui/lib/embed-scale";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
@@ -140,6 +141,15 @@ const box = computed(() => {
         return {};
     }
     const ratio = size.width / size.height;
+    // On a page, a share of the column rather than the drawing's own pixels (`embed-scale.ts`), so the
+    // same drawing is the same part of the page on a phone and on a monitor. Anywhere else — a
+    // hover card, an export of the drawing itself — it is still drawn at its own size at most.
+    if (props.ctx.mode === "embed") {
+        return {
+            aspectRatio: `${size.width} / ${size.height}`,
+            maxInlineSize: embedInlineSize(size.width, size.height)
+        };
+    }
     return {
         aspectRatio: `${size.width} / ${size.height}`,
         maxInlineSize: `min(100%, ${Math.round(size.width)}px, calc(${MAX_BLOCK_SIZE} * ${ratio}))`

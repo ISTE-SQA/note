@@ -12,6 +12,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The copy kept current while nobody is looking (ADR 0211): a periodic job that wakes the Node,
@@ -95,13 +97,42 @@ object Sync {
 }
 
 class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    companion object {
+        /** One pass at a time: the periodic job and the away job can come due together. */
+        private val one = Mutex()
+    }
+
     override suspend fun doWork(): Result {
+        if (!one.tryLock()) {
+            // Another pass is running, and it is doing exactly this.
+            Log.i("NoteSync", "a pass is already running; this one is it")
+            one.withLock {}
+            return Result.success()
+        }
+        try {
+            return pass()
+        } finally {
+            one.unlock()
+        }
+    }
+
+    private suspend fun pass(): Result {
+        val began = System.currentTimeMillis()
         NodeHost.start(applicationContext)
         if (NodeHost.awaitReady() == null) {
             return Result.retry()
         }
-        // WorkManager gives a job ten minutes; the pass takes eight at most and then says what it did.
-        val result = NodeHost.pass(8 * 60_000L)
+        // Run straight in the process by WorkManager, this can start before Android has let the app
+        // back on the network, which it does only once the job itself is running. Dialling into that
+        // is six failures that look like the server's (host test 12).
+        if (!NodeHost.network.awaitUnblocked(5 * 60_000L)) {
+            Log.i("NoteSync", "the network stayed blocked; trying again later")
+            return Result.retry()
+        }
+        // WorkManager gives a job ten minutes, and the wait above came out of them; the pass takes
+        // what is left, eight minutes at most, and then says what it did.
+        val budget = (9 * 60_000L - (System.currentTimeMillis() - began)).coerceIn(60_000L, 8 * 60_000L)
+        val result = NodeHost.pass(budget)
         val outcome = result?.optString("outcome") ?: "no answer"
         Log.i("NoteSync", "background pass: $outcome")
         if (!MainActivity.alive) {

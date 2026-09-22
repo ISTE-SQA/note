@@ -5,6 +5,9 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What the phone's connection is (ADR 0211): whether it is metered, and which DNS servers it names.
@@ -25,6 +28,18 @@ class NetworkWatcher(private val context: Context) {
 
     private var onChange: ((Boolean?) -> Unit)? = null
 
+    /**
+     * Whether Android is keeping this app off the network (`onBlockedStatusChanged`): a cached app is
+     * blocked within seconds of leaving the screen, and unblocked while a JobScheduler job of its own
+     * is running. WorkManager also runs due work straight in a live process, before that job starts
+     * (host test 12), so a pass waits for this rather than dialling into the block.
+     */
+    private val blocked = MutableStateFlow(false)
+
+    /** True once the network is usable, false if it was still blocked when [timeoutMs] ran out. */
+    suspend fun awaitUnblocked(timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { blocked.first { !it } } != null
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             val now = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
@@ -32,6 +47,10 @@ class NetworkWatcher(private val context: Context) {
                 metered = now
                 onChange?.invoke(now)
             }
+        }
+
+        override fun onBlockedStatusChanged(network: Network, isBlocked: Boolean) {
+            blocked.value = isBlocked
         }
 
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {

@@ -74,7 +74,8 @@ object Push {
             return
         }
         val message = runCatching { JSONObject(opened) }.getOrNull() ?: return
-        Log.i("NotePush", "opened: ${message.optString("type")}")
+        // The notification's id, where there is one: the key id is the account's, the same on every push.
+        Log.i("NotePush", "opened: ${message.optString("type")} ${message.optString("id")}".trim())
         when (message.optString("type")) {
             "notification" -> {
                 // In front of somebody, the shell decides — it knows whether the centre is open, and

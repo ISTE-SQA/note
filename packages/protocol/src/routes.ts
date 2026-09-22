@@ -190,6 +190,10 @@ export const routes = {
     pluginTriggersCreate: { method: "POST", pattern: "/api/plugin/triggers", actor: "service" },
     pluginUpdate: { method: "PATCH", pattern: "/api/plugins/:id", actor: "admin" },
     pluginUserSettingsUpdate: { method: "PATCH", pattern: "/api/plugins/:id/user-settings", actor: "user" },
+    /** A phone's registration for pushed notifications (ADR 0211). */
+    pushDevices: { method: "GET", pattern: "/api/push/devices", actor: "user" },
+    pushDevicesCreate: { method: "POST", pattern: "/api/push/devices", actor: "user" },
+    pushDeviceDelete: { method: "DELETE", pattern: "/api/push/devices/:id", actor: "user" },
     search: { method: "GET", pattern: "/api/search", actor: "user" },
     socket: { method: "GET", pattern: "/api/ws", actor: "public" },
     storage: { method: "GET", pattern: "/api/storage", actor: "user" },

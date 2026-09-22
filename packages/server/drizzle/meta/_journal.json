@@ -57,6 +57,13 @@
       "when": 1789659787200,
       "tag": "0007_search_path",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790045764781,
+      "tag": "0008_push_devices",
+      "breakpoints": true
     }
   ]
 }

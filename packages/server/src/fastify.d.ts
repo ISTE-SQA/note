@@ -35,6 +35,7 @@ import type { SearchService } from "./search/service.js";
 import type { ApiTokenService, TokenPrincipal } from "./tokens/service.js";
 import type { SyncHub } from "./ws/sync.js";
 import type { NotificationService } from "./shell/notifications.js";
+import type { PushService } from "./push/service.js";
 import type { ViewGroupService } from "./shell/view-groups.js";
 import type { WorkflowAuthoring } from "./workflows/authoring.js";
 import type { Workflows } from "./workflows/index.js";
@@ -90,6 +91,7 @@ declare module "fastify" {
         /** Per-user view groups and their pane layouts (§6.1, §6.3). */
         viewGroups: ViewGroupService;
         notifications: NotificationService;
+        push: PushService;
         /** The agent's chats: the message tree behind every `chat` container (§8.1). */
         chats: ChatService;
         /** Whatever answers a turn — LiteLLM in a deployment, the mock provider in development. */

@@ -178,6 +178,19 @@ const configSchema = z
          */
         SECRETS_KEY: z.string().default(""),
         /**
+         * Firebase Cloud Messaging, for pushing notifications to phones (ADR 0211). A Google service
+         * account's JSON key — a path to the file, or the JSON itself (or base64 of it, for an
+         * environment that cannot carry newlines). Both empty means no pushes: devices still register,
+         * and are told nothing will be delivered.
+         *
+         * What travels through Google is sealed with a key per account that Google never sees, so this
+         * credential decides whether a push can be *sent*, never what one says.
+         */
+        FCM_SERVICE_ACCOUNT_FILE: z.string().default(""),
+        FCM_SERVICE_ACCOUNT: z.string().default(""),
+        /** Where FCM's v1 API is. Only a test points it anywhere else. */
+        FCM_ENDPOINT: z.url().default("https://fcm.googleapis.com"),
+        /**
          * The budget for everything that **changes** something, per minute, counted per account where
          * there is one and per address otherwise: writes, and the POSTs whose answer is a computation
          * somewhere else — search, exports, plugin RPC, a turn with a model.

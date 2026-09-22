@@ -357,6 +357,13 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     notificationReadCreate: needsServer,
     notificationsClear: needsServer,
 
+    // --- push ---------------------------------------------------------------------------------
+    // A phone registering for pushed notifications (ADR 0211). The registration is the server's
+    // record of where to send, so there is nothing a copy could answer it with.
+    pushDevices: needsServer,
+    pushDevicesCreate: needsServer,
+    pushDeviceDelete: needsServer,
+
     // --- plugins ------------------------------------------------------------------------------
     // The registry and the code, which are what make a copied container openable at all (ADR 0105):
     // a document whose bytes are here and whose plugin is not opens exactly as blank as one with no

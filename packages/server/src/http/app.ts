@@ -61,6 +61,9 @@ import { registerWorkflowRoutes, Workflows } from "../workflows/index.js";
 import { registerInstanceRoutes } from "../instance/routes.js";
 import { InstanceSettingsService } from "../instance/settings.js";
 import { registerShellRoutes } from "../shell/routes.js";
+import { FcmTransport, serviceAccount } from "../push/fcm.js";
+import { registerPushRoutes } from "../push/routes.js";
+import { PushService } from "../push/service.js";
 import { ViewGroupService } from "../shell/view-groups.js";
 import { AgentHub } from "../ws/agent.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
@@ -210,6 +213,14 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     );
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
+    // Pushes to phones (ADR 0211). Off, not failed, without a service account: devices still register.
+    const account = serviceAccount(config);
+    const pushService = new PushService(
+        db,
+        new SecretBox(config),
+        account ? new FcmTransport(account, config.FCM_ENDPOINT, server.log) : undefined,
+        server.log
+    );
     const authService = new AuthService(db, config, server.log);
     const passkeyService = new PasskeyService(db, config, server.log);
     // The transcript is the chat container's own `chat@1` document, so this needs the CRDT service and
@@ -256,6 +267,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("exportService", exportService);
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);
+    server.decorate("push", pushService);
     server.decorate("chats", chatService);
     server.decorate("secrets", secretStore);
     server.decorate("llmProvider", llmProvider);
@@ -548,9 +560,20 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     notify.start();
     // §9's fan-out. The service decided who may receive this; the hub only carries it, here and to the
     // other instances over the same bus every other broadcast uses.
-    notificationService.onNotification = (delivery) => notify.announce(delivery);
-    notificationService.onRead = (event) => notify.announceRead(event);
-    notificationService.onCleared = (event) => notify.announceCleared(event.userId);
+    // And to the phones, which are the recipients the socket cannot reach (ADR 0211). Here, on the
+    // instance that emitted, and not in the hub, which every instance runs: once per notification.
+    notificationService.onNotification = (delivery) => {
+        notify.announce(delivery);
+        pushService.notified(delivery);
+    };
+    notificationService.onRead = (event) => {
+        notify.announceRead(event);
+        pushService.read(event);
+    };
+    notificationService.onCleared = (event) => {
+        notify.announceCleared(event.userId);
+        pushService.cleared(event.userId);
+    };
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
     // this is the server being a peer rather than a relay (D2).
     const stopProjection = documentProjection.start();
@@ -714,6 +737,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerSearchRoutes(server);
     await registerExportRoutes(server);
     await registerShellRoutes(server);
+    await registerPushRoutes(server);
     await registerInstanceRoutes(server);
     await registerStorageRoutes(server);
     await registerTokenRoutes(server);

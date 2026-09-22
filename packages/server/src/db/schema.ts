@@ -995,6 +995,48 @@ export const notificationMutes = pgTable(
     (table) => [uniqueIndex("notification_mute_unique").on(table.userId, table.source, table.kind)]
 );
 
+/**
+ * The key an account's pushed notifications are sealed with (ADR 0211). One per account, made the
+ * first time a device of that account registers, and itself sealed by the platform's `SecretBox`
+ * under `push-key:<user id>` — it has to be produced again for every device that registers, so it is
+ * encrypted rather than hashed, like every other secret the platform must hand back out.
+ */
+export const pushKeys = pgTable("push_key", {
+    userId: uuid("user_id")
+        .primaryKey()
+        .references(() => users.id, { onDelete: "cascade" }),
+    /** Travels with every push, so a device holding a different key knows it before it tries. */
+    keyId: text("key_id").notNull(),
+    nonce: bytea("nonce").notNull(),
+    ciphertext: bytea("ciphertext").notNull(),
+    createdAt
+});
+
+/**
+ * A device a notification is pushed to (ADR 0211): an FCM registration token and whose it is.
+ *
+ * The token is unique across accounts. A phone that signs in as somebody else registers the same
+ * token again, and the row moves — a token belongs to an installation, and an installation shows the
+ * notifications of whoever is signed in on it, never of whoever was.
+ */
+export const pushDevices = pgTable(
+    "push_device",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        platform: text("platform").notNull(),
+        token: text("token").notNull(),
+        label: text("label").notNull().default(""),
+        createdAt,
+        lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow()
+    },
+    (table) => [uniqueIndex("push_device_token_unique").on(table.token), index("push_device_user").on(table.userId)]
+);
+
+export type PushDeviceRow = typeof pushDevices.$inferSelect;
+
 // --- plugins -----------------------------------------------------------------------------------------
 
 /**

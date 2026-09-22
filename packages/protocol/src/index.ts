@@ -10,6 +10,7 @@ export * from "./instance.js";
 export * from "./layout.js";
 export * from "./notifications.js";
 export * from "./plugins.js";
+export * from "./push.js";
 export * from "./releases.js";
 export * from "./risk.js";
 export * from "./storage.js";

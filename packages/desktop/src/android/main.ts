@@ -1,0 +1,406 @@
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { url as routeUrl } from "@note/protocol";
+import { Agent, setGlobalDispatcher } from "undici";
+import {
+    backgroundPass,
+    configure,
+    core,
+    nudge,
+    offline,
+    outboxCommand,
+    refreshShellBehindTheWindow,
+    setMetered,
+    startCore,
+    stopCore,
+    vpnCommand
+} from "../core.js";
+import { createLogger } from "../logger.js";
+import type { SecretBox } from "../session.js";
+import { nativeContract } from "../shell-source.js";
+import { verifiedConnector } from "../tls/verify.js";
+import { HeadlessWindow } from "./headless.js";
+
+/**
+ * The Android app's Node (ADR 0211).
+ *
+ * The app is a WebView and a Kotlin shell around it, and it needs everything the desktop app's main
+ * process does — the loopback origin, the local copy, the outbox, the peer, the tunnel — so it runs
+ * the same code: `core.ts`, in a Node the APK carries, started by the Kotlin side as a child process.
+ * What Electron gave the desktop app, the Kotlin side gives this, over two pipes:
+ *
+ * - **stdin**, one JSON object per line. The first is the launch — where the files dir is, where the
+ *   shell and the tunnel helper were unpacked, and the key the Android keystore unwrapped for this
+ *   launch. After that, commands: the network changed, a push token arrived, run a background pass,
+ *   the window came to the front or went away, answer a question, stop.
+ * - **stdout**, the same shape the other way: the origin is serving, load this URL, draw this
+ *   notification, here is the account's push key, ask the person this. Nothing else may write to it,
+ *   which is why the logger writes to a file only.
+ *
+ * And the window reaches it over HTTP, on its own origin: `/__native/invoke` is the bridge
+ * (`window.note` in the page is a shim Kotlin injects at document start), and `/__native/events` is
+ * what `ipcRenderer.on` was, as server-sent events.
+ */
+
+interface Launch {
+    userData: string;
+    bundledShell: string;
+    tunnelBinary?: string;
+    /** 32 bytes, base64: the key this launch seals secrets with, held by the Android keystore. */
+    key: string;
+    isPackaged: boolean;
+    version: string;
+    /** What Settings calls this device, and what the push registration is labelled. */
+    device: string;
+}
+
+type Command =
+    | { type: "metered"; value: boolean | null }
+    | { type: "push-token"; token: string }
+    | { type: "foreground"; value: boolean }
+    | { type: "pass"; id: string; budgetMs: number }
+    | { type: "notification-activated"; id: string }
+    | { type: "answer"; id: string; value: unknown }
+    | { type: "resume" }
+    | { type: "stop" };
+
+function send(message: Record<string, unknown>): void {
+    process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+/**
+ * What Electron's `safeStorage` is on the desktop, with the Android keystore behind it.
+ *
+ * The keystore holds an AES key that never leaves it; Kotlin uses it to unwrap a second key at every
+ * launch and hands that to this process on stdin, never on a command line or in a file. Everything
+ * that `safeStorage` sealed on the desktop — the refresh cookie, the store's own key, the VPN
+ * password — is sealed with it here, so an extracted files dir is ciphertext without the phone.
+ */
+function keyBox(key: Buffer): SecretBox {
+    return {
+        isEncryptionAvailable: () => key.length === 32,
+        encryptString(plain: string): Buffer {
+            const nonce = randomBytes(12);
+            const cipher = createCipheriv("aes-256-gcm", key, nonce);
+            const body = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+            return Buffer.concat([nonce, cipher.getAuthTag(), body]);
+        },
+        decryptString(sealed: Buffer): string {
+            const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12));
+            decipher.setAuthTag(sealed.subarray(12, 28));
+            return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString("utf8");
+        }
+    };
+}
+
+async function readLaunch(lines: AsyncIterator<string>): Promise<Launch> {
+    const first = await lines.next();
+    if (first.done) {
+        throw new Error("The app closed the pipe before saying how to start");
+    }
+    return JSON.parse(first.value) as Launch;
+}
+
+async function main(): Promise<void> {
+    const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    const lines = input[Symbol.asyncIterator]();
+    const launch = await readLaunch(lines);
+    const log = createLogger({
+        level: launch.isPackaged ? "info" : "debug",
+        file: join(launch.userData, "logs", "android.log"),
+        console: false
+    });
+    // `console.*` would write to stdout, which is the protocol. Anything a dependency says goes to
+    // the log instead of corrupting a line the app is parsing.
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+        // eslint-disable-next-line no-console
+        console[level] = (...args: unknown[]) => log.info({ console: level }, args.map(String).join(" "));
+    }
+    process.on("uncaughtException", (error) => log.error({ err: error }, "uncaught"));
+    process.on("unhandledRejection", (error) => log.error({ err: error }, "unhandled rejection"));
+    setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
+
+    // --- the questions the core puts to the person, answered by the app -------------------------
+    const asked = new Map<string, (value: unknown) => void>();
+    const ask = (question: Record<string, unknown>): Promise<unknown> =>
+        new Promise((resolve) => {
+            const id = randomUUID();
+            asked.set(id, resolve);
+            send({ ...question, id });
+        });
+
+    // --- the window's half of `ipcRenderer.on`: server-sent events ------------------------------
+    const listeners = new Set<ServerResponse>();
+    const broadcast = (channel: string, ...args: unknown[]): void => {
+        const frame = `data: ${JSON.stringify({ channel, args })}\n\n`;
+        for (const listener of listeners) {
+            listener.write(frame);
+        }
+        if (channel === "note:server-changed" && args[0] === true) {
+            void push.register();
+        }
+    };
+
+    let foreground = false;
+    let headless: HeadlessWindow | undefined;
+
+    const invoke = async (channel: string, payload: unknown): Promise<unknown> => {
+        switch (channel) {
+            case "configure":
+                return configure(payload);
+            case "offline":
+                return offline(payload);
+            case "outbox":
+                return outboxCommand(payload);
+            case "vpn":
+                return vpnCommand(payload);
+            case "server":
+                return core.serverOnline;
+            case "info":
+                return {
+                    contract: nativeContract,
+                    version: launch.version,
+                    platform: "android",
+                    node: process.versions.node,
+                    server: core.session?.serverUrl() ?? null,
+                    outdated: core.shellSource?.outdated ?? null,
+                    update: { state: "unsupported", reason: "The Android app is updated by installing a new one." }
+                };
+            case "notify": {
+                const input = (payload ?? {}) as Record<string, unknown>;
+                send({
+                    type: "notify",
+                    notification: {
+                        id: typeof input.id === "string" ? input.id : "",
+                        title: typeof input.title === "string" ? input.title : "",
+                        ...(typeof input.body === "string" && { body: input.body })
+                    }
+                });
+                return { shown: true };
+            }
+            case "push":
+                return push.status();
+            default:
+                return { ok: false, message: "This app cannot do that." };
+        }
+    };
+
+    const native = async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> => {
+        if (url.pathname === "/__native/events" && request.method === "GET") {
+            response.writeHead(200, {
+                "content-type": "text/event-stream",
+                "cache-control": "no-store",
+                connection: "keep-alive"
+            });
+            response.write(": hello\n\n");
+            listeners.add(response);
+            // A comment every half minute keeps the stream from being reaped by anything in the way.
+            const keepAlive = setInterval(() => response.write(": ping\n\n"), 30_000);
+            request.on("close", () => {
+                clearInterval(keepAlive);
+                listeners.delete(response);
+            });
+            return true;
+        }
+        if (url.pathname === "/__native/invoke" && request.method === "POST") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of request) {
+                chunks.push(chunk as Buffer);
+            }
+            let answer: unknown;
+            try {
+                const { channel, payload } = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as {
+                    channel?: string;
+                    payload?: unknown;
+                };
+                answer = await invoke(String(channel ?? ""), payload);
+            } catch (error) {
+                log.warn({ err: error }, "a bridge call failed");
+                answer = { ok: false, message: "The app could not answer that." };
+            }
+            response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+            // `undefined` has no JSON; the page's shim reads `null` back as it.
+            response.end(JSON.stringify(answer ?? null));
+            return true;
+        }
+        return false;
+    };
+
+    const running = await startCore({
+        userData: launch.userData,
+        isPackaged: launch.isPackaged,
+        bundledShell: launch.bundledShell,
+        tunnelBinary: launch.tunnelBinary,
+        box: keyBox(Buffer.from(launch.key, "base64")),
+        log,
+        broadcast,
+        confirmServerChange: async (from, to) => (await ask({ type: "confirm-server", from, to })) === true,
+        // A snapshot is a folder the desktop app writes; the phone's is its own copy, and Android's
+        // document picker hands back a content URI rather than a path. Not offered — the shim leaves
+        // `survival` out of the bridge.
+        chooseDirectory: async () => undefined,
+        showShell: async (shell) => send({ type: "load", url: shell }),
+        reloadShell: (shell) => send({ type: "load", url: shell }),
+        native
+    });
+
+    const push = new PushRegistration(log, launch.device, send);
+    send({ type: "ready", url: running.url, port: running.port });
+    refreshShellBehindTheWindow();
+
+    /** A window of its own while none is in front of anybody. See `headless.ts`. */
+    const considerHeadless = (): void => {
+        const wanted = !foreground && core.session?.serverUrl() !== undefined;
+        if (wanted && !headless) {
+            headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
+            headless.start();
+        } else if (!wanted && headless) {
+            headless.stop();
+            headless = undefined;
+        }
+    };
+    considerHeadless();
+
+    for (;;) {
+        const next = await lines.next();
+        if (next.done) {
+            // The app went, and its pipe with it. Close the copy in order, as a quit would.
+            break;
+        }
+        let command: Command;
+        try {
+            command = JSON.parse(next.value) as Command;
+        } catch {
+            log.warn({ line: next.value.slice(0, 80) }, "not a command");
+            continue;
+        }
+        switch (command.type) {
+            case "metered":
+                setMetered(command.value);
+                break;
+            case "push-token":
+                push.token = command.token;
+                void push.register();
+                break;
+            case "foreground":
+                foreground = command.value;
+                considerHeadless();
+                if (foreground) {
+                    nudge();
+                }
+                break;
+            case "resume":
+                nudge();
+                break;
+            case "pass":
+                void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs)).then(
+                    (result) => send({ type: "pass-done", id: command.id, ...result }),
+                    (error: unknown) => {
+                        log.warn({ err: error }, "the background pass failed");
+                        send({ type: "pass-done", id: command.id, outcome: "failed" });
+                    }
+                );
+                break;
+            case "notification-activated":
+                broadcast("note:notification-activated", command.id);
+                break;
+            case "answer":
+                asked.get(command.id)?.(command.value);
+                asked.delete(command.id);
+                break;
+            case "stop":
+                await shutdown(log);
+                return;
+        }
+    }
+    await shutdown(log);
+}
+
+async function shutdown(log: ReturnType<typeof createLogger>): Promise<void> {
+    const closing = stopCore();
+    await Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+    log.info("the copy is closed; exiting");
+    send({ type: "stopped" });
+    process.exit(0);
+}
+
+/**
+ * This installation's registration for pushed notifications (ADR 0211).
+ *
+ * Asked again on every welcome from the server: it is cheap, it is what moves a token to whoever is
+ * signed in now, and it is how a key the server had to make again reaches the phone. The answer's key
+ * goes straight to the app, which keeps it in the keystore and opens pushes with it while this
+ * process is not even running.
+ */
+class PushRegistration {
+    token: string | undefined;
+    private registered: { token: string; userId: string } | undefined;
+    private last: { delivering: boolean; error?: string } | undefined;
+    private busy = false;
+
+    constructor(
+        private readonly log: ReturnType<typeof createLogger>,
+        private readonly device: string,
+        private readonly tell: (message: Record<string, unknown>) => void
+    ) {}
+
+    status(): { available: boolean; registered: boolean; delivering: boolean | null; error?: string } {
+        return {
+            available: this.token !== undefined,
+            registered: this.registered !== undefined,
+            delivering: this.last?.delivering ?? null,
+            ...(this.last?.error && { error: this.last.error })
+        };
+    }
+
+    async register(): Promise<void> {
+        const server = core.session?.serverUrl();
+        const user = core.session?.user();
+        const bearer = core.token;
+        if (!this.token || !server || !user || !bearer || this.busy) {
+            return;
+        }
+        if (this.registered?.token === this.token && this.registered.userId === user.id) {
+            return;
+        }
+        this.busy = true;
+        try {
+            const response = await fetch(new URL(routeUrl("pushDevicesCreate"), server), {
+                method: "POST",
+                headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+                body: JSON.stringify({ platform: "android", token: this.token, label: this.device }),
+                signal: AbortSignal.timeout(15_000)
+            });
+            if (!response.ok) {
+                // A server older than push answers 404, which is its way of saying it has none.
+                this.last = {
+                    delivering: false,
+                    error:
+                        response.status === 404 ? "This server cannot push notifications." : `HTTP ${response.status}`
+                };
+                this.log.warn({ status: response.status }, "the push registration was refused");
+                return;
+            }
+            const answer = (await response.json()) as {
+                key: { id: string; secret: string };
+                delivering: boolean;
+            };
+            this.registered = { token: this.token, userId: user.id };
+            this.last = { delivering: answer.delivering };
+            this.tell({ type: "push-key", userId: user.id, key: answer.key, delivering: answer.delivering });
+            this.log.info({ delivering: answer.delivering }, "registered for pushed notifications");
+        } catch (error) {
+            this.last = { delivering: false, error: "Could not reach the server." };
+            this.log.warn({ err: error }, "could not register for pushed notifications");
+        } finally {
+            this.busy = false;
+        }
+    }
+}
+
+main().catch((error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+    process.exit(1);
+});

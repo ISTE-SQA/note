@@ -69,6 +69,12 @@ export interface OriginOptions {
     session: Session;
     shell: ShellSource;
     log: Logger;
+    /**
+     * The bridge, where the host has no preload to carry one (ADR 0211). The Android app's WebView
+     * reaches its host over `/__native/*` on this origin, behind the same launch secret as
+     * everything else; answers `true` when it handled the request.
+     */
+    native?: (request: IncomingMessage, response: ServerResponse, url: URL) => Promise<boolean>;
     /** The local copy, when this installation keeps one. Absent means online-only (ADR 0041). */
     store?: LocalStore;
     /**
@@ -505,6 +511,11 @@ export class LocalOrigin {
             await this.proxy(request, response, url);
             return;
         }
+        if (url.pathname.startsWith("/__native/") && this.options.native) {
+            if (await this.options.native(request, response, url)) {
+                return;
+            }
+        }
         // The first-run page. Two paths, under a prefix nothing in the shell uses, so that asking
         // "which server?" needs no second window, no `file://` and no second preload.
         if (url.pathname === "/__setup") {
@@ -566,7 +577,34 @@ export class LocalOrigin {
      * this process (ADR 0007 put every byte through the platform, and the desktop app adds one more
      * hop), and buffering one would mean holding a 200 MB file in memory to hand it straight on.
      */
+    /** The refresh in flight, which the next one waits behind. See {@link proxy}. */
+    private refreshing: Promise<void> = Promise.resolve();
+
+    /**
+     * **One refresh at a time.** Rotation invalidates the token it was given, and a token presented a
+     * second time revokes its whole family — which is the server telling a thief from an owner, and
+     * cannot tell two windows of this app apart from one. Two refreshes sent at once carry the same
+     * cookie, so the second signs the installation out. Two windows opening together can do that; so
+     * can the Android app's background pass beside its window (ADR 0211). Waiting behind the first is
+     * what makes the second carry the cookie the first was answered with.
+     */
     private async proxy(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
+        if (request.method !== "POST" || url.pathname !== "/api/auth/refresh") {
+            return this.forward(request, response, url);
+        }
+        const previous = this.refreshing;
+        let release!: () => void;
+        this.refreshing = new Promise<void>((resolve) => (release = resolve));
+        // Bounded: a refresh that never finishes must not hold every later one for ever.
+        await Promise.race([previous, new Promise((resolve) => setTimeout(resolve, 20_000).unref())]);
+        try {
+            await this.forward(request, response, url);
+        } finally {
+            release();
+        }
+    }
+
+    private async forward(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
         const remote = this.options.session.serverUrl();
         if (!remote) {
             response.writeHead(503, { "content-type": "application/json" });

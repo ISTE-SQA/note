@@ -4,7 +4,7 @@ import { url } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { buildDefaults } from "./build-defaults.js";
 import type { SetupDefaults } from "./setup-page.js";
-import { LocalOrigin, type RunningOrigin } from "./origin.js";
+import { LocalOrigin, type OriginOptions, type RunningOrigin } from "./origin.js";
 import { plaintextRefused, Session, sessionFile, type SecretBox } from "./session.js";
 import { ShellSource } from "./shell-source.js";
 import { loadKey, type Sealer } from "./store/crypto.js";
@@ -68,6 +68,8 @@ export interface Host {
     showShell(url: string, asking: unknown): Promise<void>;
     /** Every window showing the shell, onto the one the server now serves. */
     reloadShell(url: string): void;
+    /** The bridge over HTTP, for a host with no preload (see `OriginOptions.native`). */
+    readonly native?: OriginOptions["native"];
 }
 
 let host: Host;
@@ -201,7 +203,14 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         session,
         log
     });
-    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn, setup: setupDefaults(session) });
+    origin = new LocalOrigin({
+        session,
+        shell: shellSource,
+        log,
+        route: vpn,
+        setup: setupDefaults(session),
+        ...(host.native && { native: host.native })
+    });
 
     // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
     // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
@@ -273,6 +282,57 @@ export function refreshShellBehindTheWindow(): void {
 /** Waking up, which is the moment everything on the other side of the gap may be gone. */
 export function nudge(): void {
     gateway?.serverAnswered();
+}
+
+/** Resolves once `ready()` holds or `until` passes, polling; answers which it was. */
+async function waitFor(ready: () => boolean, until: number): Promise<boolean> {
+    while (!ready()) {
+        if (Date.now() >= until) {
+            return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return true;
+}
+
+export interface BackgroundPass {
+    /** What the pass got to: no copy to work on, no server to reach, or done. */
+    outcome: "no-copy" | "unreachable" | "done";
+    /** Whether the copying half ran, or was held back by a metered connection (ADR 0211). */
+    copied: boolean;
+    sent: number;
+}
+
+/**
+ * One background pass, for a host the operating system wakes rather than keeps (ADR 0211): the
+ * Android app's periodic job. The desktop app never calls this — it is running, and its timers are
+ * the pass.
+ *
+ * Connected, then what is waiting is sent, then — where the network allows — the walk and the files
+ * run until they finish or `deadline` passes. The pushed rows need nothing: they arrive on the socket
+ * the moment it is welcomed, which is the first thing waited for.
+ */
+export async function backgroundPass(deadline: number): Promise<BackgroundPass> {
+    if (!store || !gateway) {
+        return { outcome: "no-copy", copied: false, sent: 0 };
+    }
+    if (!(await waitFor(() => gateway?.online === true, Math.min(deadline, Date.now() + 45_000)))) {
+        return { outcome: "unreachable", copied: false, sent: 0 };
+    }
+    const waiting = outbox?.count().waiting ?? 0;
+    await courier?.drain();
+    const sent = Math.max(0, waiting - (outbox?.count().waiting ?? 0));
+    const copied = backgroundAllowed();
+    if (copied) {
+        resumeBackground?.();
+        // Given a moment to start, then watched until it stops or the deadline comes.
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        await waitFor(() => backfill?.progress().state !== "running", deadline);
+    }
+    // Rows pushed in the meantime settle into the index; a few seconds is what a quiet socket needs.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(5_000, deadline - Date.now()))));
+    documents?.flush();
+    return { outcome: "done", copied, sent };
 }
 
 /**

@@ -19,7 +19,7 @@ import { railItems } from "@/state/rail";
 import { dropOnGroup, reorderGroups } from "@/state/workspace-order";
 import type { ViewGroup } from "@note/protocol";
 import { Button } from "@note/ui/button";
-import { Bookmark, ChevronLeft, Folder, Plus } from "@lucide/vue";
+import { ArrowLeft, Bookmark, Folder, Plus } from "@lucide/vue";
 import { computed, useTemplateRef } from "vue";
 
 /**
@@ -92,12 +92,13 @@ function newWorkspace(): void {
             <Button
                 variant="ghost"
                 size="icon"
-                class="-mr-2 size-11 shrink-0"
-                aria-label="Back"
+                class="size-8 shrink-0 text-muted-foreground"
+                aria-label="Back to the workspace"
+                data-tip="Back to the workspace"
                 data-testid="mobile-back"
                 @click="showScreen('workspace')"
             >
-                <ChevronLeft class="size-6" />
+                <ArrowLeft class="size-4" />
             </Button>
         </template>
         <template #actions>

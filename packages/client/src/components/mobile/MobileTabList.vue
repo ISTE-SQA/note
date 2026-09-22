@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ensureIcons } from "@/components/sidebar/icons";
 import { useLongPressSort } from "@/lib/long-press-sort";
+import { useSwipeAway } from "@/lib/swipe-away";
 import { closeTab, moveTab } from "@/state/layout";
 import { flatTabs, frontTab, showScreen, showTab, type FlatTab } from "@/state/mobile";
 import { openStartPage } from "@/state/start";
@@ -19,6 +20,7 @@ import { useTemplateRef, watch } from "vue";
  * A long press lifts a row and it can be dragged to a new place (`useLongPressSort`). The layout is
  * the desktop's, so a tab dropped among another pane's tabs moves into that pane: going down it lands
  * after the last row it passed, going up before it, and so it stays beside the tab it was put next to.
+ * A swipe sideways closes the row's tab (`useSwipeAway`).
  */
 ensureIcons();
 
@@ -52,6 +54,15 @@ useLongPressSort(list, {
     }
 });
 
+useSwipeAway(list, {
+    onSwipe: (row) => {
+        const entry = flatTabs.value.find((candidate) => candidate.tab.id === row.dataset.tabId);
+        if (entry) {
+            close(entry);
+        }
+    }
+});
+
 async function newTab(): Promise<void> {
     await openStartPage();
     showScreen("page");
@@ -65,11 +76,12 @@ async function newTab(): Promise<void> {
             :key="entry.tab.id"
             :class="
                 cn(
-                    'flex h-14 items-center rounded-xl border pl-2 transition-colors select-none [-webkit-touch-callout:none]',
+                    'flex h-14 touch-pan-y items-center rounded-xl border pl-2 transition-colors select-none [-webkit-touch-callout:none]',
                     entry.tab.id === frontTab?.id ? 'border-brand/40 bg-brand/10' : 'bg-card'
                 )
             "
             data-testid="mobile-tab"
+            data-swipe-row
             data-sort-group="tabs"
             :data-tab-id="entry.tab.id"
             :data-current="entry.tab.id === frontTab?.id || undefined"

@@ -18,8 +18,8 @@ import { compact } from "@/state/mobile";
 import { Button } from "@note/ui/button";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
 import {
+    ArrowLeft,
     Bell,
-    ChevronLeft,
     ChevronRight,
     HardDrive,
     KeyRound,
@@ -141,12 +141,13 @@ watch(settingsOpen, (open) => {
                         v-if="!listing"
                         variant="ghost"
                         size="icon"
-                        class="size-11 shrink-0"
-                        aria-label="All settings"
+                        class="size-8 shrink-0 text-muted-foreground"
+                        aria-label="Back to all settings"
+                        data-tip="Back to all settings"
                         data-testid="settings-back"
                         @click="listing = true"
                     >
-                        <ChevronLeft class="size-6" />
+                        <ArrowLeft class="size-4" />
                     </Button>
                     <DialogTitle class="truncate px-2 text-lg">{{ listing ? "Settings" : active.label }}</DialogTitle>
                     <DialogDescription class="sr-only">

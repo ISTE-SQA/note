@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-22 — the Android app, pushes to phones, and metered sync everywhere (ADR 0211).**
+
+- `packages/android`: a WebView on the desktop app's core, run in Termux's Node inside the APK.
+  `npm run android:build` writes **`~/workspace/note.apk`** (debug, arm64 + x86_64, ~125 MB).
+  `packages/android/README.md` has the device test steps. The server address on a device is
+  `http://localhost:4242` where loopback is forwarded to the dev stack.
+- `packages/desktop/src/core.ts` is the old middle of `main.ts`, now behind a `Host`; `main.ts` is
+  the Electron host and `android/main.ts` the Android one. The origin serialises `/api/auth/refresh`.
+- Server: `push_device`, `push_key` (migration `0008`), `/api/push/devices`, FCM v1 without
+  firebase-admin. Payloads are AES-256-GCM under a key per account. Needs `FCM_SERVICE_ACCOUNT_FILE`
+  on the server and `packages/android/app/google-services.json` in the build; neither exists yet.
+- Settings → Storage: "Sync over metered connections", off by default, desktop and Android.
+- **Verified here:** server push tests with a fake FCM; the Android host driven as the app drives it
+  (`android-host.test.ts`), and live against the dev stack (sign-in, headless window, push key, a
+  pass); the real `bridge.js` and host with a phone-sized Chromium through setup, sign-in and
+  Settings. **Not verified:** anything on a device — the Termux binary, keystore, WorkManager, FCM.
+  **Never start the Android emulator on the devbox**: it rebooted the VM.
+
 **2026-09-21, late — a click inside a view opens a temporary tab (ADR 0209, after 0208).**
 
 ADR 0208's tab history (← → in the strip, wiki links followed in place) was tried and rejected the same

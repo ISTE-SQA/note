@@ -23,6 +23,7 @@ object Push {
 
     fun initialise(context: Context) {
         if (!configured) {
+            Log.i("NotePush", "no google-services.json in this build: pushed notifications are off")
             return
         }
         if (FirebaseApp.getApps(context).isEmpty()) {
@@ -38,7 +39,10 @@ object Push {
         }
         val messaging = FirebaseMessaging.getInstance()
         messaging.isAutoInitEnabled = true
-        messaging.token.addOnSuccessListener { remember(context, it) }
+        messaging.token.addOnSuccessListener {
+            Log.i("NotePush", "have an FCM token")
+            remember(context, it)
+        }
             .addOnFailureListener { Log.w("NotePush", "no FCM token", it) }
     }
 

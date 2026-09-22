@@ -355,6 +355,7 @@ class PushRegistration {
     private registered: { token: string; userId: string } | undefined;
     private last: { delivering: boolean; error?: string } | undefined;
     private busy = false;
+    private saidNoToken = false;
 
     constructor(
         private readonly log: ReturnType<typeof createLogger>,
@@ -375,7 +376,20 @@ class PushRegistration {
         const server = core.session?.serverUrl();
         const user = core.session?.user();
         const bearer = core.token;
-        if (!this.token || !server || !user || !bearer || this.busy) {
+        if (!this.token) {
+            // No FCM token is not a failure of this call: a build without google-services.json has
+            // no Firebase, so there is nothing to register (ADR 0211). Said once, not per welcome.
+            if (!this.saidNoToken) {
+                this.saidNoToken = true;
+                this.log.info("not registering for pushed notifications: this build has no Firebase token");
+            }
+            return;
+        }
+        if (!server || !user || !bearer || this.busy) {
+            this.log.debug(
+                { server: Boolean(server), user: Boolean(user), bearer: Boolean(bearer) },
+                "not registering for pushed notifications yet"
+            );
             return;
         }
         if (this.registered?.token === this.token && this.registered.userId === user.id) {

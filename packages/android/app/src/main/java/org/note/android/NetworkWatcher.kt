@@ -38,10 +38,9 @@ class NetworkWatcher(private val context: Context) {
             dns = properties.dnsServers.mapNotNull { it.hostAddress }
         }
 
-        override fun onLost(network: Network) {
-            metered = null
-            onChange?.invoke(null)
-        }
+        // Not `onLost`: a hand-over from one network to the next is a loss and then a gain, and saying
+        // "cannot say" in between made the core flip its background work off and on for nothing.
+        // With no network at all nothing is copied anyway; the next network's capabilities decide.
     }
 
     fun start(listener: (Boolean?) -> Unit) {

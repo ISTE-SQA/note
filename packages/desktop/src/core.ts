@@ -139,13 +139,34 @@ export function networkAllowed(): boolean {
     return !away || backgroundAllowed();
 }
 
-/** Puts the socket and the tunnel where {@link networkAllowed}, {@link away} and a pass say. */
+/**
+ * Puts the socket and the tunnel where {@link networkAllowed}, {@link away} and a pass say.
+ *
+ * **Away, the socket is down except during a pass.** Android takes a cached app's network within
+ * seconds of it leaving the screen and freezes it within minutes (ADR 0211), so a socket kept for
+ * "live updates" while away is a socket that silently stops; the pass, which runs as a WorkManager job,
+ * is the one time the network is really there. Notifications are the push's job, not the socket's.
+ */
 function applyAway(): void {
     const allowed = networkAllowed();
-    gateway?.hold(!allowed);
+    gateway?.hold(!allowed || (away && !passing));
     // Idle once the five minutes are up: the timer is pending until then, and cleared on return.
     const idle = away && !passing && vpnIdle === undefined;
     void vpn?.hold(!allowed ? "metered" : idle ? "idle" : undefined);
+}
+
+/**
+ * The VPN's five minutes are up now, whatever this process's own timer says. Android's freezer stops
+ * that timer with the rest of the process, so the Android host is told by a WorkManager job instead,
+ * which thaws the process to deliver it (ADR 0211).
+ */
+export function vpnIdleNow(): void {
+    if (!away) {
+        return;
+    }
+    clearTimeout(vpnIdle);
+    vpnIdle = undefined;
+    applyAway();
 }
 
 /**

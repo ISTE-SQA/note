@@ -76,8 +76,8 @@ feature-detected all of those.
 ### No window, and still a socket
 
 The peer signs in upstream with a window's access token. A desktop's last window hides rather than
-closes; a phone's WebView stops soon after it leaves the screen. So while the activity is not in the
-foreground the Node opens a **headless window** on its own origin: a refresh through the origin, a
+closes; a phone's WebView stops soon after it leaves the screen. So during a background pass (below)
+the Node opens a **headless window** on its own origin: a refresh through the origin, a
 hello with the token that came back, a `reauth` when asked. The gateway cannot tell it from a shell,
 and nothing in the sync path changed.
 
@@ -104,22 +104,32 @@ job itself as `UNMETERED` unless allowed, so on mobile data it is not even start
 Settings → Storage → "Sync over metered connections", offered only by an app whose answer carries
 `metered`.
 
-### Off the screen: nothing on a metered connection, and the VPN for five minutes
+### Off the screen: the network only in a job, never on a metered one, and the VPN for five minutes
 
-The Android host tells the core whether the app is on the screen (`setAway`). With it off the
-screen on a metered connection, and syncing on one not allowed, the core uses the network for
-**nothing**: the gateway's socket is held down (`SyncGateway.hold`), so no live updates, and neither
-the headless window, the outbox, a push registration nor the VPN runs. A pass reports `metered`.
-Pushed notifications still arrive, because Google's connection is the phone's rather than the app's,
-which is what sealing the push was for.
+Android cuts a cached app off the network (DNS included) seconds after it leaves the screen, and its
+freezer stops the whole process a few minutes later (host tests 6 and 10). Nothing an app runs on its
+own survives that, only work Android schedules. So the Android host tells the core whether the app is
+on the screen (`setAway`), and away, **the core uses the network only during a background pass**: the
+gateway's socket is held down (`SyncGateway.hold`) otherwise, and the headless window exists only
+for the length of a pass. Notifications are the push's job, not the socket's.
+
+Passes come from WorkManager: the periodic one, and one queued a minute after the app leaves the
+screen (`Sync.left`). Both use the same network rule: unmetered unless the person allowed metered. So
+on mobile data the job waits and runs as soon as there is Wi-Fi, which covers walking back into
+Wi-Fi with the app closed. On a metered connection that was not allowed, the core refuses the network
+even to a pass (`metered`), and to the VPN, the outbox and a push registration. Pushed notifications
+still arrive, because Google's connection is the phone's rather than the app's.
 
 The VPN is put down five minutes after the app leaves the screen (`VpnRoute.hold`): a university's
-gateway counts sessions, and one kept by a phone in a pocket is one somebody else cannot have. A
-background pass lifts that hold while it runs, and coming back to the app lifts it at once.
+gateway counts sessions, and one kept by a phone in a pocket is one somebody else cannot have. The
+five minutes are a WorkManager job (`VpnIdleWorker`) that thaws the process to say so; the core's own
+timer covers a process that is not frozen. A pass lifts the hold while it runs, and coming back to the
+app lifts it and cancels both jobs.
 
-The headless window waits 30 s after the activity stops before its first refresh. A refresh is a
-rotation, and leaving the screen is when Android kills the process: a rotation the server made and
-the app never heard revoked the whole session at the next launch (reuse detection).
+The headless window's first act is a refresh, which rotates the session. Outside a job, leaving the
+screen is when Android kills the process, and a rotation the server made and the app never heard
+revoked the whole session at the next launch (reuse detection). Inside a pass, the job holds the
+process until it is over.
 
 ### A push is ciphertext, sealed with the account's key
 

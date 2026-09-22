@@ -15,6 +15,7 @@ import {
     refreshShellBehindTheWindow,
     setAway,
     setMetered,
+    vpnIdleNow,
     startCore,
     stopCore,
     vpnCommand
@@ -24,9 +25,6 @@ import type { SecretBox } from "../session.js";
 import { nativeContract } from "../shell-source.js";
 import { verifiedConnector } from "../tls/verify.js";
 import { HeadlessWindow } from "./headless.js";
-
-/** How long the app is off the screen before this process opens a window of its own. */
-const headlessAfterMs = 30_000;
 
 /**
  * The Android app's Node (ADR 0211).
@@ -69,6 +67,7 @@ type Command =
     | { type: "notification-activated"; id: string }
     | { type: "answer"; id: string; value: unknown }
     | { type: "resume" }
+    | { type: "vpn-idle" }
     | { type: "stop" };
 
 function send(message: Record<string, unknown>): void {
@@ -293,28 +292,19 @@ async function main(): Promise<void> {
     refreshShellBehindTheWindow();
 
     /**
-     * A window of its own while none is in front of anybody. See `headless.ts`.
+     * A window of its own **for the length of a background pass**. See `headless.ts`.
      *
-     * **Not the moment the activity stops.** Its first act is a refresh, which rotates the session,
-     * and leaving the screen is exactly when Android kills the process — a swipe out of recents does
-     * it at once. A refresh the server answered and this process never heard leaves the session file
-     * holding a token the server has already rotated away, and the next launch presents it: reuse
-     * detection, the whole family revoked, signed out (2026-09-22, host test 5). The page's own
-     * socket outlives it by far more than this, so waiting costs nothing; `now` is for a start with
-     * no window at all (the job's cold start) and for a pass, which needs the socket.
+     * Only then, because only then is there a network to use. Android cuts a cached app off the
+     * network (DNS included) seconds after it leaves the screen and freezes it a few minutes later
+     * (host tests 6 and 10); a WorkManager job is what lifts both. A window opened outside one dialled
+     * into nothing, six times, and marked a healthy server as slow for failures that were Android's.
+     * Inside a pass the refresh it starts with is also safe from the kill that a swipe is: the job
+     * holds the process until the pass is over (host test 5 was a refresh cut off by one).
      */
-    let headlessSoon: ReturnType<typeof setTimeout> | undefined;
-    const considerHeadless = (now = false): void => {
-        clearTimeout(headlessSoon);
-        headlessSoon = undefined;
-        // Not on a metered connection the person has not allowed: no socket is wanted there at all.
-        const wanted = !foreground && networkAllowed() && core.session?.serverUrl() !== undefined;
+    let passes = 0;
+    const considerHeadless = (): void => {
+        const wanted = !foreground && passes > 0 && networkAllowed() && core.session?.serverUrl() !== undefined;
         if (wanted && !headless) {
-            if (!now) {
-                headlessSoon = setTimeout(() => considerHeadless(true), headlessAfterMs);
-                headlessSoon.unref?.();
-                return;
-            }
             headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
             headless.start();
         } else if (!wanted && headless) {
@@ -322,9 +312,9 @@ async function main(): Promise<void> {
             headless = undefined;
         }
     };
-    considerHeadlessSoon = () => considerHeadless();
+    considerHeadlessSoon = considerHeadless;
     setAway(!foreground);
-    considerHeadless(true);
+    considerHeadless();
 
     for (;;) {
         const next = await lines.next();
@@ -360,16 +350,26 @@ async function main(): Promise<void> {
                 nudge();
                 break;
             case "pass":
-                considerHeadless(true);
+                passes += 1;
+                considerHeadless();
                 headless?.wake();
                 nudge();
-                void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs)).then(
-                    (result) => send({ type: "pass-done", id: command.id, ...result }),
-                    (error: unknown) => {
-                        log.warn({ err: error }, "the background pass failed");
-                        send({ type: "pass-done", id: command.id, outcome: "failed" });
-                    }
-                );
+                void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs))
+                    .then(
+                        (result) => send({ type: "pass-done", id: command.id, ...result }),
+                        (error: unknown) => {
+                            log.warn({ err: error }, "the background pass failed");
+                            send({ type: "pass-done", id: command.id, outcome: "failed" });
+                        }
+                    )
+                    .finally(() => {
+                        passes -= 1;
+                        considerHeadless();
+                    });
+                break;
+            case "vpn-idle":
+                // The five minutes, from a WorkManager job: a frozen process runs no timer of its own.
+                vpnIdleNow();
                 break;
             case "notification-activated":
                 broadcast("note:notification-activated", command.id);

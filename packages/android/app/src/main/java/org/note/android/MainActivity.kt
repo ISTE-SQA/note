@@ -149,11 +149,13 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         visible = true
         NodeHost.send(JSONObject().put("type", "foreground").put("value", true))
+        Sync.returned(this)
     }
 
     override fun onStop() {
         visible = false
         NodeHost.send(JSONObject().put("type", "foreground").put("value", false))
+        Sync.left(this)
         super.onStop()
     }
 

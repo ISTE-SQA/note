@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -21,7 +23,53 @@ import java.util.concurrent.TimeUnit
  */
 object Sync {
     private const val NAME = "note-sync"
+    private const val AWAY = "note-sync-away"
+    private const val VPN_IDLE = "note-vpn-idle"
     private const val PREFS = "note-sync"
+
+    private fun constraints(meteredAllowed: Boolean) = Constraints.Builder()
+        .setRequiredNetworkType(if (meteredAllowed) NetworkType.CONNECTED else NetworkType.UNMETERED)
+        .setRequiresBatteryNotLow(true)
+        .build()
+
+    private fun meteredAllowed(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("metered", false)
+
+    /**
+     * The app left the screen. From here the Node has no network of its own — Android cuts a cached
+     * app off within seconds and freezes it within minutes — so what it still has to do is done by
+     * jobs, which are what Android lets use the network (ADR 0211):
+     *
+     * - **One pass a minute later**, under the same network rule as the periodic one. On a metered
+     *   connection it waits, and runs as soon as there is an unmetered one: the case of somebody
+     *   walking back into their Wi-Fi with the app closed. What was written just before leaving goes
+     *   with it.
+     * - **The VPN's five minutes**, which the Node's own timer cannot keep through a freeze.
+     *
+     * Coming back cancels both; the window is online again and the VPN was never idle.
+     */
+    fun left(context: Context) {
+        val work = WorkManager.getInstance(context)
+        work.enqueueUniqueWork(
+            AWAY,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInitialDelay(1, TimeUnit.MINUTES)
+                .setConstraints(constraints(meteredAllowed(context)))
+                .build()
+        )
+        work.enqueueUniqueWork(
+            VPN_IDLE,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<VpnIdleWorker>().setInitialDelay(5, TimeUnit.MINUTES).build()
+        )
+    }
+
+    fun returned(context: Context) {
+        val work = WorkManager.getInstance(context)
+        work.cancelUniqueWork(AWAY)
+        work.cancelUniqueWork(VPN_IDLE)
+    }
 
     fun schedule(context: Context, meteredAllowed: Boolean) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -30,12 +78,8 @@ object Sync {
             return
         }
         prefs.edit().putBoolean("metered", meteredAllowed).apply()
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (meteredAllowed) NetworkType.CONNECTED else NetworkType.UNMETERED)
-            .setRequiresBatteryNotLow(true)
-            .build()
         val request = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(constraints)
+            .setConstraints(constraints(meteredAllowed))
             .build()
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -70,5 +114,16 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
             "done", "no-copy", "signed-out", "metered" -> Result.success()
             else -> Result.retry()
         }
+    }
+}
+
+/** The VPN's five minutes with the app closed (ADR 0211). A Node that is not running has no tunnel. */
+class VpnIdleWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        if (NodeHost.ready != null && !MainActivity.visible) {
+            Log.i("NoteSync", "five minutes away: the VPN goes down")
+            NodeHost.send(org.json.JSONObject().put("type", "vpn-idle"))
+        }
+        return Result.success()
     }
 }

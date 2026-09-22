@@ -93,6 +93,14 @@ locals {
   })))
 }
 
+locals {
+  # The file wins over the inline value, and reading it here rather than in tfvars is the point: a
+  # .tfvars file holds literals only — `file("…")` in one is a parse error — so a service account
+  # given inline would have to be pasted into the file that is already the credential store, on one
+  # line, escaped. This way the JSON stays a JSON file that nothing but an apply reads.
+  fcm_service_account = var.fcm_service_account_file != "" ? file(var.fcm_service_account_file) : var.fcm_service_account
+}
+
 resource "kubernetes_secret" "app" {
   metadata {
     name      = "note-app"
@@ -123,11 +131,27 @@ resource "kubernetes_secret" "app" {
     # rather than by decision.
     var.secrets_key != "" ? { SECRETS_KEY = var.secrets_key } : {},
     var.llm_api_key != "" ? { LLM_API_KEY = var.llm_api_key } : {},
+
+    # The Firebase service account, for pushes to phones (ADR 0211). Absent rather than empty for the
+    # same reason as SECRETS_KEY above: the server reads "no service account" as "this instance does
+    # not deliver pushes", registers devices anyway and says so in Settings → Notifications, which is
+    # a working instance. An empty string would take the same path, but by accident.
+    local.fcm_service_account != "" ? { FCM_SERVICE_ACCOUNT = local.fcm_service_account } : {},
     var.seed_admin_email != "" ? {
       SEED_ADMIN_EMAIL    = var.seed_admin_email
       SEED_ADMIN_PASSWORD = var.seed_admin_password
     } : {}
   )
+
+  # A service account that does not parse is a server that throws on the first push rather than one
+  # that says pushes are unavailable, and the throw is a background job nobody is watching. Checked
+  # here, where the answer is a plan that fails naming the file.
+  lifecycle {
+    precondition {
+      condition     = local.fcm_service_account == "" || try(jsondecode(local.fcm_service_account).private_key, "") != ""
+      error_message = "The FCM service account must be the JSON Firebase generates, with project_id, client_email and private_key in it — not the google-services.json that goes into the APK."
+    }
+  }
 }
 
 # Filled in by the bootstrap job, not by OpenTofu — a service token is minted by the platform and

@@ -18,3 +18,6 @@ pass.txt
 # The certificate in its other encodings, and a saved plan — which carries every variable value.
 *.p7b
 *.tfplan
+
+# The Firebase service account the server sends pushes with (2026-09-22). A private key.
+fcm-service-account.json

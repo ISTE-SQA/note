@@ -2,6 +2,55 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-22, later — cluster6 on `v1.0.17`, and the instance delivers pushes.**
+
+Deployed from this box on the real name: 12 changed, 5 added, 0 destroyed; all twelve running
+digests compared against the registry's `v1.0.17` and **twelve of twelve match**; every pod
+`1/1 Running`, all five Jobs complete; `/api/health` `ok` and the shell 200 with `ssl_verify=0`.
+
+**This release did bring a schema change, and it was checked in the database rather than read off
+the Job's log** — `drizzle.__drizzle_migrations` is **9 rows** where it was 8, and
+`to_regclass('public.push_device')` and `push_key` both answer. That is `0008_push_devices.sql`, the
+first migration to reach a deployed instance since the 1.0.0 baseline.
+
+**Firebase is wired into the deployment, which it was not before.** The Android work landed with
+`FCM_SERVICE_ACCOUNT` in the server's config schema and nothing in `infra/tofu` that could set it,
+so a deployed instance could register devices and never send anything. Now:
+`fcm_service_account_file` (a path, read at plan time) or `fcm_service_account` (inline) →
+`FCM_SERVICE_ACCOUNT` in the `note-app` Secret → the server's environment through
+`local.app_secret_keys`, absent entirely when unset rather than set empty, the same rule
+`SECRETS_KEY` follows next to it. Verified end to end: `GET /api/push/devices` answers
+**`delivering: true`**, where a server with no credential answers `false` and still takes
+registrations.
+
+A file rather than a value in `terraform.tfvars`, and that is not a preference: a `.tfvars` file
+holds literals only — `file("…")` in one is a parse error — so an inline service account would have
+to be pasted into it on one line, escaped. `infra/tofu/fcm-service-account.json` is gitignored, and
+the apply reads it. A malformed one now fails the **plan**, by a precondition on the Secret naming
+the file, because the alternative is a server that throws inside a background job nobody is
+watching.
+
+**The two Firebase files are different files and go to different places**, which is easy to get
+wrong: `google-services.json` (Firebase console → project settings → your apps) belongs in
+`packages/android/app/` and is compiled into the APK; the admin SDK key (→ service accounts →
+generate new private key) is the server's and belongs nowhere near the repository. Both arrived in
+the repository root, untracked **and unignored** — one `git add .` from a committed private key.
+
+**Still not released, and both are blocked on this box rather than on the work:**
+
+- **Windows.** The published 1.0.18 is built for `https://note.cluster6.internal`, which stopped
+  answering with the move; every installed app needs its address retyped until a **1.0.19** built for
+  the real name is published. `npm run desktop:build` is a `docker build`, and no Docker daemon runs
+  on this workstation.
+- **Android.** There is no publishing path in the product at all, which is the part worth knowing:
+  `releasePlatforms` is `win-x64`, `linux-x64`, `mac-x64`, `mac-arm64`, and it is a **Postgres enum**
+  (`release_platform`) as well as a zod one — so hosting an APK on an instance is a migration, a
+  protocol change, a row in `DownloadsSection.vue` and a `--platform` the publish script accepts, not
+  a flag. And the APK itself cannot be built here: it needs the Android SDK, Gradle and `patchelf`,
+  and `scripts/build-android.mjs` runs `npm run -w @note/client build`, which is the one thing this
+  workstation must not do (npm 11.7.0, §5). It is a devbox job, and `npm run android:build` writes a
+  **debug** APK unless `--release` and `app/signing.properties` are there.
+
 **2026-09-22 — the Android app, pushes to phones, and metered sync everywhere (ADR 0211).**
 
 - `packages/android`: a WebView on the desktop app's core, run in Termux's Node inside the APK.

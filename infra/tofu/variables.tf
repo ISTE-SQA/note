@@ -492,6 +492,32 @@ variable "llm_api_key" {
   default     = ""
 }
 
+# ---------------------------------------------------------------------------------------------
+# Push notifications to phones (ADR 0211).
+# ---------------------------------------------------------------------------------------------
+
+variable "fcm_service_account_file" {
+  description = <<-EOT
+    Path to the Firebase service account JSON the server sends pushes with, read at plan time and
+    put into the `note-app` Secret as FCM_SERVICE_ACCOUNT. Relative to this directory. Wins over
+    fcm_service_account when both are set.
+
+    Keep the file out of the repository — `infra/tofu/fcm-service-account.json` is gitignored for
+    this. Firebase console → Project settings → Service accounts → Generate new private key. Without
+    it the server still accepts device registrations and Settings → Notifications says pushes are
+    not available, which is a working instance and not a broken one.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "fcm_service_account" {
+  description = "The same JSON inline (or base64), for a workflow that would rather not have the file on disk. Ignored when fcm_service_account_file is set."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "llm_model" {
   description = "Default model. `qwen-35-122B` and `ollama_chat/gpt-oss:20b` are the two that were measured to do multi-round tool calling (litellm-dgx-findings.md)."
   type        = string

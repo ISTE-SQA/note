@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ensureIcons } from "@/components/sidebar/icons";
+import TabPreview from "@/components/mobile/TabPreview.vue";
 import { useLongPressSort } from "@/lib/long-press-sort";
 import { useSwipeAway } from "@/lib/swipe-away";
 import { closeTab, moveTab } from "@/state/layout";
@@ -12,7 +13,8 @@ import { Plus, X } from "@lucide/vue";
 import { useTemplateRef, watch } from "vue";
 
 /**
- * The active workspace's tabs as one plain list, in the order the layout holds them (`flatTabs`).
+ * The active workspace's tabs as a grid of cards, in the order the layout holds them (`flatTabs`),
+ * each with a small picture of what it holds (`TabPreview`) — the way Chrome on Android shows tabs.
  *
  * The same rows on the tab-count screen and under the workspace strip, so closing or opening a tab
  * reads the same from either door.
@@ -37,7 +39,7 @@ function close(entry: FlatTab): void {
 const list = useTemplateRef<HTMLElement>("list");
 
 useLongPressSort(list, {
-    axis: "y",
+    axis: "grid",
     onMove: (_group, from, to) => {
         const moved = flatTabs.value[from];
         if (!moved) {
@@ -70,14 +72,15 @@ async function newTab(): Promise<void> {
 </script>
 
 <template>
-    <ul ref="list" class="flex flex-col gap-1.5 px-3 pb-4" data-testid="mobile-tab-list">
+    <ul ref="list" class="grid grid-cols-2 gap-3 px-3 pb-4" data-testid="mobile-tab-list">
         <li
             v-for="entry in flatTabs"
             :key="entry.tab.id"
             :class="
                 cn(
-                    'flex h-14 touch-pan-y items-center rounded-xl border pl-2 transition-colors select-none [-webkit-touch-callout:none]',
-                    entry.tab.id === frontTab?.id ? 'border-brand/40 bg-brand/10' : 'bg-card'
+                    'flex h-52 touch-pan-y flex-col overflow-hidden rounded-xl border bg-card select-none [-webkit-touch-callout:none]',
+                    entry.tab.id === frontTab?.id &&
+                        'border-transparent ring-2 ring-brand ring-offset-1 ring-offset-background'
                 )
             "
             data-testid="mobile-tab"
@@ -86,41 +89,41 @@ async function newTab(): Promise<void> {
             :data-tab-id="entry.tab.id"
             :data-current="entry.tab.id === frontTab?.id || undefined"
         >
+            <div class="flex h-9 shrink-0 items-center border-b pl-2.5">
+                <component :is="tabIcon(entry.tab)" class="size-3.5 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 flex-1 truncate pl-1.5 text-[0.8125rem] font-medium">
+                    {{ tabTitle(entry.tab) }}
+                </span>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-9 shrink-0 text-muted-foreground"
+                    :aria-label="`Close ${tabTitle(entry.tab)}`"
+                    data-testid="mobile-tab-close"
+                    @click="close(entry)"
+                >
+                    <X class="size-3.5" />
+                </Button>
+            </div>
             <button
                 type="button"
-                class="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:opacity-70"
+                class="min-h-0 flex-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:opacity-70"
+                :aria-label="tabTitle(entry.tab)"
                 :aria-current="entry.tab.id === frontTab?.id ? 'page' : undefined"
                 @click="showTab(entry)"
             >
-                <span
-                    class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-                >
-                    <component :is="tabIcon(entry.tab)" class="size-4.5" />
-                </span>
-                <span class="truncate text-[0.9375rem] font-medium">
-                    {{ tabTitle(entry.tab) }}
-                </span>
+                <TabPreview :container-id="entry.tab.containerId" :icon="tabIcon(entry.tab)" />
             </button>
-            <Button
-                variant="ghost"
-                size="icon"
-                class="size-11 shrink-0 text-muted-foreground"
-                :aria-label="`Close ${tabTitle(entry.tab)}`"
-                data-testid="mobile-tab-close"
-                @click="close(entry)"
-            >
-                <X class="size-4.5" />
-            </Button>
         </li>
 
         <li>
             <button
                 type="button"
-                class="flex h-13 w-full items-center justify-center gap-2 rounded-xl bg-muted text-[0.9375rem] font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-accent"
+                class="flex h-52 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-[0.875rem] text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-accent"
                 data-testid="mobile-new-tab"
                 @click="newTab"
             >
-                <Plus class="size-4.5" />
+                <Plus class="size-5" />
                 New tab
             </button>
         </li>

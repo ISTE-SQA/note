@@ -17,16 +17,14 @@ function closeAll(): void {
 <template>
     <MobileScreen title="Tabs" tabs testid="mobile-tabs-screen">
         <div class="flex items-center gap-2 pr-2 pl-4">
-            <p
-                class="min-w-0 flex-1 truncate text-xs font-medium tracking-wide text-muted-foreground uppercase select-none"
-            >
-                Open in {{ activeGroup?.name.trim() || "this workspace" }}
+            <p class="min-w-0 flex-1 truncate text-sm text-muted-foreground select-none">
+                {{ activeGroup?.name.trim() || "This workspace" }} · {{ flatTabs.length }}
+                {{ flatTabs.length === 1 ? "tab" : "tabs" }}
             </p>
             <Button
                 v-if="flatTabs.length > 0"
                 variant="ghost"
                 size="sm"
-                class="text-muted-foreground"
                 data-testid="mobile-close-all-tabs"
                 @click="closeAll"
             >

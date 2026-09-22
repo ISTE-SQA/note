@@ -24,9 +24,14 @@ import { onBeforeUnmount, ref, watch, type Ref } from "vue";
  * screen uses to make a folder. The middle half of an item is "on it": held there, the item is marked
  * (`data-sort-target`, for the list to draw a ring) and nothing else moves, and letting go there calls
  * `onDropOn` instead of `onMove`. The quarters either side of it are still "beside it", and reorder.
+ *
+ * **`axis: "grid"`** is for items that wrap into rows, like the phone's tab cards. The lifted item
+ * follows the finger on both axes, the place it would land is the item whose centre is nearest, and
+ * the items in between each step into their neighbour's slot. Dropping onto an item is not offered
+ * there: a card's whole face is "on it".
  */
 export interface LongPressSortOptions {
-    axis: "x" | "y";
+    axis: "x" | "y" | "grid";
     /** The item at `from` in `group` goes to `to`, counted in the group's order before the move. */
     onMove: (group: string, from: number, to: number) => void;
     /** The item at `from` was let go over the middle of the item at `target`. */
@@ -43,6 +48,7 @@ export function useLongPressSort(
     const sorting = ref(false);
     const delay = options.delay ?? 380;
     const horizontal = options.axis === "x";
+    const grid = options.axis === "grid";
 
     let pending: { item: HTMLElement; pointerId: number; x: number; y: number; timer: number } | undefined;
     let lifted:
@@ -57,6 +63,8 @@ export function useLongPressSort(
               shifts: number[];
               start: number;
               step: number;
+              startX: number;
+              startY: number;
           }
         | undefined;
 
@@ -119,7 +127,9 @@ export function useLongPressSort(
             on: undefined,
             shifts: items.map(() => 0),
             start: horizontal ? pending.x : pending.y,
-            step: (horizontal ? own.width : own.height) + gap
+            step: (horizontal ? own.width : own.height) + gap,
+            startX: pending.x,
+            startY: pending.y
         };
         pending = undefined;
         sorting.value = true;
@@ -147,6 +157,10 @@ export function useLongPressSort(
             return;
         }
         event.preventDefault();
+        if (grid) {
+            moveInGrid(event);
+            return;
+        }
         const delta = coordinate(event) - lifted.start;
         lifted.item.style.transform = horizontal ? `translateX(${delta}px)` : `translateY(${delta}px)`;
         const centre = along(lifted.rects[lifted.from]!) + delta;
@@ -188,6 +202,42 @@ export function useLongPressSort(
                       : 0;
             lifted.shifts[index] = shift;
             element.style.transform = shift ? (horizontal ? `translateX(${shift}px)` : `translateY(${shift}px)`) : "";
+        }
+    }
+
+    function moveInGrid(event: PointerEvent): void {
+        if (!lifted) {
+            return;
+        }
+        const dx = event.clientX - lifted.startX;
+        const dy = event.clientY - lifted.startY;
+        lifted.item.style.transform = `translate(${dx}px, ${dy}px)`;
+        const own = lifted.rects[lifted.from]!;
+        const x = own.left + own.width / 2 + dx;
+        const y = own.top + own.height / 2 + dy;
+        let to = lifted.from;
+        let best = Infinity;
+        for (const [index, rect] of lifted.rects.entries()) {
+            const distance = Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y);
+            if (distance < best) {
+                best = distance;
+                to = index;
+            }
+        }
+        lifted.to = to;
+        for (const [index, element] of lifted.items.entries()) {
+            if (index === lifted.from) {
+                continue;
+            }
+            // Into the slot of the neighbour on the side the lifted item came from.
+            const slot =
+                index > lifted.from && index <= to
+                    ? lifted.rects[index - 1]
+                    : index < lifted.from && index >= to
+                      ? lifted.rects[index + 1]
+                      : undefined;
+            const rect = lifted.rects[index]!;
+            element.style.transform = slot ? `translate(${slot.left - rect.left}px, ${slot.top - rect.top}px)` : "";
         }
     }
 

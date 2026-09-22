@@ -77,9 +77,7 @@ function newWorkspace(): void {
         </template>
 
         <div class="flex h-8 items-center justify-between pr-2 pl-4">
-            <span class="text-xs font-medium tracking-wide text-muted-foreground uppercase select-none"
-                >Workspaces</span
-            >
+            <span class="text-sm text-muted-foreground select-none">Workspaces</span>
             <Button
                 variant="ghost"
                 size="sm"
@@ -173,16 +171,13 @@ function newWorkspace(): void {
         <Separator />
 
         <div class="flex items-center gap-2 pt-2 pr-2 pl-4">
-            <p
-                class="min-w-0 flex-1 truncate text-xs font-medium tracking-wide text-muted-foreground uppercase select-none"
-            >
-                Open in {{ name }} · {{ flatTabs.length }}
+            <p class="min-w-0 flex-1 truncate text-sm text-muted-foreground select-none">
+                {{ name }} · {{ flatTabs.length }} {{ flatTabs.length === 1 ? "tab" : "tabs" }}
             </p>
             <Button
                 v-if="flatTabs.length > 0"
                 variant="ghost"
                 size="sm"
-                class="text-muted-foreground"
                 data-testid="mobile-close-all-tabs"
                 @click="closeEveryTab()"
             >

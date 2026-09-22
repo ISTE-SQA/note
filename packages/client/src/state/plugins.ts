@@ -1284,8 +1284,14 @@ const INSIDE_THE_PAGE = 8;
  * `false` for an element that names no container above it — a mail body, a fragment the render
  * service is drawing on its own.
  */
-async function containedIn(container: { id: string; parentId: string | null }, element: HTMLElement): Promise<boolean> {
-    const host = containerChain(element).find((id) => id !== container.id);
+async function containedIn(
+    container: { id: string; parentId: string | null },
+    element: HTMLElement,
+    within: string | undefined
+): Promise<boolean> {
+    // A host drawing another container's text inline says whose it is (`UiApi.embed`'s `within`): a
+    // room draws its messages, and a picture pasted into one is filed under the message, not the room.
+    const host = within ?? containerChain(element).find((id) => id !== container.id);
     if (host === undefined || container.parentId === null) {
         return false;
     }
@@ -1323,7 +1329,11 @@ async function pageOf(containerId: string): Promise<string | undefined> {
     return id;
 }
 
-async function embedShapeFor(containerId: string, element: HTMLElement | undefined): Promise<DrawnShape> {
+async function embedShapeFor(
+    containerId: string,
+    element: HTMLElement | undefined,
+    within?: string
+): Promise<DrawnShape> {
     try {
         const container = containersById.get(containerId) ?? (await findContainer(containerId));
         if (!container) {
@@ -1340,7 +1350,7 @@ async function embedShapeFor(containerId: string, element: HTMLElement | undefin
         // A file is the type this exists for: what it holds was decided by whoever uploaded into it.
         const refined = impl?.embedShape?.({
             container,
-            contained: element !== undefined && (await containedIn(container, element))
+            contained: element !== undefined && (await containedIn(container, element, within))
         });
         return refined ? { ...shape, ...refined } : shape;
     } catch {
@@ -1433,7 +1443,7 @@ const ui: UiApi = {
             root.replaceChildren(placeholder("This embed could not be placed on the page."));
             return () => root.replaceChildren();
         }
-        const shape = shallowRef(await embedShapeFor(containerId, mounts ? element : undefined));
+        const shape = shallowRef(await embedShapeFor(containerId, mounts ? element : undefined, options?.within));
         const chrome = computed(() =>
             options?.mode === "reference" ? "none" : (options?.chrome ?? shape.value.chrome)
         );
@@ -1487,7 +1497,7 @@ const ui: UiApi = {
                     return;
                 }
                 known = true;
-                const next = await embedShapeFor(containerId, mounts ? element : undefined);
+                const next = await embedShapeFor(containerId, mounts ? element : undefined, options?.within);
                 // The stop handle cannot cancel an answer already on its way, and the element this
                 // would write on belongs to whoever called.
                 if (!showing) {

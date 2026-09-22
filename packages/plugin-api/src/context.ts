@@ -562,6 +562,19 @@ export interface UiApi {
              * edit, and editing an embed means opening it.
              */
             readonly?: boolean;
+            /**
+             * The container whose **text** this embed is written in, when that is not the container
+             * the view is drawing.
+             *
+             * It answers ADR 0200's question — is the embedded thing filed where it is shown? — for a
+             * view that draws other containers' content inline. A room draws its messages, a mail
+             * thread its mails and the draft under them; a picture pasted into one of those is filed
+             * under the *message*, while the nearest container the page knows about is the room, so
+             * without this it wore the file's card and caption like something quoted from elsewhere.
+             *
+             * Absent, the shell asks the page, which is right for a view drawing its own container.
+             */
+            within?: string;
         }
     ): Promise<() => void>;
     /**

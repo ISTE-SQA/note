@@ -224,7 +224,7 @@ async function embed(
     options?: { mode?: RenderMode; readonly?: boolean }
 ): Promise<() => void> {
     if (!(await quotesThisRoom(containerId, element))) {
-        return props.ctx.ui.embed(containerId, element, options);
+        return props.ctx.ui.embed(containerId, element, { ...options, within: props.container.id });
     }
 
     const go = (event: Event): void => {
@@ -249,7 +249,11 @@ async function embed(
     element.addEventListener("click", go);
     element.addEventListener("keydown", byKey);
 
-    const dispose = await props.ctx.ui.embed(containerId, element, { ...options, caption: false });
+    const dispose = await props.ctx.ui.embed(containerId, element, {
+        ...options,
+        caption: false,
+        within: props.container.id
+    });
     return () => {
         element.removeEventListener("click", go);
         element.removeEventListener("keydown", byKey);

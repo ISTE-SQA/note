@@ -127,8 +127,10 @@ const ccField = ref(fields.value.cc.join(", "));
 const subjectField = ref(fields.value.subject);
 const showCc = ref(fields.value.cc.length > 0);
 
+// `within` the draft: a picture pasted into a reply is filed under it, and the page around it is the
+// conversation — so without this it wore the file's card, caption and path (ADR 0200).
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    props.ctx.ui.embed(containerId, element, options);
+    props.ctx.ui.embed(containerId, element, { ...options, within: props.draft.id });
 
 /**
  * The editor's container gestures, aimed at the **draft** rather than at `ctx`.

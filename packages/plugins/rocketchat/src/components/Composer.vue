@@ -198,8 +198,9 @@ onMounted(() => {
  * removed on 2026-09-13 ("this does just annoying things"). The agent's composer still has one.
  */
 
+// `within` the draft: a picture pasted here is filed under it, and the page around this box is the room.
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    props.ctx.ui.embed(containerId, element, options);
+    props.ctx.ui.embed(containerId, element, { ...options, within: here.value.containerId });
 // Enter posts the message and Shift-Enter starts a line — the chat convention, and the one place
 // this editor behaves differently from a page. The drop handler is the editor's own, so a container
 // dropped here becomes an embed (shift for a reference) exactly as it would in a document — this

@@ -128,8 +128,9 @@ const adding = ref(false);
  * sentence in a mailbox.
  */
 /** What turns a link to a container in this instance into that container. See `nodes.ts`. */
+// `within` this mail, because a thread draws several and a picture in one is filed under that one.
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    props.ctx.ui.embed(containerId, element, options);
+    props.ctx.ui.embed(containerId, element, { ...options, within: props.container.id });
 
 const eventHolder = ref<HTMLElement>();
 let disposeEvent: (() => void) | undefined;

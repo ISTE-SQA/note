@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: a way to run one background pass now, for testing (README, "Background sync"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".SyncNowReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -53,7 +53,9 @@ adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
    turning the switch on lets it continue.
 5. **Background sync.** WorkManager runs it through the job scheduler. Find its id and force it:
    `adb shell dumpsys jobscheduler | grep -A2 org.note.android` (the `JOB #u0a…/<id>` line), then
-   `adb shell cmd jobscheduler run -f org.note.android <id>`. Logcat says
+   `adb shell cmd jobscheduler run -f org.note.android <id>` — but WorkManager then refuses a
+   periodic run that is not due yet. In a debug build run one pass now instead:
+   `adb shell am broadcast -n org.note.android/.SyncNowReceiver`. Logcat says
    `NoteSync background pass: done` (or `no-copy` before anyone signed in).
 6. **Notifications.** Need Firebase (below). With it, a workflow's notify step reaches the phone with
    the app closed; reading it on the desktop takes it off the phone.

@@ -38,6 +38,7 @@ var osHostname = os.Hostname
 
 func main() {
 	log := &logger{out: os.Stderr}
+	useResolvers(os.Getenv("NOTE_TUNNEL_DNS"))
 
 	// Configuration comes in on stdin rather than in arguments, because on Windows and on Linux any
 	// process the user is running can read another's command line, and one of these fields is the

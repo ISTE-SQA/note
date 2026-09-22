@@ -131,6 +131,11 @@ async function main(): Promise<void> {
             send({ ...question, id });
         });
 
+    const push = new PushRegistration(log, launch.device, send);
+    // What the app schedules its background job by: Android should not even start it on mobile data
+    // unless somebody said it may (ADR 0211).
+    const tellSettings = (): void => send({ type: "settings", meteredSync: core.session?.meteredSync() === true });
+
     // --- the window's half of `ipcRenderer.on`: server-sent events ------------------------------
     const listeners = new Set<ServerResponse>();
     const broadcast = (channel: string, ...args: unknown[]): void => {
@@ -140,6 +145,9 @@ async function main(): Promise<void> {
         }
         if (channel === "note:server-changed" && args[0] === true) {
             void push.register();
+        }
+        if (channel === "note:offline-changed") {
+            tellSettings();
         }
     };
 
@@ -246,8 +254,8 @@ async function main(): Promise<void> {
         native
     });
 
-    const push = new PushRegistration(log, launch.device, send);
     send({ type: "ready", url: running.url, port: running.port });
+    tellSettings();
     refreshShellBehindTheWindow();
 
     /** A window of its own while none is in front of anybody. See `headless.ts`. */

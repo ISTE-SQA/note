@@ -27,7 +27,11 @@ const goTargets = {
     "linux-x64": ["linux", "amd64"],
     "linux-arm64": ["linux", "arm64"],
     "mac-x64": ["darwin", "amd64"],
-    "mac-arm64": ["darwin", "arm64"]
+    "mac-arm64": ["darwin", "arm64"],
+    // The Android app runs the Linux build: a static binary needs nothing from bionic, and Android's
+    // kernel is Linux. It names the phone's DNS servers itself (`tunnel/resolvers.go`, ADR 0211).
+    "android-arm64": ["linux", "arm64"],
+    "android-x64": ["linux", "amd64"]
 };
 
 function hostTarget() {

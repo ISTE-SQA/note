@@ -1288,6 +1288,7 @@ export async function offline(next: unknown): Promise<unknown> {
         const allowed = (next as { meteredSync?: unknown }).meteredSync === true;
         const was = backgroundAllowed();
         session?.setMeteredSync(allowed);
+        host.broadcast("note:offline-changed");
         if (!was && backgroundAllowed()) {
             resumeBackground?.();
         } else if (was && !backgroundAllowed()) {

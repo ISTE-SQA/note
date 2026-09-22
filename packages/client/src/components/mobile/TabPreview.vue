@@ -1,16 +1,35 @@
 <script lang="ts">
 /**
- * One mount at a time, across every preview on the screen.
+ * A few pictures at a time, across every preview on the screen.
  *
  * Each preview is a real embed — a shadow root, a plugin's view, a document subscription — and opening
  * the tab grid with a dozen tabs used to mean a dozen of those starting in the same frame. They are
- * queued instead: the next one starts once the previous has resolved and the browser has had an idle
- * moment, so the grid is drawn at once and the pictures arrive into it one by one.
+ * queued instead, `LANES` at a time and each on an idle moment, so the grid is drawn at once and the
+ * pictures arrive into it.
  */
-let queue: Promise<void> = Promise.resolve();
 
-/** However long one mount may hold the queue; a plugin that never answers must not stall the rest. */
-const MOUNT_BUDGET_MS = 1500;
+/**
+ * The last picture of each container, kept across openings of the grid. Opening it again shows these
+ * at once and replaces each with a fresh one as its turn in the queue comes; while the grid stays
+ * open, a picture is taken once and never again. Bounded, oldest out, because a picture of a long
+ * document is a lot of nodes to keep for a tab closed an hour ago.
+ */
+const snapshots = new Map<string, HTMLElement>();
+const KEPT = 40;
+
+function remember(containerId: string, snapshot: HTMLElement): void {
+    snapshots.delete(containerId);
+    snapshots.set(containerId, snapshot);
+    for (const oldest of snapshots.keys()) {
+        if (snapshots.size <= KEPT) {
+            break;
+        }
+        snapshots.delete(oldest);
+    }
+}
+
+/** However long one picture may hold the queue; a plugin that never settles must not stall the rest. */
+const MOUNT_BUDGET_MS = 4000;
 
 function idle(): Promise<void> {
     return new Promise((resolve) => {
@@ -22,16 +41,34 @@ function idle(): Promise<void> {
     });
 }
 
+/** Two pictures at a time: most of taking one is waiting for it to settle, not work. */
+const LANES = 2;
+let running = 0;
+const waiting: (() => Promise<void>)[] = [];
+
 function enqueue(task: () => Promise<void>): void {
-    queue = queue
-        .then(idle)
-        .then(() => Promise.race([task(), new Promise<void>((resolve) => setTimeout(resolve, MOUNT_BUDGET_MS))]))
-        .catch(() => undefined);
+    waiting.push(task);
+    drain();
+}
+
+function drain(): void {
+    while (running < LANES && waiting.length > 0) {
+        const task = waiting.shift()!;
+        running += 1;
+        void idle()
+            .then(() => Promise.race([task(), new Promise<void>((resolve) => setTimeout(resolve, MOUNT_BUDGET_MS))]))
+            .catch(() => undefined)
+            .finally(() => {
+                running -= 1;
+                drain();
+            });
+    }
 }
 </script>
 
 <script setup lang="ts">
 import { logger } from "@/lib/logger";
+import { copySnapshot, settled, snapshotShadowHost } from "@/lib/static-snapshot";
 import { embedRenderer } from "@/state/plugins";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component } from "vue";
 
@@ -40,12 +77,16 @@ import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component 
  *
  * The picture is the container's **embed** view — what a document shows when the same thing is quoted
  * in it — drawn at a phone page's width and scaled down to the card, so a document reads as a page and
- * a calendar as a calendar. It is inert: no pointer, no focus, nothing in it can be used from here.
+ * a calendar as a calendar.
  *
- * **It exists only while it is on screen.** An intersection observer mounts it when the card comes
- * within a screen's margin of the viewport and takes it down again when it leaves, so a workspace with
- * forty tabs costs what the six or eight in view cost, and the mounts themselves are queued (above).
- * A tab with no container — the start page, a plugin's own view — shows its icon.
+ * **It is a picture, not a view.** The embed is mounted once, off to the side of the card, allowed to
+ * settle, copied as static DOM (`static-snapshot.ts`) and taken down again, so a card on screen holds
+ * no plugin app, no subscription and no observer. Nothing updates while the grid is open; opening it
+ * again shows the last picture at once and takes a new one in the background.
+ *
+ * A card is pictured when it first comes within half a screen of the viewport, and the pictures are
+ * taken one at a time on idle (above), so opening a grid of forty tabs costs the few in view. A tab
+ * with no container — the start page, a plugin's own view — shows its icon.
  */
 
 const props = defineProps<{ containerId: string | null; icon: Component }>();
@@ -58,46 +99,71 @@ const stage = useTemplateRef<HTMLElement>("stage");
 const scale = ref(0.5);
 const shown = ref(false);
 
-let wanted = false;
-let dispose: (() => void) | undefined;
+/** Whether this opening of the grid has taken its picture yet. */
+let fresh = false;
+let visible = false;
+let pending = false;
 let generation = 0;
+let alive = true;
 
-function mount(): void {
+function show(snapshot: HTMLElement): void {
+    stage.value?.replaceChildren(copySnapshot(snapshot));
+    shown.value = true;
+}
+
+function showRemembered(): void {
+    const remembered = props.containerId ? snapshots.get(props.containerId) : undefined;
+    if (remembered) {
+        show(remembered);
+    } else {
+        stage.value?.replaceChildren();
+        shown.value = false;
+    }
+}
+
+function picture(): void {
     const containerId = props.containerId;
-    if (!containerId || dispose || !wanted) {
+    if (!containerId || fresh || pending || !visible) {
         return;
     }
-    const mine = ++generation;
+    pending = true;
+    const mine = generation;
     enqueue(async () => {
-        const element = stage.value;
-        // Scrolled away, closed, or re-pointed while it waited its turn: nothing to do.
-        if (!element || !wanted || mine !== generation) {
+        const host = frame.value;
+        // Scrolled away before its turn came: asked again when it comes back.
+        if (!host || !alive || !visible || mine !== generation) {
+            pending = false;
             return;
         }
+        // Laid out like the picture, where the picture will be, and not seen: a view measures the
+        // box it is given, so it has to be given the real one.
+        const work = document.createElement("div");
+        work.style.cssText = `position:absolute;top:0;left:0;width:${STAGE_WIDTH}px;transform:scale(${scale.value});transform-origin:top left;opacity:0;pointer-events:none`;
+        work.inert = true;
+        host.append(work);
+        let dispose: (() => void) | undefined;
         try {
-            const done = await embedRenderer()(containerId, element, {
+            dispose = await embedRenderer()(containerId, work, {
                 mode: "embed",
                 chrome: "none",
                 caption: false,
                 readonly: true
             });
-            if (!wanted || mine !== generation) {
-                done();
-                return;
+            await settled(work);
+            if (alive && mine === generation) {
+                const snapshot = snapshotShadowHost(work);
+                remember(containerId, snapshot);
+                show(snapshot);
+                fresh = true;
             }
-            dispose = done;
-            shown.value = true;
         } catch (error) {
             logger.debug(`tab preview for ${containerId} failed`, error);
+        } finally {
+            dispose?.();
+            work.remove();
+            pending = false;
         }
     });
-}
-
-function unmount(): void {
-    generation += 1;
-    dispose?.();
-    dispose = undefined;
-    shown.value = false;
 }
 
 let visibility: IntersectionObserver | undefined;
@@ -108,18 +174,15 @@ onMounted(() => {
     if (!element) {
         return;
     }
+    showRemembered();
     resize = new ResizeObserver(() => {
         scale.value = element.clientWidth / STAGE_WIDTH;
     });
     resize.observe(element);
     visibility = new IntersectionObserver(
         ([entry]) => {
-            wanted = entry?.isIntersecting ?? false;
-            if (wanted) {
-                mount();
-            } else {
-                unmount();
-            }
+            visible = entry?.isIntersecting ?? false;
+            picture();
         },
         { rootMargin: "50% 0px" }
     );
@@ -129,16 +192,17 @@ onMounted(() => {
 watch(
     () => props.containerId,
     () => {
-        unmount();
-        mount();
+        generation += 1;
+        fresh = false;
+        showRemembered();
+        picture();
     }
 );
 
 onBeforeUnmount(() => {
-    wanted = false;
+    alive = false;
     visibility?.disconnect();
     resize?.disconnect();
-    unmount();
 });
 </script>
 

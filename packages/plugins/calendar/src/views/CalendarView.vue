@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Plus } from "@lucide/vue";
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, ExternalLink, Plus } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
@@ -654,19 +654,43 @@ function openEntry(containerId: string, at: Anchor): void {
         return;
     }
     /**
-     * **Where the card does not fit, the event opens in a tab** — a temporary one, as any click on
-     * something inside a view opens (ADR 0209), so the calendar's own tab stays where it was.
+     * **Where the card does not fit, the event covers the calendar**, in this tab, with a way back —
+     * the way the mail reader and the library read one thing on a narrow pane.
      *
      * The card is 26rem wide, and a pane that cannot hold it beside the chip — a phone, or a calendar
-     * squeezed into a side column — got a popup covering the whole grid with its edges cut off, which
-     * is the week taken away all the same, only worse.
+     * squeezed into a side column — got a popup covering the whole grid with its edges cut off. It then
+     * opened a tab per event instead, which on a phone was a tab list filling up with appointments and
+     * no way back to the week but to find its tab.
      */
     if ((surface.value?.clientWidth ?? Infinity) < CARD_ROOM) {
-        props.ctx.ui.open(containerId, { exact: true });
+        closeCard("the event is read over the calendar instead");
+        reading.value = containerId;
         return;
     }
     card.value = { containerId, at };
 }
+
+/**
+ * The event read over the calendar on a narrow pane (see `openEntry`). Covering rather than replacing,
+ * so the grid underneath keeps its day and its scroll for when back uncovers it.
+ */
+const reading = ref<string>();
+
+function closeReading(): void {
+    reading.value = undefined;
+}
+
+/** Back — the reader's arrow, `Alt+←` or the mouse's (`ui.backStep`) — for as long as it covers. */
+let withdrawBack: (() => void) | undefined;
+watch(
+    reading,
+    (id) => {
+        withdrawBack?.();
+        withdrawBack = id ? props.ctx.ui.backStep?.("the calendar", closeReading) : undefined;
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => withdrawBack?.());
 
 /** The narrowest pane the event card is drawn in: its own 26rem, and a margin either side of it. */
 const CARD_ROOM = 480;
@@ -1502,6 +1526,47 @@ function agendaDay(entry: CalendarEntry): string {
                 @ready="(drawn: boolean) => !drawn && closeCard('the event could not be drawn in the card')"
             />
         </EventCard>
+        <section
+            v-if="reading"
+            class="absolute inset-0 z-30 flex flex-col bg-background"
+            aria-label="Selected event"
+            data-testid="calendar-reader"
+        >
+            <header class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2 pl-1">
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="flex-none text-muted-foreground"
+                    type="button"
+                    aria-label="Back to the calendar"
+                    data-tip="Back to the calendar"
+                    data-testid="calendar-reader-back"
+                    @click="closeReading"
+                >
+                    <ArrowLeft />
+                </Button>
+                <span class="min-w-0 flex-1 truncate font-semibold">{{ titleOf(reading) }}</span>
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="flex-none text-muted-foreground"
+                    type="button"
+                    aria-label="Open this event in a tab"
+                    data-tip="Open in a tab"
+                    @click="openInTab(reading)"
+                >
+                    <ExternalLink />
+                </Button>
+            </header>
+            <div class="min-h-0 flex-1">
+                <EventMount
+                    :key="reading"
+                    :ctx="ctx"
+                    :container-id="reading"
+                    @ready="(drawn: boolean) => !drawn && closeReading()"
+                />
+            </div>
+        </section>
         <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />
         <PeriodPicker
             v-if="picker"

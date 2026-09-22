@@ -505,6 +505,12 @@ async function chooseRecent(): Promise<void> {
     await choose({ mode: "recent", limitBytes: Math.round(gigabytes * 1e9) });
 }
 
+/**
+ * Whether this app can write the copy out and read it back (ADR 0045). The Android app cannot — a
+ * snapshot is a folder the person picks, and Android's picker hands back no path (ADR 0211) — and
+ * leaves `survival` off its bridge, which is how this section learns to leave it out.
+ */
+const canSurvive = typeof (globalThis as { note?: { survival?: unknown } }).note?.survival === "function";
 const survivalNote = ref<string | undefined>(undefined);
 const survivalBusy = ref(false);
 
@@ -1031,7 +1037,7 @@ const options = [
             needs nothing but the copy working, and a server that is not coming back, which needs
             these.
         -->
-        <div class="flex flex-col gap-2 border-t pt-4">
+        <div v-if="canSurvive" class="flex flex-col gap-2 border-t pt-4">
             <h3 class="text-sm font-semibold">If the server does not come back</h3>
             <p class="text-xs text-muted-foreground">
                 A snapshot writes everything here into a folder — the documents as their exact bytes and again as plain

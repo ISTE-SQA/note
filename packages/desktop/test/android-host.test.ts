@@ -99,6 +99,8 @@ describe("the Android host", () => {
         expect(refused.status).toBe(403);
 
         expect(await call("info")).toMatchObject({ platform: "android", version: "0.0.0-test" });
+        // A call with nothing, as the page's shim makes it: `null` on the wire is "tell me", not a setting.
+        expect(await call("offline", null)).toMatchObject({ ok: true, available: true });
         // Nothing the phone cannot do is answered as though it could.
         expect(await call("survival", { action: "snapshot" })).toMatchObject({ ok: false });
 

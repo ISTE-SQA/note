@@ -11,6 +11,7 @@ import {
     type UpdateState
 } from "@/lib/desktop-update";
 import { shellNativeContract } from "@/lib/native-contract";
+import { runningOnAndroid } from "@/lib/window-controls";
 import { reachability } from "@/state/reachability";
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
@@ -39,7 +40,9 @@ const icons: Record<ReleasePlatform, Component> = {
     "mac-arm64": Apple
 };
 
-const isDesktop = computed(() => desktopBridge()?.desktop === true);
+// The updater and the quit button are a computer's: the Android app is updated by installing it and
+// is stopped by Android (ADR 0211), so on a phone this section is only the list of downloads.
+const isDesktop = computed(() => desktopBridge()?.desktop === true && !runningOnAndroid());
 
 /**
  * Whether the button below can quit this app, or only say where to. Closing the window hides Note to

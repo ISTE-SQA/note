@@ -26,6 +26,38 @@ import { computed, onMounted, ref } from "vue";
  * something or are already muted: the second list is what keeps a mute on a workflow that has since
  * gone out of reach (deleted, unshared) removable rather than invisible.
  */
+/**
+ * Whether this phone is registered for pushed notifications (ADR 0211), where the app can say. Absent
+ * in a browser and on a desktop, which say nothing here: a desktop hears the server over its own socket.
+ */
+interface PushStatus {
+    available: boolean;
+    registered: boolean;
+    delivering: boolean | null;
+    error?: string;
+}
+const pushBridge = (globalThis as { note?: { push?: () => Promise<PushStatus> } }).note?.push;
+const push = ref<PushStatus | undefined>(undefined);
+const pushLine = computed(() => {
+    const status = push.value;
+    if (!status) {
+        return undefined;
+    }
+    if (!status.available) {
+        return "This build of the app cannot receive pushed notifications, so they arrive only while Note is open.";
+    }
+    if (status.error) {
+        return `${status.error} Notifications arrive only while Note is open.`;
+    }
+    if (!status.registered) {
+        return "Registering this phone for notifications…";
+    }
+    if (status.delivering === false) {
+        return "This server is not set up to push notifications, so they arrive only while Note is open.";
+    }
+    return "Notifications reach this phone even when Note is closed. Google relays them encrypted and cannot read them.";
+});
+
 const saving = ref(false);
 const found = ref(new Map<string, string>());
 /** `null` while loading, and for an id that could not be opened: shown as such rather than as a raw uuid. */
@@ -33,6 +65,10 @@ const titles = ref(new Map<string, string | null>());
 const loading = ref(true);
 
 onMounted(async () => {
+    void pushBridge?.().then(
+        (status) => (push.value = status),
+        (error: unknown) => logger.warn("could not ask the app about pushed notifications", error)
+    );
     void ensureMutesLoaded();
     void ensureNotificationsLoaded();
     try {
@@ -92,6 +128,11 @@ async function toggle(workflowId: string, enabled: boolean): Promise<void> {
 
 <template>
     <div class="flex flex-col gap-3">
+        <div v-if="pushLine" class="flex flex-col gap-1 rounded-lg border p-3" data-testid="push-status">
+            <h3 class="text-sm font-medium">This phone</h3>
+            <p class="text-xs text-muted-foreground">{{ pushLine }}</p>
+        </div>
+
         <h3 class="text-sm font-medium">Workflows</h3>
 
         <p v-if="loading && workflows.length === 0" class="text-sm text-muted-foreground">Looking for workflows…</p>

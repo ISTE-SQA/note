@@ -55,12 +55,22 @@ export const isDesktop: Ref<boolean> = ref(false);
  * two clients it is being drawn in (ADR 0068). Reading the bridge is cheap and is true from the first
  * frame, where the ref is only true from whenever the shell got round to asking.
  */
+/**
+ * Whether the native app around this shell is the Android one (ADR 0211). It says `desktop: true` —
+ * it keeps a copy, has a VPN and draws notifications, which is what that flag gates — and names its
+ * platform, so the few things that are about a *computer* (an updater, a quit button) can stand aside.
+ */
+export function runningOnAndroid(): boolean {
+    return (globalThis as { note?: NativeBridge }).note?.platform === "android";
+}
+
 export function runningInDesktop(): boolean {
     return (globalThis as { note?: NativeBridge }).note?.desktop === true;
 }
 
 interface NativeBridge {
     desktop?: boolean;
+    platform?: string;
     controlsRect?: () => Promise<{ side: "left" | "right"; width: number; height: number }>;
     setTheme?: (dark: boolean) => void;
 }

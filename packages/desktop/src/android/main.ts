@@ -223,7 +223,9 @@ async function main(): Promise<void> {
                     channel?: string;
                     payload?: unknown;
                 };
-                answer = await invoke(String(channel ?? ""), payload);
+                // JSON has no `undefined`: the shim sends a call made with nothing as `null`, and the
+                // core reads `null` as a value to apply ("that is not an offline setting").
+                answer = await invoke(String(channel ?? ""), payload ?? undefined);
             } catch (error) {
                 log.warn({ err: error }, "a bridge call failed");
                 answer = { ok: false, message: "The app could not answer that." };
@@ -254,7 +256,13 @@ async function main(): Promise<void> {
         native
     });
 
-    send({ type: "ready", url: running.url, port: running.port });
+    // With no server yet, the window opens on the first-run page, exactly as the desktop's does; the
+    // navigation carries the launch secret either way, which is what earns the page its cookie.
+    const first = new URL(running.url);
+    if (!core.session?.serverUrl()) {
+        first.pathname = "/__setup";
+    }
+    send({ type: "ready", url: first.toString(), port: running.port });
     tellSettings();
     refreshShellBehindTheWindow();
 

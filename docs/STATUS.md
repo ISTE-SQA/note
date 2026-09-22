@@ -2,6 +2,25 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-22, night — cluster6 on `v1.0.18`, desktop 1.0.20 and the first APK published.**
+
+- Deployed `image_tag = "v1.0.18"` (the newest images in the registry, built from `e921bc1e`):
+  twelve images by digest, migrate/seed/sync jobs recreated, `/api/health` `ok`. The
+  `kubernetes_secret.app` change that had been pending since the FCM work went out with it.
+- **Desktop 1.0.20** (win-x64, built for `https://note.example.org`): the feed says
+  `sha512 8/IueB…BIbLQ==`, `size 131183908`, equal to the file, and the installer downloaded through
+  the name (200 from `192.0.2.51`) is byte-identical.
+- **Android 1.0.0**, the first APK on the instance: a signed release build (key from `infra/tofu`),
+  `sha512 ayh0jt…hjgtaQ==`, `size 100972252` on the instance and on disk. v1.0.18 is the first
+  server whose `release_platform` has `android`.
+- The one-day `releases:write` token is revoked (204).
+- **A `v1.0.19` tag is on GitHub `origin`, and no images were built for it.** Pushing the tag did
+  not get a pipeline to build anything within 35 minutes. Delete the tag or build it, but do not
+  deploy it expecting images to exist.
+- `scripts/publish-desktop-release.mjs --platform android` fails with "Unknown platform" when the
+  local `@note/protocol` dist predates ADR 0212. Leaving `--platform` out works, because the
+  platform is then detected from the directory.
+
 **2026-09-22, evening — a slow desktop launch can be read from `desktop.log`.**
 
 - The shell marks its launch (`packages/client/src/lib/boot-timeline.ts`): `script`, `mounted`,

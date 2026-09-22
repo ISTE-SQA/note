@@ -39,7 +39,7 @@ const props = defineProps<{
     avatars: Record<string, string>;
     serverId: string;
     /** `username → the person container and what they are doing`, for the dot and the profile. */
-    people?: Map<string, { containerId: string; status: string }>;
+    people?: Map<string, { containerId: string; status: string; name?: string }>;
     /** This account's own handle on that server, so its own reactions can be shown as pressed. */
     self: string;
     /** Highlighted, because it is the message a thread panel is open on. */
@@ -534,9 +534,11 @@ const GLYPH = "size-[15px]";
                 :container="container"
                 :body="body"
                 :has-file="info.hasFile"
+                :people="people"
                 :class="pending && (pending.state === 'sending' || pending.state === 'queued') && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"
+                @person="emit('person', $event)"
             />
 
             <!-- Said under the message rather than over it: what was written is still the thing to read,

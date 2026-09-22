@@ -6,7 +6,9 @@ import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { noteMarkdownExtensions } from "@note/editor-model";
+import MarkdownView from "../src/render/MarkdownView.vue";
 import { afterEach, describe, expect, it } from "vitest";
+import { createApp, h } from "vue";
 
 const language = markdown({ extensions: noteMarkdownExtensions });
 
@@ -83,5 +85,48 @@ describe("mention completion", () => {
         }
         expect(currentCompletions(view.state).map((option) => option.label)).toEqual(["@anna.berg"]);
         view.destroy();
+    });
+});
+
+describe("mentions in rendered markdown", () => {
+    const names: Record<string, string> = { "anna.berg": "Anna Berg", ben: "" };
+
+    function draw(source: string, opened: string[] = []): HTMLElement {
+        const host = document.createElement("div");
+        document.body.append(host);
+        const mention = {
+            name: (username: string) => names[username],
+            open: (username: string) => opened.push(username)
+        };
+        createApp({ render: () => h(MarkdownView, { source, mention }) }).mount(host);
+        return host;
+    }
+
+    it("draws a known handle as the person's name, and opens them on a click", () => {
+        const opened: string[] = [];
+        const host = draw("thanks @anna.berg.", opened);
+        const chip = host.querySelector<HTMLButtonElement>("button.note-mention")!;
+
+        expect(chip.textContent).toBe("Anna Berg");
+        expect(chip.dataset.username).toBe("anna.berg");
+        // The sentence's full stop stays the sentence's.
+        expect(host.textContent).toBe("thanks Anna Berg.");
+        chip.click();
+        expect(opened).toEqual(["anna.berg"]);
+    });
+
+    it("keeps the handle for somebody with no display name", () => {
+        expect(draw("hi @ben").querySelector(".note-mention")?.textContent).toBe("@ben");
+    });
+
+    it("leaves addresses, strangers and code alone", () => {
+        const host = draw("mail me@anna.berg, ask @nobody, or run `@anna.berg`");
+        expect(host.querySelectorAll(".note-mention")).toHaveLength(0);
+    });
+
+    it("draws @all as a pill with nobody to open", () => {
+        const chip = draw("@all standup").querySelector(".note-mention");
+        expect(chip?.tagName).toBe("SPAN");
+        expect(chip?.textContent).toBe("@all");
     });
 });

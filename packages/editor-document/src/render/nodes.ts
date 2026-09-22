@@ -28,6 +28,77 @@ export interface RenderOptions {
      * was not in the file. Returning undefined is fine and means "call it a container".
      */
     embedLabel?: (containerId: string) => string | undefined;
+    /**
+     * Who an `@handle` in the text is. Absent, a handle is the text it was typed as — which is right
+     * for a page, where `@` means nothing, and wrong in a chat, where it is a person.
+     */
+    mention?: MentionRenderer;
+}
+
+/**
+ * The host's people, for drawing `@anna` as **Anna Berg** — a chat's mentions (`mention-complete.ts`
+ * writes the handle, because the handle is what the chat server reads).
+ */
+export interface MentionRenderer {
+    /** The name to draw for this handle, or undefined for a handle this host does not know. */
+    name(username: string): string | undefined;
+    /** A click on the name, with the element it landed on for a card to be put beside. */
+    open?(username: string, anchor: HTMLElement): void;
+}
+
+/**
+ * An `@handle` where a mention can start — the same boundary the completion opens on, so an address
+ * (`me@example.com`) is never a person. The handle ends on a letter, digit or `_`: the full stop after
+ * "thanks @anna." is the sentence's.
+ */
+const MENTION = /(^|[\s([{"'*_~])@([\p{L}\p{N}._-]*[\p{L}\p{N}_])/gu;
+
+/** Addressing a room rather than a person: drawn as a pill, with nobody to open. */
+const EVERYBODY = new Set(["all", "here"]);
+
+function renderText(value: string, options: RenderContext, key: number): VNode | string {
+    const mention = options.mention;
+    if (!mention || !value.includes("@")) {
+        return value;
+    }
+    const out: (VNode | string)[] = [];
+    let last = 0;
+    for (const match of value.matchAll(MENTION)) {
+        const username = match[2]!;
+        const everybody = EVERYBODY.has(username);
+        const name = everybody ? undefined : mention.name(username);
+        if (!everybody && name === undefined) {
+            continue;
+        }
+        const start = match.index + match[1]!.length;
+        out.push(value.slice(last, start));
+        last = start + 1 + username.length;
+        const open = mention.open;
+        out.push(
+            everybody || !open
+                ? h("span", { key: out.length, class: "note-mention", "data-username": username }, `@${username}`)
+                : h(
+                      "button",
+                      {
+                          key: out.length,
+                          type: "button",
+                          class: "note-mention",
+                          "data-username": username,
+                          "data-tip": `@${username}`,
+                          onClick: (event: MouseEvent) => {
+                              event.preventDefault();
+                              open(username, event.currentTarget as HTMLElement);
+                          }
+                      },
+                      name || `@${username}`
+                  )
+        );
+    }
+    if (out.length === 0) {
+        return value;
+    }
+    out.push(value.slice(last));
+    return h(Fragment, { key }, out);
 }
 
 /**
@@ -214,7 +285,7 @@ function renderInlines(inlines: Inline[], options: RenderContext): (VNode | stri
 function renderInline(inline: Inline, options: RenderContext, key: number): VNode | string {
     switch (inline.kind) {
         case "text":
-            return inline.value;
+            return renderText(inline.value, options, key);
         case "strong":
             return h("strong", { key }, renderInlines(inline.children, options));
         case "emphasis":
@@ -252,7 +323,8 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                     target: "_blank",
                     rel: "noopener noreferrer"
                 },
-                renderInlines(inline.children, options)
+                // No mention inside a link: a button in an anchor is two clicks in one place.
+                renderInlines(inline.children, { ...options, mention: undefined })
             );
         }
         case "image": {

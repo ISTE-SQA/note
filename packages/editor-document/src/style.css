@@ -651,6 +651,30 @@
     cursor: default;
 }
 
+/* `@anna` in a chat, drawn as the person's name — the look RocketChat gives a mention. A button when
+   the host can open a card for them, and then it says so on hover. */
+.note-mention {
+    display: inline;
+    margin: 0;
+    padding: 0 0.25em;
+    border: 0;
+    border-radius: calc(var(--radius, 0.625rem) - 4px);
+    background: color-mix(in oklab, var(--primary, #2563eb) 14%, transparent);
+    color: var(--primary, inherit);
+    font: inherit;
+    font-weight: 500;
+    line-height: inherit;
+    white-space: nowrap;
+}
+
+button.note-mention {
+    cursor: pointer;
+}
+
+button.note-mention:hover {
+    background: color-mix(in oklab, var(--primary, #2563eb) 24%, transparent);
+}
+
 /* A pill in an editable document opens the picker on a click. */
 .note-timestamp.is-editable {
     cursor: pointer;

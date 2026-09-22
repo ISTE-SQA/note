@@ -2,6 +2,7 @@
 import Composer from "../components/Composer.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
+import { readPeople } from "../lib/people";
 import MessageRow from "../components/MessageRow.vue";
 import DiscussionList from "../components/DiscussionList.vue";
 import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
@@ -311,18 +312,7 @@ async function loadPeople(): Promise<void> {
         return;
     }
     try {
-        const found = new Map<string, { containerId: string; status: string; name: string }>();
-        for (const person of await everyChild(props.ctx.containers, folderId, { onUpdate: peopleChanged })) {
-            const config = (person.config as Record<string, unknown> | null) ?? {};
-            const username = typeof config.username === "string" ? config.username : "";
-            if (username) {
-                found.set(username, {
-                    containerId: person.id,
-                    status: typeof config.status === "string" ? config.status : "offline",
-                    name: typeof config.name === "string" ? config.name : person.title
-                });
-            }
-        }
+        const found = await readPeople(props.ctx.containers, folderId, { onUpdate: peopleChanged });
         if (peopleFolder.value === folderId) {
             people.value = found;
         }

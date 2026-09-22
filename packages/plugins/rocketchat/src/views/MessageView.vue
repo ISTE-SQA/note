@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import MessageBody from "../components/MessageBody.vue";
+import PersonCard from "../components/PersonCard.vue";
+import { readPeople, type Person } from "../lib/people";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import { faceBackground, pictureLoaded } from "../lib/face";
 import ReactionMark from "../components/ReactionMark.vue";
@@ -23,6 +25,9 @@ const info = computed(() => readMessage(props.ctx.container.value));
 const room = shallowRef<Container>();
 const server = shallowRef<Container>();
 const body = ref("");
+/** The server's people, so a mention in this message is a name that opens a card, as in the room. */
+const people = shallowRef<Map<string, Person>>();
+const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
 /**
  * Still reading the text, or still walking up to the room — both change this view's height. Said as
  * `data-chat-pending`, which a conversation embedding this as a quote waits for before it shows the
@@ -83,6 +88,19 @@ watch(
 );
 onBeforeUnmount(() => clearTimeout(retry));
 
+/** Nothing here depends on it: a mention nobody could look up is drawn as the handle it was typed as. */
+async function loadPeople(owner: Container): Promise<void> {
+    try {
+        const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
+        const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
+        if (folder) {
+            people.value = await readPeople(props.ctx.containers, folder.id);
+        }
+    } catch (error) {
+        props.ctx.log.debug("could not read the people on a message's server", { error: String(error) });
+    }
+}
+
 onMounted(async () => {
     void readBody();
     let current: Container | undefined = props.ctx.container.value;
@@ -97,6 +115,7 @@ onMounted(async () => {
             }
             if (current?.type === "rocketchat-server") {
                 server.value = current;
+                void loadPeople(current);
                 return;
             }
         }
@@ -176,7 +195,9 @@ onMounted(async () => {
                 :container="ctx.container.value"
                 :body="body"
                 :has-file="info.hasFile"
+                :people="people"
                 @jump="ctx.ui.open($event)"
+                @person="card = $event"
             />
             <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">
@@ -190,5 +211,12 @@ onMounted(async () => {
                 </li>
             </ul>
         </div>
+        <PersonCard
+            v-if="card"
+            :ctx="ctx"
+            :container-id="card.containerId"
+            :anchor="card.anchor"
+            @close="card = undefined"
+        />
     </article>
 </template>

@@ -2,7 +2,7 @@
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
+import { EmbedHost, MarkdownView, exportSources, type MentionRenderer } from "@note/editor-document";
 import InvitationCard from "./InvitationCard.vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -28,6 +28,8 @@ const props = defineProps<{
     body: string;
     /** Whether the mirror stored an upload under this message. Almost never true, and cheap to ask. */
     hasFile: boolean;
+    /** The server's people by handle, so an `@anna` in the text is drawn as Anna and opens her card. */
+    people?: ReadonlyMap<string, { containerId: string; name?: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -41,7 +43,38 @@ const emit = defineEmits<{
      * that is already loaded, and in a single-message view there is no transcript to scroll.
      */
     jump: [containerId: string];
+    /** A mention was clicked: whoever drew this puts the person's card beside it. */
+    person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
 }>();
+
+/**
+ * `@anna` drawn as **Anna Berg**, and a click on it is a click on her face: the same card. A handle
+ * the people folder does not hold stays the text it was — the mirror has not met them yet, and a name
+ * made up from the handle would be a guess.
+ */
+const mention = computed<MentionRenderer | undefined>(() => {
+    const people = props.people;
+    if (!people || people.size === 0) {
+        return undefined;
+    }
+    return {
+        name: (username) => {
+            const person = people.get(username);
+            return person ? person.name || `@${username}` : undefined;
+        },
+        open: (username, anchor) => {
+            const person = people.get(username);
+            if (!person) {
+                return;
+            }
+            const box = anchor.getBoundingClientRect();
+            emit("person", {
+                containerId: person.containerId,
+                anchor: { x: box.x, y: box.y, width: box.width, height: box.height }
+            });
+        }
+    };
+});
 
 interface Attachment {
     container: Container;
@@ -401,7 +434,7 @@ onBeforeUnmount(() => {
         <!-- `embed` is what turns a link to a container in this instance into that container: an
              invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
              message that drew the URL instead would have forgotten what it sent. -->
-        <MarkdownView v-if="hasText" :source="body" :embed="embed" />
+        <MarkdownView v-if="hasText" :source="body" :embed="embed" :mention="mention" />
         <!-- Everything sent from here that had to leave as a file: drawn as what it was made from.
              The picture is still under the message for anybody it was sent to; in here it would be a
              flat copy of a thing this instance holds. -->

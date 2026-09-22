@@ -1,3 +1,36 @@
+import { everyChild, type ContainerApi } from "@note/plugin-api";
+
+/** Somebody on the server, as the transcript needs them: their container, their dot, their name. */
+export interface Person {
+    containerId: string;
+    status: string;
+    name: string;
+}
+
+/**
+ * The server's people folder read into `handle → person` — the faces' dots, the cards, and the names a
+ * mention is drawn with. Every page, because somebody past the first one is still somebody.
+ */
+export async function readPeople(
+    containers: ContainerApi,
+    folderId: string,
+    options: { onUpdate?: () => void } = {}
+): Promise<Map<string, Person>> {
+    const found = new Map<string, Person>();
+    for (const person of await everyChild(containers, folderId, options)) {
+        const config = (person.config as Record<string, unknown> | null) ?? {};
+        const username = typeof config.username === "string" ? config.username : "";
+        if (username) {
+            found.set(username, {
+                containerId: person.id,
+                status: typeof config.status === "string" ? config.status : "offline",
+                name: typeof config.name === "string" ? config.name : person.title
+            });
+        }
+    }
+    return found;
+}
+
 /**
  * The people a picker offers for what has been typed, capped.
  *

@@ -11,6 +11,9 @@ import type { EventFields } from "./model.js";
  * one keyboard-dismiss and one click-outside rule instead of four.
  */
 
+/** The three ways of looking at a calendar. */
+export type CalendarMode = "month" | "week" | "day";
+
 /** Where on the screen the chrome should appear. Viewport coordinates, for `position: fixed`. */
 export interface Anchor {
     x: number;

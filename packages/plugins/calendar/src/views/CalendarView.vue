@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight } from "@lucide/vue";
+import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Plus } from "@lucide/vue";
 import { Button } from "@note/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
 import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
 import EventCard from "../components/EventCard.vue";
 import EventMount from "../components/EventMount.vue";
 import QuickCreate from "../components/QuickCreate.vue";
 import { CANCELLED_TITLE } from "../lib/chip";
 import { entryKey, loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
-import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import {
+    anchorOf,
+    type Anchor,
+    type CalendarMode,
+    type Draft,
+    type MenuRequest,
+    type Pending
+} from "../lib/interaction";
 import { weekStartsOn as weekStartFor } from "@note/ui/date-time";
 import MonthGrid from "../components/MonthGrid.vue";
 import PeriodPicker from "../components/PeriodPicker.vue";
@@ -57,7 +66,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
-type Mode = "month" | "week" | "day";
+type Mode = CalendarMode;
 
 const mode = props.ctx.view.ref<Mode>("mode", "month");
 const anchorDay = props.ctx.view.ref<string>("anchor", formatDay(new Date()));
@@ -243,6 +252,21 @@ const heading = computed(() => {
     return `${first} – ${last}`;
 });
 
+/** The heading for the phone's bar, which has the width of one short line between two arrows. */
+const shortHeading = computed(() => {
+    if (mode.value === "month") {
+        return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(anchor.value);
+    }
+    if (mode.value === "day") {
+        return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short" }).format(
+            anchor.value
+        );
+    }
+    const week = days.value;
+    const format = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
+    return `${format.format(week[0])} – ${format.format(week[week.length - 1])}`;
+});
+
 /** The next fifteen entries from the start of today — what `embed` mode shows. */
 const agenda = computed(() => {
     const from = startOfDay(now.value).getTime();
@@ -349,6 +373,71 @@ watch(windowKey, () => void load());
  * behaviour people are already used to.
  */
 const surface = ref<HTMLElement>();
+
+// --- the bar on a narrow pane ---------------------------------------------------------------------
+
+/**
+ * Below this width the bar is one line — the arrows either side of a heading that opens the go-to
+ * card, which on a phone also holds the view switch — and "New event" is a round button in the corner.
+ * Above it the switch is a segmented control in the bar, beside Today and the heading.
+ *
+ * Measured on the view rather than read from the window, because a narrow desktop pane is the same
+ * problem as a phone and the answer should be the same.
+ */
+const COMPACT_BELOW = 640;
+const root = ref<HTMLElement>();
+const rootWidth = ref(Number.POSITIVE_INFINITY);
+const compact = computed(() => !isEmbed && rootWidth.value < COMPACT_BELOW);
+const measure = new ResizeObserver((entries) => {
+    rootWidth.value = entries[0]?.contentRect.width ?? rootWidth.value;
+});
+watch(root, (element, previous) => {
+    if (previous) {
+        measure.unobserve(previous);
+    }
+    if (element) {
+        measure.observe(element);
+    }
+});
+onBeforeUnmount(() => measure.disconnect());
+
+/**
+ * The corner button, reserved (`ui.reserve`) because the shell floats the agent's button in the same
+ * corner of a desktop pane; on the phone there is nothing there and the reservation costs nothing.
+ */
+const fab = ref<HTMLElement>();
+let releaseFab: (() => void) | undefined;
+watch(fab, (element) => {
+    releaseFab?.();
+    releaseFab = element ? props.ctx.ui.reserve(element) : undefined;
+});
+onBeforeUnmount(() => releaseFab?.());
+
+/**
+ * A sideways swipe over the grid pages it, the way every phone calendar does. Only a swipe that is
+ * plainly sideways — twice as far across as down — so scrolling the hours never pages by accident; and
+ * only on the narrow bar, where the arrows are small and far from the thumb.
+ */
+const SWIPE = 60;
+let swipeFrom: { x: number; y: number } | undefined;
+function swipeStart(event: TouchEvent): void {
+    const touch = event.touches[0];
+    swipeFrom =
+        compact.value && event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : undefined;
+}
+function swipeEnd(event: TouchEvent): void {
+    const from = swipeFrom;
+    const touch = event.changedTouches[0];
+    swipeFrom = undefined;
+    if (!from || !touch) {
+        return;
+    }
+    const dx = touch.clientX - from.x;
+    const dy = touch.clientY - from.y;
+    if (Math.abs(dx) > SWIPE && Math.abs(dx) > 2 * Math.abs(dy)) {
+        step(dx < 0 ? 1 : -1);
+    }
+}
 const stillness = 260;
 let movedAt = 0;
 let moving: Animation | undefined;
@@ -402,7 +491,13 @@ function goToday(): void {
     void goTo(new Date());
 }
 
-/** The three view buttons. The days do not change, so this fades rather than travels. */
+const VIEWS: { value: Mode; label: string }[] = [
+    { value: "month", label: "Month" },
+    { value: "week", label: "Week" },
+    { value: "day", label: "Day" }
+];
+
+/** The view switch. The days do not change, so this fades rather than travels. */
 async function setMode(next: Mode): Promise<void> {
     if (next === mode.value) {
         return;
@@ -434,6 +529,17 @@ function openPicker(event: MouseEvent): void {
 function goToDay(day: Date): void {
     picker.value = null;
     void goTo(day);
+}
+
+/** The view switch inside the go-to card (the phone's bar). Closes the card: the choice is made. */
+function pickMode(next: Mode): void {
+    picker.value = null;
+    void setMode(next);
+}
+
+function pickToday(): void {
+    picker.value = null;
+    goToday();
 }
 
 function openDay(day: Date): void {
@@ -593,7 +699,8 @@ function draftFromBar(event: MouseEvent): void {
     openDraft({
         title: "",
         fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
-        at: { x: rect.left, y: rect.bottom + 4 }
+        // Under the bar's button; over the corner one, which has nothing under it but the edge.
+        at: compact.value ? { x: rect.left, y: rect.top - 4 } : { x: rect.left, y: rect.bottom + 4 }
     });
 }
 
@@ -1148,16 +1255,22 @@ function agendaDay(entry: CalendarEntry): string {
 </script>
 
 <template>
-    <div class="flex flex-col bg-background text-foreground" :class="isEmbed ? 'h-auto' : 'h-full min-h-0'">
-        <header
-            v-if="!isEmbed"
-            class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5"
-        >
+    <div
+        ref="root"
+        class="relative flex flex-col bg-background text-foreground"
+        :class="isEmbed ? 'h-auto' : 'h-full min-h-0'"
+    >
+        <!--
+            The bar. Two shapes of the same controls (`compact`): on a wide pane Today, the heading, the
+            view as one segmented control, the rarely-used Import behind "⋯", and New event last; on a
+            narrow one a single line of arrows around the heading — which opens the go-to card with
+            the view switch in it — and New event as the corner button below.
+        -->
+        <header v-if="!isEmbed && !compact" class="flex items-center gap-2 border-b border-border px-3 py-2">
             <div class="flex items-center gap-1">
                 <!-- Square and the same height as `Today` between them: `icon-sm` is `size-8` and
                      `sm` is `h-8`, which is the pairing the rest of the product uses for an arrow
-                     beside a word. They were text guillemets in a `sm` button before — a glyph in a
-                     wider-than-tall box, in whatever the body typeface draws for `‹`. -->
+                     beside a word. -->
                 <Button variant="outline" size="icon-sm" type="button" aria-label="Previous" @click="step(-1)">
                     <ChevronLeft />
                 </Button>
@@ -1166,61 +1279,102 @@ function agendaDay(entry: CalendarEntry): string {
                     <ChevronRight />
                 </Button>
             </div>
-            <h2>
-                <!-- A `ghost` `Button`, like the arrows either side of it are `outline` ones. It was a
-                     `<button>` with that variant's hover pair written out, which is the shape a control
-                     drifts in: the arrows gained a focus ring from the component and this did not. The
-                     type is stated here rather than on the `<h2>` because the component sets its own,
-                     and a size inherited through a wrapper is a size the button silently overrides. -->
+            <h2 class="min-w-0 flex-1">
                 <Button
                     variant="ghost"
                     size="sm"
-                    class="px-2 text-[0.9375rem] font-semibold"
+                    class="max-w-full px-2 text-[0.9375rem] font-semibold"
                     type="button"
-                    data-tip="Go to month"
+                    data-tip="Go to a day"
                     @click="openPicker"
                 >
-                    {{ heading }}
+                    <span class="truncate">{{ heading }}</span>
+                    <ChevronDown class="text-muted-foreground" />
                 </Button>
             </h2>
-            <div class="flex items-center gap-1">
-                <!-- The view you are on is the button that is filled, which is what `secondary` is
-                     for. It used to be a `.is-active` class on a hand-written skin. -->
-                <Button
-                    v-for="option in ['month', 'week', 'day'] as Mode[]"
-                    :key="option"
-                    :variant="mode === option ? 'secondary' : 'outline'"
-                    size="sm"
-                    type="button"
-                    @click="setMode(option)"
-                >
-                    {{ option[0].toUpperCase() + option.slice(1) }}
-                </Button>
-                <!-- Import an `.ics` file. The input is the browser's own file dialog, opened by the
-                     button; it is never shown. -->
-                <Button
-                    v-if="canEdit"
-                    variant="outline"
-                    size="sm"
-                    type="button"
-                    :disabled="importing"
-                    data-testid="calendar-import"
-                    @click="importInput?.click()"
-                >
-                    {{ importing ? "Importing…" : "Import" }}
-                </Button>
-                <input
-                    v-if="canEdit"
-                    ref="importInput"
-                    type="file"
-                    accept=".ics,text/calendar"
-                    hidden
-                    data-testid="calendar-import-file"
-                    @change="importFile"
-                />
-                <Button v-if="canEdit" size="sm" type="button" @click="draftFromBar"> New event </Button>
-            </div>
+            <!-- One control with three answers, rather than three buttons that each look pressable. -->
+            <Tabs :model-value="mode" @update:model-value="setMode($event as Mode)">
+                <TabsList>
+                    <TabsTrigger
+                        v-for="view in VIEWS"
+                        :key="view.value"
+                        :value="view.value"
+                        :data-testid="`calendar-view-${view.value}`"
+                    >
+                        {{ view.label }}
+                    </TabsTrigger>
+                </TabsList>
+            </Tabs>
+            <DropdownMenu v-if="canEdit">
+                <DropdownMenuTrigger as-child>
+                    <Button variant="ghost" size="icon-sm" type="button" aria-label="More" data-testid="calendar-more">
+                        <Ellipsis />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" class="w-48">
+                    <DropdownMenuItem
+                        :disabled="importing"
+                        data-testid="calendar-import"
+                        @select="importInput?.click()"
+                    >
+                        {{ importing ? "Importing…" : "Import .ics file…" }}
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+            <Button v-if="canEdit" size="sm" type="button" @click="draftFromBar">
+                <Plus />
+                New event
+            </Button>
         </header>
+        <header v-else-if="!isEmbed" class="flex items-center gap-1 border-b border-border px-2 py-1.5">
+            <Button variant="ghost" size="icon" type="button" aria-label="Previous" @click="step(-1)">
+                <ChevronLeft />
+            </Button>
+            <h2 class="flex min-w-0 flex-1 justify-center">
+                <Button
+                    variant="ghost"
+                    class="max-w-full px-2 text-[0.9375rem] font-semibold"
+                    type="button"
+                    data-testid="calendar-heading"
+                    @click="openPicker"
+                >
+                    <span class="truncate">{{ shortHeading }}</span>
+                    <ChevronDown class="text-muted-foreground" />
+                </Button>
+            </h2>
+            <Button variant="ghost" size="icon" type="button" aria-label="Next" @click="step(1)">
+                <ChevronRight />
+            </Button>
+            <DropdownMenu>
+                <DropdownMenuTrigger as-child>
+                    <Button variant="ghost" size="icon" type="button" aria-label="More" data-testid="calendar-more">
+                        <Ellipsis />
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" class="w-48">
+                    <DropdownMenuItem @select="goToday">Today</DropdownMenuItem>
+                    <DropdownMenuItem
+                        v-if="canEdit"
+                        :disabled="importing"
+                        data-testid="calendar-import"
+                        @select="importInput?.click()"
+                    >
+                        {{ importing ? "Importing…" : "Import .ics file…" }}
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </header>
+        <!-- Import an `.ics` file. The input is the browser's own file dialog, opened from the menu; it
+             is never shown, and it lives outside both bars so either can open it. -->
+        <input
+            v-if="canEdit && !isEmbed"
+            ref="importInput"
+            type="file"
+            accept=".ics,text/calendar"
+            hidden
+            data-testid="calendar-import-file"
+            @change="importFile"
+        />
 
         <p v-if="status === 'failed'" class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-muted-foreground">
             The entries could not be read.
@@ -1236,6 +1390,8 @@ function agendaDay(entry: CalendarEntry): string {
              the pane. An embed has no pane to clip against and is as tall as its agenda. -->
         <div
             ref="surface"
+            @touchstart.passive="swipeStart"
+            @touchend.passive="swipeEnd"
             class="calendar-surface flex min-h-0 flex-col"
             :class="isEmbed ? 'flex-none overflow-visible' : 'flex-1 overflow-hidden'"
         >
@@ -1354,8 +1510,23 @@ function agendaDay(entry: CalendarEntry): string {
             :week-starts-on="weekStartsOn"
             :at="picker"
             :locale="locale"
+            :mode="compact ? mode : undefined"
             @pick="goToDay"
+            @mode="pickMode"
+            @today="pickToday"
             @cancel="picker = null"
         />
+        <!-- New event on a narrow pane: where the thumb is, as mail's write button is. -->
+        <div v-if="compact && canEdit" ref="fab" class="absolute right-4 bottom-4 z-20">
+            <Button
+                type="button"
+                class="size-14 rounded-2xl shadow-lg [&_svg]:size-6"
+                aria-label="New event"
+                data-testid="calendar-new-fab"
+                @click="draftFromBar"
+            >
+                <Plus />
+            </Button>
+        </div>
     </div>
 </template>

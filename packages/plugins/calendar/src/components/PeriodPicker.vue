@@ -5,8 +5,9 @@ import { elementOf } from "@note/ui/lib/element";
 import { Input } from "@note/ui/input";
 import { pickerCellClass } from "@note/ui/date-time";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
+import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
 import { anchorAt } from "@note/ui/lib/anchor";
-import { type Anchor } from "../lib/interaction";
+import { type Anchor, type CalendarMode } from "../lib/interaction";
 import { MiniMonth } from "@note/ui/date-time";
 import { addMonths, sameMonth } from "../lib/model";
 import { computed, nextTick, ref } from "vue";
@@ -30,9 +31,21 @@ const props = defineProps<{
     weekStartsOn: number;
     at: Anchor;
     locale: string;
+    /**
+     * The view the calendar is in, when this card is also where the view is changed — the phone's
+     * header, which has room for the heading and the arrows and nothing else. Leave it out and the card
+     * is only the go-to it is on the desktop, where the switch sits in the bar.
+     */
+    mode?: CalendarMode;
 }>();
 
-const emit = defineEmits<{ pick: [day: Date]; cancel: [] }>();
+const emit = defineEmits<{ pick: [day: Date]; cancel: []; mode: [next: CalendarMode]; today: [] }>();
+
+const VIEWS: { value: CalendarMode; label: string }[] = [
+    { value: "month", label: "Month" },
+    { value: "week", label: "Week" },
+    { value: "day", label: "Day" }
+];
 
 /**
  * Escape while the year is being typed into means "put that back", not "close" — the edit is the
@@ -185,6 +198,25 @@ async function focusActive(event: Event): Promise<void> {
             @escape-key-down="onEscape"
             @open-auto-focus.prevent="focusActive($event)"
         >
+            <div v-if="mode" class="flex items-center gap-1.5">
+                <Tabs
+                    :model-value="mode"
+                    class="min-w-0 flex-1"
+                    @update:model-value="emit('mode', $event as CalendarMode)"
+                >
+                    <TabsList class="w-full">
+                        <TabsTrigger
+                            v-for="view in VIEWS"
+                            :key="view.value"
+                            :value="view.value"
+                            :data-testid="`calendar-view-${view.value}`"
+                        >
+                            {{ view.label }}
+                        </TabsTrigger>
+                    </TabsList>
+                </Tabs>
+                <Button variant="outline" size="sm" type="button" @click="emit('today')">Today</Button>
+            </div>
             <div class="flex items-center justify-between gap-1.5">
                 <!-- `ghost` and `icon-sm`, which is what an arrow inside a popup is everywhere else:
                      square, the height of the label it flanks, and no border of its own competing with

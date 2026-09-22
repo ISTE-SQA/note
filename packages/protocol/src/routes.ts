@@ -72,6 +72,7 @@ export const routes = {
     authLoginCreate: { method: "POST", pattern: "/api/auth/login", actor: "public" },
     authLogoutCreate: { method: "POST", pattern: "/api/auth/logout", actor: "public" },
     authMe: { method: "GET", pattern: "/api/auth/me", actor: "user" },
+    authMeUpdate: { method: "PATCH", pattern: "/api/auth/me", actor: "user" },
     authMePasswordCreate: { method: "POST", pattern: "/api/auth/me/password", actor: "user" },
     authMeSettingsUpdate: { method: "PATCH", pattern: "/api/auth/me/settings", actor: "user" },
     authMeTotpConfirmCreate: { method: "POST", pattern: "/api/auth/me/totp/confirm", actor: "user" },

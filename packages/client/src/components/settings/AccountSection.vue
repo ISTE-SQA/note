@@ -4,11 +4,14 @@ import PasswordCard from "@/components/settings/account/PasswordCard.vue";
 import SessionsCard from "@/components/settings/account/SessionsCard.vue";
 import TwoFactorCard from "@/components/settings/account/TwoFactorCard.vue";
 import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { connection } from "@/lib/connection";
-import { currentUser, logout } from "@/state/auth";
+import { logger } from "@/lib/logger";
+import { currentUser, logout, updateProfile } from "@/state/auth";
 import { settingsOpen } from "@/state/settings";
-import { computed } from "vue";
+import { computed, nextTick, ref, useTemplateRef } from "vue";
+import { toast } from "vue-sonner";
 import { useRouter } from "vue-router";
 
 /**
@@ -54,6 +57,69 @@ const connectionDot = computed(() => {
     }
 });
 
+/**
+ * Renaming yourself, in place: the name turns into a box, Enter keeps it and Escape puts it back.
+ *
+ * Escape stops here, because the dialog around this closes on it too, and throwing away a rename is
+ * not the same wish as leaving settings.
+ */
+const renaming = ref(false);
+const draftName = ref("");
+const savingName = ref(false);
+const nameBox = useTemplateRef<HTMLElement>("nameBox");
+const nameRow = useTemplateRef<HTMLElement>("nameRow");
+const nameValid = computed(() => draftName.value.trim().length > 0 && draftName.value.trim().length <= 200);
+
+async function startRename(): Promise<void> {
+    draftName.value = currentUser.value?.displayName ?? "";
+    renaming.value = true;
+    await nextTick();
+    const input = nameBox.value?.querySelector("input");
+    input?.focus();
+    input?.select();
+}
+
+/** Back to the name, with the keyboard on the button that opened the box rather than on the dialog. */
+async function stopRename(): Promise<void> {
+    renaming.value = false;
+    await nextTick();
+    nameRow.value?.querySelector<HTMLElement>("[data-testid=account-rename]")?.focus();
+}
+
+async function saveName(): Promise<void> {
+    const name = draftName.value.trim();
+    if (!nameValid.value || savingName.value) {
+        return;
+    }
+    if (name === currentUser.value?.displayName) {
+        void stopRename();
+        return;
+    }
+    savingName.value = true;
+    try {
+        await updateProfile({ displayName: name });
+        void stopRename();
+    } catch (error) {
+        logger.warn("could not rename the account", error);
+        toast.error("Could not change your name", {
+            description: error instanceof Error ? error.message : undefined
+        });
+    } finally {
+        savingName.value = false;
+    }
+}
+
+function nameKey(event: KeyboardEvent): void {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        void saveName();
+    } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        void stopRename();
+    }
+}
+
 async function signOut(): Promise<void> {
     // Closed before the request rather than after it: the socket authenticates with the token that is
     // about to stop existing, and a reconnect loop against a dead session is a nasty way to log out.
@@ -69,13 +135,30 @@ async function signOut(): Promise<void> {
 
 <template>
     <div v-if="currentUser" class="flex flex-col gap-6">
-        <!-- Read-only on purpose. A password, a passkey and a second factor are all things a person
-             can prove they hold; a display name and an email address are not, and changing an address
-             without re-verifying it is how an account is taken over politely. That needs mail on the
-             signup path, which an invite-only instance does not have yet. -->
+        <!-- The name is yours to change: it is what other people see beside a share and on a presence
+             dot, and nobody signs in with it. The address stays read-only — it *is* how you sign in,
+             and changing one without re-verifying it is how an account is taken over politely. That
+             needs mail on the signup path, which an invite-only instance does not have yet. -->
         <section class="grid gap-4 sm:grid-cols-[8rem_1fr] sm:items-center">
-            <Label>Name</Label>
-            <p class="select-text text-sm" data-testid="shell-user">{{ currentUser.displayName }}</p>
+            <Label for="account-name">Name</Label>
+            <div v-if="renaming" ref="nameBox" class="flex items-center gap-2">
+                <Input
+                    id="account-name"
+                    v-model="draftName"
+                    class="h-8 max-w-72"
+                    maxlength="200"
+                    autocomplete="name"
+                    :disabled="savingName"
+                    data-testid="account-name-input"
+                    @keydown="nameKey"
+                />
+                <Button size="sm" :disabled="!nameValid || savingName" @click="saveName">Save</Button>
+                <Button size="sm" variant="ghost" :disabled="savingName" @click="stopRename">Cancel</Button>
+            </div>
+            <div v-else ref="nameRow" class="flex items-center gap-2">
+                <p class="select-text text-sm" data-testid="shell-user">{{ currentUser.displayName }}</p>
+                <Button size="sm" variant="ghost" data-testid="account-rename" @click="startRename">Rename</Button>
+            </div>
 
             <Label>Email</Label>
             <p class="select-text text-sm">{{ currentUser.email }}</p>

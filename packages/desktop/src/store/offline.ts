@@ -95,6 +95,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     authLogoutCreate: needsServer,
     authMePasswordCreate: needsServer,
     authMeSettingsUpdate: needsServer,
+    authMeUpdate: needsServer,
     authMeTotpConfirmCreate: needsServer,
     authMeTotpCreate: needsServer,
     authMeTotpDelete: needsServer,

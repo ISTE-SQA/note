@@ -129,6 +129,46 @@ describe("the current user", () => {
         });
         expect(garbage.statusCode).toBe(401);
     });
+
+    it("renames itself, and nothing else about itself", async () => {
+        const { accessToken } = (await login()).json();
+        const headers = { authorization: `Bearer ${accessToken}` };
+        const before = (await app.server.inject({ method: "GET", url: "/api/auth/me", headers })).json();
+
+        const renamed = await app.server.inject({
+            method: "PATCH",
+            url: "/api/auth/me",
+            headers,
+            payload: { displayName: "  Grace Hopper  ", email: "someone-else@example.test", role: "member" }
+        });
+        expect(renamed.statusCode).toBe(200);
+        expect(renamed.json()).toMatchObject({ displayName: "Grace Hopper", email: before.email, role: "admin" });
+
+        const read = (await app.server.inject({ method: "GET", url: "/api/auth/me", headers })).json();
+        expect(read.displayName).toBe("Grace Hopper");
+
+        const empty = await app.server.inject({
+            method: "PATCH",
+            url: "/api/auth/me",
+            headers,
+            payload: { displayName: "   " }
+        });
+        expect(empty.statusCode).toBe(400);
+
+        const anonymous = await app.server.inject({
+            method: "PATCH",
+            url: "/api/auth/me",
+            payload: { displayName: "Nobody" }
+        });
+        expect(anonymous.statusCode).toBe(401);
+
+        await app.server.inject({
+            method: "PATCH",
+            url: "/api/auth/me",
+            headers,
+            payload: { displayName: before.displayName }
+        });
+    });
 });
 
 describe("refresh rotation", () => {

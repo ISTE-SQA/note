@@ -24,6 +24,7 @@ import {
     totpRequiredSchema,
     userDirectoryQuerySchema,
     userDirectorySchema,
+    userProfileUpdateSchema,
     userSchema,
     userSettingsUpdateSchema
 } from "@note/protocol";
@@ -179,6 +180,19 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             }
             return user;
         }
+    );
+
+    routes.patch(
+        "/api/auth/me",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                body: userProfileUpdateSchema,
+                response: { 200: userSchema, 400: apiErrorSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.updateProfile(request.principal!.userId, request.body)
     );
 
     routes.patch(

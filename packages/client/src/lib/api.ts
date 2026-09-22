@@ -63,6 +63,7 @@ import type {
     UpdateContainerRequest,
     UpdatePluginRequest,
     User,
+    UserProfileUpdate,
     UserSettingsUpdate,
     UserSummary,
     ViewGroup,
@@ -428,6 +429,11 @@ export class ApiClient {
         } finally {
             this.clearSession();
         }
+    }
+
+    /** Renames this user, and answers with the whole user. */
+    async updateProfile(patch: UserProfileUpdate): Promise<User> {
+        return this.request<User>("/api/auth/me", { method: "PATCH", body: patch });
     }
 
     /** Merges a patch into this user's platform preferences and answers with the whole user. */

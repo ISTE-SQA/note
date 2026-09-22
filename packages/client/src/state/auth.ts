@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import { runningInDesktop } from "@/lib/window-controls";
 import { forgetUndo } from "@/state/undo";
 import { isOfflineToken } from "@note/protocol";
-import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
+import type { AuthResult, User, UserProfileUpdate, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { computed, readonly, ref, shallowRef } from "vue";
 
 /**
@@ -66,6 +66,10 @@ export const userSettings = computed<UserSettings>(() => user.value?.settings ??
  * preferences do not overwrite each other — and answers with the whole user, which is what makes
  * this the single place the local copy is updated.
  */
+export async function updateProfile(patch: UserProfileUpdate): Promise<void> {
+    user.value = await api.updateProfile(patch);
+}
+
 export async function updateUserSettings(patch: UserSettingsUpdate): Promise<void> {
     user.value = await api.updateUserSettings(patch);
 }

@@ -90,6 +90,17 @@ export const userSettingsUpdateSchema = userSettingsSchema.refine((value) => Obj
 
 export type UserSettingsUpdate = z.infer<typeof userSettingsUpdateSchema>;
 
+/**
+ * What a person may change about themselves beyond their settings: the name everybody else sees —
+ * beside a grant, on a presence dot, in the header of an export. The address is not here; it is how
+ * they sign in and how an invitation found them, and changing it is an administrator's business.
+ */
+export const userProfileUpdateSchema = z.object({
+    displayName: z.string().trim().min(1).max(200)
+});
+
+export type UserProfileUpdate = z.infer<typeof userProfileUpdateSchema>;
+
 export const userSchema = z.object({
     id: idSchema,
     email: z.email(),

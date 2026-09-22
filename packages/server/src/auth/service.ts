@@ -7,6 +7,7 @@ import type {
     User,
     UserRole,
     UserSettings,
+    UserProfileUpdate,
     UserSettingsUpdate
 } from "@note/protocol";
 import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
@@ -230,6 +231,19 @@ export class AuthService {
         const [row] = await this.db
             .update(users)
             .set({ settings: sql`${users.settings} || ${JSON.stringify(patch)}::jsonb`, updatedAt: new Date() })
+            .where(eq(users.id, userId))
+            .returning();
+        if (!row) {
+            throw unauthorized("Account no longer exists");
+        }
+        return toUserDto(row);
+    }
+
+    /** Renaming yourself. Everything that shows the name reads it from this row, so this is all of it. */
+    async updateProfile(userId: string, patch: UserProfileUpdate): Promise<User> {
+        const [row] = await this.db
+            .update(users)
+            .set({ displayName: patch.displayName, updatedAt: new Date() })
             .where(eq(users.id, userId))
             .returning();
         if (!row) {

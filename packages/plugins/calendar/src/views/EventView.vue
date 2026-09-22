@@ -88,10 +88,12 @@ spread(fields.value);
  * typed in.
  */
 let writing = false;
+/** Typed here and not yet written: newer than anything that can arrive, and about to be saved. */
+let pending = false;
 watch(
     () => props.ctx.container.value,
     (container) => {
-        if (writing) {
+        if (writing || pending) {
             return;
         }
         title.value = container.title;
@@ -110,11 +112,13 @@ function schedule(): void {
         return;
     }
     clearTimeout(timer);
+    pending = true;
     timer = setTimeout(() => void write(), 400);
 }
 
 async function write(): Promise<void> {
     writing = true;
+    pending = false;
     try {
         await props.ctx.containers.update(props.ctx.containerId, {
             title: title.value.trim() || "Untitled event",

@@ -224,12 +224,28 @@ const inputNames = computed({
  */
 const schemaText = ref(JSON.stringify(props.node.config.schema ?? {}, null, 2));
 const schemaProblem = ref<string>();
+/**
+ * The schema as somebody else wrote it — the agent, another tab. The node's id never changes under
+ * this component (the panel is keyed by it), so this is the one way the text can go stale, and the
+ * next keystroke used to write the stale text back over the change. Left alone while the text here
+ * does not parse, which is somebody halfway through typing, and when it already means what arrived,
+ * which is the echo of our own commit and keeps their formatting.
+ */
 watch(
-    () => props.node.id,
-    () => {
-        schemaText.value = JSON.stringify(props.node.config.schema ?? {}, null, 2);
-        schemaProblem.value = undefined;
-    }
+    () => props.node.config.schema,
+    (schema) => {
+        let current: unknown;
+        try {
+            current = JSON.parse(schemaText.value);
+        } catch {
+            return;
+        }
+        if (JSON.stringify(current) !== JSON.stringify(schema ?? {})) {
+            schemaText.value = JSON.stringify(schema ?? {}, null, 2);
+            schemaProblem.value = undefined;
+        }
+    },
+    { deep: true }
 );
 function commitSchema(value: string): void {
     schemaText.value = value;

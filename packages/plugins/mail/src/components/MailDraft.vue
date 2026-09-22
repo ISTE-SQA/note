@@ -205,6 +205,41 @@ watch(
     { immediate: true }
 );
 
+/**
+ * The headers as somebody else wrote them — the agent adding a Cc, another window, the service.
+ *
+ * The fields above are seeded once per draft, so without this an open composer went on showing the
+ * recipients it was opened with until it was closed and opened again, and the next keystroke here
+ * wrote them back over the change. Each field is replaced only when what it *means* differs from
+ * what arrived: the echo of our own save is the same list of addresses, and re-drawing it would take
+ * the trailing `, ` off somebody who is halfway through typing the next one. Nothing is taken while an
+ * edit here is still waiting to be saved; that edit is newer, and it is about to be written.
+ */
+watch(
+    () => [props.draft.config, props.draft.title] as const,
+    () => {
+        if (headersPending) {
+            return;
+        }
+        const incoming = readDraft(props.draft);
+        if (!sameList(parseAddresses(toField.value), incoming.to)) {
+            toField.value = incoming.to.join(", ");
+        }
+        if (!sameList(parseAddresses(ccField.value), incoming.cc)) {
+            ccField.value = incoming.cc.join(", ");
+            showCc.value ||= incoming.cc.length > 0;
+        }
+        if (subjectField.value !== incoming.subject) {
+            subjectField.value = incoming.subject;
+        }
+        fields.value = incoming;
+    }
+);
+
+function sameList(left: string[], right: string[]): boolean {
+    return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
 // --- the headers, which are configuration and are written as they are typed ------------------------
 
 let timer: ReturnType<typeof setTimeout> | undefined;

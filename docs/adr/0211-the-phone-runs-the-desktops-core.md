@@ -104,6 +104,23 @@ job itself as `UNMETERED` unless allowed, so on mobile data it is not even start
 Settings → Storage → "Sync over metered connections", offered only by an app whose answer carries
 `metered`.
 
+### Off the screen: nothing on a metered connection, and the VPN for five minutes
+
+The Android host tells the core whether the app is on the screen (`setAway`). With it off the
+screen on a metered connection, and syncing on one not allowed, the core uses the network for
+**nothing**: the gateway's socket is held down (`SyncGateway.hold`), so no live updates, and neither
+the headless window, the outbox, a push registration nor the VPN runs. A pass reports `metered`.
+Pushed notifications still arrive, because Google's connection is the phone's rather than the app's,
+which is what sealing the push was for.
+
+The VPN is put down five minutes after the app leaves the screen (`VpnRoute.hold`): a university's
+gateway counts sessions, and one kept by a phone in a pocket is one somebody else cannot have. A
+background pass lifts that hold while it runs, and coming back to the app lifts it at once.
+
+The headless window waits 30 s after the activity stops before its first refresh. A refresh is a
+rotation, and leaving the screen is when Android kills the process: a rotation the server made and
+the app never heard revoked the whole session at the next launch (reuse detection).
+
 ### A push is ciphertext, sealed with the account's key
 
 The server keeps, per account, a 32-byte key (`push_key`, itself sealed by the platform's `SecretBox`)

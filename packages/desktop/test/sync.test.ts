@@ -496,6 +496,46 @@ describe("talking to the server", () => {
      *
      * The shell announces a changed credential now (`lib/connection.ts`), and this is that arriving.
      */
+    /**
+     * The Android app off the screen on a metered connection (ADR 0211): nothing goes to the server,
+     * not even the socket's live updates, and a window still there is answered from the copy.
+     */
+    it("stays off the network while held, and dials again when released", async () => {
+        await rebuildWith({ nudgeFloorMs: 50, staleAttemptMs: 100 });
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.accepts = "fresh-token";
+        await server.start();
+
+        try {
+            const socket = await openWindow("fresh-token");
+            await until(() => gateway.online, "the app to dial");
+
+            gateway.hold(true);
+            await until(() => !gateway.online, "the socket to go down");
+            const seen = server.tokensSeen.length;
+            // Neither a new token nor an HTTP answer (the two things that dial at once) gets past it.
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            socket.send(JSON.stringify({ channel: "system", type: "reauth", accessToken: "another-token" }));
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            gateway.serverAnswered();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(gateway.online).toBe(false);
+            expect(server.tokensSeen.length).toBe(seen);
+
+            // The newest token is what a released socket dials with.
+            socket.send(JSON.stringify({ channel: "system", type: "reauth", accessToken: "fresh-token" }));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            gateway.hold(false);
+            await until(() => gateway.online, "the app to dial again once released");
+            socket.close();
+        } finally {
+            gateway.hold(false);
+            await server.stop();
+        }
+    });
+
     it("dials when a window that started offline says it has a real token", async () => {
         const port = await reservePort();
         session.setServerUrl(`http://127.0.0.1:${port}`);

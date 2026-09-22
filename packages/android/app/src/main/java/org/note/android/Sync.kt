@@ -67,7 +67,7 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         // A server that could not be reached is tried again with WorkManager's backoff; signed out
         // or no copy waits for somebody to open the app, which retrying would not change.
         return when (outcome) {
-            "done", "no-copy", "signed-out" -> Result.success()
+            "done", "no-copy", "signed-out", "metered" -> Result.success()
             else -> Result.retry()
         }
     }

@@ -201,6 +201,12 @@ export class Tunnel {
 /** How long to wait after a session ends, before trying again. The last one repeats. */
 const backoff = [1_000, 2_000, 5_000, 15_000, 60_000];
 
+/** What the settings panel says while {@link VpnRoute.hold} keeps the tunnel down. */
+const heldReasons = {
+    metered: "Paused: the app is closed and the connection is metered.",
+    idle: "Disconnected after five minutes with the app closed."
+} as const;
+
 /** How often `auto` asks again whether the server can be reached without any of this. */
 const rethinkEvery = 60_000;
 
@@ -223,6 +229,8 @@ export class VpnRoute {
     private retry?: NodeJS.Timeout;
     private rethink?: NodeJS.Timeout;
     private starting?: Promise<void>;
+    /** Why the tunnel is kept down whatever the settings say, or undefined. See {@link hold}. */
+    private held?: "metered" | "idle";
     /** Set when the gateway refused the sign-in: trying again would only be refused again. */
     private stuck = false;
 
@@ -278,6 +286,11 @@ export class VpnRoute {
         const settings = this.options.session.vpn();
         clearTimeout(this.rethink);
 
+        if (this.held) {
+            this.down(settings.mode === "off" ? undefined : heldReasons[this.held]);
+            return;
+        }
+
         if (!this.tunnel || settings.mode === "off" || !this.ready(settings)) {
             this.down(settings.mode === "off" ? undefined : this.reason);
             return;
@@ -297,6 +310,24 @@ export class VpnRoute {
         }
 
         await this.up();
+    }
+
+    /**
+     * Keeps the tunnel down whatever the settings say, or lets it follow them again (ADR 0211): the
+     * Android app five minutes off the screen, or off it on a metered connection. A university's
+     * gateway counts sessions, and one held open by a phone in a pocket is one somebody else cannot
+     * have.
+     */
+    async hold(why: "metered" | "idle" | undefined): Promise<void> {
+        if (why === this.held) {
+            return;
+        }
+        this.held = why;
+        this.options.log.info({ why: why ?? "released" }, "the VPN's hold changed");
+        if (why) {
+            clearTimeout(this.retry);
+        }
+        await this.refresh();
     }
 
     /** Forgets a refusal, so a corrected password is tried at once rather than never. */
@@ -326,7 +357,7 @@ export class VpnRoute {
      * refusal, because the reason for the refusal is what the person is in the middle of correcting.
      */
     async up(server?: URL, force = false): Promise<void> {
-        if (!this.tunnel || (!force && (this.state === "up" || this.stuck))) {
+        if (!this.tunnel || (!force && (this.state === "up" || this.stuck || this.held))) {
             return;
         }
         if (force) {

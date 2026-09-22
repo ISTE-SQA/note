@@ -8,10 +8,12 @@ import {
     backgroundPass,
     configure,
     core,
+    networkAllowed,
     nudge,
     offline,
     outboxCommand,
     refreshShellBehindTheWindow,
+    setAway,
     setMetered,
     startCore,
     stopCore,
@@ -103,7 +105,24 @@ async function readLaunch(lines: AsyncIterator<string>): Promise<Launch> {
     if (first.done) {
         throw new Error("The app closed the pipe before saying how to start");
     }
-    return JSON.parse(first.value) as Launch;
+    // Checked, and said plainly when wrong: the first line is the only one that is not a command, and
+    // a command arriving first once looked like `join` failing on `undefined` (host test 8).
+    let launch: Partial<Launch> & { type?: unknown };
+    try {
+        launch = JSON.parse(first.value) as Partial<Launch> & { type?: unknown };
+    } catch {
+        throw new Error("The app's first line was not JSON");
+    }
+    if (
+        typeof launch.userData !== "string" ||
+        typeof launch.key !== "string" ||
+        typeof launch.bundledShell !== "string"
+    ) {
+        throw new Error(
+            `The app's first line was not a launch (${typeof launch.type === "string" ? `a "${launch.type}" command` : `keys: ${Object.keys(launch).join(", ")}`})`
+        );
+    }
+    return launch as Launch;
 }
 
 async function main(): Promise<void> {
@@ -151,11 +170,15 @@ async function main(): Promise<void> {
         }
         if (channel === "note:offline-changed") {
             tellSettings();
+            // The metered switch, or the network under it, may have changed what is allowed.
+            considerHeadlessSoon?.();
         }
     };
 
     let foreground = false;
     let headless: HeadlessWindow | undefined;
+    /** Set once the origin is up; see `considerHeadless`. */
+    let considerHeadlessSoon: (() => void) | undefined;
 
     const invoke = async (channel: string, payload: unknown): Promise<unknown> => {
         switch (channel) {
@@ -284,7 +307,8 @@ async function main(): Promise<void> {
     const considerHeadless = (now = false): void => {
         clearTimeout(headlessSoon);
         headlessSoon = undefined;
-        const wanted = !foreground && core.session?.serverUrl() !== undefined;
+        // Not on a metered connection the person has not allowed: no socket is wanted there at all.
+        const wanted = !foreground && networkAllowed() && core.session?.serverUrl() !== undefined;
         if (wanted && !headless) {
             if (!now) {
                 headlessSoon = setTimeout(() => considerHeadless(true), headlessAfterMs);
@@ -298,6 +322,8 @@ async function main(): Promise<void> {
             headless = undefined;
         }
     };
+    considerHeadlessSoon = () => considerHeadless();
+    setAway(!foreground);
     considerHeadless(true);
 
     for (;;) {
@@ -316,6 +342,7 @@ async function main(): Promise<void> {
         switch (command.type) {
             case "metered":
                 setMetered(command.value);
+                considerHeadless();
                 break;
             case "push-token":
                 push.token = command.token;
@@ -323,6 +350,7 @@ async function main(): Promise<void> {
                 break;
             case "foreground":
                 foreground = command.value;
+                setAway(!foreground);
                 considerHeadless();
                 if (foreground) {
                     nudge();
@@ -407,6 +435,10 @@ class PushRegistration {
                 this.saidNoToken = true;
                 this.log.info("not registering for pushed notifications: this build has no Firebase token");
             }
+            return;
+        }
+        if (!networkAllowed()) {
+            // Off the screen on a metered connection: tried again at the next welcome (ADR 0211).
             return;
         }
         if (!server || !user || !bearer || this.busy) {

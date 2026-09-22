@@ -60,8 +60,12 @@ object Push {
      * sealing it rather than sending an id to fetch (ADR 0211).
      */
     fun received(context: Context, data: Map<String, String>) {
+        // What a push that did not show needs looking into: that it came, whether it opened, and
+        // what was done with it. Never its contents.
+        Log.i("NotePush", "a push arrived (key ${data["k"] ?: "none"})")
         val opened = Keys.openPush(context, data)
         if (opened == null) {
+            Log.w("NotePush", "the push did not open with the key this phone has")
             // Sealed with a key this phone does not have — the server made a new one since this
             // device last registered. Better to say that something arrived than to say nothing.
             if (data["v"] != null && !MainActivity.visible) {
@@ -70,11 +74,13 @@ object Push {
             return
         }
         val message = runCatching { JSONObject(opened) }.getOrNull() ?: return
+        Log.i("NotePush", "opened: ${message.optString("type")}")
         when (message.optString("type")) {
             "notification" -> {
                 // In front of somebody, the shell decides — it knows whether the centre is open, and
                 // announces through the same tag if it is not (ADR 0151).
                 if (MainActivity.visible) {
+                    Log.i("NotePush", "the app is in front; the shell announces it")
                     return
                 }
                 Notifier.show(

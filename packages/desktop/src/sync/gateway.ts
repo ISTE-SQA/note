@@ -584,7 +584,7 @@ export class SyncGateway {
     // --- the server side --------------------------------------------------------------------------
 
     private connectUpstream(): void {
-        if (this.upstream || !this.options.session.serverUrl()) {
+        if (this.upstream || this.heldBack || !this.options.session.serverUrl()) {
             return;
         }
         const token = this.token;
@@ -1115,6 +1115,31 @@ export class SyncGateway {
         dead?.on("error", () => undefined);
         dead?.terminate();
         this.scheduleRetry();
+    }
+
+    /** See {@link hold}. */
+    private heldBack = false;
+
+    /**
+     * Puts the connection to the server down, and keeps it down until released (ADR 0211): the
+     * Android app off the screen on a metered connection, where the person has not allowed syncing.
+     * The windows stay connected to this process and are answered from the copy, as with no server.
+     */
+    hold(held: boolean): void {
+        if (held === this.heldBack) {
+            return;
+        }
+        this.heldBack = held;
+        this.options.log.info({ held }, held ? "holding the socket down" : "the socket may connect again");
+        if (held) {
+            if (this.upstream) {
+                this.abandonUpstream();
+            }
+            clearTimeout(this.retry);
+            return;
+        }
+        this.attempt = 0;
+        this.connectUpstream();
     }
 
     /**

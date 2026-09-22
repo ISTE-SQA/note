@@ -47,6 +47,10 @@ object NodeHost {
     private val passes = mutableMapOf<String, CompletableDeferred<JSONObject>>()
     private var restarts = 0
     private var stopping = false
+    /** Between `start` and the process existing: unpacking, the keystore, the exec. */
+    private var launching = false
+    /** Somebody wanted the Node while it was being stopped: start it again once it has gone. */
+    private var startAfterStop = false
     private lateinit var app: Context
     lateinit var network: NetworkWatcher
         private set
@@ -59,7 +63,16 @@ object NodeHost {
 
     @Synchronized
     fun start(context: Context) {
+        if (launching) {
+            return
+        }
         if (process != null) {
+            // A pass that just finished may be stopping it as the window opens (a tap on a
+            // notification the push started the process for). Starting nothing then is a window
+            // with no Node, for good.
+            if (stopping) {
+                startAfterStop = true
+            }
             return
         }
         app = context.applicationContext
@@ -67,7 +80,14 @@ object NodeHost {
             network = NetworkWatcher(app).also { watcher -> watcher.start { send(JSONObject().put("type", "metered").put("value", it ?: JSONObject.NULL)) } }
         }
         stopping = false
-        Thread({ launch() }, "note-node-launch").start()
+        launching = true
+        Thread({
+            try {
+                launch()
+            } finally {
+                synchronized(this) { launching = false }
+            }
+        }, "note-node-launch").start()
     }
 
     suspend fun awaitReady(timeoutMs: Long = 60_000): Ready? =
@@ -146,10 +166,6 @@ object NodeHost {
             emit(JSONObject().put("type", "failed").put("message", "The app could not start: ${error.message}"))
             return
         }
-        synchronized(this) {
-            process = started
-            stdin = BufferedWriter(OutputStreamWriter(started.outputStream, Charsets.UTF_8))
-        }
         val launchLine = JSONObject()
             .put("userData", app.filesDir.absolutePath + "/note")
             .put("bundledShell", File(payload, "shell").absolutePath)
@@ -160,7 +176,23 @@ object NodeHost {
         if (tunnel.exists()) {
             launchLine.put("tunnelBinary", tunnel.absolutePath)
         }
-        send(launchLine)
+        // **The launch goes first, before anybody else can write.** The writer used to be published
+        // and then the launch sent, and the keystore unwrap in between is slow enough for the
+        // activity's `foreground` to get in first — which the Node read as its launch, and died on
+        // (host test 8, a tap on a push while a pass was ending).
+        val writer = BufferedWriter(OutputStreamWriter(started.outputStream, Charsets.UTF_8))
+        try {
+            writer.write(launchLine.toString())
+            writer.write("\n")
+            writer.flush()
+        } catch (error: Exception) {
+            Log.w(TAG, "could not write the launch to the Node", error)
+        }
+        synchronized(this) {
+            process = started
+            stdin = writer
+            launching = false
+        }
 
         Thread({
             started.errorStream.bufferedReader().forEachLine { Log.w(TAG, it) }
@@ -180,7 +212,10 @@ object NodeHost {
             readyWaiter = CompletableDeferred()
         }
         emit(JSONObject().put("type", "exited").put("code", code))
-        if (!stopping && restarts < 5) {
+        val again = synchronized(this) { startAfterStop.also { startAfterStop = false } }
+        if (again) {
+            main.post { start(app) }
+        } else if (!stopping && restarts < 5) {
             // Something in it failed rather than being asked to stop. Once more, a little later.
             restarts += 1
             main.postDelayed({ start(app) }, 2_000L * restarts)

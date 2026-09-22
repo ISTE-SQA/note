@@ -21,6 +21,7 @@ import {
     type SurvivalAnswer
 } from "@/lib/offline";
 import { ChevronDown, ChevronRight } from "@lucide/vue";
+import { runningOnAndroid } from "@/lib/window-controls";
 import { homeContainer } from "@/state/containers";
 import { requestConfirmation } from "@/state/confirm";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -634,6 +635,8 @@ async function restoreIntoServer(): Promise<void> {
  * What is opened is always fetched — this holds back only the copying nobody is waiting for.
  */
 const metered = computed(() => offlineState.value?.metered);
+/** On a phone the switch also decides whether a closed app is online at all (ADR 0211). */
+const onAndroid = runningOnAndroid();
 const meteredNote = computed(() => {
     const state = metered.value;
     if (!state) {
@@ -713,6 +716,9 @@ const options = [
                 <Label for="offline-metered">Sync over metered connections</Label>
                 <span class="text-xs text-muted-foreground">
                     Keep copying in the background on mobile data or a hotspot. What you open is always fetched.
+                </span>
+                <span v-if="onAndroid" class="text-xs text-muted-foreground" data-testid="offline-metered-closed">
+                    While it is off, Note uses no mobile data at all once closed. Notifications still arrive.
                 </span>
                 <span v-if="meteredNote" class="text-xs text-muted-foreground" data-testid="offline-metered-note">
                     {{ meteredNote }}

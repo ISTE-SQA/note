@@ -72,6 +72,18 @@ function host(userData: string) {
 }
 
 describe("the Android host", () => {
+    /** A command that got in ahead of the launch once died on `join(undefined)` (host test 8). */
+    it("says what it got when the first line is not a launch", async () => {
+        const running = spawn(tsx, [entry], { stdio: ["pipe", "pipe", "pipe"] });
+        child = running;
+        let stderr = "";
+        running.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+        running.stdin.write(`${JSON.stringify({ type: "foreground", value: true })}\n`);
+        const code = await new Promise<number | null>((resolve) => running.on("exit", resolve));
+        expect(code).toBe(1);
+        expect(stderr).toContain('not a launch (a "foreground" command)');
+    });
+
     it("serves the origin, answers the bridge behind the launch secret, and stops in order", async () => {
         const dir = tempDir("android-host");
         const { send, next } = host(dir);

@@ -118,6 +118,60 @@ function backgroundAllowed(): boolean {
     return metered !== true || session?.meteredSync() === true;
 }
 
+/**
+ * Whether nobody has the app open (ADR 0211). Only the Android host says so: a desktop's hidden
+ * window is still a window somebody expects to be current, while a phone's app off the screen is not.
+ */
+let away = false;
+/** Set while a background pass runs, which is allowed the VPN it would otherwise not have. */
+let passing = false;
+let vpnIdle: ReturnType<typeof setTimeout> | undefined;
+/** How long the VPN outlives the app leaving the screen. */
+const vpnIdleMs = 5 * 60_000;
+
+/**
+ * Whether this process may use the network at all. With the app off the screen, a metered connection
+ * is used for **nothing** — no socket, so no live updates, no refreshes, no outbox, no VPN — unless the
+ * person allowed background syncing on one. Pushed notifications still arrive: Google's connection
+ * is the phone's, not this app's, which is what the push was designed for.
+ */
+export function networkAllowed(): boolean {
+    return !away || backgroundAllowed();
+}
+
+/** Puts the socket and the tunnel where {@link networkAllowed}, {@link away} and a pass say. */
+function applyAway(): void {
+    const allowed = networkAllowed();
+    gateway?.hold(!allowed);
+    // Idle once the five minutes are up: the timer is pending until then, and cleared on return.
+    const idle = away && !passing && vpnIdle === undefined;
+    void vpn?.hold(!allowed ? "metered" : idle ? "idle" : undefined);
+}
+
+/**
+ * The host says whether the app is on the screen. Leaving it starts the VPN's five minutes and, on a
+ * metered connection, puts the socket down at once; coming back undoes both.
+ */
+export function setAway(value: boolean): void {
+    if (value === away) {
+        return;
+    }
+    away = value;
+    clearTimeout(vpnIdle);
+    vpnIdle = undefined;
+    if (away) {
+        vpnIdle = setTimeout(() => {
+            vpnIdle = undefined;
+            applyAway();
+        }, vpnIdleMs);
+        vpnIdle.unref?.();
+    }
+    applyAway();
+    if (!away) {
+        nudge();
+    }
+}
+
 /** The host says what the network is. Changes are acted on at once, in both directions. */
 export function setMetered(value: boolean | null): void {
     if (value === metered) {
@@ -132,6 +186,7 @@ export function setMetered(value: boolean | null): void {
     } else if (!was && now) {
         resumeBackground?.();
     }
+    applyAway();
     host.broadcast("note:offline-changed");
 }
 
@@ -194,7 +249,14 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         session,
         ...(host.tunnelBinary && { binary: host.tunnelBinary }),
         log,
-        onChange: () => host.broadcast("note:vpn-changed")
+        onChange: () => {
+            host.broadcast("note:vpn-changed");
+            // A tunnel that just came up is a way to the server the socket's backoff knows nothing
+            // about — the common case being a background pass that lifted the VPN's hold.
+            if (vpn?.status().state === "up") {
+                nudge();
+            }
+        }
     });
 
     shellSource = new ShellSource({
@@ -298,9 +360,10 @@ async function waitFor(ready: () => boolean, until: number): Promise<boolean> {
 export interface BackgroundPass {
     /**
      * What the pass got to: no copy to work on, nobody signed in (the server ended the session, or
-     * never had one), no server to reach, or done. Only `unreachable` is worth trying again soon.
+     * never had one), a metered connection the person has not allowed, no server to reach, or done.
+     * Only `unreachable` is worth trying again soon.
      */
-    outcome: "no-copy" | "signed-out" | "unreachable" | "done";
+    outcome: "no-copy" | "signed-out" | "metered" | "unreachable" | "done";
     /** Whether the copying half ran, or was held back by a metered connection (ADR 0211). */
     copied: boolean;
     sent: number;
@@ -317,6 +380,24 @@ export interface BackgroundPass {
  */
 export async function backgroundPass(deadline: number): Promise<BackgroundPass> {
     if (!store || !gateway) {
+        return { outcome: "no-copy", copied: false, sent: 0 };
+    }
+    if (!networkAllowed()) {
+        return { outcome: "metered", copied: false, sent: 0 };
+    }
+    // The VPN is the pass's for as long as it runs, even after the app's five minutes (ADR 0211).
+    passing = true;
+    try {
+        applyAway();
+        return await passWithTheNetwork(deadline);
+    } finally {
+        passing = false;
+        applyAway();
+    }
+}
+
+async function passWithTheNetwork(deadline: number): Promise<BackgroundPass> {
+    if (!gateway) {
         return { outcome: "no-copy", copied: false, sent: 0 };
     }
     // No refresh cookie is no socket, however long it is waited for — and it can go while waiting,
@@ -697,7 +778,7 @@ function openCopy(account: { id: string; email: string }): void {
         // The only place an access token ever appears in this process is the socket's hello, and
         // the gateway is what sees it. A courier with no token waits, which is the same thing it
         // does with no network.
-        token: () => gateway?.token,
+        token: () => (networkAllowed() ? gateway?.token : undefined),
         store,
         onChange: () => host.broadcast("note:outbox-changed")
     });
@@ -1304,6 +1385,7 @@ export async function offline(next: unknown): Promise<unknown> {
         } else if (was && !backgroundAllowed()) {
             backfill?.stop("The connection is metered, so it stopped where it was.");
         }
+        applyAway();
     } else if (next !== undefined) {
         const policy = parsePolicy(next);
         if (!policy) {

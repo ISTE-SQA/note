@@ -327,6 +327,34 @@ describe("deciding whether there should be a tunnel", () => {
         expect(route.status().state).toBe("off");
     });
 
+    it("is put down by a hold and comes back when it is released (ADR 0211)", async () => {
+        const session = sessionWith("always", "http://127.0.0.1:1");
+        const route = new VpnRoute({
+            session,
+            binary: nodeWrapper(
+                helper(['{"event":"listening","port":40404}', '{"event":"up","address":"10.1.2.3"}'], {
+                    wait: true
+                })
+            ),
+            log
+        });
+        closing.push(route);
+        await route.refresh();
+        expect(route.status().state).toBe("up");
+
+        // The Android app five minutes off the screen.
+        await route.hold("idle");
+        expect(route.status().state).toBe("off");
+        expect(route.status().reason).toContain("five minutes");
+        // Neither the retry ladder nor a settings refresh brings it back while held.
+        await route.refresh();
+        await new Promise((resolve) => setTimeout(resolve, 1_200));
+        expect(route.status().state).toBe("off");
+
+        await route.hold(undefined);
+        expect(route.status().state).toBe("up");
+    });
+
     it("reports what the gateway said when it will not connect", async () => {
         const session = sessionWith("always", "http://127.0.0.1:1");
         const route = new VpnRoute({

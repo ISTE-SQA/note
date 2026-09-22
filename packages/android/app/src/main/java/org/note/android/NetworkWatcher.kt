@@ -36,6 +36,8 @@ class NetworkWatcher(private val context: Context) {
      */
     private val blocked = MutableStateFlow(false)
 
+    val isBlocked: Boolean get() = blocked.value
+
     /** True once the network is usable, false if it was still blocked when [timeoutMs] ran out. */
     suspend fun awaitUnblocked(timeoutMs: Long): Boolean =
         withTimeoutOrNull(timeoutMs) { blocked.first { !it } } != null

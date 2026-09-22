@@ -105,7 +105,7 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         if (!one.tryLock()) {
             // Another pass is running, and it is doing exactly this.
-            Log.i("NoteSync", "a pass is already running; this one is it")
+            Log.i("NoteSync", "a pass is already running; letting it cover this one")
             one.withLock {}
             return Result.success()
         }
@@ -125,9 +125,13 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         // Run straight in the process by WorkManager, this can start before Android has let the app
         // back on the network, which it does only once the job itself is running. Dialling into that
         // is six failures that look like the server's (host test 12).
-        if (!NodeHost.network.awaitUnblocked(5 * 60_000L)) {
-            Log.i("NoteSync", "the network stayed blocked; trying again later")
-            return Result.retry()
+        if (NodeHost.network.isBlocked) {
+            Log.i("NoteSync", "the network is blocked for this app; waiting for the job")
+            if (!NodeHost.network.awaitUnblocked(5 * 60_000L)) {
+                Log.i("NoteSync", "the network stayed blocked; trying again later")
+                return Result.retry()
+            }
+            Log.i("NoteSync", "the network is unblocked")
         }
         // WorkManager gives a job ten minutes, and the wait above came out of them; the pass takes
         // what is left, eight minutes at most, and then says what it did.

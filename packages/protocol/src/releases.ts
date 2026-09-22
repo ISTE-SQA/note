@@ -16,8 +16,13 @@ import { z } from "zod";
 /**
  * A build target, as electron-builder names it, because that is what the artefact is named after and
  * a second vocabulary would only have to be mapped back.
+ *
+ * **`android` is the exception, and is named for the platform rather than for an architecture.**
+ * Nothing about it comes from electron-builder, and there is one APK: `abiFilters` puts `arm64-v8a`
+ * and `x86_64` in the same file (ADR 0211), so a phone and an emulator install the same artefact and
+ * a second entry would be a distinction with no file behind it.
  */
-export const releasePlatforms = ["win-x64", "linux-x64", "mac-x64", "mac-arm64"] as const;
+export const releasePlatforms = ["win-x64", "linux-x64", "mac-x64", "mac-arm64", "android"] as const;
 
 export const releasePlatformSchema = z.enum(releasePlatforms);
 export type ReleasePlatform = z.infer<typeof releasePlatformSchema>;
@@ -26,7 +31,8 @@ export const releasePlatformLabels: Record<ReleasePlatform, string> = {
     "win-x64": "Windows",
     "linux-x64": "Linux",
     "mac-x64": "macOS (Intel)",
-    "mac-arm64": "macOS (Apple silicon)"
+    "mac-arm64": "macOS (Apple silicon)",
+    android: "Android"
 };
 
 /**
@@ -35,12 +41,19 @@ export const releasePlatformLabels: Record<ReleasePlatform, string> = {
  * `channel` is electron-updater's metadata file — `latest.yml` on Windows, `latest-linux.yml`,
  * `latest-mac.yml` — which is what makes the feed a feed rather than a directory of files. It is
  * produced by electron-builder, uploaded verbatim, and served back unchanged.
+ *
+ * **`latest-android.yml` is ours and nothing updates from it yet.** An APK is installed by a person,
+ * not by an updater, so the file is carried for one reason that is not about the future: the upload
+ * is refused when the artefact's digest disagrees with the one in the channel file, and dropping it
+ * for a single platform would mean the one artefact nobody can install by mistake is also the one
+ * nobody checked. The shape is electron-builder's so that a phone that learns to ask can read it.
  */
 export const releaseChannelFile: Record<ReleasePlatform, string> = {
     "win-x64": "latest.yml",
     "linux-x64": "latest-linux.yml",
     "mac-x64": "latest-mac.yml",
-    "mac-arm64": "latest-mac.yml"
+    "mac-arm64": "latest-mac.yml",
+    android: "latest-android.yml"
 };
 
 export const releaseArtifactSchema = z.object({

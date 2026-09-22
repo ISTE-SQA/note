@@ -16,7 +16,7 @@ import { reachability } from "@/state/reachability";
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
 import { releasePlatformLabels, type DesktopRelease, type ReleasePlatform } from "@note/protocol";
-import { Apple, Download, Loader2, Monitor, Power, RefreshCw, Terminal } from "@lucide/vue";
+import { Apple, Download, Loader2, Monitor, Power, RefreshCw, Smartphone, Terminal } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref, type Component } from "vue";
 
 /**
@@ -37,7 +37,10 @@ const icons: Record<ReleasePlatform, Component> = {
     "win-x64": Monitor,
     "linux-x64": Terminal,
     "mac-x64": Apple,
-    "mac-arm64": Apple
+    "mac-arm64": Apple,
+    // The APK, which is a download and never an update: Android installs it, and a phone already
+    // holding an older one needs the same signing key or it refuses (ADR 0212).
+    android: Smartphone
 };
 
 // The updater and the quit button are a computer's: the Android app is updated by installing it and

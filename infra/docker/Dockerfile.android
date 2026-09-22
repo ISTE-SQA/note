@@ -1,0 +1,128 @@
+# The Android APK, from a machine with only Docker (ADR 0212).
+#
+# The devbox builds it with `npm run android:package`, which needs the Android SDK, a JDK, Gradle and
+# `patchelf` on the machine. This image is the other half of the arrangement `Dockerfile.desktop`
+# already has for Windows: the tools live in a container, and a workstation with nothing but Docker
+# can produce a publishable artefact. It writes artefacts rather than an image to run —
+# `scripts/build-android-docker.mjs` exports the last stage straight into `dist/android/`.
+#
+# Separate from `Dockerfile`, which builds the twelve deployables, for the reason the Windows one
+# gives: sharing a file would put an Android SDK into every server image.
+#
+# Like the other two, no BuildKit-only syntax: no `# syntax=` line and no `RUN --mount`.
+
+# Both base images before the first `FROM`, because an `ARG` after one belongs to that stage alone —
+# the mistake `Dockerfile.desktop` documents having shipped with.
+ARG GO_IMAGE=golang:1
+ARG BUILDER_IMAGE=node:24-bookworm
+
+# The VPN helper (ADR 0048). **The Android app runs the plain Linux build** — a static Go binary
+# needs nothing from bionic and Android's kernel is Linux — which is why there is no NDK in this
+# file at all. `scripts/tunnel.mjs` maps both Android targets onto `GOOS=linux` for the same reason.
+FROM ${GO_IMAGE} AS tunnel
+WORKDIR /tunnel
+COPY packages/desktop/tunnel/ ./
+ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
+RUN go test ./... \
+ && GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o bin/android-arm64/note-tunnel . \
+ && GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/android-x64/note-tunnel .
+
+FROM ${BUILDER_IMAGE} AS build
+
+# A JDK and the SDK, and the small things `packages/android/scripts/prepare.mjs` needs: `patchelf` to
+# rewrite the Node's ELF headers, `zip` for the payload, and `dpkg`/`binutils` to open the Termux
+# `.deb`s it pins. Debian's `patchelf` rather than the pip wheel the README suggests — the same
+# program, and one fewer toolchain in the image.
+ENV ANDROID_HOME=/opt/android-sdk
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip zip patchelf binutils curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# The SDK, by its command-line tools alone. `sdkmanager` then fetches what
+# `packages/android/app/build.gradle.kts` asks for (compileSdk 36, build-tools 35), and the accepted
+# licences are also what lets the Android Gradle Plugin fetch a component this list turns out to be
+# missing, rather than failing with a sentence about `sdkmanager --licenses`.
+#
+# Pinned: an image that installs "latest" is one that builds differently tomorrow, which is what
+# `.npmrc`'s cooldown says one directory up.
+ARG ANDROID_CMDLINE_TOOLS=13114758
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
+ && curl -fsSL -o /tmp/tools.zip \
+      https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip \
+ && unzip -q /tmp/tools.zip -d ${ANDROID_HOME}/cmdline-tools \
+ && mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest \
+ && rm /tmp/tools.zip \
+ && yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null \
+ && ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \
+      "platform-tools" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+
+WORKDIR /app
+
+# Manifests first, so the dependency layer survives every source edit — and every workspace, because
+# `npm ci` installs the dependencies of the workspaces it can see, and one whose manifest never
+# arrived fails much later as a broken import. `packages/server/test/desktop-image.test.ts` checks
+# this file against the tree for exactly that reason.
+COPY package.json package-lock.json ./
+COPY packages/client/package.json                 packages/client/
+COPY packages/compression/package.json            packages/compression/
+COPY packages/container-model/package.json        packages/container-model/
+COPY packages/desktop/package.json                packages/desktop/
+COPY packages/editor-document/package.json        packages/editor-document/
+COPY packages/editor-model/package.json           packages/editor-model/
+COPY packages/plugin-api/package.json             packages/plugin-api/
+COPY packages/plugin-sdk-server/package.json      packages/plugin-sdk-server/
+COPY packages/plugins/calendar/package.json       packages/plugins/calendar/
+COPY packages/plugins/chat/package.json           packages/plugins/chat/
+COPY packages/plugins/directory/package.json      packages/plugins/directory/
+COPY packages/plugins/disposable/package.json     packages/plugins/disposable/
+COPY packages/plugins/document/package.json       packages/plugins/document/
+COPY packages/plugins/excalidraw/package.json     packages/plugins/excalidraw/
+COPY packages/plugins/file/package.json           packages/plugins/file/
+COPY packages/plugins/hylimo/package.json         packages/plugins/hylimo/
+COPY packages/plugins/literature/package.json     packages/plugins/literature/
+COPY packages/plugins/mail/package.json           packages/plugins/mail/
+COPY packages/plugins/mediawiki/package.json      packages/plugins/mediawiki/
+COPY packages/plugins/probe/package.json          packages/plugins/probe/
+COPY packages/plugins/rocketchat/package.json     packages/plugins/rocketchat/
+COPY packages/plugins/table/package.json          packages/plugins/table/
+COPY packages/plugins/workflow/package.json       packages/plugins/workflow/
+COPY packages/protocol/package.json               packages/protocol/
+COPY packages/render-service/package.json         packages/render-service/
+COPY packages/search-sql/package.json             packages/search-sql/
+COPY packages/server/package.json                 packages/server/
+COPY packages/ui/package.json                     packages/ui/
+
+# The render service's browsers are ~400 MB of Chromium this image has no use for.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+RUN npm ci
+
+COPY . .
+
+# What the APK carries: the desktop package's compiled `dist` is the app's JavaScript and the
+# client's is its shell (ADR 0211). Not `npm run build`, which also builds the fifteen plugin
+# bundles — a plugin is served by the instance and is not in the payload.
+RUN npx tsc -b packages/desktop && npm run -w @note/client build
+
+# Built above rather than here, and copied where `prepare.mjs` looks for it. Without these the APK
+# still builds and the VPN is simply unavailable in it — a warning, not a failure — so they are
+# copied rather than checked for.
+COPY --from=tunnel /tunnel/bin/ packages/desktop/tunnel/bin/
+
+# Gradle's own cache, inside the image rather than in a home directory that may not be writable.
+ENV GRADLE_USER_HOME=/opt/cache/gradle
+
+# **Release or debug, decided by the caller**, and it decides one thing that outlives the build: an
+# Android package can only be upgraded in place by an APK signed with the same key. A release build
+# is signed by `packages/android/app/signing.properties`; without that file the release variant falls
+# back to the *debug* keystore, which this image generates fresh on every build — so each artefact
+# would refuse to install over the last. `scripts/build-android-docker.mjs` passes this flag only
+# when the signing file is in the context, and says so when it does not.
+ARG NOTE_ANDROID_RELEASE=
+RUN node scripts/build-android.mjs --skip-build ${NOTE_ANDROID_RELEASE:+--release}
+
+# Nothing but the artefacts, for the reason the Windows image gives: exporting an image would unpack
+# a layer holding a 125 MB APK into the daemon's snapshot store — a second copy on a disk that has
+# just done the build.
+FROM scratch AS artifacts
+COPY --from=build /app/dist/android/ /

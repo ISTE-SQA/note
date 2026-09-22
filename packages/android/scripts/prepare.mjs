@@ -2,7 +2,8 @@
 /* eslint-disable no-console -- a build script says what it did on the console, like scripts/*.mjs */
 /**
  * Puts everything the APK carries beside the Gradle project (ADR 0211). Run after `npm run build`;
- * `npm run android:build` does both and then Gradle.
+ * `npm run android:package` does both and then Gradle, and `npm run android:build` does it in a
+ * container (ADR 0212).
  *
  * Three things, all of them generated and none of them committed:
  *

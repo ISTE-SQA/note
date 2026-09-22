@@ -106,7 +106,7 @@ not `*.auto.tfvars`, which terraform would load). Three things make the path bac
 was checked rather than hoped for: `.212` is unclaimed in the `external` pool again; the `note-ca`
 Secret is written by hand and no apply touches it; and `note-internal-tls` has **no
 ownerReferences**, so destroying its `Certificate` left the Secret in the cluster. An apply back
-therefore re-creates the Issuer from the *same* CA and every machine that trusts `note-ca` still
+therefore re-creates the Issuer from the _same_ CA and every machine that trusts `note-ca` still
 works. The `192.0.2.12 note.cluster6.internal` hosts entry stays for that reason.
 
 **What is now half-delivered, and it is the desktop app.** Every installer carries the address it
@@ -194,7 +194,7 @@ and 22:25, and will go on saying it once a minute for ever.
 
 `mendLinkDates` (`packages/plugins/mail/service/mirror.ts:1886`) counts its budget in **targets
 inspected**, not in work owed: `looked += 1` happens for every entry of the map before anything
-checks whether its pointers need dating. The map holds *every* link in the account — 223 of them by
+checks whether its pointers need dating. The map holds _every_ link in the account — 223 of them by
 the user's own query, of which 38 were undated — and `MENDED_PER_PASS` is 200. So each pass walks
 the same first 200 targets in the same insertion order, finds them all dated already, exhausts the
 budget, returns `false`, and never reaches the tail where the remaining undated links are. 200

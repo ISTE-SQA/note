@@ -2,7 +2,7 @@
 import TabCountButton from "@/components/mobile/TabCountButton.vue";
 import WorkspaceTile from "@/components/mobile/WorkspaceTile.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
-import { activeGroup, closeOtherTabs, closeTab } from "@/state/layout";
+import { activeGroup, closeEveryTab, closeOtherTabs, closeTab } from "@/state/layout";
 import { barsHidden, flatTabs, frontPane, frontTab, showScreen, stepTab } from "@/state/mobile";
 import { openSharing } from "@/state/sharing";
 import { openStartPage } from "@/state/start";
@@ -16,7 +16,7 @@ import {
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
 import { cn } from "@note/ui/lib/utils";
-import { CopyX, Ellipsis, Plus, Share2, X } from "@lucide/vue";
+import { CopyX, Ellipsis, ListX, Plus, Share2, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -191,6 +191,10 @@ function onPointerCancel(): void {
                 <DropdownMenuItem v-if="flatTabs.length > 1" @select="closeOthers">
                     <CopyX class="text-muted-foreground" />
                     Close other tabs
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="flatTabs.length > 1" data-testid="mobile-close-all" @select="closeEveryTab()">
+                    <ListX class="text-muted-foreground" />
+                    Close all tabs
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>

@@ -906,6 +906,25 @@ export function closeAllTabs(paneId: string): void {
     closeTabsExcept(paneId, undefined);
 }
 
+/**
+ * Every tab in the workspace, in every pane, as one change — the phone's "Close all tabs", where the
+ * panes are not drawn and the tab list is one list. Emptying the workspace closes it, as closing its
+ * last tab one at a time does (§6.1).
+ */
+export function closeEveryTab(): void {
+    mutate(activeId.value, (current) =>
+        tree.leaves(current).reduce(
+            (layout, pane) =>
+                tree.closeTabs(
+                    layout,
+                    pane.id,
+                    pane.tabs.map((tab) => tab.id)
+                ),
+            current
+        )
+    );
+}
+
 function closeTabsExcept(paneId: string, keepTabId: string | undefined): void {
     const layout = activeLayout.value;
     const pane = layout ? tree.paneById(layout, paneId) : undefined;

@@ -8,6 +8,7 @@ import {
     activateViewGroup,
     activeGroup,
     activeGroupId,
+    closeEveryTab,
     newWorkspacePage,
     openGroups,
     savedGroups
@@ -171,9 +172,23 @@ function newWorkspace(): void {
 
         <Separator />
 
-        <p class="px-4 pt-3 pb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase select-none">
-            Open in {{ name }} · {{ flatTabs.length }}
-        </p>
+        <div class="flex items-center gap-2 pt-2 pr-2 pl-4">
+            <p
+                class="min-w-0 flex-1 truncate text-xs font-medium tracking-wide text-muted-foreground uppercase select-none"
+            >
+                Open in {{ name }} · {{ flatTabs.length }}
+            </p>
+            <Button
+                v-if="flatTabs.length > 0"
+                variant="ghost"
+                size="sm"
+                class="text-muted-foreground"
+                data-testid="mobile-close-all-tabs"
+                @click="closeEveryTab()"
+            >
+                Close all
+            </Button>
+        </div>
         <MobileTabList />
     </MobileScreen>
 </template>

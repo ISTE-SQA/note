@@ -333,6 +333,8 @@ async function main(): Promise<void> {
                 break;
             case "pass":
                 considerHeadless(true);
+                headless?.wake();
+                nudge();
                 void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs)).then(
                     (result) => send({ type: "pass-done", id: command.id, ...result }),
                     (error: unknown) => {

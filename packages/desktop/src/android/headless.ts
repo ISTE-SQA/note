@@ -24,12 +24,27 @@ export class HeadlessWindow {
     private socket: WebSocket | undefined;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private stopped = false;
+    /** A connect is waiting on its refresh; a second one would open a second socket. */
+    private connecting = false;
     private readonly clientId = `android-${randomUUID().slice(0, 18)}`;
 
     constructor(private readonly options: { port: number; secret: string; log: Logger }) {}
 
     start(): void {
         void this.connect();
+    }
+
+    /**
+     * Try now rather than at the next retry. Android 14 cuts a cached app off the network (DNS
+     * included) soon after it leaves the screen, so this window's attempts in between fail and wait a
+     * minute; a background pass is when the network is back, and waiting out that minute would make
+     * the pass report the server unreachable.
+     */
+    wake(): void {
+        if (!this.stopped && !this.connecting && this.socket?.readyState !== WebSocket.OPEN) {
+            clearTimeout(this.timer);
+            void this.connect();
+        }
     }
 
     stop(): void {
@@ -71,7 +86,10 @@ export class HeadlessWindow {
         if (this.stopped) {
             return;
         }
-        const token = await this.token();
+        this.connecting = true;
+        const token = await this.token().finally(() => {
+            this.connecting = false;
+        });
         if (!token || this.stopped) {
             this.later(60_000);
             return;

@@ -102,7 +102,13 @@ COPY . .
 # What the APK carries: the desktop package's compiled `dist` is the app's JavaScript and the
 # client's is its shell (ADR 0211). Not `npm run build`, which also builds the fifteen plugin
 # bundles — a plugin is served by the instance and is not in the payload.
-RUN npx tsc -b packages/desktop && npm run -w @note/client build
+#
+# `tsc -b tsconfig.build.json` first, which is the first step of `npm run build`: the desktop package
+# imports `@note/container-model` and friends through their `dist`, and `tsc -b packages/desktop` does
+# not build what it has no project reference to. On the devbox those `dist`s were always already
+# there; in a context that excludes every `dist` they are not, and the first build here failed with
+# `Cannot find module '@note/container-model'`.
+RUN npx tsc -b tsconfig.build.json && npx tsc -b packages/desktop && npm run -w @note/client build
 
 # Built above rather than here, and copied where `prepare.mjs` looks for it. Without these the APK
 # still builds and the VPN is simply unavailable in it — a warning, not a failure — so they are

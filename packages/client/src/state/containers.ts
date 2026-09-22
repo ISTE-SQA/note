@@ -1,3 +1,4 @@
+import { bootMark } from "@/lib/boot-timeline";
 import { api, currentUser } from "@/state/auth";
 import { ApiRequestError, answeredFromCopy } from "@/lib/api";
 import { connection } from "@/lib/connection";
@@ -204,6 +205,7 @@ function adoptRoots(items: readonly Container[]): void {
     }
     rootIds.value = items.map((item) => item.id);
     rootsLoaded.value = true;
+    bootMark("tree", { roots: items.length });
 }
 
 /**

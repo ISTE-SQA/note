@@ -1,3 +1,4 @@
+import { bootMark } from "@/lib/boot-timeline";
 import App from "@/App.vue";
 import { registerServiceWorker } from "@/lib/service-worker";
 import { applySystemClock } from "@/lib/system-clock";
@@ -32,7 +33,9 @@ startWindowControls();
  */
 applySystemClock();
 
+bootMark("script");
 createApp(App).use(router).mount("#app");
+bootMark("mounted");
 
 /*
  * The ground colour `public/theme.js` painted before the first paint, handed back to the stylesheet.

@@ -1,3 +1,4 @@
+import { bootMark } from "@/lib/boot-timeline";
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { runningInDesktop } from "@/lib/window-controls";
@@ -127,6 +128,7 @@ export async function restoreSession(): Promise<void> {
         const early = await fromThisMachine();
         if (early) {
             adopt(early.session);
+            bootMark("session", { from: early.local ? "this machine" : "server" });
             if (early.local) {
                 void chaseTheRealSession();
             }
@@ -138,6 +140,7 @@ export async function restoreSession(): Promise<void> {
         } else {
             status.value = "anonymous";
         }
+        bootMark("session", { from: result ? "server" : "none" });
     })();
     return restoring;
 }

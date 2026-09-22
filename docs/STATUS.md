@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-22, evening — a slow desktop launch can be read from `desktop.log`.**
+
+- The shell marks its launch (`packages/client/src/lib/boot-timeline.ts`): `script`, `mounted`,
+  `session` (from this machine, the server, or none), `socket`, `tree`, `registry`, `plugins`, and
+  `content` (the first view in a tab) or `login`. One `[note:boot]` console line at content, or at 60s
+  marked `incomplete`, with the page's navigation timings and the five slowest fetches.
+- The desktop main process copies that line into `desktop.log` as "the shell's launch", together with
+  the renderer's warnings and errors (60 a minute per window) and the page's own load milestones, all
+  on the same `sinceLaunchMs` clock as the main process's lines (`src/renderer-log.ts`).
+- The local origin logs "a slow answer to the window": path, status, ms and where it came from (server,
+  copy, this machine). Anything ≥ 250 ms in the first two minutes, ≥ 1 s after that.
+- **Reading one:** `%APPDATA%/Note/logs/desktop.log` on Windows (`~/.config/Note/logs` on Linux); the
+  gap between "the window has painted" and "the shell's launch" is the renderer's, and its `marks` say
+  which step it was spent on. Verified in a browser against the dev stack; not in Electron here.
+
 **2026-09-22 — the Android app, pushes to phones, and metered sync everywhere (ADR 0211).**
 
 - `packages/android`: a WebView on the desktop app's core, run in Termux's Node inside the APK.

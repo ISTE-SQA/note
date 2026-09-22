@@ -1,3 +1,4 @@
+import { bootMark } from "@/lib/boot-timeline";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import {
@@ -479,6 +480,7 @@ export class Connection {
                     this.ready = true;
                     this.scope.value = message.scope;
                     this.state.value = "open";
+                    bootMark("socket");
                     this.startHeartbeat();
                     // A token adopted between `hello` and now; see `toldToken`.
                     if (api.token && api.token !== this.toldToken) {

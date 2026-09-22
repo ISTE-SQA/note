@@ -11,6 +11,7 @@ import {
 } from "electron";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
+import { watchRenderer } from "./renderer-log.js";
 import { trustSystemCertificates } from "./system-ca.js";
 import { verifiedConnector } from "./tls/verify.js";
 import { Agent, setGlobalDispatcher } from "undici";
@@ -345,6 +346,9 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
         onNewWindow: (source) => newWindow(source)
     });
     windows.add(window);
+    // The rest of the launch — everything between this window's first paint and something in it —
+    // is the renderer's, and this is how it reaches the log (`renderer-log.ts`).
+    watchRenderer(window, log, sinceLaunch);
     if (windows.size === 1) {
         window.once("ready-to-show", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window has painted"));
     }

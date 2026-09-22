@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bootFinished } from "@/lib/boot-timeline";
 import BrandMark from "@/components/BrandMark.vue";
 import { Button } from "@note/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@note/ui/card";
@@ -37,6 +38,8 @@ const passkeysOffered = ref(false);
 const passkeyBusy = ref(false);
 
 onMounted(async () => {
+    // Nobody signed in: the launch is over when there is a form to fill in.
+    bootFinished("login");
     try {
         passkeysOffered.value = (await passkeyAvailability()).available;
     } catch (caught) {

@@ -1,3 +1,4 @@
+import { bootMark } from "@/lib/boot-timeline";
 import {
     createCapabilityRegistry,
     registerCapabilities,
@@ -203,7 +204,7 @@ let started = false;
 export function ensurePluginsLoaded(): Promise<void> {
     if (!started) {
         started = true;
-        return refreshPluginRegistry();
+        return refreshPluginRegistry().then(() => bootMark("plugins", { loaded: loaded.size }));
     }
     return queue;
 }
@@ -293,6 +294,7 @@ async function runRefresh(): Promise<void> {
         return;
     }
 
+    bootMark("registry", { plugins: listing.length });
     const wanted = new Map(listing.map((entry) => [entry.id, entry]));
 
     declaredBy.clear();

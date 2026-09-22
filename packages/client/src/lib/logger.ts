@@ -23,5 +23,13 @@ export const logger = {
     },
     error(...args: unknown[]): void {
         console.error("[note]", ...args);
+    },
+    /**
+     * A line that is written in production too, as it is: diagnostics somebody may be asked to send,
+     * like the launch timeline (`boot-timeline.ts`). Sparing by contract — one line a load, not a
+     * stream — because nothing else here is silenced for it.
+     */
+    report(line: string): void {
+        console.info(line);
     }
 };

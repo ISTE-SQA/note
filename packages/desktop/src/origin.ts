@@ -418,6 +418,7 @@ export class LocalOrigin {
 
     async start(): Promise<RunningOrigin> {
         const server = createServer((request, response) => {
+            this.timeRequest(request, response);
             void this.handle(request, response).catch((error: unknown) => {
                 this.options.log.error({ err: error, url: request.url }, "request failed");
                 if (!response.headersSent) {
@@ -497,6 +498,69 @@ export class LocalOrigin {
     }
 
     // --- requests ---------------------------------------------------------------------------------
+
+    /**
+     * A slow answer, in the log — with where it came from, because that is the whole question.
+     *
+     * Everything the window loads comes through here: the shell's scripts out of the cache, every
+     * `/api/*` read from the server or the copy, each plugin's bundle. A launch that shows a window
+     * and then nothing for ten seconds is, more often than not, one of these waiting on a server that
+     * is slow, far away, or resolving to an address that never answers — and the renderer's own
+     * timeline (`renderer-log.ts`) can say *that* it waited but not *on what*.
+     *
+     * Two thresholds: during the first two minutes, anything slower than a quarter of a second is a
+     * candidate for a slow launch; after that only what a person would notice. Path only — the query
+     * of the first navigation carries the launch secret.
+     */
+    private timeRequest(request: IncomingMessage, response: ServerResponse): void {
+        const started = performance.now();
+        // Heard as the head goes out, because `writeHead(status, { … })` — which is how the copy's
+        // answers are marked — does not always leave its headers where `getHeader` can read them.
+        let marked: string | undefined;
+        const writeHead = response.writeHead.bind(response) as (...args: unknown[]) => ServerResponse;
+        response.writeHead = ((...args: unknown[]) => {
+            for (const arg of args) {
+                if (arg && typeof arg === "object" && !Array.isArray(arg)) {
+                    const names = Object.keys(arg).map((name) => name.toLowerCase());
+                    marked = names.includes(offlineHeader)
+                        ? "copy, offline"
+                        : names.includes(fromCopyHeader)
+                          ? "copy"
+                          : marked;
+                }
+            }
+            return writeHead(...args);
+        }) as typeof response.writeHead;
+        response.once("close", () => {
+            const ms = Math.round(performance.now() - started);
+            const launching = process.uptime() < 120;
+            if (ms < (launching ? 250 : 1000)) {
+                return;
+            }
+            const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+            const from =
+                marked ??
+                (response.getHeader(offlineHeader) !== undefined
+                    ? "copy, offline"
+                    : response.getHeader(fromCopyHeader) !== undefined
+                      ? "copy"
+                      : path.startsWith("/api/")
+                        ? "server"
+                        : "this machine");
+            this.options.log.info(
+                {
+                    method: request.method,
+                    path,
+                    status: response.statusCode,
+                    ms,
+                    from,
+                    finished: response.writableFinished,
+                    sinceLaunchMs: Math.round(process.uptime() * 1000)
+                },
+                "a slow answer to the window"
+            );
+        });
+    }
 
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");

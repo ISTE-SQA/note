@@ -1,0 +1,89 @@
+// The bridge between the shell and the Android app (ADR 0211): what `packages/desktop/preload.cjs`
+// is to the desktop app, for a WebView.
+//
+// Injected at document start by MainActivity, for the app's own loopback origin only, so it is in
+// place before the shell's first script reads `window.note`. There is no IPC here: every call is a
+// POST to `/__native/invoke` on the same origin, answered by the app's Node (`android/main.ts`), and
+// every event arrives on `/__native/events`. Both carry the launch cookie like any other request, so
+// a page anywhere else that found the port is refused before it is heard.
+//
+// **Only what this app can actually do is offered.** The shell feature-detects every method, so
+// leaving one out is how it learns there is no window to raise, no directory to pick and no
+// installer to download — which is the truth on a phone.
+//
+// The clock placeholder below is replaced by the app with how this phone writes a time, before injection.
+(() => {
+    if (window.note || location.hostname !== "127.0.0.1") {
+        return;
+    }
+
+    const invoke = async (channel, payload) => {
+        const response = await fetch("/__native/invoke", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ channel, payload: payload === undefined ? null : payload }),
+            credentials: "same-origin",
+            cache: "no-store"
+        });
+        if (!response.ok) {
+            throw new Error(`The app answered ${response.status}`);
+        }
+        const answer = await response.json();
+        return answer === null ? undefined : answer;
+    };
+
+    // One stream for every subscription, opened on first use and reopened by EventSource itself.
+    const listeners = new Map();
+    let events;
+    const on = (channel, listener) => {
+        if (!events) {
+            events = new EventSource("/__native/events");
+            events.onmessage = (message) => {
+                let frame;
+                try {
+                    frame = JSON.parse(message.data);
+                } catch {
+                    return;
+                }
+                for (const handler of listeners.get(frame.channel) ?? []) {
+                    try {
+                        handler(...(frame.args ?? []));
+                    } catch (error) {
+                        // A listener's own fault, reported where the page's other errors go.
+                        // eslint-disable-next-line no-console
+                        console.error(error);
+                    }
+                }
+            };
+        }
+        if (!listeners.has(channel)) {
+            listeners.set(channel, new Set());
+        }
+        listeners.get(channel).add(listener);
+        return () => listeners.get(channel)?.delete(listener);
+    };
+
+    const note = {
+        desktop: true,
+        // Raised with the desktop's in step: `packages/desktop/preload.cjs`.
+        contract: 5,
+        platform: "android",
+        clock: __NOTE_CLOCK__,
+        configure: (url) => invoke("configure", url),
+        offline: (policy) => invoke("offline", policy),
+        outbox: (command) => invoke("outbox", command),
+        onOutboxChanged: (listener) => on("note:outbox-changed", () => listener()),
+        vpn: (settings) => invoke("vpn", settings),
+        onVpnChanged: (listener) => on("note:vpn-changed", () => listener()),
+        notify: (notification) => invoke("notify", notification),
+        onNotificationActivated: (listener) => on("note:notification-activated", (id) => listener(String(id ?? ""))),
+        info: () => invoke("info"),
+        server: () => invoke("server"),
+        onServerChanged: (listener) => on("note:server-changed", (online) => listener(Boolean(online))),
+        // Whether this phone is registered for pushed notifications, for Settings (ADR 0211).
+        push: () => invoke("push"),
+        // The status bar is drawn by the app and follows the shell's theme.
+        setTheme: (dark) => window.NoteAndroid?.setTheme?.(Boolean(dark))
+    };
+    Object.defineProperty(window, "note", { value: Object.freeze(note), writable: false, configurable: false });
+})();

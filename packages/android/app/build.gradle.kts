@@ -1,0 +1,113 @@
+import groovy.json.JsonSlurper
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+/*
+ * Firebase, without the google-services plugin (ADR 0211).
+ *
+ * The plugin refuses to build at all without `google-services.json`, and this app has to build — and
+ * work, minus pushes — for anyone who has not made a Firebase project. So the four values the
+ * messaging client needs are read here when the file is present and compiled in as BuildConfig
+ * fields, and `NoteApp` initialises Firebase from them by hand. Absent, they are empty and the app
+ * never asks Google for a token.
+ */
+@Suppress("UNCHECKED_CAST")
+val firebase: Map<String, String> = run {
+    val file = project.file("google-services.json")
+    if (!file.exists()) {
+        return@run emptyMap()
+    }
+    val json = JsonSlurper().parse(file) as Map<String, Any?>
+    val info = json["project_info"] as Map<String, Any?>
+    val clients = json["client"] as List<Map<String, Any?>>
+    val client = clients.firstOrNull {
+        val android = (it["client_info"] as Map<String, Any?>)["android_client_info"] as Map<String, Any?>
+        android["package_name"] == "org.note.android"
+    } ?: error("google-services.json has no client for org.note.android")
+    val keys = client["api_key"] as List<Map<String, Any?>>
+    mapOf(
+        "projectId" to info["project_id"].toString(),
+        "senderId" to info["project_number"].toString(),
+        "appId" to (client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"].toString(),
+        "apiKey" to keys.first()["current_key"].toString()
+    )
+}
+
+android {
+    namespace = "org.note.android"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "org.note.android"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+        buildConfigField("String", "FCM_PROJECT_ID", "\"${firebase["projectId"] ?: ""}\"")
+        buildConfigField("String", "FCM_SENDER_ID", "\"${firebase["senderId"] ?: ""}\"")
+        buildConfigField("String", "FCM_APP_ID", "\"${firebase["appId"] ?: ""}\"")
+        buildConfigField("String", "FCM_API_KEY", "\"${firebase["apiKey"] ?: ""}\"")
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Signed by whoever releases it; `signing.properties` beside this file, when present.
+            val signing = project.file("signing.properties")
+            if (signing.exists()) {
+                val props = Properties().apply { signing.inputStream().use { stream -> load(stream) } }
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = project.file(props.getProperty("storeFile"))
+                    storePassword = props.getProperty("storePassword")
+                    keyAlias = props.getProperty("keyAlias")
+                    keyPassword = props.getProperty("keyPassword")
+                }
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+
+    packaging {
+        // The Node and the tunnel are executables named lib*.so, and an executable must be a real
+        // file on disk: Android runs nothing straight out of an APK. Legacy packaging extracts them
+        // into the app's native library directory, which is the one place it may exec from.
+        jniLibs.useLegacyPackaging = true
+    }
+
+    androidResources {
+        // The payload is already compressed; compressing the zip again costs time for nothing.
+        noCompress += listOf("zip")
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.activity:activity-ktx:1.11.0")
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+    implementation("com.google.firebase:firebase-messaging:25.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Note</string>
+    <string name="starting">Starting…</string>
+    <string name="failed">Note could not start</string>
+    <string name="channel_notifications">Notifications</string>
+    <string name="channel_notifications_description">What your workflows tell you about</string>
+    <string name="confirm_server_title">Connect to a different server?</string>
+    <string name="confirm_server_connect">Connect</string>
+    <string name="cancel">Cancel</string>
+</resources>

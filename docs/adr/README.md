@@ -241,3 +241,4 @@ Nothing outstanding.
 | [0208](0208-a-tab-has-a-history.md)                                            | A tab has a history, and a narrow view reads in one column                                               | accepted   |
 | [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md)                    | A click inside a view opens a temporary tab                                                              | accepted   |
 | [0210](0210-a-phone-reads-the-layout-it-does-not-divide-it.md)                 | A phone reads the layout; it does not divide it                                                          | accepted   |
+| [0211](0211-the-phone-runs-the-desktops-core.md)                               | The phone runs the desktop app's core, and a push is sealed before Google sees it                        | accepted   |

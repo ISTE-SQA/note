@@ -96,6 +96,43 @@ let blobCopy: BlobCopy | undefined;
  */
 let pushTotal: number | undefined;
 
+/**
+ * Whether the connection is metered, as the operating system says (ADR 0211). `null` is a platform
+ * that cannot say — macOS, a Linux without NetworkManager — and is treated as not metered: a copy that
+ * never fills because nobody could ask is worse than the one bill it might have spared.
+ */
+let metered: boolean | null = null;
+/** Starts the background work again; set while a copy is open. */
+let resumeBackground: (() => void) | undefined;
+
+/**
+ * Whether the copy may do its **background** work now: the "Everything" walk, the files behind it,
+ * and the plugins' code. Off on a metered connection unless the person allowed it, which by default
+ * they have not. What a window asks for itself is never held back — somebody opening a page on a
+ * phone's data plan wants that page — and neither are the socket's pushed rows, which are the size of
+ * the changes and nothing more.
+ */
+function backgroundAllowed(): boolean {
+    return metered !== true || session?.meteredSync() === true;
+}
+
+/** The host says what the network is. Changes are acted on at once, in both directions. */
+export function setMetered(value: boolean | null): void {
+    if (value === metered) {
+        return;
+    }
+    const was = backgroundAllowed();
+    metered = value;
+    const now = backgroundAllowed();
+    log.info({ metered: value, background: now }, "the connection's cost changed");
+    if (was && !now) {
+        backfill?.stop("The connection is metered, so it stopped where it was.");
+    } else if (!was && now) {
+        resumeBackground?.();
+    }
+    host.broadcast("note:offline-changed");
+}
+
 /** Milliseconds since this process started, for the launch's own log lines. See `main.ts`. */
 function sinceLaunch(): number {
     return Math.round(process.uptime() * 1000);
@@ -437,7 +474,7 @@ function openCopy(account: { id: string; email: string }): void {
      * before a socket is welcomed.
      */
     blobCopy = new BlobCopy({
-        wanted: () => held.policy().mode === "all",
+        wanted: () => held.policy().mode === "all" && backgroundAllowed(),
         holds: (paths) => origin?.holdsAll(paths) ?? new Set<string>(),
         keep: (path, contentType, body) => origin?.keep(path, contentType, body),
         ask: (items) => gateway?.askForBlobs(items) ?? false,
@@ -667,7 +704,7 @@ function openCopy(account: { id: string; email: string }): void {
         log
     });
     const consider = (): void => {
-        if (held.policy().mode !== "all") {
+        if (held.policy().mode !== "all" || !backgroundAllowed()) {
             return;
         }
         const last = backfill?.completedAt();
@@ -736,10 +773,17 @@ function openCopy(account: { id: string; email: string }): void {
         log
     });
     const copyPlugins = (): void => {
-        if (held.policy().mode === "nothing") {
+        if (held.policy().mode === "nothing" || !backgroundAllowed()) {
             return;
         }
         void pluginAssets?.run();
+    };
+    // What a connection that stops being metered — or a person who allows it — starts again at once,
+    // rather than at the next tick of three timers.
+    resumeBackground = () => {
+        consider();
+        copyPlugins();
+        gateway?.askAgain();
     };
     setTimeout(copyPlugins, 25_000).unref?.();
     copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
@@ -758,6 +802,7 @@ function openCopy(account: { id: string; email: string }): void {
 function closeCopy(): Promise<void> | undefined {
     // The denominator belongs to the account whose copy this was.
     pushTotal = undefined;
+    resumeBackground = undefined;
     origin?.detachCopy();
     clearInterval(backfilling);
     clearInterval(copyingPlugins);
@@ -1177,7 +1222,18 @@ const measureStorage = (): Promise<LocalStorageReport | undefined> => {
 };
 
 export async function offline(next: unknown): Promise<unknown> {
-    if (next !== undefined) {
+    // The metered switch travels on the same call, on its own: `{ meteredSync: true }` changes it and
+    // nothing else (ADR 0211). A shell only offers it when the answer below carries `metered`.
+    if (next && typeof next === "object" && "meteredSync" in next && !("mode" in next)) {
+        const allowed = (next as { meteredSync?: unknown }).meteredSync === true;
+        const was = backgroundAllowed();
+        session?.setMeteredSync(allowed);
+        if (!was && backgroundAllowed()) {
+            resumeBackground?.();
+        } else if (was && !backgroundAllowed()) {
+            backfill?.stop("The connection is metered, so it stopped where it was.");
+        }
+    } else if (next !== undefined) {
         const policy = parsePolicy(next);
         if (!policy) {
             return { ok: false, message: "That is not an offline setting." };
@@ -1189,7 +1245,7 @@ export async function offline(next: unknown): Promise<unknown> {
         store?.enforce(policy);
         // And the walk, which is the other half of the same immediacy: somebody who has just
         // asked for everything is watching the settings line to see it start.
-        if (policy.mode === "all") {
+        if (policy.mode === "all" && backgroundAllowed()) {
             backfill?.start();
             // And the files, which are the socket's half of the same immediacy (ADR 0140). The
             // listings arrive with the rows, and the rows are asked for once per connection — so
@@ -1202,7 +1258,7 @@ export async function offline(next: unknown): Promise<unknown> {
         // The plugins' code follows the same immediacy, in both directions: turning the copy on
         // starts fetching it now rather than in five minutes, and turning it off has already
         // thrown it away with everything else.
-        if (policy.mode !== "nothing") {
+        if (policy.mode !== "nothing" && backgroundAllowed()) {
             void pluginAssets?.run();
         }
     }
@@ -1235,7 +1291,11 @@ export async function offline(next: unknown): Promise<unknown> {
         shell: shellSource?.report() ?? null,
         // What that copy holds by container type (ADR 0163), for Settings → Storage. Absent when it
         // could not be measured, which the panel says rather than drawing zeroes.
-        storage: await measureStorage()
+        storage: await measureStorage(),
+        // Whether background copying may use a metered connection, and whether this one is (ADR 0211).
+        // `now` is null where the platform cannot say. Absent in an app older than the switch, and a
+        // shell that finds it absent does not offer it.
+        metered: { allowed: session?.meteredSync() === true, now: metered, paused: !backgroundAllowed() }
     };
 }
 

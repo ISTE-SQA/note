@@ -66,6 +66,8 @@ interface Persisted {
     lastOnline?: string;
     /** How much of the instance this machine keeps (ADR 0041). */
     policy?: OfflinePolicy;
+    /** Whether background copying may use a metered connection (ADR 0211). Absent means no. */
+    meteredSync?: boolean;
     /** The local store's key, itself encrypted by the operating system. See `store/crypto.ts`. */
     storeKey?: string;
     /** This installation's identity on the socket. See {@link Session.clientId}. */
@@ -288,6 +290,21 @@ export class Session {
      */
     policy(): OfflinePolicy {
         return this.state.policy ?? defaultPolicy;
+    }
+
+    /**
+     * Whether the copy's background work may run on a metered connection (ADR 0211). **No** until
+     * somebody says yes: a phone that fills a gigabyte copy over its data plan the first time it is
+     * away from Wi-Fi has spent somebody's money without asking.
+     */
+    meteredSync(): boolean {
+        return this.state.meteredSync === true;
+    }
+
+    setMeteredSync(allowed: boolean): void {
+        this.state.meteredSync = allowed;
+        this.save();
+        this.log.info({ allowed }, "background copying on metered connections changed");
     }
 
     setPolicy(policy: OfflinePolicy): void {

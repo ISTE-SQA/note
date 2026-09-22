@@ -184,6 +184,13 @@ export interface OfflineState {
      * which case the Storage section has `usage` and says it cannot break it down.
      */
     storage?: LocalStorageReport;
+
+    /**
+     * Background copying on a metered connection (ADR 0211): whether it is allowed (no, by default),
+     * whether this connection is metered (`null` where the platform cannot say), and whether the
+     * background work is held back right now. Absent in an app older than the switch.
+     */
+    metered?: { allowed: boolean; now: boolean | null; paused: boolean };
 }
 
 /** The local half of Settings → Storage. The same shape `packages/desktop/src/store/usage.ts` declares. */
@@ -229,7 +236,7 @@ interface Bridge {
      * the panel reads the numbers instead of guarding each one.
      */
     offline?: (
-        policy?: OfflinePolicy
+        policy?: OfflinePolicy | { meteredSync: boolean }
     ) => Promise<({ ok: true } & OfflineState) | { ok: false; message?: string }>;
     outbox?: (command?: { action: string; id?: string }) => Promise<{
         ok: boolean;
@@ -294,7 +301,18 @@ export async function setOfflinePolicy(policy: OfflinePolicy): Promise<string | 
     return apply(policy);
 }
 
-async function apply(policy: OfflinePolicy | undefined): Promise<string | undefined> {
+/**
+ * Whether the copy's background work may use a metered connection (ADR 0211). Only offered where the
+ * app answered `metered`, so an older app is never sent a command it would call "not a setting".
+ */
+export async function setMeteredSync(allowed: boolean): Promise<string | undefined> {
+    if (!offlineSupported() || !offlineState.value?.metered) {
+        return "This app cannot change that.";
+    }
+    return apply({ meteredSync: allowed });
+}
+
+async function apply(policy: OfflinePolicy | { meteredSync: boolean } | undefined): Promise<string | undefined> {
     offlineBusy.value = true;
     try {
         const answer = await bridge()!.offline!(policy);
@@ -327,7 +345,9 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             ...(answer.files && { files: answer.files }),
             ...(answer.shell && { shell: answer.shell }),
             // And the breakdown by type (ADR 0163), under the same rule and checked the same way.
-            ...(answer.storage && { storage: answer.storage })
+            ...(answer.storage && { storage: answer.storage }),
+            // And the metered switch (ADR 0211), which a shell offers only when this is here.
+            ...(answer.metered && { metered: answer.metered })
         };
         return undefined;
     } catch (error) {

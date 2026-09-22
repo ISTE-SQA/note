@@ -22,6 +22,7 @@ import {
     offline,
     outboxCommand,
     refreshShellBehindTheWindow,
+    setMetered,
     startCore,
     stopCore,
     survival,
@@ -35,6 +36,7 @@ import { createTray, trayIconPath } from "./tray.js";
 import type { WindowBounds } from "./session.js";
 import { tunnelBinary } from "./vpn/binary.js";
 import { systemClock } from "./clock.js";
+import { watchNetworkCost } from "./network-cost.js";
 import type { NativeNotificationRequest } from "./notifications.js";
 
 /**
@@ -260,6 +262,8 @@ async function start(): Promise<void> {
     });
 
     watchPower();
+    // Whether background copying is on a connection somebody pays for by the byte (ADR 0211).
+    watchNetworkCost(setMetered, log);
     registerHandlers();
     // Before the first window can be closed, because whether closing it hides or quits depends on it.
     tray = createTray(trayIconPath(app.isPackaged, process.resourcesPath), {

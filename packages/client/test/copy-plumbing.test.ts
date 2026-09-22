@@ -44,6 +44,15 @@ beforeEach(() => {
 });
 
 describe("what the app says reaches the panel", () => {
+    it("carries the metered switch across, and leaves it absent for an app that never sent it", async () => {
+        bridge({ ...answer, metered: { allowed: false, now: true, paused: true } });
+        await loadOfflineState();
+        expect(offlineState.value?.metered).toEqual({ allowed: false, now: true, paused: true });
+        bridge(answer);
+        await loadOfflineState();
+        expect(offlineState.value?.metered).toBeUndefined();
+    });
+
     it("carries the file queue across the IPC boundary", async () => {
         bridge(answer);
         await loadOfflineState();

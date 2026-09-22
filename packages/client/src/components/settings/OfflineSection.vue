@@ -3,6 +3,7 @@ import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
 import { Label } from "@note/ui/label";
 import { NumberInput } from "@note/ui/number-input";
+import { Switch } from "@note/ui/switch";
 import {
     describeCopy,
     formatBytes,
@@ -13,6 +14,7 @@ import {
     outboxCount,
     outboxItems,
     runSurvival,
+    setMeteredSync,
     setOfflinePolicy,
     watchOutbox,
     type OfflinePolicy,
@@ -620,6 +622,30 @@ async function restoreIntoServer(): Promise<void> {
     }
 }
 
+/**
+ * Background copying on a metered connection (ADR 0211). Off unless somebody turns it on: a phone
+ * filling its copy over a data plan the first time it leaves Wi-Fi has spent money nobody agreed to.
+ * What is opened is always fetched — this holds back only the copying nobody is waiting for.
+ */
+const metered = computed(() => offlineState.value?.metered);
+const meteredNote = computed(() => {
+    const state = metered.value;
+    if (!state) {
+        return undefined;
+    }
+    if (state.paused) {
+        return "This connection is metered, so copying waits for one that is not.";
+    }
+    if (state.now === true) {
+        return "This connection is metered, and copying goes on anyway.";
+    }
+    return undefined;
+});
+
+async function toggleMetered(allowed: boolean): Promise<void> {
+    failure.value = await setMeteredSync(allowed);
+}
+
 /** Local time, because "when did I write this" is a question about where the person was. */
 function when(at: number): string {
     return new Date(at).toLocaleString();
@@ -674,6 +700,24 @@ const options = [
                 <span class="text-sm font-medium">{{ option.title }}</span>
                 <span class="text-xs text-muted-foreground">{{ option.detail }}</span>
             </button>
+        </div>
+
+        <div v-if="metered && mode !== 'nothing'" class="flex items-start gap-3" data-testid="offline-metered">
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <Label for="offline-metered">Sync over metered connections</Label>
+                <span class="text-xs text-muted-foreground">
+                    Keep copying in the background on mobile data or a hotspot. What you open is always fetched.
+                </span>
+                <span v-if="meteredNote" class="text-xs text-muted-foreground" data-testid="offline-metered-note">
+                    {{ meteredNote }}
+                </span>
+            </div>
+            <Switch
+                id="offline-metered"
+                :model-value="metered.allowed"
+                :disabled="offlineBusy"
+                @update:model-value="toggleMetered($event)"
+            />
         </div>
 
         <div v-if="mode === 'recent'" class="flex items-end gap-3">

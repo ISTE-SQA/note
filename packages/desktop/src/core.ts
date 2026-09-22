@@ -296,8 +296,11 @@ async function waitFor(ready: () => boolean, until: number): Promise<boolean> {
 }
 
 export interface BackgroundPass {
-    /** What the pass got to: no copy to work on, no server to reach, or done. */
-    outcome: "no-copy" | "unreachable" | "done";
+    /**
+     * What the pass got to: no copy to work on, nobody signed in (the server ended the session, or
+     * never had one), no server to reach, or done. Only `unreachable` is worth trying again soon.
+     */
+    outcome: "no-copy" | "signed-out" | "unreachable" | "done";
     /** Whether the copying half ran, or was held back by a metered connection (ADR 0211). */
     copied: boolean;
     sent: number;
@@ -316,8 +319,15 @@ export async function backgroundPass(deadline: number): Promise<BackgroundPass> 
     if (!store || !gateway) {
         return { outcome: "no-copy", copied: false, sent: 0 };
     }
-    if (!(await waitFor(() => gateway?.online === true, Math.min(deadline, Date.now() + 45_000)))) {
-        return { outcome: "unreachable", copied: false, sent: 0 };
+    // No refresh cookie is no socket, however long it is waited for — and it can go while waiting,
+    // when the headless window's refresh is refused.
+    const signedOut = (): boolean => session?.refreshCookie() === undefined;
+    if (signedOut()) {
+        return { outcome: "signed-out", copied: false, sent: 0 };
+    }
+    await waitFor(() => gateway?.online === true || signedOut(), Math.min(deadline, Date.now() + 45_000));
+    if (gateway?.online !== true) {
+        return { outcome: signedOut() ? "signed-out" : "unreachable", copied: false, sent: 0 };
     }
     const waiting = outbox?.count().waiting ?? 0;
     await courier?.drain();

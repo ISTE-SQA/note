@@ -58,11 +58,17 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         }
         // WorkManager gives a job ten minutes; the pass takes eight at most and then says what it did.
         val result = NodeHost.pass(8 * 60_000L)
-        Log.i("NoteSync", "background pass: ${result?.optString("outcome") ?: "no answer"}")
+        val outcome = result?.optString("outcome") ?: "no answer"
+        Log.i("NoteSync", "background pass: $outcome")
         if (!MainActivity.alive) {
             // Nobody is using the app, so nothing needs the Node until the next job or launch.
             NodeHost.stop()
         }
-        return Result.success()
+        // A server that could not be reached is tried again with WorkManager's backoff; signed out
+        // or no copy waits for somebody to open the app, which retrying would not change.
+        return when (outcome) {
+            "done", "no-copy", "signed-out" -> Result.success()
+            else -> Result.retry()
+        }
     }
 }

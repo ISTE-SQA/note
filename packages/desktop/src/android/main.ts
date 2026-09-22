@@ -23,6 +23,9 @@ import { nativeContract } from "../shell-source.js";
 import { verifiedConnector } from "../tls/verify.js";
 import { HeadlessWindow } from "./headless.js";
 
+/** How long the app is off the screen before this process opens a window of its own. */
+const headlessAfterMs = 30_000;
+
 /**
  * The Android app's Node (ADR 0211).
  *
@@ -266,10 +269,28 @@ async function main(): Promise<void> {
     tellSettings();
     refreshShellBehindTheWindow();
 
-    /** A window of its own while none is in front of anybody. See `headless.ts`. */
-    const considerHeadless = (): void => {
+    /**
+     * A window of its own while none is in front of anybody. See `headless.ts`.
+     *
+     * **Not the moment the activity stops.** Its first act is a refresh, which rotates the session,
+     * and leaving the screen is exactly when Android kills the process — a swipe out of recents does
+     * it at once. A refresh the server answered and this process never heard leaves the session file
+     * holding a token the server has already rotated away, and the next launch presents it: reuse
+     * detection, the whole family revoked, signed out (2026-09-22, host test 5). The page's own
+     * socket outlives it by far more than this, so waiting costs nothing; `now` is for a start with
+     * no window at all (the job's cold start) and for a pass, which needs the socket.
+     */
+    let headlessSoon: ReturnType<typeof setTimeout> | undefined;
+    const considerHeadless = (now = false): void => {
+        clearTimeout(headlessSoon);
+        headlessSoon = undefined;
         const wanted = !foreground && core.session?.serverUrl() !== undefined;
         if (wanted && !headless) {
+            if (!now) {
+                headlessSoon = setTimeout(() => considerHeadless(true), headlessAfterMs);
+                headlessSoon.unref?.();
+                return;
+            }
             headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
             headless.start();
         } else if (!wanted && headless) {
@@ -277,7 +298,7 @@ async function main(): Promise<void> {
             headless = undefined;
         }
     };
-    considerHeadless();
+    considerHeadless(true);
 
     for (;;) {
         const next = await lines.next();
@@ -311,6 +332,7 @@ async function main(): Promise<void> {
                 nudge();
                 break;
             case "pass":
+                considerHeadless(true);
                 void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs)).then(
                     (result) => send({ type: "pass-done", id: command.id, ...result }),
                     (error: unknown) => {

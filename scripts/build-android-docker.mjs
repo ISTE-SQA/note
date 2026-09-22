@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -42,7 +42,30 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const out = resolve(root, "dist", "android");
 
 const args = process.argv.slice(2);
-const signing = join(root, "packages", "android", "app", "signing.properties");
+const app = join(root, "packages", "android", "app");
+const signing = join(app, "signing.properties");
+
+/**
+ * **Where the key lives: `infra/tofu/`, beside the other things that must not be lost.** That
+ * directory is gitignored where it matters and is the one that is backed up — the OpenTofu state,
+ * the tfvars, the TLS key — so the signing key goes there too, as `android-signing.jks` and
+ * `android-signing.properties`. A copy is staged into `packages/android/app/` for this one build,
+ * where Gradle looks for it, and removed afterwards; `.dockerignore` keeps the originals out of the
+ * context. A `signing.properties` already in `app/` (the devbox's arrangement) is used as it is.
+ */
+const kept = join(root, "infra", "tofu");
+const staged = !existsSync(signing) && existsSync(join(kept, "android-signing.properties"));
+if (staged) {
+    copyFileSync(join(kept, "android-signing.properties"), signing);
+    copyFileSync(join(kept, "android-signing.jks"), join(app, "note.jks"));
+}
+const unstage = () => {
+    if (staged) {
+        rmSync(signing, { force: true });
+        rmSync(join(app, "note.jks"), { force: true });
+    }
+};
+process.on("exit", unstage);
 const release = existsSync(signing);
 
 if (args.includes("--help") || args.includes("-h")) {

@@ -36,7 +36,7 @@ ADR 0101 says to check — not that the command exited:
 
 **And `android` is a release platform**, so the same door works for a phone: protocol entry, a
 `0009` migration adding the value to `release_platform`, a `Smartphone` row in Settings → Downloads,
-and a publish script that now knows two *families* — the desktop app versioned by `package.json`,
+and a publish script that now knows two _families_ — the desktop app versioned by `package.json`,
 the Android app by `build.gradle.kts`, released independently because the row is keyed by
 (version, platform). `infra/docker/Dockerfile.android` builds the APK with nothing but Docker, the
 way the Wine image does for Windows; `npm run android:build` is the container and

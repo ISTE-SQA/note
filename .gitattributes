@@ -8,3 +8,6 @@
 #
 # `text=auto` still leaves binary files alone: git detects them and never touches their bytes.
 * text=auto eol=lf
+# Except a batch file, which cmd.exe reads line by line and misparses with LF endings: the Gradle
+# wrapper's `gradlew.bat` (packages/android) is the only one.
+*.bat text eol=crlf

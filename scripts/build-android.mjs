@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Builds the Android app (ADR 0211) and puts it where it can be found: `dist/android/note.apk`, and
- * beside it the same file under its version, so the last few builds are kept.
+ * Builds the Android app (ADR 0211) and puts it where it can be found: **`../note.apk`, beside the
+ * checkout** (`NOTE_APK_OUT` to put it elsewhere), and `dist/android/`, where the same file is kept
+ * under its version as well.
  *
  *   npm run android:build              # debug APK, both ABIs (a phone and an x86_64 emulator)
  *   npm run android:build -- --release # release APK, signed by packages/android/app/signing.properties
@@ -61,4 +62,7 @@ mkdirSync(out, { recursive: true });
 const named = join(out, `note-${version}-${variant}.apk`);
 copyFileSync(built, named);
 copyFileSync(built, join(out, "note.apk"));
-console.log(`\n${join(out, "note.apk")}\n${named}`);
+// And the one place somebody installing it looks: beside the checkout, or wherever NOTE_APK_OUT says.
+const wellKnown = process.env.NOTE_APK_OUT ?? join(dirname(repo), "note.apk");
+copyFileSync(built, wellKnown);
+console.log(`\n${wellKnown}\n${named}`);

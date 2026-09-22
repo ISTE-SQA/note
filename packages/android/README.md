@@ -20,15 +20,16 @@ scripts/node-runtime.json       which Termux build, by hash
 ## Building
 
 ```
-npm run android:build              # dist/android/note.apk (debug, arm64 + x86_64)
+npm run android:build              # ../note.apk beside the checkout (debug, arm64 + x86_64)
 npm run android:build -- --release # signed with app/signing.properties
 ```
 
 It needs a JDK 17+, the Android SDK (`ANDROID_HOME`, default `~/android-sdk`, with platform 36 and
 build-tools 35), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb` or `ar`. The
 script builds the desktop package and the client, builds the tunnel for Android if it is missing,
-runs `scripts/prepare.mjs`, then Gradle, and copies the result to **`dist/android/note.apk`** — the
-well-known path — and to `dist/android/note-<version>-<variant>.apk`.
+runs `scripts/prepare.mjs`, then Gradle, and copies the result to **`note.apk` beside the checkout**
+(`~/workspace/note.apk` on the devbox; `NOTE_APK_OUT` to change it) and to
+`dist/android/note-<version>-<variant>.apk`.
 
 **Do not start the Android emulator on the devbox.** It took the whole VM down on 2026-09-22. Test on
 a device, or an emulator on another machine.
@@ -36,7 +37,7 @@ a device, or an emulator on another machine.
 ## Testing it on a device
 
 ```
-adb install -r dist/android/note.apk
+adb install -r ~/workspace/note.apk
 adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
 ```
 

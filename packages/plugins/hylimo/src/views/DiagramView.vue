@@ -128,13 +128,21 @@ const sourceShare = props.ctx.view.ref("sourceShare", 42);
  */
 const natural = ref({ width: 16, height: 9 });
 const embedBox = computed(() =>
-    isEmbed || props.forExport
-        ? {
-              aspectRatio: `${natural.value.width} / ${natural.value.height}`,
-              minHeight: "9rem",
-              maxHeight: props.forExport ? "60rem" : "32rem"
-          }
-        : undefined
+    // An empty diagram has no size of its own yet, and what is drawn instead is the card offering a
+    // shape to start from — taller than a 16:9 placeholder is at a phone's width, so it spilled over
+    // the embed's caption. It gets the room it needs until there is a diagram to measure.
+    isEmbed && starting.value
+        ? { minHeight: "20rem" }
+        : isEmbed || props.forExport
+          ? {
+                aspectRatio: `${natural.value.width} / ${natural.value.height}`,
+                minHeight: "9rem",
+                // On a page, no taller than the diagram at its own size (`DiagramCanvas`'s
+                // `naturalScale`): a wide column no longer means a tall card with the picture blown up
+                // to fill it. The ratio still applies below that, so a narrow column shrinks both.
+                maxHeight: props.forExport ? "60rem" : `min(32rem, ${Math.ceil(natural.value.height) + 2 * 16}px)`
+            }
+          : undefined
 );
 
 /**
@@ -521,6 +529,7 @@ const exportRefusal = computed(() =>
                     :undo="undo"
                     :redo="redo"
                     :focus-editor="focusEditor"
+                    :natural-scale="isEmbed"
                     @natural="
                         natural = $event;
                         settled();

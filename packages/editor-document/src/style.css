@@ -1073,6 +1073,19 @@
 }
 
 /*
+ * …and the containment the card gave up is taken one level out, on the block around it.
+ *
+ * Without it the table's minimum width still reached `.cm-content` through the uncontained card, and
+ * the whole editor grew to it: on a 390px phone a three-column table made the page 396px, so every
+ * line of text ran under the edge and the page scrolled sideways while the table itself was clipped.
+ * Contained here, the block is as wide as the column whatever is in it, the card fits the table up
+ * to that, and a wider table scrolls inside `.note-table-scroll` as it was always meant to.
+ */
+.cm-note-embed-block:has(> .cm-note-embed[data-note-embed-size="natural"]) {
+    contain: inline-size;
+}
+
+/*
  * A type that is *part of the page it is on* takes the page's width.
  *
  * It is the answer for the things that also refuse the card — a citation in the sentence quoting it, a

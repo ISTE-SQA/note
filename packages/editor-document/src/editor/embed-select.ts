@@ -371,14 +371,107 @@ const parkedCaret = ViewPlugin.fromClass(
     }
 );
 
-/** Selects a card, and takes the keyboard: the next Backspace has to reach the editor, not the page. */
-export function selectEmbed(view: EditorView, line: Line): void {
+/**
+ * Selects a card, and takes the keyboard: the next Backspace has to reach the editor, not the page.
+ *
+ * Except when `focus` is false — a finger selecting a card (see {@link touchSelectsFirst}), where
+ * taking the keyboard means the on-screen one sliding up over half the page to delete something
+ * nobody asked to delete.
+ */
+export function selectEmbed(view: EditorView, line: Line, options: { focus?: boolean } = {}): void {
     view.dispatch({
         selection: EditorSelection.cursor(park(view.state, line)),
         effects: setSelected.of(line.from),
-        scrollIntoView: true
+        scrollIntoView: options.focus !== false
     });
-    view.focus();
+    if (options.focus !== false) {
+        view.focus();
+    }
+}
+
+/**
+ * **On a touch screen, the first tap on a card selects it; only a tap on a selected card reaches it.**
+ *
+ * With a mouse the difference between "I am pointing at this card" and "I am using what is in it" is
+ * where the click lands — the caption strip and the grip are the card's, the content is the embedded
+ * container's. A finger has no hover to show which is which and much less aim, and a document on a
+ * phone is scrolled by dragging across whatever is under the thumb: every tap on a table edited a
+ * cell, every tap on a caption opened the container in a tab, and every card was a trap for a page
+ * that was only being read.
+ *
+ * So a touch on a card that is not the selected one is held back from the card — captured on the
+ * editor before the embedded container's own listeners, which sit in a shadow root below it — and
+ * the tap that follows selects it instead. A touch that turns into a scroll never becomes a tap, so
+ * scrolling past cards is untouched. Once the card is selected, touches go through as they always did.
+ */
+function touchSelectsFirst(): Extension {
+    return ViewPlugin.fromClass(
+        class {
+            /** The card a touch landed on and is being kept from, until its tap arrives or it scrolls. */
+            held: Line | null = null;
+
+            constructor(readonly view: EditorView) {
+                view.dom.addEventListener("pointerdown", this.down, true);
+                view.dom.addEventListener("touchstart", this.hide, true);
+                view.dom.addEventListener("mousedown", this.hide, true);
+                view.dom.addEventListener("click", this.click, true);
+            }
+
+            cardAt(target: EventTarget | null): Line | null {
+                const block = target instanceof Element ? target.closest(".cm-note-embed-block") : null;
+                if (!block || !this.view.dom.contains(block)) {
+                    return null;
+                }
+                let pos: number;
+                try {
+                    pos = this.view.posAtDOM(block);
+                } catch {
+                    return null;
+                }
+                return blockEmbedLine(this.view.state.doc, pos);
+            }
+
+            down = (event: PointerEvent): void => {
+                this.held = null;
+                if (event.pointerType !== "touch") {
+                    return;
+                }
+                const card = this.cardAt(event.target);
+                if (!card || selectedEmbed(this.view.state)?.from === card.from) {
+                    return;
+                }
+                this.held = card;
+                // Kept from the card's content, and from the mouse events a touch is followed by. Not
+                // from the browser: the page still scrolls under this finger.
+                event.stopPropagation();
+                event.preventDefault();
+            };
+
+            hide = (event: Event): void => {
+                if (this.held) {
+                    event.stopPropagation();
+                }
+            };
+
+            click = (event: MouseEvent): void => {
+                const card = this.held;
+                this.held = null;
+                if (!card || this.cardAt(event.target)?.from !== card.from) {
+                    return;
+                }
+                event.stopPropagation();
+                event.preventDefault();
+                selectEmbed(this.view, card, { focus: false });
+            };
+
+            destroy(): void {
+                this.view.dom.removeEventListener("pointerdown", this.down, true);
+                this.view.dom.removeEventListener("touchstart", this.hide, true);
+                this.view.dom.removeEventListener("mousedown", this.hide, true);
+                this.view.dom.removeEventListener("click", this.click, true);
+            }
+        }
+    );
 }
 
 /**
@@ -795,6 +888,7 @@ export function embedSelection(): Extension {
         parkedCaret,
         selectionClass(),
         onlySelectionOnThePage(),
+        touchSelectsFirst(),
         typeOverEmbed(),
         // Above the default keymap, which would otherwise move the parked caret — clearing the
         // selection — or eat the line break above the card.

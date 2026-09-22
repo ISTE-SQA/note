@@ -37,7 +37,38 @@ const props = defineProps<{
     undo: () => boolean;
     redo: () => boolean;
     focusEditor: () => void;
+    /**
+     * Draw the diagram at its own size, never larger: an embed on a page. See {@link fitNatural}.
+     */
+    naturalScale?: boolean;
 }>();
+
+/** The margin inside the card when the diagram is drawn at its own size, in screen pixels. */
+const NATURAL_PADDING = 16;
+
+/**
+ * **An embed draws the diagram at its own size**, and smaller only when the column is narrower.
+ *
+ * HyLiMo fits on every model with up to twice the zoom (`createFitToScreenAction`), which is right in
+ * a tab — the pane is the diagram's — and wrong on a page: the same class box came out half again as
+ * large on a wide monitor as on a phone, so the size of the picture said how wide the screen was and
+ * nothing about the diagram. Refitted here, after upstream's, with the zoom held at 1; the card is
+ * given the diagram's own height (`DiagramView`'s `embedBox`), so that fit is 1:1 whenever it fits.
+ */
+function fitNatural(): void {
+    if (!props.naturalScale) {
+        return;
+    }
+    setTimeout(() => {
+        void dispatcher.value?.dispatch({
+            kind: "fit",
+            elementIds: [],
+            padding: NATURAL_PADDING,
+            maxZoom: 1,
+            animate: false
+        } as Action);
+    }, 0);
+}
 
 const emit = defineEmits<{
     /** The size the layout engine gave this diagram, in its own units. See {@link measure}. */
@@ -64,6 +95,7 @@ function measure(action: Action): void {
     const size = message.newRoot?.rootBounds?.size;
     if (size !== undefined && size.width > 0 && size.height > 0) {
         emit("natural", { width: size.width, height: size.height });
+        fitNatural();
     }
     // The model carries the subsetted fonts, and they have to be declared in the document rather than
     // in the SVG that names them (`lib/fonts.ts`). `newRoot` is the diagram — `setModel` and
@@ -151,7 +183,11 @@ function restoreFit(): void {
         if (box == null || box.matches(":focus-within") || !document.hasFocus()) {
             return;
         }
-        void dispatcher.value?.dispatch(createFitToScreenAction(false));
+        if (props.naturalScale) {
+            fitNatural();
+        } else {
+            void dispatcher.value?.dispatch(createFitToScreenAction(false));
+        }
     }, 0);
 }
 
@@ -244,6 +280,7 @@ onMounted(() => {
      */
     const observer = new ResizeObserver(() => {
         void actionDispatcher.dispatch({ kind: ResetCanvasBoundsAction.KIND } satisfies ResetCanvasBoundsAction);
+        fitNatural();
     });
     observer.observe(wrapper.value!);
     disposers.push(() => observer.disconnect());

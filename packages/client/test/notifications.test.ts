@@ -288,6 +288,19 @@ describe("marking read", () => {
         expect(notices).toHaveLength(1);
     });
 
+    it("says nothing about a failed read nobody asked for, and answers that it failed", async () => {
+        // The room coming on screen marks its messages read. Offline, that failed every few hundred
+        // milliseconds, and each failure was a toast.
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+        api.answer = () => Promise.reject(new Error("Failed to fetch"));
+
+        expect(await store.markRead([first], { quiet: true })).toBe(false);
+
+        expect(store.notifications.value[0]!.readAt).toBeNull();
+        expect(notices).toEqual([]);
+    });
+
     it("marks everything read in one call", async () => {
         api.pages = [page([note(), note({ id: second, createdAt: "2026-08-12T11:00:00.000Z" })], 2)];
         await store.ensureLoaded();

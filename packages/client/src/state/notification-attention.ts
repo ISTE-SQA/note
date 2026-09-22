@@ -1,3 +1,4 @@
+import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import { containersById } from "@/state/containers";
@@ -93,21 +94,39 @@ export async function announceUnlessSeen(notification: Notification, announce: (
  * Marks read, as they come on screen, the notifications whose workflow asked for it — a chat message
  * the moment its room is in front of somebody. Asked again whenever the list, what is on screen or
  * the window's place changes, once for a burst. Returns the stop.
+ *
+ * **Only while the socket is open, and once per id until it reopens.** A failed read puts the rows
+ * back as they were, which is a change to the list, which asked again — so offline, with a room open,
+ * this was a request and a "Could not mark that as read" toast every 300 ms for as long as the
+ * network was gone. The read is not the person's own gesture, so a failure is logged and not shown;
+ * and the reconnect that ends the outage is what tries again, because it also refetches the list.
  */
 export function readWhenOpened(): () => void {
     let soon: ReturnType<typeof setTimeout> | undefined;
+    /** Ids a read has already failed for since the socket last opened. */
+    const refused = new Set<string>();
     const check = async (): Promise<void> => {
+        if (connection.state.value !== "open") {
+            return;
+        }
         const waiting = notifications.value.filter(
-            (notification) => notification.readAt === null && notification.readWhenOpened === true
+            (notification) =>
+                notification.readAt === null && notification.readWhenOpened === true && !refused.has(notification.id)
         );
         const seen = await onScreen(waiting);
         if (seen.length > 0) {
-            await markRead(seen.map((notification) => notification.id));
+            const ids = seen.map((notification) => notification.id);
+            if (!(await markRead(ids, { quiet: true }))) {
+                ids.forEach((id) => refused.add(id));
+            }
         }
     };
     const stop = watch(
-        [notifications, onScreenContainerIds, inFront],
-        () => {
+        [notifications, onScreenContainerIds, inFront, connection.state],
+        (_now, before) => {
+            if (connection.state.value === "open" && before?.[3] !== "open") {
+                refused.clear();
+            }
             clearTimeout(soon);
             soon = setTimeout(() => void check(), 300);
         },

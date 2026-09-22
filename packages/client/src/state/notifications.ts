@@ -88,7 +88,11 @@ export interface NotificationStore {
     /** Replaces the list with a freshly fetched first page. */
     refresh(): Promise<void>;
     loadMore(): Promise<void>;
-    markRead(ids: string[]): Promise<void>;
+    /**
+     * Resolves whether the server took it. `quiet` is for a read nobody asked for in so many words —
+     * the room coming on screen — whose failure is logged rather than put in front of the person.
+     */
+    markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean>;
     markAllRead(): Promise<void>;
     dismiss(id: string): Promise<void>;
     /** Throws the whole centre away, including the pages this tab never loaded. */
@@ -249,9 +253,9 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     // --- mutations ----------------------------------------------------------------------------------
 
-    async function markRead(ids: string[]): Promise<void> {
+    async function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
         if (ids.length === 0) {
-            return;
+            return true;
         }
         const previous = items.value;
         const previousUnread = unread.value;
@@ -263,10 +267,16 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         try {
             const { unreadCount } = await transport.markRead({ ids });
             unread.value = unreadCount;
+            return true;
         } catch (error) {
             items.value = previous;
             unread.value = previousUnread;
-            report("Could not mark that as read", error);
+            if (options?.quiet === true) {
+                logger.debug("could not mark notifications read", error);
+            } else {
+                report("Could not mark that as read", error);
+            }
+            return false;
         }
     }
 
@@ -638,8 +648,8 @@ export function loadMore(): Promise<void> {
     return store.loadMore();
 }
 
-export function markRead(ids: string[]): Promise<void> {
-    return store.markRead(ids);
+export function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
+    return store.markRead(ids, options);
 }
 
 export function markAllRead(): Promise<void> {

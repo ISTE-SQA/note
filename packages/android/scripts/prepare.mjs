@@ -33,8 +33,10 @@ import {
     statSync,
     writeFileSync,
     copyFileSync,
-    chmodSync
+    chmodSync,
+    mkdtempSync
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -222,7 +224,9 @@ function copyPackage(from, to) {
             if (/loro-crdt$/.test(from) && /^(web|bundler|base64)(\/|$)/.test(rel)) {
                 return false;
             }
-            return !/^(src|test|tests|docs|examples)(\/|$)/.test(rel) || rel.startsWith("dist");
+            // Not `src/`: a package may ship its compiled code there (fractional-indexing does, and the
+            // app died on its first import without it). Only what no package imports is left out.
+            return !/^(test|tests|__tests__|docs|examples)(\/|$)/.test(rel);
         }
     });
 }
@@ -233,9 +237,10 @@ function stagePayload() {
     if (!existsSync(dist) || !existsSync(shell)) {
         throw new Error("Build first: npm run build (the desktop dist and the client dist are both packed).");
     }
-    const payload = join(here, "build", "payload");
-    rmSync(payload, { recursive: true, force: true });
-    mkdirSync(payload, { recursive: true });
+    // Outside the checkout, on purpose: Node resolves a package by walking up the directories, and a
+    // payload staged inside the repository would find the repository's node_modules and import
+    // cleanly with a file missing — exactly what `verifyPayload` below is there to catch.
+    const payload = mkdtempSync(join(tmpdir(), "note-android-payload-"));
     const app = join(payload, "app");
     cpSync(join(desktop, "dist"), join(app, "dist"), {
         recursive: true,
@@ -248,6 +253,8 @@ function stagePayload() {
     }
     cpSync(join(client, "dist"), join(payload, "shell"), { recursive: true });
 
+    verifyPayload(app, [...closure().keys()]);
+
     mkdirSync(assets, { recursive: true });
     const zip = join(assets, "payload.zip");
     rmSync(zip, { force: true });
@@ -255,6 +262,38 @@ function stagePayload() {
     const sha = createHash("sha256").update(readFileSync(zip)).digest("hex");
     writeFileSync(join(assets, "payload.sha"), `${sha}\n`);
     console.log(`payload: ${(statSync(zip).size / 1e6).toFixed(1)} MB, ${sha.slice(0, 12)}`);
+    rmSync(payload, { recursive: true, force: true });
+}
+
+/**
+ * Imports the staged app the way the phone will, before anything is zipped: the core, the Android
+ * host's own modules and every package in the closure, resolved from the staged `node_modules` and
+ * nowhere else. A file the copy left out then fails the build here, rather than a device a second
+ * after launch with `ERR_MODULE_NOT_FOUND` — which is how the first APK died.
+ */
+function verifyPayload(app, packages) {
+    const script = `
+        const failed = [];
+        for (const specifier of ${JSON.stringify(["./dist/core.js", "./dist/android/headless.js"])}) {
+            try { await import(new URL(specifier, "file://${app}/").href); } catch (error) { failed.push(specifier + ": " + error.message); }
+        }
+        for (const name of ${JSON.stringify(packages)}) {
+            try { await import(name); } catch (error) {
+                if (error.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") failed.push(name + ": " + error.message);
+            }
+        }
+        if (failed.length) { console.error(failed.join("\\n")); process.exit(1); }
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        cwd: app,
+        stdio: "inherit",
+        // Only the staged tree: nothing resolved from the checkout's own node_modules.
+        env: { ...process.env, NODE_PATH: "" }
+    });
+    if (result.status !== 0) {
+        throw new Error("The staged payload does not import; see above.");
+    }
+    console.log(`payload imports: core, host and ${packages.length} packages`);
 }
 
 const abis = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));

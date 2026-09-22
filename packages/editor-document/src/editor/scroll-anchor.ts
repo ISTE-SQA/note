@@ -109,6 +109,12 @@ class ScrollAnchor implements PluginValue {
      * position, and it asks nothing of the editor that the editor might refuse mid-update.
      */
     hold(): void {
+        // A card's observer can fire for a view that is being taken down — the shell remounting its
+        // panes when the window crosses the phone breakpoint, say — and CodeMirror's own position
+        // lookups throw on a view whose DOM has already been dismantled.
+        if (!this.view.dom.isConnected) {
+            return;
+        }
         const scroller = this.window();
         const anchor = this.anchor;
         const element = anchor ? this.elementAt(anchor.pos) : null;
@@ -158,7 +164,11 @@ class ScrollAnchor implements PluginValue {
         for (const element of this.view.contentDOM.children) {
             const box = element.getBoundingClientRect();
             if (box.bottom > top + SLACK) {
-                this.anchor = { pos: this.view.posAtDOM(element), offset: box.top - top };
+                try {
+                    this.anchor = { pos: this.view.posAtDOM(element), offset: box.top - top };
+                } catch {
+                    this.anchor = null;
+                }
                 return;
             }
         }
@@ -171,7 +181,13 @@ class ScrollAnchor implements PluginValue {
         if (pos < from || pos > to) {
             return null;
         }
-        const at = this.view.domAtPos(pos);
+        let at: { node: Node; offset: number };
+        try {
+            at = this.view.domAtPos(pos);
+        } catch {
+            // Mid-teardown, or mid-update: there is nothing drawn to hold against this frame.
+            return null;
+        }
         let node: Node | null = at.node === this.view.contentDOM ? (at.node.childNodes[at.offset] ?? null) : at.node;
         while (node && node.parentNode !== this.view.contentDOM) {
             node = node.parentNode;

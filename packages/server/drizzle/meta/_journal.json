@@ -64,6 +64,13 @@
       "when": 1790045764781,
       "tag": "0008_push_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790057938353,
+      "tag": "0009_android_release_platform",
+      "breakpoints": true
     }
   ]
 }

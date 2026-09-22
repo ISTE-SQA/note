@@ -33,10 +33,11 @@ function usage(message) {
     }
     console.error(
         [
-            "Usage: node scripts/publish-desktop-release.mjs --endpoint <url> --dir <path> [options]",
+            "Usage: node scripts/publish-desktop-release.mjs --endpoint <url> [--dir <path>] [options]",
             "",
             "  --endpoint <url>     the instance to publish to",
-            "  --dir <path>         where the build put its artefacts (default: dist/desktop)",
+            "  --dir <path>         where a build put its artefacts; repeatable.",
+            "                       Default: dist/desktop and dist/android, whichever exist",
             "  --token <secret>     a personal access token with releases:write (default: $NOTE_TOKEN)",
             "  --platform <name>    only this one; repeatable. Default: every one found in --dir",
             "  --notes <text>       release notes, shown in the settings download section",
@@ -47,7 +48,7 @@ function usage(message) {
 }
 
 function parseArgs(argv) {
-    const options = { dir: "dist/desktop", platforms: [], dryRun: false };
+    const options = { dirs: [], platforms: [], dryRun: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const next = () => argv[++i] ?? usage(`${arg} needs a value`);
@@ -56,7 +57,7 @@ function parseArgs(argv) {
                 options.endpoint = next();
                 break;
             case "--dir":
-                options.dir = next();
+                options.dirs.push(next());
                 break;
             case "--token":
                 options.token = next();
@@ -92,12 +93,56 @@ const updatable = {
     "win-x64": (names) => names.find((name) => /setup.*\.exe$/i.test(name)) ?? names.find((n) => /\.exe$/i.test(n)),
     "linux-x64": (names) => names.find((name) => /\.appimage$/i.test(name)),
     "mac-x64": (names) => names.find((name) => /\.zip$/i.test(name)),
-    "mac-arm64": (names) => names.find((name) => /\.zip$/i.test(name))
+    "mac-arm64": (names) => names.find((name) => /\.zip$/i.test(name)),
+    // Nothing updates into an APK — a person installs it — so "updatable" is a misnomer for this one
+    // row and the answer is simply the artefact. `dist/android` holds a `note.apk` beside the
+    // versioned copy; the narrowing in `found` is what keeps the nameless one out of a release.
+    android: (names) => names.find((name) => /\.apk$/i.test(name))
 };
 
-/** The version, taken from the package rather than from a filename that merely contains it. */
-function versionOf(root) {
-    return JSON.parse(readFileSync(join(root, "packages", "desktop", "package.json"), "utf8")).version;
+/**
+ * The two things this publishes, and where each one's truth is kept.
+ *
+ * A version and a contract are read from the source that decides them rather than restated here — a
+ * number typed twice is a number that disagrees with itself eventually — and the two halves keep
+ * their own: the desktop app is versioned in its `package.json` by `npm version`, and the Android
+ * app in `build.gradle.kts`, which is the file Gradle reads and the only one a phone ever sees.
+ *
+ * They are released independently and their versions are unrelated. The row in the database is keyed
+ * by (version, platform), so nothing anywhere needs them to agree.
+ */
+const families = [
+    {
+        name: "desktop",
+        platforms: ["win-x64", "linux-x64", "mac-x64", "mac-arm64"],
+        dir: "dist/desktop",
+        build: "npm run desktop:build",
+        version: (root) => JSON.parse(readFileSync(join(root, "packages", "desktop", "package.json"), "utf8")).version,
+        // The contract the *installer* offers a shell.
+        contract: (root) =>
+            read(join(root, "packages", "desktop", "src", "shell-source.ts"), /export const nativeContract = (\d+)/)
+    },
+    {
+        name: "android",
+        platforms: ["android"],
+        dir: "dist/android",
+        build: "npm run android:build",
+        version: (root) =>
+            read(join(root, "packages", "android", "app", "build.gradle.kts"), /versionName = "([^"]+)"/),
+        // The APK's half of the same handshake: `bridge.js` is what injects `window.note` into the
+        // WebView, so the number it announces is the contract that build offers a shell.
+        contract: (root) =>
+            read(join(root, "packages", "android", "app", "src", "main", "assets", "bridge.js"), /contract:\s*(\d+)/)
+    }
+];
+
+/** One capture out of a file, or a failure that names the file rather than a later confusing one. */
+function read(path, pattern) {
+    const match = pattern.exec(readFileSync(path, "utf8"));
+    if (!match) {
+        throw new Error(`Could not read ${pattern} from ${path}`);
+    }
+    return match[1];
 }
 
 function digest(path) {
@@ -134,7 +179,8 @@ const contentTypes = {
     ".deb": "application/vnd.debian.binary-package",
     ".rpm": "application/x-rpm",
     ".zip": "application/zip",
-    ".dmg": "application/x-apple-diskimage"
+    ".dmg": "application/x-apple-diskimage",
+    ".apk": "application/vnd.android.package-archive"
 };
 
 function contentTypeOf(name) {
@@ -155,41 +201,40 @@ function contentTypeOf(name) {
  * version in their names is a legitimate shape, and refusing to publish from one would be a new rule
  * about file naming. It says so out loud instead.
  */
-function found(dir, wanted, version) {
+function found(dir, wanted, family, version) {
     const all = readdirSync(dir);
     const versioned = all.filter((name) => name.includes(version));
     if (versioned.length === 0 && all.length > 0) {
         console.warn(`Nothing in ${dir} names ${version}; publishing whatever is there.`);
     }
     const names = versioned.length > 0 ? versioned : all;
-    const platforms = wanted.length > 0 ? wanted : releasePlatforms;
     const out = [];
-    for (const platform of platforms) {
-        if (!releasePlatforms.includes(platform)) {
-            usage(`Unknown platform ${platform}. One of: ${releasePlatforms.join(", ")}`);
+    for (const platform of family.platforms) {
+        if (wanted.length > 0 && !wanted.includes(platform)) {
+            continue;
         }
         const artifact = updatable[platform](names);
         if (!artifact) {
-            if (wanted.length > 0) {
-                console.error(`Nothing updatable for ${platform} in ${dir}.`);
+            if (wanted.includes(platform)) {
+                console.error(`Nothing to publish for ${platform} in ${dir}. Run \`${family.build}\` first.`);
                 process.exit(1);
             }
             continue;
         }
-        out.push({ platform, artifact });
+        out.push({ platform, artifact, dir, version, contract: family.contract });
     }
     return out;
 }
 
-async function publish(options, entry, nativeContract, version) {
-    const dir = resolve(options.dir);
-    const artifact = join(dir, entry.artifact);
+async function publish(options, entry) {
+    const { version } = entry;
+    const artifact = join(entry.dir, entry.artifact);
     const { size } = statSync(artifact);
     const sha512 = digest(artifact);
     const body = {
         version,
         platform: entry.platform,
-        nativeContract,
+        nativeContract: entry.nativeContract,
         size,
         fileName: basename(artifact),
         contentType: contentTypeOf(artifact),
@@ -239,30 +284,56 @@ if (!options.endpoint) {
 if (!options.token && !options.dryRun) {
     usage("A token is required: --token, or NOTE_TOKEN in the environment");
 }
-
-const dir = resolve(options.dir);
-try {
-    statSync(dir);
-} catch {
-    usage(`No such directory: ${dir}. Run \`npm run desktop:build\` or \`npm run desktop:package\` first.`);
+for (const platform of options.platforms) {
+    if (!releasePlatforms.includes(platform)) {
+        usage(`Unknown platform ${platform}. One of: ${releasePlatforms.join(", ")}`);
+    }
 }
 
-// The contract the *installer* offers a shell, read from the source of truth rather than restated
-// here — a number typed twice is a number that disagrees with itself eventually.
-const contractSource = readFileSync(resolve("packages/desktop/src/shell-source.ts"), "utf8");
-const contractMatch = /export const nativeContract = (\d+)/.exec(contractSource);
-if (!contractMatch) {
-    throw new Error("Could not read nativeContract from packages/desktop/src/shell-source.ts");
+/**
+ * Every directory that was asked for, or both of the ones the builds write to.
+ *
+ * A default that names two directories rather than one is what makes `--platform android` work
+ * without also having to remember where the APK landed — and a directory that does not exist is a
+ * build that was not run, which is only an error when its platform was asked for by name.
+ */
+const asked = options.dirs.length > 0;
+const searched = [];
+for (const family of families) {
+    for (const candidate of asked ? options.dirs : [family.dir]) {
+        const dir = resolve(candidate);
+        if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+            continue;
+        }
+        const version = family.version(resolve("."));
+        for (const entry of found(dir, options.platforms, family, version)) {
+            // The contract is read only once a build of that family is actually being published, so
+            // publishing an APK from a checkout is not held up by the desktop source, or the reverse.
+            searched.push({ ...entry, nativeContract: Number(entry.contract(resolve("."))) });
+        }
+    }
 }
-const nativeContract = Number(contractMatch[1]);
 
-const version = versionOf(resolve("."));
-const entries = found(dir, options.platforms, version);
+// One artefact per platform, whichever directory it came from: two directories holding a Windows
+// installer each would otherwise upload both under one version, and the second would win silently.
+const entries = [];
+for (const entry of searched) {
+    const already = entries.find((other) => other.platform === entry.platform);
+    if (already) {
+        usage(
+            `Two artefacts for ${entry.platform}: ${join(already.dir, already.artifact)} and ` +
+                `${join(entry.dir, entry.artifact)}. Publish them one --dir at a time.`
+        );
+    }
+    entries.push(entry);
+}
+
 if (entries.length === 0) {
-    usage(`Nothing to publish in ${dir}: no installer for any platform.`);
+    const where = asked ? options.dirs.join(", ") : families.map((family) => family.dir).join(", ");
+    usage(`Nothing to publish in ${where}. Run \`${families.map((family) => family.build).join("` or `")}\` first.`);
 }
 
 for (const entry of entries) {
-    await publish(options, entry, nativeContract, version);
+    await publish(options, entry);
 }
 console.log(options.dryRun ? "\nDry run: nothing was uploaded." : "\nDone.");

@@ -102,6 +102,7 @@ locals {
   app_secret_keys = concat(
     ["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RENDER_SERVICE_TOKEN", "REDIS_URL"],
     var.secrets_key != "" ? ["SECRETS_KEY"] : [],
-    var.llm_api_key != "" ? ["LLM_API_KEY"] : []
+    var.llm_api_key != "" ? ["LLM_API_KEY"] : [],
+    local.fcm_service_account != "" ? ["FCM_SERVICE_ACCOUNT"] : []
   )
 }

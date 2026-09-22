@@ -20,16 +20,41 @@ scripts/node-runtime.json       which Termux build, by hash
 ## Building
 
 ```
-npm run android:build              # ../note.apk beside the checkout (debug, arm64 + x86_64)
-npm run android:build -- --release # signed with app/signing.properties
+npm run android:build              # in a container: needs nothing but Docker
+npm run android:package            # on this machine: needs the SDK and the rest, below
+npm run android:package -- --release   # signed with app/signing.properties
 ```
 
-It needs a JDK 17+, the Android SDK (`ANDROID_HOME`, default `~/android-sdk`, with platform 36 and
-build-tools 35), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb` or `ar`. The
-script builds the desktop package and the client, builds the tunnel for Android if it is missing,
-runs `scripts/prepare.mjs`, then Gradle, and copies the result to **`note.apk` beside the checkout**
-(`~/workspace/note.apk` on the devbox; `NOTE_APK_OUT` to change it) and to
-`dist/android/note-<version>-<variant>.apk`.
+The two mirror the desktop app's `desktop:build` and `desktop:package`, and mean the same thing:
+`:build` is `infra/docker/Dockerfile.android` (ADR 0212) and `:package` is the local toolchain. Both
+leave the APK in `dist/android/`; the local one also copies it to **`note.apk` beside the checkout**
+(`~/workspace/note.apk` on the devbox; `NOTE_APK_OUT` to change it).
+
+The local build needs a JDK 17+, the Android SDK (`ANDROID_HOME`, default `~/android-sdk`, with
+platform 36 and build-tools 35), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb`
+or `ar`. It builds the desktop package and the client, builds the tunnel for Android if it is
+missing, runs `scripts/prepare.mjs`, then Gradle.
+
+**Publishing it.** `npm run desktop:publish -- --endpoint <url> --platform android` uploads what is
+in `dist/android/` to an instance, which then lists it in Settings → Downloads like an installer;
+the token needs `releases:write`. Publish a **signed** APK and not a debug one: Android upgrades a
+package in place only if the new file carries the same signing key, and the container generates a
+debug key per build, so a debug APK cannot be upgraded — the person has to uninstall first and the
+offline copy on that phone goes with it. `packages/android/app/signing.properties` (gitignored) is
+what makes it a release build, in both paths:
+
+```
+keytool -genkeypair -v -keystore packages/android/app/note.jks -alias note -keyalg RSA -keysize 4096 -validity 10000
+```
+
+```
+storeFile=note.jks
+storePassword=…
+keyAlias=note
+keyPassword=…
+```
+
+**Keep that keystore.** Losing it means no installed copy of the app can ever be upgraded again.
 
 **Do not start the Android emulator on the devbox.** It took the whole VM down on 2026-09-22. Test on
 a device, or an emulator on another machine.

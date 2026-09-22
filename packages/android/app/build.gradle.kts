@@ -106,6 +106,11 @@ kotlin {
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-ktx:1.11.0")
+    // Declared rather than inherited: `registerForActivityResult` needs Fragment 1.3.0 or newer, and
+    // what arrived transitively was older — which release lint refuses (InvalidFragmentVersionForActivityResult)
+    // because an old Fragment can drop the result. Debug builds skip that lint, so only the first release
+    // build found it.
+    implementation("androidx.fragment:fragment-ktx:1.8.9")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("com.google.firebase:firebase-messaging:25.0.1")

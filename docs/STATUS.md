@@ -17,6 +17,105 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   gap between "the window has painted" and "the shell's launch" is the renderer's, and its `marks` say
   which step it was spent on. Verified in a browser against the dev stack; not in Electron here.
 
+**2026-09-22 — desktop 1.0.19 published, and an APK is now a release the instance can serve
+(ADR 0212).**
+
+**1.0.19 is out and verified through the real name.** It carries
+`https://note.example.org`, which is what it exists for: 1.0.18 was built for
+`note.cluster6.internal` and that name stopped answering with the move, so every installed app was
+one retyped address away from working. Built in Docker on the Windows box (first build here, so the
+Wine image came down cold), published with a one-day `releases:write` token, and checked the way
+ADR 0101 says to check — not that the command exited:
+
+- the feed at `/api/desktop/updates/win-x64/latest.yml` says `version: 1.0.19` with
+  `sha512 M8cfFsZ…XSBA==` and `size 131174905`, equal to the file on disk;
+- the installer downloaded **through the name** (not the API's port) came back 200 from
+  `192.0.2.51`, 131,174,905 bytes, and `cmp` says byte-identical to the build;
+- the three tokens minted today are revoked (`revokedAt` set — the list keeps revoked rows, which is
+  why they are still in it).
+
+**And `android` is a release platform**, so the same door works for a phone: protocol entry, a
+`0009` migration adding the value to `release_platform`, a `Smartphone` row in Settings → Downloads,
+and a publish script that now knows two *families* — the desktop app versioned by `package.json`,
+the Android app by `build.gradle.kts`, released independently because the row is keyed by
+(version, platform). `infra/docker/Dockerfile.android` builds the APK with nothing but Docker, the
+way the Wine image does for Windows; `npm run android:build` is the container and
+`android:package` the local toolchain, mirroring the desktop pair.
+
+**No APK was published, and the reason is worth carrying:** the deployed server is `v1.0.17`, whose
+`releasePlatforms` has four entries and whose `release_platform` enum has four values, so it answers
+`platform=android` with a 400. Publishing one needs this commit tagged on GitLab, built by the
+pipeline and applied — which this box cannot do (its only GitLab credential is the registry deploy
+token). The order is: push, tag, deploy, then publish.
+
+**The second thing it needs is a signing key**, and it is not a formality. Android upgrades a package
+in place only when the new APK carries the same key; with no `packages/android/app/signing.properties`
+the release variant falls back to the debug keystore, which a container generates fresh every build —
+so each artefact would refuse to install over the last and the person on the phone would have to
+uninstall, losing that device's offline copy. `scripts/build-android-docker.mjs` therefore builds
+debug and says so rather than producing a release-looking APK nobody can upgrade. The `keytool` line
+is in `packages/android/README.md`, and **that keystore has to be kept**.
+
+**A test had been red since the Android app landed**, and the gate said so:
+`desktop-image.test.ts` called every directory under `packages/` a workspace, and `packages/android`
+is a Gradle project npm has never heard of — so it demanded a COPY line no Dockerfile had, failing
+about an image that was perfectly correct. A workspace is a directory with a `package.json` in it.
+The container gate is otherwise as green as it gets here: typecheck, lint and format clean, and the
+only failures are the 30 DB-backed files with no Postgres in the image and the Berlin-timezone
+calendar test, both already written up above.
+
+**Not covered by that run, and worth saying:** the release service's own suites are among those 30.
+The upload path for `android` has been typechecked and nothing more.
+
+**2026-09-22, later — cluster6 on `v1.0.17`, and the instance delivers pushes.**
+
+Deployed from this box on the real name: 12 changed, 5 added, 0 destroyed; all twelve running
+digests compared against the registry's `v1.0.17` and **twelve of twelve match**; every pod
+`1/1 Running`, all five Jobs complete; `/api/health` `ok` and the shell 200 with `ssl_verify=0`.
+
+**This release did bring a schema change, and it was checked in the database rather than read off
+the Job's log** — `drizzle.__drizzle_migrations` is **9 rows** where it was 8, and
+`to_regclass('public.push_device')` and `push_key` both answer. That is `0008_push_devices.sql`, the
+first migration to reach a deployed instance since the 1.0.0 baseline.
+
+**Firebase is wired into the deployment, which it was not before.** The Android work landed with
+`FCM_SERVICE_ACCOUNT` in the server's config schema and nothing in `infra/tofu` that could set it,
+so a deployed instance could register devices and never send anything. Now:
+`fcm_service_account_file` (a path, read at plan time) or `fcm_service_account` (inline) →
+`FCM_SERVICE_ACCOUNT` in the `note-app` Secret → the server's environment through
+`local.app_secret_keys`, absent entirely when unset rather than set empty, the same rule
+`SECRETS_KEY` follows next to it. Verified end to end: `GET /api/push/devices` answers
+**`delivering: true`**, where a server with no credential answers `false` and still takes
+registrations.
+
+A file rather than a value in `terraform.tfvars`, and that is not a preference: a `.tfvars` file
+holds literals only — `file("…")` in one is a parse error — so an inline service account would have
+to be pasted into it on one line, escaped. `infra/tofu/fcm-service-account.json` is gitignored, and
+the apply reads it. A malformed one now fails the **plan**, by a precondition on the Secret naming
+the file, because the alternative is a server that throws inside a background job nobody is
+watching.
+
+**The two Firebase files are different files and go to different places**, which is easy to get
+wrong: `google-services.json` (Firebase console → project settings → your apps) belongs in
+`packages/android/app/` and is compiled into the APK; the admin SDK key (→ service accounts →
+generate new private key) is the server's and belongs nowhere near the repository. Both arrived in
+the repository root, untracked **and unignored** — one `git add .` from a committed private key.
+
+**Still not released, and both are blocked on this box rather than on the work:**
+
+- **Windows.** The published 1.0.18 is built for `https://note.cluster6.internal`, which stopped
+  answering with the move; every installed app needs its address retyped until a **1.0.19** built for
+  the real name is published. `npm run desktop:build` is a `docker build`, and no Docker daemon runs
+  on this workstation.
+- **Android.** There is no publishing path in the product at all, which is the part worth knowing:
+  `releasePlatforms` is `win-x64`, `linux-x64`, `mac-x64`, `mac-arm64`, and it is a **Postgres enum**
+  (`release_platform`) as well as a zod one — so hosting an APK on an instance is a migration, a
+  protocol change, a row in `DownloadsSection.vue` and a `--platform` the publish script accepts, not
+  a flag. And the APK itself cannot be built here: it needs the Android SDK, Gradle and `patchelf`,
+  and `scripts/build-android.mjs` runs `npm run -w @note/client build`, which is the one thing this
+  workstation must not do (npm 11.7.0, §5). It is a devbox job, and `npm run android:build` writes a
+  **debug** APK unless `--release` and `app/signing.properties` are there.
+
 **2026-09-22 — the Android app, pushes to phones, and metered sync everywhere (ADR 0211).**
 
 - `packages/android`: a WebView on the desktop app's core, run in Termux's Node inside the APK.
@@ -48,6 +147,127 @@ instead of the card. Checked in a real browser.
 **Still open, and the next thing to do:** the shell has no phone layout. The sidebar keeps its width,
 and at 390px it leaves the pane about 78px until it is closed (`Mod+B` or the logo). A narrow window
 wants it as a drawer over the panes.
+**2026-09-22 — cluster6 is on `https://note.example.org` again (ADR 0198, back in
+effect).**
+
+The probe above proved the routing, so the four values went back into `terraform.tfvars` and were
+applied from this box: `public_host`, `gateway_load_balancer_ip = 192.0.2.51`,
+`tls_secret_name = "note-tls"`, `tls_ca_secret_name = ""`. **5 changed, 5 added, 2 destroyed** — the
+Gateway and the three HTTPRoutes re-pointed, the server's `PUBLIC_ORIGIN` updated, the five
+bootstrap Jobs re-run, and the two destroyed are the cert-manager `Issuer` and `Certificate` that
+issued the self-signed pair. The database, the object store, the Deployments' images and both TLS
+Secrets were not in the plan.
+
+Verified: the Gateway holds `192.0.2.51`, both listeners carry the real name and the https one
+references `note-tls`; `/api/health` is `ok` and the shell is 200 with `ssl_verify_result=0` and no
+hosts-file entry; `http://` answers **301** to `https://`; `PUBLIC_ORIGIN` in the server's
+environment is the real name. And from off-site — the half this box cannot speak for —
+`/api/health` answers `ok` too. `192.0.2.12` is now unclaimed and refuses 443, which is exactly
+what it should do.
+
+**Switching back is four values and an apply, and it was left that way on purpose.**
+`infra/tofu/rollback-212.tfvars` is a verbatim copy of the old block (gitignored, and deliberately
+not `*.auto.tfvars`, which terraform would load). Three things make the path back cheap, and each
+was checked rather than hoped for: `.212` is unclaimed in the `external` pool again; the `note-ca`
+Secret is written by hand and no apply touches it; and `note-internal-tls` has **no
+ownerReferences**, so destroying its `Certificate` left the Secret in the cluster. An apply back
+therefore re-creates the Issuer from the _same_ CA and every machine that trusts `note-ca` still
+works. The `192.0.2.12 note.cluster6.internal` hosts entry stays for that reason.
+
+**What is now half-delivered, and it is the desktop app.** Every installer carries the address it
+was built for (ADR 0101), and the published **1.0.18 is built for `https://note.cluster6.internal`**
+— which as of this apply answers nothing. An installed app therefore cannot reach the instance until
+its server address is changed by hand, which the app allows, or until a **1.0.19** built for the
+real name is published. Not done here: `npm run desktop:build` needs a Docker daemon, and there was
+none running on this box. That is the one outstanding piece of this move.
+
+**2026-09-22 — 192.0.2.51 routes now, and `note.example.org` answers on it.**
+
+The 2026-09-20 entry below says the move back to `.212` was for routing broken _upstream of the
+cluster_, and that the real name is wanted again in the week of 2026-09-21 once that routing works.
+It works. Measured with a throwaway probe rather than by moving the instance: a one-replica
+unprivileged nginx in the `note` namespace, mounting the existing HARICA `note-tls` Secret — so the
+key was never copied anywhere — behind a `LoadBalancer` Service claiming `.251` out of the `external`
+MetalLB pool.
+
+- **TCP 80 and 443 both open** on `192.0.2.51` from this box, where an hour earlier neither was.
+- **`curl https://note.example.org/` is 200** with no `-k` and no hosts-file entry, so
+  real DNS and the system trust store. `openssl s_client` says `Verify return code: 0 (ok)`, the
+  chain is the leaf plus `GEANT TLS ECC 1`, ALPN negotiates `h2`, 66 ms.
+- **And from outside the university**, which is the half this box cannot speak for: the same URL
+  fetched from off-site came back with the probe's body and a timestamp of its own. The path that
+  was broken is the path that now works.
+
+Two things learned on the way, both already written down elsewhere in this repo and both worth
+having cost nothing twice. MetalLB refuses a Service carrying **both** `spec.loadBalancerIP` and the
+`metallb.universe.tf/loadBalancerIPs` annotation — `AllocationFailed`, the Service sits at
+`<pending>` while the pod is perfectly healthy, and `gateway.tf:64` says so in the same words. And
+ICMP is filtered for `.212` as much as for `.251`, so a ping proves nothing about either; the TCP
+test is the only one that means anything here.
+
+**The probe is not the instance**, and it holds `.251` while it exists — the Gateway cannot take
+that address until it is deleted:
+`kubectl -n note delete cm,deploy,svc -l note.probe/purpose=reachability-test`. The manifest is not
+in the repository — it is twenty lines of nginx and a Service — and nothing about it is in OpenTofu
+state, so an apply neither changes nor removes it.
+
+**What this unblocks, and what it does not.** Restoring the real name is the four values ADR 0198
+names — `public_host`, `gateway_load_balancer_ip`, `tls_secret_name = "note-tls"`,
+`tls_ca_secret_name = ""` — and an apply. It is **not** done here, because ADR 0101's rule comes with
+it: every installer carries the address it was built for, so the move needs a desktop **1.0.19**
+built for the real name and published, or every installed app is pointed at a name that stops
+answering. That is a release, not a redeploy, and it is the user's call to make.
+
+**2026-09-21, later still — cluster6 on `v1.0.16`.**
+
+Redeployed with `terraform -chdir=infra/tofu` from this box, after a `git pull` that brought the
+GitHub remote up to `d625fb1c`. The plan was the usual shape — **12 changed, 5 added, 0 destroyed**,
+the twelve Deployments re-pinned by digest plus the five per-version bootstrap Jobs, and nothing
+else: no Gateway, no TLS Secret, no Postgres, no namespace. All five `*-v1-0-16` Jobs completed;
+every pod is `1/1 Running` with **0 restarts**.
+
+Verified rather than assumed: all twelve running digests read back off the Deployments and compared
+against what the registry answers for `v1.0.16` — **twelve of twelve match**. `/api/health` is
+`{"status":"ok"}` and the shell is 200 on `https://note.cluster6.internal`.
+
+**No migration came with it**, checked in the database and not from the Job's log:
+`drizzle.__drizzle_migrations` is still **8 rows** with the newest at 2026-09-17 15:43, the
+`0000_init` + `0001`–`0007` this checkout carries. Consistent with the source: nothing under
+`packages/server/drizzle` changed between `f90eb2a0` (what `v1.0.15` was built from) and
+`origin/main`.
+
+**No desktop build.** No commit in that same range touches `packages/desktop`, `preload.cjs` or
+either `native-contract.ts`, so an installer would carry the main process already published; the
+contract agrees — the shell still emits `"contract": 3` (build `77641b95035803b4`) and 1.0.18
+declares 5, so nothing is refused.
+
+**What was not established: which commit `v1.0.16` was built from.** The releases are cut on GitLab
+and this checkout has no credential for that repository (the v1.0.14 entry below has the whole of
+it); the usual fallback — reading `org.opencontainers.image.revision` off the image config blob in
+the registry — was refused by this session's tooling, so the tag's source is inferred from the
+range and not read. It is the one thing in this entry that is not measured.
+
+No gate was run: the user asked for the redeploy and nothing else, and the only tracked change is
+this file. `infra/tofu/terraform.tfvars` now says `image_tag = "v1.0.16"` and is gitignored.
+
+**The mail repair is in this release, and it is still not finished — for a second reason.** The
+entry below says `f6df80bf` and `8add4ca9` were fixed but unreleased; `v1.0.16` carries them, and the
+service log proves it: `dated 24 conversation(s) by the mail in them` at 22:22:35 — exactly the 24
+that entry counted — and `dated 17 link(s); more to do on the next pass` two seconds later. The loop
+of 200 identical writes a minute is gone. But the link repair then said `dated 0 link(s); more to do on the next pass` at 22:23, 22:24
+and 22:25, and will go on saying it once a minute for ever.
+
+`mendLinkDates` (`packages/plugins/mail/service/mirror.ts:1886`) counts its budget in **targets
+inspected**, not in work owed: `looked += 1` happens for every entry of the map before anything
+checks whether its pointers need dating. The map holds _every_ link in the account — 223 of them by
+the user's own query, of which 38 were undated — and `MENDED_PER_PASS` is 200. So each pass walks
+the same first 200 targets in the same insertion order, finds them all dated already, exhausts the
+budget, returns `false`, and never reaches the tail where the remaining undated links are. 200
+`getContainer` reads a minute, no writes, no progress, and the mark never set.
+
+Two shapes of fix, and either works: count the budget against targets that actually needed a write,
+or carry a cursor so the next pass resumes past where the last one stopped. **Not fixed here** — the
+ask was the redeploy, and a code change needs the container gate and a release to reach the cluster.
 
 **2026-09-21, evening — mail still out of order on cluster6; fixed, not yet released.**
 

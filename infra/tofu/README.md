@@ -371,14 +371,20 @@ intermediate** — a leaf alone validates only where `GEANT TLS ECC 1` is alread
 
 Nothing renews it.
 
-**As of 2026-09-20 this is the decision and not the deployment.** An apply from the other workstation
-on 2026-09-18 put cluster6 back on `192.0.2.12` and `note.cluster6.internal` — the section below,
-which was written as the answer for an instance with no DNS name, is once again what cluster6 itself
-does, and the values in `terraform.tfvars` here are those. The HARICA Secret is untouched in the
-cluster and DNS still points the real name at .251, which no Service claims — and which does not
-route at the moment, which is what the move back was for. The switch is wanted again in the week of
-2026-09-21; until then .212 is the address on purpose. Restoring it is the four values in the
-paragraph above and an apply. `docs/STATUS.md` has the state of it.
+**In effect again since 2026-09-22, after eleven days of not being.** An apply from the other
+workstation on 2026-09-18 had put cluster6 back on `192.0.2.12` and `note.cluster6.internal`,
+because .251 did not route past the cluster; the section below — written as the answer for an
+instance with no DNS name — was what cluster6 itself did for those days. The routing was fixed
+upstream, measured with a throwaway nginx claiming .251 rather than by moving the instance to find
+out (`docs/STATUS.md`, 2026-09-22), and the four values above were restored.
+
+**Going back is kept cheap, deliberately.** `infra/tofu/rollback-212.tfvars` on the applying
+workstation is a verbatim copy of the old block; it is four values and an apply. What makes that
+work is worth knowing rather than rediscovering: `.212` is simply unclaimed in the `external` pool
+again, the `note-ca` Secret is written by hand and no apply touches it, and `note-internal-tls` has
+no ownerReferences — so destroying its cert-manager `Certificate` leaves the Secret in place and an
+apply back re-issues under the **same** CA, which every machine that already trusts it still
+accepts. Keep the `192.0.2.12 note.cluster6.internal` hosts entry for the same reason.
 
 ### Serving on an address, with a CA of the instance's own
 

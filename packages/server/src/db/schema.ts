@@ -1627,7 +1627,7 @@ export const apiTokens = pgTable(
 
 export type ApiTokenRow = typeof apiTokens.$inferSelect;
 
-export const releasePlatform = pgEnum("release_platform", ["win-x64", "linux-x64", "mac-x64", "mac-arm64"]);
+export const releasePlatform = pgEnum("release_platform", ["win-x64", "linux-x64", "mac-x64", "mac-arm64", "android"]);
 
 /**
  * Desktop installers this instance serves (ADR 0101).

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -34,16 +34,25 @@ function workspaces(): string[] {
     const plugins = readdirSync(new URL("../../plugins", import.meta.url), { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => `packages/plugins/${entry.name}`);
-    return [...packages, ...plugins].sort();
+    // **A directory under `packages/` is not a workspace; one with a `package.json` in it is.**
+    // `packages/android` is a Gradle project that npm has never heard of, and reading the tree
+    // without this made that directory a workspace nobody had a COPY line for — this test failing
+    // about an image that was perfectly correct, which is the worst shape a guard can take.
+    return [...packages, ...plugins].filter((workspace) => existsSync(`${root}${workspace}/package.json`)).sort();
 }
 
-describe.each(["infra/docker/Dockerfile", "infra/docker/Dockerfile.desktop"])("%s", (path) => {
-    it("copies a package.json for every workspace", () => {
-        const dockerfile = readFileSync(`${root}${path}`, "utf8");
-        const copied = new Set(
-            [...dockerfile.matchAll(/^COPY (packages\/[\w-]+(?:\/[\w-]+)?)\/package\.json/gm)].map((match) => match[1]!)
-        );
-        const missing = workspaces().filter((workspace) => !copied.has(workspace));
-        expect(missing, `add a COPY line to ${path} for: ${missing.join(", ")}`).toEqual([]);
-    });
-});
+describe.each(["infra/docker/Dockerfile", "infra/docker/Dockerfile.desktop", "infra/docker/Dockerfile.android"])(
+    "%s",
+    (path) => {
+        it("copies a package.json for every workspace", () => {
+            const dockerfile = readFileSync(`${root}${path}`, "utf8");
+            const copied = new Set(
+                [...dockerfile.matchAll(/^COPY (packages\/[\w-]+(?:\/[\w-]+)?)\/package\.json/gm)].map(
+                    (match) => match[1]!
+                )
+            );
+            const missing = workspaces().filter((workspace) => !copied.has(workspace));
+            expect(missing, `add a COPY line to ${path} for: ${missing.join(", ")}`).toEqual([]);
+        });
+    }
+);

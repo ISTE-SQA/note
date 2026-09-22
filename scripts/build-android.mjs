@@ -4,9 +4,13 @@
  * checkout** (`NOTE_APK_OUT` to put it elsewhere), and `dist/android/`, where the same file is kept
  * under its version as well.
  *
- *   npm run android:build              # debug APK, both ABIs (a phone and an x86_64 emulator)
- *   npm run android:build -- --release # release APK, signed by packages/android/app/signing.properties
- *   npm run android:build -- --skip-build   # reuse the dist the last `npm run build` made
+ *   npm run android:package              # debug APK, both ABIs (a phone and an x86_64 emulator)
+ *   npm run android:package -- --release # release APK, signed by packages/android/app/signing.properties
+ *   npm run android:package -- --skip-build   # reuse the dist the last `npm run build` made
+ *
+ * **This is the build for a machine that has the tools.** `npm run android:build` is the same thing
+ * in a container (ADR 0212), which is what a workstation with only Docker runs — and what runs this
+ * script, inside the image, once the workspace is built.
  *
  * Needs the Android SDK (`ANDROID_HOME`, or ~/android-sdk), a JDK 17+, patchelf, and the tunnel's
  * Android builds (`node packages/desktop/scripts/tunnel.mjs android-arm64 android-x64`, which this runs

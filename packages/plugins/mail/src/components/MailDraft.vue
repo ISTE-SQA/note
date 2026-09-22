@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
+import AddressField, { type AddressSuggestion } from "./AddressField.vue";
 import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
 import { parseAddresses } from "../lib/compose";
 import type { ContainerContext } from "@note/plugin-api";
@@ -174,11 +175,14 @@ onBeforeUnmount(() => release?.());
  * pointed at another one does not carry the last one's pointer into it.
  */
 let upstream: Record<string, unknown> = {};
+/** The account this draft is filed under, looked up on the first suggestion asked for; see {@link suggest}. */
+let account: Promise<Container | undefined> | undefined;
 
 watch(
     () => props.draft.id,
     async (id) => {
         upstream = {};
+        account = undefined;
         fields.value = readDraft(props.draft);
         toField.value = fields.value.to.join(", ");
         ccField.value = fields.value.cc.join(", ");
@@ -238,6 +242,29 @@ watch(
 
 function sameList(left: string[], right: string[]): boolean {
     return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
+/**
+ * Who the To and Cc lines offer: the people this draft's own account has corresponded with.
+ *
+ * That account and nobody else's, because the mail leaves from it — offering the work mailbox's
+ * correspondents in a private draft is how a mail goes to the wrong Anna. The account is looked up
+ * once, on the first letter typed, and a draft outside any account (one the agent filed oddly)
+ * simply offers nothing.
+ */
+async function suggest(query: string): Promise<AddressSuggestion[]> {
+    account ??= ancestorOfType(props.ctx, props.draft, "mail-account").catch(() => undefined);
+    const found = await account;
+    if (!found) {
+        return [];
+    }
+    const answer = (await props.ctx.rpc({
+        containerId: found.id,
+        action: "contacts",
+        payload: { query, limit: 8 },
+        permission: "view"
+    })) as { contacts?: AddressSuggestion[] } | undefined;
+    return answer?.contacts ?? [];
 }
 
 // --- the headers, which are configuration and are written as they are typed ------------------------
@@ -575,14 +602,13 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
 
             <label class="flex w-full items-center gap-2">
                 <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">To</span>
-                <Input
+                <AddressField
                     v-model="toField"
-                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                    type="text"
-                    autocomplete="off"
+                    label="To"
                     placeholder="somebody@example.com"
+                    :suggest="suggest"
                     :readonly="!canEdit"
-                    @input="scheduleHeaders"
+                    @edit="scheduleHeaders"
                 />
                 <Button v-if="!showCc && canEdit" variant="ghost" size="sm" type="button" @click="showCc = true">
                     Cc
@@ -590,13 +616,12 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
             </label>
             <label v-if="showCc" class="flex w-full items-center gap-2">
                 <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">Cc</span>
-                <Input
+                <AddressField
                     v-model="ccField"
-                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                    type="text"
-                    autocomplete="off"
+                    label="Cc"
+                    :suggest="suggest"
                     :readonly="!canEdit"
-                    @input="scheduleHeaders"
+                    @edit="scheduleHeaders"
                 />
             </label>
             <label class="flex w-full items-center gap-2">

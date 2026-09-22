@@ -2,6 +2,56 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-22 — desktop 1.0.19 published, and an APK is now a release the instance can serve
+(ADR 0212).**
+
+**1.0.19 is out and verified through the real name.** It carries
+`https://note.example.org`, which is what it exists for: 1.0.18 was built for
+`note.cluster6.internal` and that name stopped answering with the move, so every installed app was
+one retyped address away from working. Built in Docker on the Windows box (first build here, so the
+Wine image came down cold), published with a one-day `releases:write` token, and checked the way
+ADR 0101 says to check — not that the command exited:
+
+- the feed at `/api/desktop/updates/win-x64/latest.yml` says `version: 1.0.19` with
+  `sha512 M8cfFsZ…XSBA==` and `size 131174905`, equal to the file on disk;
+- the installer downloaded **through the name** (not the API's port) came back 200 from
+  `192.0.2.51`, 131,174,905 bytes, and `cmp` says byte-identical to the build;
+- the three tokens minted today are revoked (`revokedAt` set — the list keeps revoked rows, which is
+  why they are still in it).
+
+**And `android` is a release platform**, so the same door works for a phone: protocol entry, a
+`0009` migration adding the value to `release_platform`, a `Smartphone` row in Settings → Downloads,
+and a publish script that now knows two *families* — the desktop app versioned by `package.json`,
+the Android app by `build.gradle.kts`, released independently because the row is keyed by
+(version, platform). `infra/docker/Dockerfile.android` builds the APK with nothing but Docker, the
+way the Wine image does for Windows; `npm run android:build` is the container and
+`android:package` the local toolchain, mirroring the desktop pair.
+
+**No APK was published, and the reason is worth carrying:** the deployed server is `v1.0.17`, whose
+`releasePlatforms` has four entries and whose `release_platform` enum has four values, so it answers
+`platform=android` with a 400. Publishing one needs this commit tagged on GitLab, built by the
+pipeline and applied — which this box cannot do (its only GitLab credential is the registry deploy
+token). The order is: push, tag, deploy, then publish.
+
+**The second thing it needs is a signing key**, and it is not a formality. Android upgrades a package
+in place only when the new APK carries the same key; with no `packages/android/app/signing.properties`
+the release variant falls back to the debug keystore, which a container generates fresh every build —
+so each artefact would refuse to install over the last and the person on the phone would have to
+uninstall, losing that device's offline copy. `scripts/build-android-docker.mjs` therefore builds
+debug and says so rather than producing a release-looking APK nobody can upgrade. The `keytool` line
+is in `packages/android/README.md`, and **that keystore has to be kept**.
+
+**A test had been red since the Android app landed**, and the gate said so:
+`desktop-image.test.ts` called every directory under `packages/` a workspace, and `packages/android`
+is a Gradle project npm has never heard of — so it demanded a COPY line no Dockerfile had, failing
+about an image that was perfectly correct. A workspace is a directory with a `package.json` in it.
+The container gate is otherwise as green as it gets here: typecheck, lint and format clean, and the
+only failures are the 30 DB-backed files with no Postgres in the image and the Berlin-timezone
+calendar test, both already written up above.
+
+**Not covered by that run, and worth saying:** the release service's own suites are among those 30.
+The upload path for `android` has been typechecked and nothing more.
+
 **2026-09-22, later — cluster6 on `v1.0.17`, and the instance delivers pushes.**
 
 Deployed from this box on the real name: 12 changed, 5 added, 0 destroyed; all twelve running

@@ -716,7 +716,11 @@
     inset: 0;
     background: rgb(0 0 0 / 0.45);
     pointer-events: auto;
-    animation: note-phone-dim-in 200ms ease;
+    /*
+     * **Not animated.** A fade here flickered: shown, gone, then fading back. With no fill mode the
+     * dim was at its final opacity until the animation started, and a compositor starts an opacity
+     * animation a frame late — so one frame of the whole dim, then 0, then the fade.
+     */
 }
 
 [data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet,
@@ -764,13 +768,8 @@
     --tw-exit-translate-y: 100%;
     --tw-animation-duration: 200ms;
     --tw-ease: cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-/* The dim comes up with the panel rather than being there a frame before it. */
-@keyframes note-phone-dim-in {
-    from {
-        opacity: 0;
-    }
+    /* Below the edge from the first frame, not in place for one frame before the slide starts. */
+    --tw-animation-fill-mode: both;
 }
 
 /*

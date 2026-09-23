@@ -14,9 +14,13 @@ import type { Container } from "@note/protocol";
  * is authorised by container type and has no user to be, so the only honest scope is the subtree the
  * caller named and the platform checked.
  *
- * It is cached, because the walk is one request per folder and per thread. Five minutes: long enough
- * that typing a name does not re-read the mailbox, short enough that somebody who has just arrived in
- * the inbox is findable while you are still thinking about them.
+ * It is cached, because the walk is one request per folder and per thread — thousands of them in a
+ * real mailbox, which was minutes. That is what made the composer's To line look like no autocomplete
+ * at all: the book expired every five minutes, the first letter typed after that started a walk, every
+ * further letter started another, and the suggestions arrived after the address had been typed out in
+ * full. Now one walk runs at a time per account, threads are read eight at once, an old book is
+ * answered from while the next one is walked behind it, and the mirror adds each message it files
+ * ({@link noteMessage}) so the book is current without being walked at all.
  */
 
 export interface Correspondent {
@@ -28,18 +32,37 @@ export interface Correspondent {
     lastSeen: string;
 }
 
+interface Seen extends Correspondent {
+    count: number;
+    wrote: boolean;
+}
+
 interface Book {
     builtAt: number;
     /** Whether the walk stopped at its cap, so the caller can say so rather than imply completeness. */
     capped: boolean;
-    entries: Correspondent[];
+    own: Set<string>;
+    found: Map<string, Seen>;
+    /** `found`, sorted most recent first — rebuilt only after something was added. */
+    sorted?: Correspondent[];
 }
 
-const ttlMs = 5 * 60 * 1000;
+/**
+ * How long a book is answered from before it is walked again **in the background**.
+ *
+ * The mirror adds to a book as it files each message (see {@link noteMessage}), so a book does not go
+ * stale the way it did when five minutes was the only thing keeping it current. The re-walk is for what
+ * the mirror does not see: a message deleted upstream, one moved between accounts.
+ */
+const ttlMs = 60 * 60 * 1000;
 /** A bound on one walk. A mailbox larger than this answers from its most recent thirty thousand. */
 const maxMessages = 30_000;
+/** Threads read at once. A walk of a real mailbox is thousands of them, one listing each. */
+const walkConcurrency = 8;
 
 const books = new Map<string, Book>();
+/** Walks in flight, so a person typing five letters into a cold composer starts one walk, not five. */
+const building = new Map<string, Promise<Book>>();
 
 function text(container: Container, key: string): string {
     const config = (container.config as Record<string, unknown> | null) ?? {};
@@ -82,96 +105,139 @@ async function build(client: PluginServiceClient, account: Container): Promise<B
             .map((value) => value.trim().toLowerCase())
             .filter((value) => value.includes("@"))
     );
-
-    const found = new Map<string, Correspondent & { count: number; wrote: boolean }>();
+    const book: Book = { builtAt: Date.now(), capped: false, own, found: new Map() };
     let seen = 0;
-    let capped = false;
 
-    const note = (raw: string, at: string, incoming: boolean): void => {
-        const parsed = parseAddress(raw);
-        if (!parsed || own.has(parsed.address)) {
-            return;
+    const take = (message: Container): boolean => {
+        if (seen >= maxMessages) {
+            book.capped = true;
+            return false;
         }
-        const existing = found.get(parsed.address);
-        if (!existing) {
-            found.set(parsed.address, {
-                address: parsed.address,
-                name: parsed.name,
-                detail: "",
-                lastSeen: at,
-                count: 1,
-                wrote: incoming
-            });
-            return;
-        }
-        existing.count++;
-        existing.wrote ||= incoming;
-        // The name from the most recent mail wins: people change how they sign their mail, and the
-        // current spelling is the one to show.
-        if (parsed.name && at >= existing.lastSeen) {
-            existing.name = parsed.name;
-        }
-        if (at > existing.lastSeen) {
-            existing.lastSeen = at;
-        }
+        seen++;
+        readMessage(book, message);
+        return true;
     };
 
-    const readMessage = (message: Container): void => {
-        const at = text(message, "date");
-        note(`${text(message, "fromName")} <${text(message, "from")}>`, at, true);
-        for (const address of [...list(message, "to"), ...list(message, "cc")]) {
-            note(address, at, false);
-        }
-    };
-
-    for await (const folder of client.iterateChildren(account.id)) {
-        if (folder.type !== "mail-folder" || capped) {
+    for await (const folder of client.iterateChildren(account.id, { limit: 500 })) {
+        if (folder.type !== "mail-folder" || book.capped) {
             continue;
         }
-        for await (const child of client.iterateChildren(folder.id)) {
-            if (seen >= maxMessages) {
-                capped = true;
-                break;
-            }
+        const threads: string[] = [];
+        for await (const child of client.iterateChildren(folder.id, { limit: 500 })) {
             if (child.type === "mail-message") {
-                seen++;
-                readMessage(child);
-                continue;
-            }
-            if (child.type !== "mail-thread") {
-                continue;
-            }
-            for await (const message of client.iterateChildren(child.id)) {
-                if (seen >= maxMessages) {
-                    capped = true;
+                if (!take(child)) {
                     break;
                 }
-                if (message.type === "mail-message") {
-                    seen++;
-                    readMessage(message);
-                }
+            } else if (child.type === "mail-thread") {
+                threads.push(child.id);
             }
         }
+        // One listing per thread is what makes a walk slow, and they are independent of each other.
+        let next = 0;
+        const worker = async (): Promise<void> => {
+            while (next < threads.length && !book.capped) {
+                const thread = threads[next++]!;
+                for await (const message of client.iterateChildren(thread, { limit: 500 })) {
+                    if (message.type === "mail-message" && !take(message)) {
+                        break;
+                    }
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(walkConcurrency, threads.length) }, worker));
     }
+    return book;
+}
 
-    const entries = [...found.values()]
+/** Adds one message's addresses to a book. */
+function readMessage(book: Book, message: Container): void {
+    const at = text(message, "date");
+    note(book, `${text(message, "fromName")} <${text(message, "from")}>`, at, true);
+    for (const address of [...list(message, "to"), ...list(message, "cc")]) {
+        note(book, address, at, false);
+    }
+}
+
+function note(book: Book, raw: string, at: string, incoming: boolean): void {
+    const parsed = parseAddress(raw);
+    if (!parsed || book.own.has(parsed.address)) {
+        return;
+    }
+    book.sorted = undefined;
+    const existing = book.found.get(parsed.address);
+    if (!existing) {
+        book.found.set(parsed.address, {
+            address: parsed.address,
+            name: parsed.name,
+            detail: "",
+            lastSeen: at,
+            count: 1,
+            wrote: incoming
+        });
+        return;
+    }
+    existing.count++;
+    existing.wrote ||= incoming;
+    // The name from the most recent mail wins: people change how they sign their mail, and the
+    // current spelling is the one to show.
+    if (parsed.name && at >= existing.lastSeen) {
+        existing.name = parsed.name;
+    }
+    if (at > existing.lastSeen) {
+        existing.lastSeen = at;
+    }
+}
+
+function entriesOf(book: Book): Correspondent[] {
+    book.sorted ??= [...book.found.values()]
         .map(({ count, wrote, ...rest }) => ({
             ...rest,
             detail: `${count} message${count === 1 ? "" : "s"}${wrote ? "" : " · written to"}`
         }))
         .sort((left, right) => right.lastSeen.localeCompare(left.lastSeen));
-
-    return { builtAt: Date.now(), capped, entries };
+    return book.sorted;
 }
 
+/**
+ * A message the mirror has just filed, added to its account's book if there is one.
+ *
+ * What keeps a book current between walks: a reply that arrived a minute ago is somebody you can
+ * write back to now, not in an hour. An account nobody has asked about has no book and gains none.
+ */
+export function noteMessage(accountId: string, message: Container): void {
+    const book = books.get(accountId);
+    if (book) {
+        readMessage(book, message);
+    }
+}
+
+function walk(client: PluginServiceClient, account: Container): Promise<Book> {
+    let running = building.get(account.id);
+    if (!running) {
+        running = build(client, account)
+            .then((book) => {
+                books.set(account.id, book);
+                return book;
+            })
+            .finally(() => building.delete(account.id));
+        building.set(account.id, running);
+    }
+    return running;
+}
+
+/**
+ * The book for an account: the one held, even if it is old — walked again behind the answer — or,
+ * the first time, the walk everybody asking waits on together.
+ */
 async function bookFor(client: PluginServiceClient, account: Container): Promise<Book> {
     const cached = books.get(account.id);
-    if (cached && Date.now() - cached.builtAt < ttlMs) {
+    if (cached) {
+        if (Date.now() - cached.builtAt >= ttlMs) {
+            void walk(client, account).catch(() => undefined);
+        }
         return cached;
     }
-    const book = await build(client, account);
-    books.set(account.id, book);
-    return book;
+    return walk(client, account);
 }
 
 /**
@@ -189,8 +255,9 @@ export async function searchContacts(
 ): Promise<{ contacts: Correspondent[]; capped: boolean }> {
     const book = await bookFor(client, account);
     const needle = query.trim().toLowerCase();
+    const entries = entriesOf(book);
     const matching = needle
-        ? book.entries.filter((entry) => entry.address.includes(needle) || entry.name.toLowerCase().includes(needle))
-        : book.entries;
+        ? entries.filter((entry) => entry.address.includes(needle) || entry.name.toLowerCase().includes(needle))
+        : entries;
     return { contacts: matching.slice(0, limit), capped: book.capped };
 }

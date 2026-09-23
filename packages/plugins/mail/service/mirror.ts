@@ -1,6 +1,7 @@
 import type { Container } from "@note/protocol";
 import { WarnOnce } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
+import { noteMessage } from "./contacts.js";
 import { DraftIndex } from "./drafts.js";
 import { ImapMailProvider } from "./imap.js";
 // Shared with the browser half deliberately: the mirror computes a preview when a mail arrives, and
@@ -2475,6 +2476,8 @@ export class MailMirror {
         await this.storeHtml(container, message);
         await this.storeAttachments(container, message);
         await this.announce(container, message, path, account);
+        // Whoever it was from or to is somebody the composer can offer now, not after the next walk.
+        noteMessage(account.id, container);
         return container;
     }
 

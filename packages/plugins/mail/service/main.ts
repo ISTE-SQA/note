@@ -822,7 +822,8 @@ const rpc = serveRpc({
             if (account.type !== "mail-account") {
                 throw new Error("contacts must be called on a mail account");
             }
-            const limit = Math.min(Math.max(payload.limit ?? 8, 1), 50);
+            // Up to the composer's whole book (`src/lib/address-book.ts`), which it searches itself.
+            const limit = Math.min(Math.max(payload.limit ?? 8, 1), 500);
             const answer = await searchContacts(service.client, account, payload.query ?? "", limit);
             if (answer.capped) {
                 logger.warn(`the address book of ${account.title} stopped at its cap; older mail was not read`);

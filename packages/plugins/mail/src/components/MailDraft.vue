@@ -2,6 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import AddressField, { type AddressSuggestion } from "./AddressField.vue";
+import { addressBook, searchBook, suggestionCount } from "../lib/address-book";
 import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
 import { parseAddresses } from "../lib/compose";
 import type { ContainerContext } from "@note/plugin-api";
@@ -190,6 +191,9 @@ watch(
         ccField.value = fields.value.cc.join(", ");
         subjectField.value = fields.value.subject;
         showCc.value = fields.value.cc.length > 0;
+        // The address book, fetched while the person is still deciding what to write, so the first
+        // letter typed into To is answered from the window rather than from a round trip.
+        void suggest("").catch(() => undefined);
         const opened = await props.ctx.document(id);
         await opened.ready;
         handle.value = opened;
@@ -253,6 +257,11 @@ function sameList(left: string[], right: string[]): boolean {
  * correspondents in a private draft is how a mail goes to the wrong Anna. The account is looked up
  * once, on the first letter typed, and a draft outside any account (one the agent filed oddly)
  * simply offers nothing.
+ *
+ * **The book is fetched once and searched here** ({@link addressBook}), rather than asked for again on
+ * every letter: a suggestion has to keep up with typing, which a round trip per keystroke on a phone
+ * does not, and the whole book is a few kilobytes. The service is asked with the query only when the
+ * book it sent was cut short and does not have enough here.
  */
 async function suggest(query: string): Promise<AddressSuggestion[]> {
     account ??= ancestorOfType(props.ctx, props.draft, "mail-account").catch(() => undefined);
@@ -260,13 +269,18 @@ async function suggest(query: string): Promise<AddressSuggestion[]> {
     if (!found) {
         return [];
     }
+    const book = await addressBook(props.ctx, found.id);
+    const matches = searchBook(book.entries, query, suggestionCount);
+    if (matches.length >= suggestionCount || !book.capped) {
+        return matches;
+    }
     const answer = (await props.ctx.rpc({
         containerId: found.id,
         action: "contacts",
-        payload: { query, limit: 8 },
+        payload: { query, limit: suggestionCount },
         permission: "view"
     })) as { contacts?: AddressSuggestion[] } | undefined;
-    return answer?.contacts ?? [];
+    return answer?.contacts ?? matches;
 }
 
 // --- the headers, which are configuration and are written as they are typed ------------------------

@@ -23,6 +23,38 @@ const props = defineProps<{ ctx: ContainerContext }>();
 
 const info = computed(() => readMessage(props.ctx.container.value));
 const room = shallowRef<Container>();
+
+/**
+ * The room this view is being read in, when it is embedded in one: the nearest `data-chat-room`
+ * outside it (`Conversation`), found by walking out from the shadow host it is mounted in and across
+ * every shadow root in the way — a quote in the transcript is one root down, one in a thread or the
+ * composer two or three.
+ *
+ * A message quoted in its own room does not say "in #general" under the header that already says so;
+ * one quoted in another room, or in a document, still does.
+ */
+function readIn(): string | undefined {
+    let node: Node | null = props.ctx.root.host;
+    for (let steps = 0; node && steps < 200; steps += 1) {
+        if (node instanceof ShadowRoot) {
+            node = node.host;
+            continue;
+        }
+        if (!(node instanceof HTMLElement)) {
+            return undefined;
+        }
+        const id = node.dataset.chatRoom;
+        if (id) {
+            return id;
+        }
+        // `getRootNode()` of a detached element is that element: stop rather than spin.
+        const next: Node = node.parentElement ?? node.getRootNode();
+        node = next === node ? null : next;
+    }
+    return undefined;
+}
+const readHere = ref<string>();
+const roomShown = computed(() => (room.value && room.value.id !== readHere.value ? room.value : undefined));
 const server = shallowRef<Container>();
 const body = ref("");
 /** The server's people, so a mention in this message is a name that opens a card, as in the room. */
@@ -102,6 +134,7 @@ async function loadPeople(owner: Container): Promise<void> {
 }
 
 onMounted(async () => {
+    readHere.value = readIn();
     void readBody();
     let current: Container | undefined = props.ctx.container.value;
     try {
@@ -123,6 +156,9 @@ onMounted(async () => {
         // The message is already drawn; the room and the faces are what a failed walk costs.
         props.ctx.log.debug("could not walk up from a message", { error: String(error) });
     } finally {
+        // Again, now that the room is known: a host can attach its element to the page after the
+        // embed has been mounted into it, and at mount time there was nothing outside to find.
+        readHere.value = readIn();
         walked.value = true;
     }
 });
@@ -179,13 +215,13 @@ onMounted(async () => {
                     with the text it sits in; a margin belongs on a control that is on its own line.
                 -->
                 <button
-                    v-if="room"
+                    v-if="roomShown"
                     class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none px-[0.4rem] py-[0.1rem] text-[0.8125rem] whitespace-nowrap text-primary hover:bg-accent"
                     type="button"
-                    :data-tip="`Open ${room.title}`"
-                    @click="ctx.ui.open(room!.id)"
+                    :data-tip="`Open ${roomShown.title}`"
+                    @click="ctx.ui.open(roomShown!.id)"
                 >
-                    in {{ room.title }}
+                    in {{ roomShown.title }}
                 </button>
             </p>
             <!-- A quote inside a quote: there is no transcript here to scroll, so the way to it is

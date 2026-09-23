@@ -2469,12 +2469,15 @@ defineExpose({
 <template>
     <!-- `relative` is load-bearing: the right-click menu is positioned inside this element, and this
          is the one box that contains both the transcript and the thread panel without being a
-         scroller — a menu opened inside either of those would be clipped by it. -->
+         scroller — a menu opened inside either of those would be clipped by it.
+         `data-chat-room` is how a message embedded anywhere in here — a quote, the thread, the
+         composer — learns it is being read in its own room (`MessageView`). -->
     <div
         ref="view"
         class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
         :style="composerCeiling"
         data-slot="chat-conversation"
+        :data-chat-room="roomId"
         @dragover="overDrop"
         @drop="onDrop($event, 'room')"
     >

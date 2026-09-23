@@ -218,10 +218,44 @@ export async function revealIn(
     // `passive`, because none of these is being prevented — this only listens for the reader having
     // an opinion. On the viewport rather than the window: a scroll somewhere else in the shell is not
     // this reader disagreeing with this scroller.
+    //
+    // The scroll area's root rather than the bare viewport where there is one, because its scrollbar
+    // is the viewport's *sibling*: a drag on the thumb never reached a listener on the viewport.
     const gestures = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-    for (const gesture of gestures) {
-        viewport.addEventListener(gesture, surrender, { passive: true });
-    }
+    const listening: EventTarget[] = [];
+    const listen = (target: EventTarget): void => {
+        for (const gesture of gestures) {
+            target.addEventListener(gesture, surrender, { passive: true });
+        }
+        listening.push(target);
+    };
+    listen(viewport.closest("[data-slot=scroll-area]") ?? viewport);
+
+    /**
+     * **A frame in the scroller swallows the gesture.** A mail's original is drawn in a frame of its
+     * own (`MailHtmlView.vue`), sized to its content so it never scrolls — a wheel over it chains out
+     * and scrolls this viewport, but the `wheel` and `touchstart` were dispatched in the *frame's*
+     * document and never reached the listeners above. The loop took the reader's scroll for the layout
+     * moving and put the target back, every frame, for as long as it kept watching: "for a few seconds
+     * after opening a thread the scroll just jitters and jumps back". So every same-origin frame inside
+     * is listened to as well, re-checked each pass because frames mount and replace their documents
+     * while the thread draws. A cross-origin frame cannot be listened to and is simply skipped.
+     */
+    const heard = new WeakSet<Document>();
+    const listenToFrames = (): void => {
+        for (const frame of viewport.querySelectorAll("iframe")) {
+            let inner: Document | null = null;
+            try {
+                inner = frame.contentDocument;
+            } catch {
+                inner = null;
+            }
+            if (inner && !heard.has(inner)) {
+                heard.add(inner);
+                listen(inner);
+            }
+        }
+    };
 
     try {
         const started = Date.now();
@@ -232,6 +266,7 @@ export async function revealIn(
         let content = -1;
 
         while (Date.now() < deadline && !takenOver && !mine.retired) {
+            listenToFrames();
             const element = find();
             // Re-checked after `find`, not only at the top of the loop: the reader's gesture — or a
             // click on the next result — can land at any point, and one more correction after that is
@@ -270,8 +305,10 @@ export async function revealIn(
         // scrolled on from there. Only never finding it is a failure.
         return found;
     } finally {
-        for (const gesture of gestures) {
-            viewport.removeEventListener(gesture, surrender);
+        for (const target of listening) {
+            for (const gesture of gestures) {
+                target.removeEventListener(gesture, surrender);
+            }
         }
         if (settling.get(viewport) === mine) {
             settling.delete(viewport);

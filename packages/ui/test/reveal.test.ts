@@ -42,6 +42,38 @@ class FakeViewport {
             handler({});
         }
     }
+
+    /** Frames drawn inside the scroller — a mail's original, each with a document of its own. */
+    readonly frames: { contentDocument: FakeDocument }[] = [];
+
+    querySelectorAll(): { contentDocument: FakeDocument }[] {
+        return this.frames;
+    }
+
+    closest(): null {
+        return null;
+    }
+}
+
+/** A frame's document: somewhere a gesture can land that the scroller itself never hears. */
+class FakeDocument {
+    readonly listeners = new Map<string, Set<(event: unknown) => void>>();
+
+    addEventListener(name: string, handler: (event: unknown) => void): void {
+        const set = this.listeners.get(name) ?? new Set();
+        set.add(handler);
+        this.listeners.set(name, set);
+    }
+
+    removeEventListener(name: string, handler: (event: unknown) => void): void {
+        this.listeners.get(name)?.delete(handler);
+    }
+
+    gesture(name: string): void {
+        for (const handler of this.listeners.get(name) ?? []) {
+            handler({});
+        }
+    }
 }
 
 /** A row at `offset` within that scroller's content. */
@@ -209,6 +241,41 @@ describe("holding it there while the page settles", () => {
         expect(await settled).toBe(true);
         // But not chased: the target moved after the wheel and was left where the reader put it.
         expect(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top).not.toBe(225);
+    });
+
+    it("hears the reader scrolling over a frame inside the scroller", async () => {
+        const viewport = scroller();
+        const row = new FakeRow(viewport, 2000);
+        const mail = new FakeDocument();
+        let frames = 0;
+
+        const settled = revealIn(
+            asViewport(viewport),
+            () => {
+                frames += 1;
+                if (frames === 2) {
+                    // Mounted while the thread draws, the way a mail's original arrives.
+                    viewport.frames.push({ contentDocument: mail });
+                }
+                if (frames === 4) {
+                    // A wheel over the mail's body: dispatched in the frame's document, and chained
+                    // out to scroll the viewport. The viewport's own listeners never see it.
+                    mail.gesture("wheel");
+                }
+                if (frames >= 4) {
+                    row.offset += 400;
+                }
+                return asRow(row);
+            },
+            { within: 1000, quiet: 60, atLeast: 0 }
+        );
+
+        expect(await settled).toBe(true);
+        // Left where the reader put it, rather than pulled back every frame for the next ten seconds.
+        expect(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top).not.toBe(225);
+        for (const [, handlers] of mail.listeners) {
+            expect(handlers.size).toBe(0);
+        }
     });
 
     it("keeps watching through a page that has not started loading yet", async () => {

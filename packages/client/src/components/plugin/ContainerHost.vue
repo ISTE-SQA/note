@@ -441,8 +441,19 @@ watch(theme, () => {
             search bar (`z-index: 1`) therefore painted over the pane's split overlay — a hint drawn
             by the shell, on top of everything, ending up underneath the plugin it was drawn over.
             One line here answers it for every plugin rather than one z-index at a time.
+
+            It cuts both ways, and `--sheet-inset-bottom` is the other half. A plugin's own modal
+            surface cannot paint over the shell either — so on a phone, where the bottom bar is the
+            last 3.5rem of the window, a bottom sheet opened in here is cut off by it however high its
+            `z-index` is. Telling it where the shell's chrome starts lets it stop above the bar
+            instead of behind it. Nothing outside the phone shell sets `--mobile-bar`, so everywhere
+            else this is zero and a sheet reaches the bottom of the window as it should.
         -->
-        <div v-show="!failure && registration && !noView" ref="host" class="isolate h-full" />
+        <div
+            v-show="!failure && registration && !noView"
+            ref="host"
+            class="isolate h-full [--sheet-inset-bottom:var(--mobile-bar,0px)]"
+        />
 
         <div v-if="problem" class="flex h-full items-start justify-center overflow-hidden p-6">
             <div class="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-4 text-card-foreground">

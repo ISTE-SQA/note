@@ -21,6 +21,12 @@ export interface Section {
     rooms: RoomRow[];
 }
 
+/**
+ * The one section a flat list is. Named rather than empty because `windowOf` and `drawnIndexOf` key
+ * on `group`, and because a fold state saved against it would be a fold nothing can undo.
+ */
+export const FLAT = "all";
+
 /** Section order and titles. Discussions first, as RocketChat's own sidebar has them. */
 const ORDER = [
     { group: "discussions", title: "Discussions", icon: "messages" },
@@ -52,10 +58,31 @@ export interface GroupedRooms {
  *
  * `filter` matches a room's title case-insensitively. An empty section is dropped rather than drawn
  * empty — a heading with nothing under it reads as a room list that failed to load.
+ *
+ * `flat` is the phone's list: **every room in one, newest first, and no sections at all**. The three
+ * headings are a way of navigating a column that stands beside the conversation all day — you learn
+ * where Direct messages is and go there. A phone shows the list only while choosing from it, and the
+ * answer is nearly always the conversation that just moved; splitting by kind puts that answer in one
+ * of three places depending on who sent it, and keeps two headings and their rooms between the top of
+ * the screen and a direct message. Which section a room is in is still drawn — that is what its
+ * `RoomFace` says — it just stops deciding where the room sits.
  */
-export function sectionsOf(groups: GroupedRooms[], options: { filter?: string; only?: string } = {}): Section[] {
+export function sectionsOf(
+    groups: GroupedRooms[],
+    options: { filter?: string; only?: string; flat?: boolean } = {}
+): Section[] {
     const needle = (options.filter ?? "").trim().toLowerCase();
     const sections: Section[] = [];
+
+    if (options.flat) {
+        const rooms = groups
+            .filter((entry) => !options.only || groupOf(entry.container) === options.only)
+            .flatMap((entry) => entry.rooms)
+            .filter((room) => !needle || room.title.toLowerCase().includes(needle))
+            .map((container) => ({ container, info: readRoom(container) }))
+            .sort(byActivity);
+        return rooms.length > 0 ? [{ group: FLAT, title: "", icon: "", rooms }] : [];
+    }
 
     for (const { group, title, icon } of ORDER) {
         if (options.only && options.only !== group) {

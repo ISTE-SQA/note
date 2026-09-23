@@ -106,7 +106,8 @@ import {
     springLoaded
 } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
-import { GUIDE_OFFSET, INDENT, ROW_GAP } from "./flatten";
+import { GUIDE_OFFSET, INDENT, ROW_GAP, rowBody, rowHeight } from "./flatten";
+import { compact } from "@/state/compact";
 import {
     anchorAt,
     clearMarks,
@@ -1278,13 +1279,13 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
             v-for="guide in guides"
             :key="guide"
             aria-hidden="true"
-            class="absolute top-0 h-[34px] w-px bg-border"
-            :style="{ left: guide }"
+            class="absolute top-0 w-px bg-border"
+            :style="{ left: guide, height: `${rowHeight}px` }"
         />
         <div
-            class="flex h-8 items-center rounded-md"
+            class="flex items-center rounded-md"
             :class="droppingInChildren && 'ring-1 ring-brand ring-inset'"
-            :style="{ marginLeft: indent }"
+            :style="{ marginLeft: indent, height: `${rowBody}px` }"
         >
             <template v-if="placeholder === 'pending'">
                 <Skeleton v-if="placeholderSlow" class="ml-2 h-3 w-24" />
@@ -1316,8 +1317,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
             v-for="guide in guides"
             :key="guide"
             aria-hidden="true"
-            class="absolute top-0 h-[34px] w-px bg-border"
-            :style="{ left: guide }"
+            class="absolute top-0 w-px bg-border"
+            :style="{ left: guide, height: `${rowHeight}px` }"
         />
         <ContextMenu>
             <ContextMenuTrigger as-child>
@@ -1340,7 +1341,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     v-tooltip.delayed="title"
                     data-slot="container-row"
                     :tabindex="placeholder ? -1 : 0"
-                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
+                    class="group relative flex cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
                     :class="[
                         // Only for a focus the keyboard actually walked here — see `focusWalkedHere`.
                         focusWalkedHere && 'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
@@ -1352,7 +1353,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         dragging &&
                             `before:absolute before:-inset-y-px before:-right-1.5 before:left-(--row-reach) before:content-['']`
                     ]"
-                    :style="{ '--row-reach': reach, marginLeft: indent }"
+                    :style="{ '--row-reach': reach, marginLeft: indent, height: `${rowBody}px` }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"
@@ -1428,8 +1429,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                             v-if="expandable"
                             type="button"
                             tabindex="-1"
-                            class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out before:absolute before:-inset-y-2 before:-left-2 before:content-[''] hover:text-foreground"
-                            :class="badged ? 'translate-x-5 before:-right-2' : 'before:-right-7'"
+                            class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out before:absolute before:-left-2 before:content-[''] hover:text-foreground"
+                            :class="[
+                                badged ? 'translate-x-5 before:-right-2' : 'before:-right-7',
+                                compact ? 'before:-inset-y-3.5' : 'before:-inset-y-2'
+                            ]"
                             :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
                             @click.stop="toggle"
                             @dblclick.stop

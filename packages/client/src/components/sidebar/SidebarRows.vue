@@ -10,7 +10,7 @@ import {
     type TreeScope
 } from "@/state/containers";
 import ContainerRow from "./ContainerRow.vue";
-import { ROW_HEIGHT, type FlatRow } from "./flatten";
+import { rowHeight, type FlatRow } from "./flatten";
 import { anchorAt, markRange, publishRows } from "./selection";
 
 /**
@@ -50,8 +50,8 @@ const viewportHeight = ref(0);
 const OVERSCAN = 6;
 
 const range = computed(() => {
-    const first = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN);
-    const visible = Math.ceil((viewportHeight.value || 800) / ROW_HEIGHT) + OVERSCAN * 2;
+    const first = Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - OVERSCAN);
+    const visible = Math.ceil((viewportHeight.value || 800) / rowHeight.value) + OVERSCAN * 2;
     return { first, last: Math.min(props.rows.length, first + visible) };
 });
 
@@ -59,12 +59,12 @@ const windowed = computed(() =>
     props.rows.slice(range.value.first, range.value.last).map((row, offset) => ({
         row,
         index: range.value.first + offset,
-        top: (range.value.first + offset) * ROW_HEIGHT
+        top: (range.value.first + offset) * rowHeight.value
     }))
 );
 
 /** The full height the rows would occupy, so the scrollbar means what it says. */
-const totalHeight = computed(() => props.rows.length * ROW_HEIGHT);
+const totalHeight = computed(() => props.rows.length * rowHeight.value);
 
 /**
  * What this section is drawing, told to {@link publishRows} so a Shift-click has an order to measure a
@@ -166,8 +166,8 @@ async function focusRow(index: number): Promise<void> {
     if (element) {
         // A row's worth of margin either side, so an arrow key never parks a row flush against the
         // edge — which reads as "and that is the last one" when there are forty more below it.
-        const top = index * ROW_HEIGHT - ROW_HEIGHT;
-        const bottom = (index + 1) * ROW_HEIGHT + ROW_HEIGHT;
+        const top = index * rowHeight.value - rowHeight.value;
+        const bottom = (index + 1) * rowHeight.value + rowHeight.value;
         if (top < element.scrollTop) {
             element.scrollTop = Math.max(0, top);
         } else if (bottom > element.scrollTop + element.clientHeight) {

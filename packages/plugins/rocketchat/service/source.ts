@@ -9,6 +9,45 @@
 /** Which of the sidebar's three sections a room belongs in. RocketChat's own client groups the same way. */
 export type RoomGroup = "channels" | "direct" | "discussions";
 
+/**
+ * How much of a message a room's row keeps. Two lines of a phone's width at the size the preview is
+ * drawn, and about four of a wide rail's — past which nothing more is ever read, because the row
+ * truncates.
+ *
+ * It is a cap on a **stored** value and not only on a drawn one, which is the reason it is here and
+ * not in the template: this sits in a `LoroMap` key, and a map key is a last-write-wins register that
+ * carries its whole value in every op (ADR 0110). An uncapped preview would put a paste of somebody's
+ * stack trace into the room's configuration on every message.
+ */
+export const PREVIEW_LIMIT = 140;
+
+/** A message as one line: no newlines, no runs of space, and never longer than {@link PREVIEW_LIMIT}. */
+export function previewOf(text: string): string {
+    const line = text.replace(/\s+/gu, " ").trim();
+    return line.length > PREVIEW_LIMIT ? `${line.slice(0, PREVIEW_LIMIT - 1).trimEnd()}…` : line;
+}
+
+/**
+ * The two fields a room's row draws, from the message that is its newest.
+ *
+ * Three cases, and the two that are not "somebody said words" are the ones worth naming. A message
+ * that **carried a file** usually has no text at all, so the file's name is the line — otherwise the
+ * newest thing in the room is a blank, which reads as a preview that failed rather than as a
+ * picture. A **system** message (`uj`, `ul`, `room_changed_topic`) has no text either and is not
+ * something anybody said, so it is described rather than quoted and nobody is credited with it.
+ */
+export function previewFor(message: ChatMessage): { lastText: string; lastBy: string } {
+    const said = previewOf(message.markdown);
+    if (message.system) {
+        return { lastText: said || "Somebody joined or left", lastBy: "" };
+    }
+    const by = message.authorName || message.username;
+    if (said) {
+        return { lastText: said, lastBy: by };
+    }
+    return { lastText: message.file ? previewOf(message.file.name) : "", lastBy: by };
+}
+
 export interface ChatRoom {
     /** RocketChat's room id. Stable, and what the mirror keys on. */
     id: string;
@@ -36,6 +75,21 @@ export interface ChatRoom {
      * than eighty.
      */
     lastAt: string | undefined;
+    /**
+     * The newest message in one line, and who said it — what a rail draws under the room's name when
+     * it has the width for it (`RoomFace`, the phone's two-line row).
+     *
+     * Both are **previews and not content**: flattened to a line and cut at {@link PREVIEW_LIMIT}, so
+     * that a room's configuration cannot grow with what is said in it. A room whose messages the
+     * mirror has is the room's own transcript's job; this is the one line a list shows.
+     *
+     * Undefined where the server does not say. RocketChat keeps a room's last message only while
+     * `Store_Last_Message` is on, and it is a setting an administrator can turn off — so a rail has
+     * to draw a row with no preview and not a row with a gap in it.
+     */
+    lastText?: string;
+    /** The display name of whoever said it — "Ben Okafor". A channel's row says who spoke; a direct message's does not. */
+    lastBy?: string;
     /**
      * When the room itself was made, as the server reports it (`ts`). Undefined where the listing did
      * not carry one — an older server, or a room this account reached some other way.

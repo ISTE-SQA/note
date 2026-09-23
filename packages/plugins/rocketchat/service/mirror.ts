@@ -8,6 +8,7 @@ import { embedQuotes, quotedIds } from "../src/lib/quote.js";
 import {
     groupOf,
     missingCredential,
+    previewFor,
     readSettings,
     type ChatAccountSettings,
     type ChatMessage,
@@ -676,8 +677,17 @@ export class ChatMirror {
         roomId: string,
         messages: ChatMessage[]
     ): Promise<Set<string> | "unknown room" | undefined> {
-        const newest = messages.reduce((latest, message) => (message.at > latest ? message.at : latest), "");
-        const opened = await this.openRoom(serverId, roomId, newest ? { lastAt: newest } : {});
+        const newest = messages.reduce<ChatMessage | undefined>(
+            (latest, message) => (!latest || message.at > latest.at ? message : latest),
+            undefined
+        );
+        // The preview comes off the message that is already in hand (ADR 0207): the socket carried the
+        // whole document, so the row's second line costs nothing and is there before the next listing.
+        const opened = await this.openRoom(
+            serverId,
+            roomId,
+            newest ? { lastAt: newest.at, ...previewFor(newest) } : {}
+        );
         if (typeof opened !== "object") {
             return opened;
         }
@@ -783,6 +793,14 @@ export class ChatMirror {
         const known = typeof config.lastAt === "string" ? config.lastAt : "";
         if (hints.lastAt && hints.lastAt > known) {
             patch.lastAt = hints.lastAt;
+            // The preview moves with the time and never on its own: it describes *that* message, and
+            // writing one without the other would put a new line under an old timestamp. An edit to
+            // last week's message arrives with last week's stamp and so changes neither, which is
+            // right — a room's row is about what is newest, not about what last changed.
+            if (hints.lastText !== undefined) {
+                patch.lastText = hints.lastText;
+                patch.lastBy = hints.lastBy ?? "";
+            }
         }
         // The same time on the platform's own column, so a room that has just been spoken in sorts and
         // filters as having changed just now without anybody reading its configuration (ADR 0184).
@@ -1079,6 +1097,11 @@ export class ChatMirror {
             // draws (`src/lib/rooms.ts`, `RoomFace.vue`). A realtime hint may have written a newer
             // time since this listing was read; the next listing agrees with it.
             ...(room.lastAt ? { lastAt: room.lastAt } : {}),
+            // One line of the newest message, for the two-line row a narrow rail draws. Absent rather
+            // than empty where the server keeps no last message, so a row can tell "nothing said yet"
+            // from "this server does not say".
+            ...(room.lastText ? { lastText: room.lastText } : {}),
+            ...(room.lastBy ? { lastBy: room.lastBy } : {}),
             ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
             ...(room.memberCount ? { memberCount: room.memberCount } : {})
         };

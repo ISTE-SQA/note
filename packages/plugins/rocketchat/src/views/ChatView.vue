@@ -12,9 +12,9 @@ import {
 import Conversation from "./Conversation.vue";
 import NewChannelDialog from "../components/NewChannelDialog.vue";
 import RoomFace from "../components/RoomFace.vue";
-import { readAvatars, readSelf } from "../lib/config";
+import { listLabel, readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
-import { drawnIndexOf, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
+import { drawnIndexOf, FLAT, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
@@ -197,7 +197,28 @@ const only = computed(() =>
         ? ((props.ctx.container.value.config as Record<string, unknown> | null)?.group as string)
         : undefined
 );
-const sections = computed(() => sectionsOf(groups.value, { filter: filter.value, only: only.value }));
+const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
+
+/**
+ * Whether the rail is the whole pane rather than a column beside a transcript — the same threshold
+ * that decides whether the two can be shown at once (`SPLIT_AT`), which is the only sense in which
+ * this plugin knows what a phone is.
+ *
+ * The **pane** and not the window, deliberately. The shell's own phone shell is a window-width
+ * decision (ADR 0210) and is not something a plugin is told about, and it would be the wrong signal
+ * anyway: a chat in a narrow split on a wide monitor has exactly this problem, and a chat filling a
+ * 900px window on a tablet does not.
+ *
+ * Declared **above `sections`**, which reads it: a `computed` body is lazy, but this one is read
+ * during setup, so a later `const` is a live temporal dead zone rather than a style point. It threw
+ * "Cannot access 'phone' before initialization" and the whole view drew as a plugin that would not
+ * render — with `vue-tsc` and the linter both clean.
+ */
+const phone = computed(() => !canSplit.value);
+
+const sections = computed(() =>
+    sectionsOf(groups.value, { filter: filter.value, only: only.value, flat: phone.value })
+);
 
 /**
  * How many rooms are in the DOM, grown by {@link WINDOW_STEP} as the reader nears the end of the rail.
@@ -264,7 +285,6 @@ const serverId = computed(() => (isSection.value ? (props.ctx.container.value.pa
 
 /** A reader with `view` on somebody else's account may not make rooms in it. */
 const canCreate = computed(() => props.ctx.permission.value !== "view" && serverId.value.length > 0);
-const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 
 /**
  * The width the rail is actually drawn at, which is not always the width the reader left it at.
@@ -276,6 +296,22 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
  * unchanged: widen the pane again and the rail comes back to where it was left.
  */
 const railPx = computed(() => clampWidth(railWidth.value));
+
+/**
+ * The room's second line: what was last said, and — in a room with more than two people in it — who.
+ *
+ * The speaker is named only where it distinguishes anything. A direct message has one other person in
+ * it and their name is already the row's title, so prefixing it would print the same name twice on
+ * two lines. In a channel it is most of the information: "Ben: on my way" and "on my way" are
+ * different rows to somebody deciding which to open.
+ */
+function previewOf(row: RoomRow): string {
+    if (!row.info.lastText) {
+        return row.info.lastAt ? "" : "Nothing said yet";
+    }
+    const named = row.info.kind !== "d" && row.info.lastBy;
+    return named ? `${row.info.lastBy}: ${row.info.lastText}` : row.info.lastText;
+}
 const showing = computed(() => selected.value);
 /** One column, and the room is the one on screen: the rail is underneath it. */
 const stacked = computed(() => !canSplit.value && showing.value !== undefined);
@@ -489,8 +525,9 @@ function toggleSection(group: string): void {
         : [...collapsed.value, group];
 }
 
+/** A flat list has one section and it is never folded — there is no heading to fold it with. */
 function isCollapsed(group: string): boolean {
-    return collapsed.value.includes(group);
+    return group !== FLAT && collapsed.value.includes(group);
 }
 
 /** The section's own container, so its heading can open it as a place of its own. */
@@ -755,9 +792,12 @@ async function onDrop(event: DragEvent): Promise<void> {
                                 v-for="section in drawnSections"
                                 :key="section.group"
                                 class="px-1.5"
-                                :class="isSection ? 'mt-1' : 'mt-2'"
+                                :class="isSection || section.group === FLAT ? 'mt-1' : 'mt-2'"
                             >
-                                <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
+                                <div
+                                    v-if="!isSection && section.group !== FLAT"
+                                    class="group/section flex items-center gap-1 px-0.5"
+                                >
                                     <button
                                         class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
                                         type="button"
@@ -807,10 +847,24 @@ async function onDrop(event: DragEvent): Promise<void> {
                                     </Button>
                                 </div>
 
+                                <!--
+                                    Two shapes of the same row (`phone`). On a rail beside a
+                                    transcript a room is one line — it is a *sidebar*, and the reader
+                                    is looking at the conversation, not choosing one. On a phone the
+                                    list is the whole screen and the thing being done is choosing, so
+                                    it is the shape every chat application on a phone uses: a face big
+                                    enough to recognise, the name and the time on one line, and what
+                                    was last said under it with the unread count at the end.
+                                -->
                                 <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
                                     <li v-for="row in section.rooms" :key="row.container.id">
                                         <button
-                                            class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
+                                            class="group/room flex w-full cursor-pointer border-0 text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:text-secondary-foreground"
+                                            :class="
+                                                phone
+                                                    ? 'items-start gap-3 rounded-lg px-2 py-2 data-[selected]:font-normal'
+                                                    : 'items-center gap-[0.45rem] rounded-md px-2 py-[0.3rem] data-[selected]:font-medium'
+                                            "
                                             type="button"
                                             draggable="true"
                                             :data-room-id="row.container.id"
@@ -820,15 +874,71 @@ async function onDrop(event: DragEvent): Promise<void> {
                                             @click="openRoom(row.container)"
                                             @dragstart="startChatDrag($event, row.container.id, row.container.title)"
                                         >
-                                            <RoomFace v-bind="faceOf(row)" />
-                                            <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
-                                                row.container.title
-                                            }}</span>
-                                            <span
-                                                v-if="row.info.unread > 0"
-                                                class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
-                                                >{{ row.info.unread }}</span
-                                            >
+                                            <RoomFace v-bind="faceOf(row)" :large="phone" />
+
+                                            <template v-if="phone">
+                                                <span class="flex min-w-0 flex-1 flex-col gap-[0.1rem] py-[0.1rem]">
+                                                    <span class="flex min-w-0 items-baseline gap-2">
+                                                        <span
+                                                            class="min-w-0 flex-1 truncate text-[0.9375rem] group-data-[unread]/room:font-semibold"
+                                                            >{{ row.container.title }}</span
+                                                        >
+                                                        <!--
+                                                            The time is the row's anchor on the right
+                                                            and never wraps or shrinks: a list sorted
+                                                            by it is read down that column.
+                                                        -->
+                                                        <span
+                                                            v-if="row.info.lastAt"
+                                                            class="flex-none text-[0.6875rem] text-muted-foreground group-data-[unread]/room:text-foreground"
+                                                            >{{ listLabel(row.info.lastAt) }}</span
+                                                        >
+                                                    </span>
+                                                    <span class="flex min-w-0 items-center gap-2">
+                                                        <!--
+                                                            One line, and a placeholder for none: a
+                                                            server with `Store_Last_Message` off gives
+                                                            every room an empty preview, and a row
+                                                            that then collapses to one line beside
+                                                            rows that have two reads as broken rather
+                                                            than as quiet.
+                                                        -->
+                                                        <span
+                                                            class="min-w-0 flex-1 truncate text-[0.8125rem] text-muted-foreground group-data-[unread]/room:text-foreground"
+                                                            >{{ previewOf(row) }}</span
+                                                        >
+                                                        <!--
+                                                            A filled pill rather than a bare number:
+                                                            at the end of a line of grey text a number
+                                                            on its own is read as part of the message.
+
+                                                            `brand` and not `primary`, which is what
+                                                            the shell's own unread badge uses — it is
+                                                            the colour this product means by "there is
+                                                            something here for you", and `primary` in
+                                                            the light theme is very nearly black.
+                                                        -->
+                                                        <span
+                                                            v-if="row.info.unread > 0"
+                                                            class="inline-flex h-[1.125rem] min-w-[1.125rem] flex-none items-center justify-center rounded-full bg-brand px-[0.3rem] text-[0.6875rem] font-semibold text-brand-foreground tabular-nums"
+                                                            :aria-label="`${row.info.unread} unread`"
+                                                            >{{ row.info.unread > 99 ? "99+" : row.info.unread }}</span
+                                                        >
+                                                    </span>
+                                                </span>
+                                            </template>
+
+                                            <template v-else>
+                                                <span
+                                                    class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold"
+                                                    >{{ row.container.title }}</span
+                                                >
+                                                <span
+                                                    v-if="row.info.unread > 0"
+                                                    class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                                                    >{{ row.info.unread }}</span
+                                                >
+                                            </template>
                                         </button>
                                     </li>
                                 </ul>

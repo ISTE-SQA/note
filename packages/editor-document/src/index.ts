@@ -70,6 +70,12 @@ export { editOnUp, sendOnEnter } from "./editor/submit.js";
  * also the only menu whose stylesheet is already inside every shadow root this editor is mounted in.
  */
 export { closeMenu, openMenu, type MenuItem, type MenuPlacement } from "./editor/menu.js";
+/**
+ * The same menu's icons, for the places that draw its items themselves rather than through
+ * `openMenu` — a phone's bottom sheet, where a menu at the pointer is the wrong shape. A `MenuItem`
+ * names its icon out of this set, so a second drawing of one has no other way to resolve the name.
+ */
+export { iconSvg, type IconName } from "./editor/icons.js";
 export { embedResize } from "./editor/embed-resize.js";
 export { useComposerResize, type ComposerResize } from "./editor/composer-resize.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";

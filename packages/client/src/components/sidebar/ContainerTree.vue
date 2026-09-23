@@ -27,7 +27,7 @@ import {
 import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref, useTemplateRef } from "vue";
-import { flattenTree, type FlatRow } from "./flatten";
+import { flattenTree, rowBody, type FlatRow } from "./flatten";
 import FavouritesSection from "./FavouritesSection.vue";
 import SharedSection from "./SharedSection.vue";
 import SidebarRows from "./SidebarRows.vue";
@@ -104,7 +104,7 @@ const rowsElement = useTemplateRef<HTMLElement>("rowsElement");
  *
  * The stride being a constant is what makes this cheap: no measuring, no observers per row, and a
  * scroll position converts to an index with a division. It is also the constraint — every line must
- * be {@link ROW_HEIGHT} tall, placeholders included, or the rows after it are drawn in the wrong place.
+ * be {@link rowHeight} tall, placeholders included, or the rows after it are drawn in the wrong place.
  */
 const rows = computed<FlatRow[]>(() => flattenTree(topLevel.value));
 
@@ -453,7 +453,12 @@ async function onDrop(event: DragEvent): Promise<void> {
                             @keydown.escape="clearMarks"
                         >
                             <template v-if="topLevelPending">
-                                <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">
+                                <div
+                                    v-for="placeholder in 3"
+                                    :key="placeholder"
+                                    class="flex items-center px-2"
+                                    :style="{ height: `${rowBody}px` }"
+                                >
                                     <Skeleton class="h-3 w-28" />
                                 </div>
                             </template>

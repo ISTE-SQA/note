@@ -5,7 +5,7 @@ import { ChevronRight, UserRound } from "@lucide/vue";
 import { expanded, rowKey } from "@/state/containers";
 import { ensureSharesLoaded, person, sharedGroups } from "@/state/sharing";
 import { computed, onMounted, watch } from "vue";
-import { flattenTree, type FlatRow } from "./flatten";
+import { flattenTree, rowBody, type FlatRow } from "./flatten";
 import SidebarRows from "./SidebarRows.vue";
 
 /**
@@ -123,7 +123,8 @@ function address(ownerId: string): string {
                         <button
                             v-tooltip="address(row.ownerId)"
                             type="button"
-                            class="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none hover:bg-accent/75 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                            class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none hover:bg-accent/75 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                            :style="{ height: `${rowBody}px` }"
                             :data-owner-id="row.ownerId"
                             data-testid="shared-owner"
                             @click="toggleGroup(row.ownerId)"

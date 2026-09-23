@@ -34,6 +34,10 @@
             "types": "./src/components/schema-form/index.ts",
             "import": "./src/components/schema-form/index.ts"
         },
+        "./sheet": {
+            "types": "./src/components/sheet/index.ts",
+            "import": "./src/components/sheet/index.ts"
+        },
         "./snippet": {
             "types": "./src/components/snippet/index.ts",
             "import": "./src/components/snippet/index.ts"

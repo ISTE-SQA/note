@@ -86,7 +86,16 @@ const emit = defineEmits<{
      * because what may be done to a message depends on the server's editing policy and on which
      * account this is — neither of which a row knows, and both of which it would have to be told.
      */
-    menu: [{ x: number; y: number; above?: number; onClose?: () => void }];
+    menu: [
+        {
+            x: number;
+            y: number;
+            above?: number;
+            onClose?: () => void;
+            /** Opened by a finger, so the actions belong in a sheet at the bottom rather than at the point. */
+            touch?: boolean;
+        }
+    ];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
     person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
     /** A reaction on this message was just asked for: the chip it adds has to come into sight. */
@@ -150,6 +159,84 @@ function menuAtPointer(event: MouseEvent): { x: number; y: number; onClose: () =
 
 /** Whether this message's menu is up, which is what takes the hover bar off screen. */
 const menuOpen = ref(false);
+
+/**
+ * A finger held on a message opens the same actions — and, crucially, **stops the browser selecting
+ * the words underneath**, which is what a long press means to a phone otherwise.
+ *
+ * Not left to the `contextmenu` event, although Android does eventually send one. By the time it
+ * arrives the selection has been made and the blue handles are up, and cancelling the event takes the
+ * menu away without taking those back; a person then has a paragraph highlighted and no actions. So
+ * the press is timed here and the selection is refused for the whole of it: `pressing` puts
+ * `user-select: none` on the row from the first touch, before there is anything to select.
+ *
+ * 450ms is reka's `ContextMenuTrigger` rounded down a little (it uses 700, which for a menu that
+ * replaces *nothing* is a long time to hold a finger still and wonder). `SLOP` is the same 8px the
+ * shell's own long-press uses: past that the finger is scrolling the transcript, and a gesture that
+ * survived a scroll would open a menu over a message that has moved.
+ */
+const LONG_PRESS_MS = 450;
+const SLOP = 8;
+
+const pressing = ref(false);
+let held: ReturnType<typeof setTimeout> | undefined;
+let from: { x: number; y: number } | undefined;
+
+function onPointerDown(event: PointerEvent): void {
+    if (event.pointerType !== "touch" || props.pending) {
+        return;
+    }
+    // A tap on a button, a link, a reaction chip or a face is that control's, not the row's.
+    if ((event.target as Element | null)?.closest("button, a, [data-slot=message-actions]")) {
+        return;
+    }
+    pressing.value = true;
+    from = { x: event.clientX, y: event.clientY };
+    const { clientX: x, clientY: y } = event;
+    held = setTimeout(() => {
+        held = undefined;
+        menuOpen.value = true;
+        // The one piece of feedback a finger gets that a mouse does not need: nothing has moved on
+        // screen yet, and without it the menu appears to arrive from nowhere.
+        navigator.vibrate?.(8);
+        emit("menu", { x, y, touch: true, onClose: endPress });
+    }, LONG_PRESS_MS);
+}
+
+function onPointerMove(event: PointerEvent): void {
+    if (!from || !held) {
+        return;
+    }
+    if (Math.abs(event.clientX - from.x) > SLOP || Math.abs(event.clientY - from.y) > SLOP) {
+        endPress();
+    }
+}
+
+/**
+ * Also the menu's `onClose`: the selection stays refused while the sheet is up, because letting go of
+ * the finger to reach for an action would otherwise hand the words back to the browser mid-gesture.
+ */
+function endPress(): void {
+    if (held !== undefined) {
+        clearTimeout(held);
+        held = undefined;
+    }
+    from = undefined;
+    pressing.value = false;
+    menuOpen.value = false;
+}
+
+/**
+ * Android sends `contextmenu` after the press we have already answered. It is cancelled either way —
+ * the row's own menu is what a right-click means here — but it must not open a second one.
+ */
+function onContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    if (props.pending || pressing.value || menuOpen.value) {
+        return;
+    }
+    emit("menu", menuAtPointer(event));
+}
 
 function pick(emoji: string): void {
     picking.value = false;
@@ -286,7 +373,12 @@ const GLYPH = "size-[15px]";
         :data-correcting="correcting || undefined"
         :data-flash="flash || undefined"
         :data-pending="pending?.state"
-        @contextmenu.prevent="!pending && emit('menu', menuAtPointer($event))"
+        :data-pressing="pressing || undefined"
+        @contextmenu="onContextMenu"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="endPress"
+        @pointercancel="endPress"
     >
         <!--
             What can be done to this message, where RocketChat's own client puts it: riding the top
@@ -593,3 +685,21 @@ const GLYPH = "size-[15px]";
         </div>
     </article>
 </template>
+
+<style scoped>
+/*
+ * A finger on a message is reaching for its actions, not for its words (`onPointerDown`). The refusal
+ * is on the row from the first touch rather than from the moment the menu opens, because a selection
+ * the browser has already started cannot be taken back without also dismissing what replaced it.
+ *
+ * `user-select` propagates to descendants in every engine, which is what reaches the rendered
+ * markdown — `MessageBody` writes it with `v-html`, so it carries no scope id and no rule here could
+ * name it. `-webkit-touch-callout` is the other half on iOS, where the callout is a separate thing
+ * from the selection and survives it being refused.
+ */
+[data-slot="chat-message"][data-pressing] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+</style>

@@ -52,6 +52,17 @@ export interface RoomInfo {
     reachedStart: boolean;
     /** When something was last said here, as ISO — what the rail sorts by. Empty when nobody knows. */
     lastAt: string;
+    /**
+     * The newest message in one line, and who said it — the second line of a room's row where there
+     * is room for two (`service/source.ts`, `previewFor`).
+     *
+     * Empty for three different reasons the row cannot tell apart and does not need to: nothing has
+     * been said here yet, the server keeps no last message (`Store_Last_Message` off), or the mirror
+     * has not had a pass since this was added. In all three the row is one line, which is what it
+     * always was.
+     */
+    lastText: string;
+    lastBy: string;
     /** Who is in a direct message, by handle, this account included. Empty for every other room. */
     members: string[];
     /** How many people the room has. Zero when the mirror has not said. */
@@ -100,6 +111,8 @@ export function readRoom(container: Container): RoomInfo {
         lastSync: text(raw, "lastSync"),
         reachedStart: raw.reachedStart === true,
         lastAt: text(raw, "lastAt"),
+        lastText: text(raw, "lastText"),
+        lastBy: text(raw, "lastBy"),
         members: Array.isArray(raw.members)
             ? raw.members.filter((member): member is string => typeof member === "string")
             : [],
@@ -211,6 +224,39 @@ export function dayLabel(iso: string): string {
  * uses: "14:32" answers "is this still going on" and "Tuesday" answers "how long ago", and neither
  * question is asked about the other's answer.
  */
+/**
+ * When something was last said, for a **list** of rooms rather than for one message.
+ *
+ * Deliberately not {@link whenLabel}, which answers "Monday, 3 March" — right above a thread, where
+ * it is the only date on screen and is read once, and wrong in a column of twenty where it is the
+ * widest thing in the row and pushes the name out. This is the ladder every phone's chat list uses:
+ * the clock today, the word yesterday, the weekday inside a week, and a short date past that. Each
+ * step is the least that still distinguishes it from the rows around it.
+ */
+export function listLabel(iso: string): string {
+    const date = new Date(iso);
+    if (!iso || Number.isNaN(date.getTime())) {
+        return "";
+    }
+    const day = dayLabel(iso);
+    if (day === "Today") {
+        return timeLabel(iso);
+    }
+    if (day === "Yesterday") {
+        return day;
+    }
+    // Six days rather than seven: at seven, "Tuesday" is ambiguous between this week and last.
+    const days = (Date.now() - date.getTime()) / 86_400_000;
+    if (days < 6) {
+        return date.toLocaleDateString(undefined, { weekday: "short" });
+    }
+    return date.toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "numeric",
+        ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "2-digit" })
+    });
+}
+
 export function whenLabel(iso: string): string {
     const day = dayLabel(iso);
     return day === "Today" ? timeLabel(iso) : day;

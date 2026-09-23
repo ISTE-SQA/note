@@ -10,6 +10,7 @@ import PersonCard from "../components/PersonCard.vue";
 import RoomMark from "../components/RoomMark.vue";
 import ThreadList from "../components/ThreadList.vue";
 import { discussionsOf, oneLine, threadsIn } from "../lib/threads";
+import MessageSheet from "../components/MessageSheet.vue";
 import {
     continues,
     dayLabel,
@@ -20,6 +21,7 @@ import {
     readSelf,
     readRoom,
     sameDay,
+    speakerName,
     type MessageInfo
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
@@ -2295,7 +2297,7 @@ const log = computed(
 
 function openMessageMenu(
     entry: Entry,
-    at: { x: number; y: number; above?: number; onClose?: () => void },
+    at: { x: number; y: number; above?: number; onClose?: () => void; touch?: boolean },
     where: "room" | "thread"
 ): void {
     const root = view.value;
@@ -2336,9 +2338,27 @@ function openMessageMenu(
         }
     }
     items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
+    /**
+     * A finger gets the same actions from the bottom edge instead (`MessageSheet`). A menu at the
+     * point where it was touched is under the hand that opened it, is sized for a mouse, and — on the
+     * last message in a room, which is the one anybody acts on — opens over the composer. The sheet
+     * is the shape a phone uses for exactly this, and it is the same `items` either way.
+     */
+    if (at.touch) {
+        sheet.value = { items, title: speakerName(entry.info) || "Message", onClose: at.onClose };
+        return;
+    }
     // `above` and `onClose` come from the ⋯ button and not from a right-click: a menu opened at the
     // pointer has nothing at that point to keep clear of, and no bar waiting to be told it has gone.
     openMenu(root, at.x, at.y, items, { above: at.above, onClose: at.onClose });
+}
+
+/** The actions a long press opened, while they are up. See `MessageSheet`. */
+const sheet = ref<{ items: MenuItem[]; title: string; onClose?: () => void } | undefined>();
+
+function closeSheet(): void {
+    sheet.value?.onClose?.();
+    sheet.value = undefined;
 }
 
 /**
@@ -3007,6 +3027,18 @@ defineExpose({
             :from-message-id="discussionFrom?.messageId"
             :from-preview="discussionFrom?.preview"
             @created="discussionCreated"
+        />
+
+        <!--
+            What a long press on a message opens (`MessageRow.onPointerDown`). Last in the view, so it
+            is over the transcript and the composer without either needing a stacking context.
+        -->
+        <MessageSheet
+            v-if="sheet"
+            :open="true"
+            :items="sheet.items"
+            :title="sheet.title"
+            @update:open="!$event && closeSheet()"
         />
     </div>
 </template>

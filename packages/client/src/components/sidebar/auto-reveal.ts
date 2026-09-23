@@ -9,7 +9,7 @@ import {
 } from "@/state/containers";
 import { activeContainerId } from "@/state/layout";
 import { nextTick, watch } from "vue";
-import { ROW_HEIGHT, type FlatRow } from "./flatten";
+import { rowHeight, type FlatRow } from "./flatten";
 
 /**
  * The sidebar follows the panes: switch tabs and the tree selects what that tab is showing, opens
@@ -244,9 +244,9 @@ export function useAutoReveal(
         if (index < 0) {
             return false;
         }
-        const top = index * ROW_HEIGHT;
+        const top = index * rowHeight.value;
         const alreadyThere =
-            top >= viewport.scrollTop && top + ROW_HEIGHT <= viewport.scrollTop + viewport.clientHeight;
+            top >= viewport.scrollTop && top + rowHeight.value <= viewport.scrollTop + viewport.clientHeight;
         if (alreadyThere) {
             return false;
         }

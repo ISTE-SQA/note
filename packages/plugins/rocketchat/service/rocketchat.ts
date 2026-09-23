@@ -10,7 +10,7 @@ import type {
     NewChannel,
     NewDiscussion
 } from "./source.js";
-import { missingCredential } from "./source.js";
+import { missingCredential, previewFor } from "./source.js";
 import { assertAllowedHost } from "@note/plugin-sdk-server";
 import { createHash } from "node:crypto";
 
@@ -71,8 +71,16 @@ interface RawRoom {
     topic?: string;
     /** When the room was created. The room carries it; a subscription's `ts` is when *you* joined. */
     ts?: string;
-    /** The room's last message. Subscriptions carry it only sometimes; the room always does. */
+    /** When the room's last message was posted. Subscriptions carry it only sometimes; the room always does. */
     lm?: string;
+    /**
+     * The last message itself, which is a whole message document and not a string.
+     *
+     * Present only while the server's `Store_Last_Message` is on — it is a setting, and one some
+     * administrators turn off to keep the rooms collection small — so everything downstream of it is
+     * optional and a rail must read fine without it.
+     */
+    lastMessage?: RawMessage;
     /** The handles in a direct message, this account's among them. Absent or empty for a channel. */
     usernames?: string[];
     usersCount?: number;
@@ -142,6 +150,21 @@ function toMessage(raw: RawMessage): ChatMessage {
         reactions,
         editedAt: raw.editedAt
     };
+}
+
+/**
+ * A room's last message as the two fields a row draws, or nothing when the server did not send one.
+ *
+ * Through {@link toMessage} rather than off the raw document, so that "what counts as a system
+ * message" and "where the author's name lives" are answered in one place for a preview and for the
+ * transcript both.
+ */
+function previewFields(raw: RawMessage | undefined): { lastText?: string; lastBy?: string } {
+    if (!raw?._id || typeof raw.ts !== "string") {
+        return {};
+    }
+    const { lastText, lastBy } = previewFor(toMessage(raw));
+    return { ...(lastText ? { lastText } : {}), ...(lastBy ? { lastBy } : {}) };
 }
 
 /**
@@ -371,6 +394,11 @@ export class RocketChatSource implements ChatSource {
                         // sort it below rooms that are deader. Not the subscription's `_updatedAt`, which
                         // moves every time the room is *read* and would reorder the rail on a click.
                         lastAt: room?.lm ?? subscription.lm ?? subscription.ts ?? subscription._updatedAt,
+                        // One line of what was last said, for a row that has two (`previewOf`). A
+                        // system message — somebody joined, the topic changed — is given its own
+                        // wording rather than the empty string its `msg` usually is, because a row
+                        // with a blank second line reads as a room whose preview failed to load.
+                        ...previewFields(room?.lastMessage),
                         // The room's own, never the subscription's: `subscription.ts` is the day this
                         // account joined, which is a fact about the account and not about the room.
                         createdAt: room?.ts,

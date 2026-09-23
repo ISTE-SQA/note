@@ -1,6 +1,8 @@
 import type { Container } from "@note/protocol";
 import { isHiddenInTree } from "@/state/container-types";
 import { childrenOf, expanded, hasMoreChildren, levelPending, rowKey, type TreeScope } from "@/state/containers";
+import { compact } from "@/state/compact";
+import { computed, type ComputedRef } from "vue";
 
 /**
  * The tree, as the one flat list a virtualised sidebar can window over.
@@ -32,22 +34,33 @@ import { childrenOf, expanded, hasMoreChildren, levelPending, rowKey, type TreeS
  * against the nested version in a browser on 2026-09-01 — 32px rows, 34px apart, 21px per level — so
  * that the flat tree lands where the nested one did rather than merely close to it.
  *
- * `ROW_HEIGHT` is the **stride**, not the row: a row is `h-8` and the 2px below it is the gap between
- * siblings. Virtualising by index means the stride has to be a constant — a row whose height depended
- * on its content would put every row after it in the wrong place — so a change to either has to be a
- * change here.
+ * `rowHeight` is the **stride**, not the row: the row is `rowBody` tall and the 2px below it is the
+ * gap between siblings. Virtualising by index means the stride has to be one number for the whole
+ * list — a row whose height depended on its *content* would put every row after it in the wrong
+ * place — so a change to either has to be a change here.
+ *
+ * **On a phone it is 44px rather than 32.** A finger is about nine millimetres across and a 32px row
+ * is under six, so the tree was the one part of the phone shell that still had to be aimed at: every
+ * other control it draws (`MobileBrowse`'s header, the bottom bar) is already `size-11`. It is a
+ * property of the shell and not of the pointer — a narrow desktop window is the phone shell (ADR
+ * 0210) and a tablet with a mouse is not — so it follows `compact`, like everything else that
+ * distinguishes the two.
+ *
+ * Reactive, which the virtual list, the reveal arithmetic and the row's own classes all read through.
+ * The stride is still a constant *at any one width*, which is all the windowing needs.
  */
-export const ROW_HEIGHT = 34;
-/** How tall a row's own box is — `h-8` on the row `ContainerRow` draws. The stride less the gap. */
-export const ROW_BODY = 32;
+export const rowHeight: ComputedRef<number> = computed(() => (compact.value ? 46 : 34));
+/** How tall a row's own box is — `h-8` or `h-11` on the row `ContainerRow` draws. The stride less the gap. */
+export const rowBody: ComputedRef<number> = computed(() => rowHeight.value - ROW_GAP);
 /**
- * The space between one row's box and the next one's.
+ * The space between one row's box and the next one's. The same 2px at either size: it is a seam, not
+ * a margin, and a phone's rows are further apart because they are taller.
  *
  * It is what the drop line has to be centred on: "after this row" and "before the next one" are one
  * insertion point reached from either side of this gap, and a line parked on a row's own edge draws
  * them 2px apart. See `DropLine`.
  */
-export const ROW_GAP = ROW_HEIGHT - ROW_BODY;
+export const ROW_GAP = 2;
 /** What one level of nesting costs across: `ml-3.5` + the guide rule + `pl-1.5` on the old boxes. */
 export const INDENT = 21;
 /**

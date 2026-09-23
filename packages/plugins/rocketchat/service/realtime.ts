@@ -57,6 +57,15 @@ export interface RoomHints {
     unread?: number;
     /** The newest message the events in the window mentioned. */
     lastAt?: string;
+    /**
+     * That message in one line, and who said it — the room row's second line (`previewFor`).
+     *
+     * Only ever set beside {@link lastAt}, and only by the path that has the whole message in hand
+     * (`writeArrived`). A room frame says a room changed and not what was said in it, so the coalesced
+     * hints below never carry one: the read that frame provokes writes the preview from the listing.
+     */
+    lastText?: string;
+    lastBy?: string;
 }
 
 interface Live {

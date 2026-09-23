@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-23 — the phone's layout, round two (ADR 0213).**
+
+- **A desktop window never becomes the phone shell**, however narrow. Browser windows and the
+  Android app still do. Checked with a faked bridge at 420px: browser → phone, desktop → desktop,
+  Android → phone.
+- **Tree rows are 44px on a phone** (`rowHeight`/`rowBody` in `sidebar/flatten.ts` follow
+  `compact`), with the chevron's hit area grown to match.
+- **RocketChat on a phone:** one flat list newest first, no sections; each room a 36px face, name
+  and time, the last message on a line under it, the unread count as a `brand` pill. The preview is
+  new mirrored data (`lastText`/`lastBy`) — **existing rooms show "Nothing said yet" until the next
+  full pass** writes it, or until a message arrives on the socket.
+- **Holding a message** opens its actions as a `BottomSheet` and selects nothing; the sheet starts
+  with a row of six reactions and a `+` for the whole grid. Reacting had no way in on a phone before.
+- **Menus opted in with `note-phone-sheet` are bottom panels on a phone**: the tree's row menu (and
+  its New… submenu), the mail row menu, the chat room menu. The header's `⋯`, the tree background's
+  three items and every other menu are unchanged, on purpose.
+- Fixed on the way: a long press on a tree row opened the row's menu **and** the tree's.
+
+Checked in a browser at 390×844 throughout. **Not checked:** the mail row menu was marked but not
+opened (no mail fixture; same mechanism as the chat room menu, which was), nothing on a real phone,
+and no e2e run — the suite owns the stack.
+
 **2026-09-22, night — cluster6 on `v1.0.18`, desktop 1.0.20 and the first APK published.**
 
 - Deployed `image_tag = "v1.0.18"` (the newest images in the registry, built from `e921bc1e`):

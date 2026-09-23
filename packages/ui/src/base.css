@@ -708,6 +708,7 @@
     inset: 0;
     background: rgb(0 0 0 / 0.45);
     pointer-events: auto;
+    animation: note-phone-dim-in 200ms ease;
 }
 
 [data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet,
@@ -727,6 +728,30 @@
     border-width: 1px 0 0 0;
     padding: 0.75rem 0 max(0.5rem, env(safe-area-inset-bottom));
     box-shadow: 0 -8px 30px rgb(0 0 0 / 0.28);
+    /*
+     * It slides in from the edge it belongs to, **opaque the whole way**. The menu's own entrance is
+     * a popover's — fade from 0 and grow from 95% at the point it was opened — and on a panel that
+     * read as the panel changing colour a moment after it appeared: for the first 100ms it was
+     * see-through, the rows behind showing in it, and then it went solid. The same keyframes, with
+     * the variables they read set for an edge rather than a point.
+     */
+    --tw-enter-opacity: 1;
+    --tw-enter-scale: 1;
+    --tw-enter-translate-x: 0;
+    --tw-enter-translate-y: 100%;
+    --tw-exit-opacity: 1;
+    --tw-exit-scale: 1;
+    --tw-exit-translate-x: 0;
+    --tw-exit-translate-y: 100%;
+    --tw-animation-duration: 200ms;
+    --tw-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* The dim comes up with the panel rather than being there a frame before it. */
+@keyframes note-phone-dim-in {
+    from {
+        opacity: 0;
+    }
 }
 
 /*

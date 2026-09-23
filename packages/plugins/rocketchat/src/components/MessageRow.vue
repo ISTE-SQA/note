@@ -192,10 +192,14 @@ const pressing = ref(false);
 let held: ReturnType<typeof setTimeout> | undefined;
 let from: { x: number; y: number } | undefined;
 
+/** When a finger last landed on this row, so a `contextmenu` can tell a long press from a right-click. */
+let touchedAt = 0;
+
 function onPointerDown(event: PointerEvent): void {
     if (event.pointerType !== "touch" || props.pending) {
         return;
     }
+    touchedAt = Date.now();
     // A tap on a button, a link, a reaction chip or a face is that control's, not the row's.
     if ((event.target as Element | null)?.closest("button, a, [data-slot=message-actions]")) {
         return;
@@ -249,6 +253,21 @@ function endPress(): void {
 function onContextMenu(event: MouseEvent): void {
     event.preventDefault();
     if (props.pending || pressing.value || menuOpen.value) {
+        return;
+    }
+    // A long press this row did not time itself — one that began on a control the press leaves
+    // alone — still came from a finger, and a finger gets the sheet, never the pointer's menu at a
+    // point under the hand. Chrome's `contextmenu` says so itself; `touchedAt` is for a WebView that
+    // sends a plain `MouseEvent`.
+    if ((event as PointerEvent).pointerType === "touch" || Date.now() - touchedAt < 1_500) {
+        menuOpen.value = true;
+        emit("menu", {
+            x: event.clientX,
+            y: event.clientY,
+            touch: true,
+            onClose: endPress,
+            reactions: { mine: reacted.value, pick }
+        });
         return;
     }
     emit("menu", menuAtPointer(event));
@@ -405,10 +424,13 @@ const GLYPH = "size-[15px]";
             `-top-3` lifts it over the row's own top edge so that it sits between this message and
             the one above rather than on top of this one's first line, which is where the name is.
             It stays while something inside it has focus, or tabbing to a button would dismiss it.
+
+            Untouchable while it is invisible: a finger has no hover to show it first, and a long
+            press on the empty corner it covers went to its buttons instead of the message.
         -->
         <div
             v-if="!pending"
-            class="absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:opacity-100 focus-within:opacity-100"
+            class="pointer-events-none absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
             :class="menuOpen && 'invisible'"
             data-slot="message-actions"
         >

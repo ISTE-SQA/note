@@ -1,0 +1,136 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Logger } from "../src/logger.js";
+import { Sealer } from "../src/store/crypto.js";
+import { LocalDatabase } from "../src/store/database.js";
+import { rangesOf } from "../src/store/warm.js";
+import { sealedHeaderBytes, sealedSlotBytes } from "../src/store/sealed-fs.js";
+import { tempDir } from "./harness/tmp.js";
+
+/**
+ * The local database on its own thread (`database.ts`).
+ *
+ * Every other suite runs the engine inline, because what they test is what the database answers. This
+ * one runs the thread the app runs, and tests what only the thread can get wrong: a row, an error or
+ * a log line crossing between threads, and a close that a blocked main thread can wait for.
+ */
+
+interface Line {
+    level: string;
+    fields: Record<string, unknown>;
+    message: string;
+}
+
+function recording(): { log: Logger; lines: Line[] } {
+    const lines: Line[] = [];
+    const at =
+        (level: string) =>
+        (fields: Record<string, unknown> | string, message?: string): void => {
+            lines.push(
+                typeof fields === "string"
+                    ? { level, fields: {}, message: fields }
+                    : { level, fields, message: message ?? "" }
+            );
+        };
+    return { log: { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") }, lines };
+}
+
+const id = "01a00000-0000-7000-8000-000000000001";
+
+describe("the local database on a thread", () => {
+    it("answers as the inline one does, and says so in the log", async () => {
+        const dir = tempDir("note-db-thread-");
+        const key = randomBytes(32);
+        const { log, lines } = recording();
+        const database = new LocalDatabase(dir, new Sealer(key), log, { thread: true });
+
+        await expect(database.open()).resolves.toEqual({ loaded: false });
+        await database.write("insert into container (id, type, title, updated_at) values ($1, $2, $3, $4)", [
+            id,
+            "document",
+            "Thread",
+            new Date("2026-09-23T10:00:00.000Z")
+        ]);
+        const rows = await database.query<{ id: string; title: string; updated_at: Date }>(
+            "select id, title, updated_at from container"
+        );
+        expect(rows).toEqual([{ id, title: "Thread", updated_at: new Date("2026-09-23T10:00:00.000Z") }]);
+        // A Date that crossed as a Date, not as the string a JSON bridge would have made of it.
+        expect(rows[0]!.updated_at).toBeInstanceOf(Date);
+
+        // An error keeps what Postgres said about it, not only its message.
+        const refused = await database.query("select * from no_such_table").catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(Error);
+        expect((refused as Error).message).toContain("no_such_table");
+        expect((refused as Error & { code?: string }).code).toBe("42P01");
+
+        const up = lines.find((line) => line.message === "the local database is up");
+        expect(up?.fields.loaded).toBe(false);
+        await database.close();
+        await expect(database.query("select 1")).rejects.toThrow("never opened");
+    });
+
+    it("opens what it closed, clean, and warms what that open read", async () => {
+        const dir = tempDir("note-db-thread-");
+        const key = randomBytes(32);
+        const first = new LocalDatabase(dir, new Sealer(key), recording().log, { thread: true });
+        await first.open();
+        await first.write("insert into container (id, type) values ($1, 'document')", [id]);
+        await first.close();
+
+        const second = recording();
+        const again = new LocalDatabase(dir, new Sealer(key), second.log, { thread: true });
+        await expect(again.open()).resolves.toEqual({ loaded: true });
+        await again.close();
+        expect(existsSync(join(dir, "index.warm"))).toBe(true);
+        const list = JSON.parse(readFileSync(join(dir, "index.warm"), "utf8")) as Record<string, number[]>;
+        expect(Object.keys(list)).toContain("global/pg_control");
+
+        const third = recording();
+        const once = new LocalDatabase(dir, new Sealer(key), third.log, { thread: true });
+        await once.open();
+        expect((await once.query<{ id: string }>("select id from container")).map((row) => row.id)).toEqual([id]);
+        await once.close();
+        const up = third.lines.find((line) => line.message === "the local database is up")!;
+        expect(up.fields.unclean).toBe(false);
+        expect((up.fields.warmed as { files: number }).files).toBeGreaterThan(0);
+    });
+
+    it("lets a blocked thread wait for the close, which is all Windows leaves time for", async () => {
+        const dir = tempDir("note-db-thread-");
+        const key = randomBytes(32);
+        const database = new LocalDatabase(dir, new Sealer(key), recording().log, { thread: true });
+        await database.open();
+        await database.write("insert into container (id, type) values ($1, 'document')", [id]);
+
+        // What an open database leaves on disk, and what makes the next open replay if it is still there.
+        expect(existsSync(join(dir, "index.pgdata", "postmaster.pid"))).toBe(true);
+
+        // Not awaited: `session-end` returns, and Windows ends the process. This thread waits instead.
+        void database.close();
+        expect(database.waitClosed(10_000)).toBe(true);
+
+        // Closed as a clean shutdown closes, so nothing is left for the next open to replay.
+        expect(existsSync(join(dir, "index.pgdata", "postmaster.pid"))).toBe(false);
+        const { log, lines } = recording();
+        const again = new LocalDatabase(dir, new Sealer(key), log, { thread: true });
+        await again.open();
+        await again.close();
+        expect(lines.find((line) => line.message === "the local database is up")?.fields.unclean).toBe(false);
+    });
+});
+
+describe("the warm-up's ranges", () => {
+    it("reads the header and each run of blocks once", () => {
+        const slot = (index: number): number => sealedHeaderBytes + index * sealedSlotBytes;
+        expect(rangesOf([])).toEqual([[0, sealedHeaderBytes]]);
+        expect(rangesOf([0, 1, 2])).toEqual([[0, slot(3)]]);
+        expect(rangesOf([5, 3, 4, 9])).toEqual([
+            [0, sealedHeaderBytes],
+            [slot(3), 3 * sealedSlotBytes],
+            [slot(9), sealedSlotBytes]
+        ]);
+    });
+});

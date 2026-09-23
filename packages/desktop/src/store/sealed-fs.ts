@@ -14,7 +14,7 @@ import {
     utimesSync,
     writeSync
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { Sealer } from "./crypto.js";
 
 /**
@@ -173,6 +173,8 @@ export class SealedFilesystem extends BaseFilesystem {
     private nextFd = 3;
     /** The last lines Postgres wrote to its standard error. See {@link SealedFilesystem.output}. */
     private readonly said: string[] = [];
+    /** Which blocks of which files have been read since {@link record}, by real path. */
+    private reading: Map<string, Set<number>> | undefined;
 
     constructor(
         private readonly root: string,
@@ -211,6 +213,21 @@ export class SealedFilesystem extends BaseFilesystem {
     /** The last lines Postgres wrote to standard error, oldest first. */
     output(): string[] {
         return [...this.said];
+    }
+
+    /** Starts noting which blocks are read, for the open to hand to the next one (`warm.ts`). */
+    record(): void {
+        this.reading = new Map();
+    }
+
+    /** What was read since {@link record}, by path under the root, and stops noting it. */
+    recorded(): Record<string, number[]> {
+        const out: Record<string, number[]> = {};
+        for (const [real, blocks] of this.reading ?? []) {
+            out[relative(this.root, real).split(sep).join("/")] = [...blocks].sort((a, b) => a - b);
+        }
+        this.reading = undefined;
+        return out;
     }
 
     // --- the shape of the tree ---------------------------------------------------------------------
@@ -544,6 +561,14 @@ export class SealedFilesystem extends BaseFilesystem {
 
     /** The plaintext of one block, or an empty buffer where nothing was ever written. */
     private readBlock(held: Held, index: number): Buffer {
+        if (this.reading) {
+            let blocks = this.reading.get(held.path);
+            if (!blocks) {
+                blocks = new Set();
+                this.reading.set(held.path, blocks);
+            }
+            blocks.add(index);
+        }
         const slot = Buffer.alloc(blockStored);
         const read = readSync(held.handle, slot, 0, blockStored, headerBytes + index * blockStored);
         if (read < slotHeader || slot.readUInt32LE(0) !== written) {

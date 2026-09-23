@@ -747,11 +747,19 @@ export class Projection {
                 const tuples = batch.map((row) => {
                     const at = params.length;
                     params.push(row.id, row.text);
-                    return `($${at + 1}, '', '', $${at + 2})`;
+                    return `($${at + 1}::uuid, $${at + 2}::text)`;
                 });
+                // With its dates, as every other write here does: the open used to fill a null in on
+                // every launch, and no longer does (see `additions` in `database-engine.ts`). The
+                // container's own when this machine holds it, and the column's default otherwise —
+                // which is what that fill used to write.
                 await this.db.write(
-                    `insert into search_document (container_id, type, title, body)
-                     values ${tuples.join(", ")}
+                    `insert into search_document (container_id, type, title, body, shown_created_at, shown_updated_at)
+                     select v.id, '', '', v.body,
+                            coalesce(c.source_created_at, c.created_at, '-infinity'),
+                            coalesce(c.source_updated_at, c.source_created_at, c.updated_at, '-infinity')
+                       from (values ${tuples.join(", ")}) as v (id, body)
+                       left join container c on c.id = v.id
                      on conflict (container_id) do update set body = excluded.body
                      where search_document.body is distinct from excluded.body`,
                     params

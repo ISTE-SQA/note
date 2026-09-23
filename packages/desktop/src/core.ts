@@ -595,13 +595,14 @@ function openCopy(account: { id: string; email: string }): void {
     /**
      * The local copy's database (ADR 0061), and the index that lives in it.
      *
-     * Started here and **not awaited**. Reading a checkpoint back is about a quarter of a second
-     * and a cold boot is a second and a bit; neither is time a window should spend not existing.
-     * Nothing on the launch path searches, and every query inside waits for the open on its own.
+     * Started here and **not awaited**, and on **a thread of its own** (ADR 0215). Not awaiting it
+     * was never enough: PGlite runs where it is constructed, and an open that replays a log after an
+     * unclean exit is seconds of Postgres on whatever thread that is — which here was the one serving
+     * the window its shell. Nothing on the launch path searches, and every query waits for the open.
      */
     // The copy's directory, not a file: the database is a Postgres datadir whose blocks are sealed
     // (ADR 0182), and it knows the two names inside it — the one it uses and the one it imports from.
-    database = new LocalDatabase(dir, key, log);
+    database = new LocalDatabase(dir, key, log, { thread: true });
     projection = new Projection(database, store, documents, log);
     model = new ContainerModel(database);
     search = new LocalSearch(database);

@@ -1,0 +1,147 @@
+import { open } from "node:fs/promises";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { sealedHeaderBytes, sealedSlotBytes } from "./sealed-fs.js";
+
+/**
+ * Reading ahead of Postgres, **in parallel**, the blocks its last open read.
+ *
+ * ### Why this cannot be done the direct way
+ *
+ * Postgres reads its pages one at a time, through {@link SealedFilesystem}, with synchronous calls:
+ * the single backend PGlite runs asks for a page and does nothing until it has it. There is no second
+ * backend to ask for another, and the filesystem cannot answer a read it has not been asked for. So
+ * an open is a queue of reads, each waiting on the last — and on a laptop that has just booted, each
+ * one is a trip to a cold disk, and on Windows a file's first open is also the virus scanner's turn
+ * with it.
+ *
+ * ### What can be done instead
+ *
+ * An open of the same database asks for nearly the same blocks every time: the control file, the
+ * system catalogues, the relation maps — about eighty files and 1.6 MB of a 26,000-row copy's 254 MB,
+ * measured. So the open records what it read (`SealedFilesystem.record`), and the next one reads it
+ * all first, through `fs/promises`, several files at once, on libuv's thread pool. That happens while
+ * PGlite is still compiling its WebAssembly, and while Postgres is reading; the bytes are thrown away,
+ * and what is left is the operating system's cache, warm, under every read Postgres is about to make.
+ *
+ * Nothing here is sealed or unsealed: this reads the stored slots exactly as they sit on disk, and the
+ * list is file names and block numbers, which are in the clear already (ADR 0182). A list that is
+ * wrong — a file Postgres has since recycled, a block beyond its end — costs a read that finds nothing.
+ */
+
+/** Relative path → the block indexes the last open read in it. */
+export type WarmList = Record<string, number[]>;
+
+/** More would only queue: libuv reads files with four threads unless told otherwise. */
+const concurrency = 8;
+/** A ceiling, so that a list written by an open that replayed a large log does not become a scan. */
+const maxBytes = 64 * 1024 * 1024;
+/** One read is at most this; ranges longer than it are read in pieces. */
+const chunkBytes = 1024 * 1024;
+
+export interface Warming {
+    /** Stops starting new reads. Reads already in flight finish on their own and are ignored. */
+    stop(): void;
+    /** What it did, for the open's log line. */
+    summary(): { files: number; bytes: number; ms: number; done: boolean };
+}
+
+export function readWarmList(file: string): WarmList | undefined {
+    try {
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as WarmList) : undefined;
+    } catch {
+        // None yet — a first open — or one a crash cut short. The open is only slower, never wrong.
+        return undefined;
+    }
+}
+
+export function writeWarmList(file: string, list: WarmList): void {
+    try {
+        // Renamed into place, so that a crash mid-write leaves the old list and not half of one.
+        writeFileSync(`${file}.tmp`, JSON.stringify(list), { mode: 0o600 });
+        renameSync(`${file}.tmp`, file);
+    } catch {
+        // A list that cannot be kept is a warm-up that does not happen. Nothing depends on it.
+    }
+}
+
+/** Where on disk a file's blocks are, as `[offset, length]`, contiguous runs merged, header included. */
+export function rangesOf(blocks: readonly number[]): Array<[number, number]> {
+    const ranges: Array<[number, number]> = [];
+    const sorted = [...new Set(blocks)].filter((index) => Number.isInteger(index) && index >= 0).sort((a, b) => a - b);
+    // The header is read on every open of the file, before any block.
+    let start = 0;
+    let end = sealedHeaderBytes;
+    for (const index of sorted) {
+        const from = sealedHeaderBytes + index * sealedSlotBytes;
+        const to = from + sealedSlotBytes;
+        if (from <= end) {
+            end = Math.max(end, to);
+            continue;
+        }
+        ranges.push([start, end - start]);
+        start = from;
+        end = to;
+    }
+    ranges.push([start, end - start]);
+    return ranges;
+}
+
+export function warm(root: string, list: WarmList | undefined): Warming {
+    const started = Date.now();
+    let stopped = false;
+    let done = false;
+    let files = 0;
+    let bytes = 0;
+    let budget = maxBytes;
+    const queue = Object.entries(list ?? {});
+
+    const one = async (path: string, blocks: number[]): Promise<void> => {
+        let handle;
+        try {
+            handle = await open(join(root, path), "r");
+        } catch {
+            return;
+        }
+        try {
+            files += 1;
+            const scratch = Buffer.allocUnsafe(chunkBytes);
+            for (const [offset, length] of rangesOf(blocks)) {
+                for (let at = 0; at < length && !stopped && budget > 0; at += chunkBytes) {
+                    const size = Math.min(chunkBytes, length - at, budget);
+                    const { bytesRead } = await handle.read(scratch, 0, size, offset + at);
+                    bytes += bytesRead;
+                    budget -= size;
+                    if (bytesRead < size) {
+                        break;
+                    }
+                }
+            }
+        } catch {
+            // A file Postgres removed or truncated since the list was written.
+        } finally {
+            await handle.close().catch(() => undefined);
+        }
+    };
+
+    const worker = async (): Promise<void> => {
+        while (!stopped && budget > 0) {
+            const next = queue.shift();
+            if (!next) {
+                return;
+            }
+            await one(next[0], next[1]);
+        }
+    };
+    void Promise.all(Array.from({ length: concurrency }, worker)).then(() => {
+        done = true;
+    });
+
+    return {
+        stop: () => {
+            stopped = true;
+        },
+        summary: () => ({ files, bytes, ms: Date.now() - started, done })
+    };
+}

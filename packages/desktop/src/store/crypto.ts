@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
+import { createCipheriv, createDecipheriv, createSecretKey, KeyObject, randomBytes } from "node:crypto";
 import type { SecretBox } from "../session.js";
 
 /**
@@ -61,8 +61,18 @@ export class Sealer {
     private pool = randomBytes(noncePool);
     private drawn = 0;
 
-    constructor(key: Buffer) {
-        this.secret = createSecretKey(key);
+    /**
+     * From the key's bytes, or from the `KeyObject` another sealer holds — which is how the local
+     * database's thread gets the key (`database.ts`): a `KeyObject` crosses to a worker as itself,
+     * and the bytes never have to be put anywhere a message can see them.
+     */
+    constructor(key: Buffer | KeyObject) {
+        this.secret = key instanceof KeyObject ? key : createSecretKey(key);
+    }
+
+    /** The key, to hand to a thread that seals with it. See the constructor. */
+    shareable(): KeyObject {
+        return this.secret;
     }
 
     /**

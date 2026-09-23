@@ -1,5 +1,13 @@
 import { draftConfig, readSending } from "../src/lib/draft.js";
-import { stalled, type Outgoing } from "../src/lib/outgoing.js";
+import {
+    dropOutgoing,
+    isOutgoing,
+    outgoingGone,
+    outgoingIn,
+    putOutgoing,
+    stalled,
+    type Outgoing
+} from "../src/lib/outgoing.js";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
@@ -65,5 +73,30 @@ describe("a send nobody is running any more", () => {
     it("leaves a queued or failed row saying what it already says", () => {
         expect(stalled(outgoing({ at: sentAt, state: "queued", messageIds: [] }), later(600))).toBe(false);
         expect(stalled(outgoing({ at: sentAt, state: "failed", messageIds: [] }), later(600))).toBe(false);
+    });
+});
+
+describe("a sent draft the service has deleted", () => {
+    it("is not brought back by a listing that left before the deletion", () => {
+        const room = "room-gone";
+        const entry = { ...outgoing({ at: sentAt, state: "sending", messageIds: ["m1"] }), draft: draft({}) };
+        putOutgoing(room, entry);
+        // The deletion is heard, and the row is dropped once the message it became is drawn…
+        outgoingGone(entry.draft.id);
+        dropOutgoing(room, entry.draft.id);
+        // …and then the composer's listing, taken a moment earlier, comes back with the draft in it.
+        putOutgoing(room, entry);
+        expect(isOutgoing(room, entry.draft.id)).toBe(false);
+        expect(outgoingIn(room)).toEqual([]);
+    });
+
+    it("is still adopted when no deletion has been heard", () => {
+        const room = "room-kept";
+        const entry = {
+            ...outgoing({ at: sentAt, state: "sending", messageIds: [] }),
+            draft: { ...draft({}), id: "d2" }
+        };
+        putOutgoing(room, entry);
+        expect(isOutgoing(room, "d2")).toBe(true);
     });
 });

@@ -44,7 +44,32 @@ export function isOutgoing(roomId: string, draftId: string): boolean {
     return rooms.value.get(roomId)?.has(draftId) ?? false;
 }
 
+/**
+ * Drafts this window has seen deleted, which no listing may bring back.
+ *
+ * A deletion is announced once, and it is the only thing that ever takes a row away. The composer
+ * lists the room's drafts on every change under it and adopts each sent one it does not hold — and a
+ * listing that left before the service deleted a draft can come back after the deletion has been
+ * handled, with the draft still in it. Adopted then, the row stayed for good: drawn under every later
+ * message, because sent drafts follow the transcript, at its own older time, and with the message it
+ * had become hidden behind it. Sending several in quick succession is what makes a listing overlap a
+ * deletion. Ids are never reused, so remembering them is never wrong.
+ */
+const gone = new Set<string>();
+
+/**
+ * A container under the room was deleted: if it was a draft, it can never be on its way again.
+ * Recorded the moment the deletion is heard; taking a held row off screen is `dropOutgoing`'s, which
+ * the conversation calls once the message the draft became has been drawn.
+ */
+export function outgoingGone(draftId: string): void {
+    gone.add(draftId);
+}
+
 export function putOutgoing(roomId: string, entry: Outgoing): void {
+    if (gone.has(entry.draft.id)) {
+        return;
+    }
     const held = rooms.value.get(roomId) ?? new Map<string, Outgoing>();
     held.set(entry.draft.id, entry);
     rooms.value.set(roomId, held);
@@ -75,7 +100,7 @@ export function dropOutgoing(roomId: string, draftId: string): void {
  */
 export function refreshOutgoing(roomId: string, draft: Container): void {
     const sending = readSending(draft);
-    if (!sending) {
+    if (!sending || draft.deletedAt) {
         dropOutgoing(roomId, draft.id);
         return;
     }

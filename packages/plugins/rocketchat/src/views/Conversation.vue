@@ -29,6 +29,7 @@ import {
     deliver,
     dropOutgoing,
     isOutgoing,
+    outgoingGone,
     outgoingIn,
     refreshOutgoing,
     stalled,
@@ -2257,6 +2258,8 @@ onMounted(() => {
                 arrivalsMayBeAnImport();
             }
             if (event.change === "deleted") {
+                // Before anything else, so a draft listing still in flight cannot adopt it afterwards.
+                outgoingGone(event.containerId);
                 if (isOutgoing(roomId.value, event.containerId)) {
                     handOver(event.containerId);
                     return;

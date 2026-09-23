@@ -460,6 +460,19 @@ export function stopCore(): Promise<void> | undefined {
     return closeCopy();
 }
 
+/**
+ * {@link stopCore}, for when nothing may be awaited: Windows ending the session. Blocks this thread
+ * until the database has closed, for at most `ms`, and answers whether it did.
+ *
+ * Everything `closeCopy` closes is synchronous but the database, and the database is on its own thread
+ * (ADR 0215), so it can finish while this one waits. See `LocalDatabase.waitClosed` and `main.ts`.
+ */
+export function stopCoreNow(ms: number): boolean {
+    const closing = database;
+    void stopCore()?.catch(() => undefined);
+    return closing ? closing.waitClosed(ms) : true;
+}
+
 /** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
     forgetOne(containerId, store, projection, documents);

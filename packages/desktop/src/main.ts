@@ -27,6 +27,7 @@ import {
     setMetered,
     startCore,
     stopCore,
+    stopCoreNow,
     survival,
     vpnCommand
 } from "./core.js";
@@ -784,17 +785,44 @@ app.on("before-quit", () => {
 function watchPower(): void {
     powerMonitor.on("resume", nudge);
     powerMonitor.on("unlock-screen", nudge);
-    // The machine is shutting down (Linux, macOS). Windows' logout does not pass through `before-quit`
-    // either, and closes each window with `session-end` first — both are quits, and a hidden window
-    // must not be what a shutdown waits on.
+    // The machine is shutting down (Linux, macOS): a quit, started now, so that `will-quit` closes the
+    // copy while there is still time — rather than the system's signal ending a process that never began.
     powerMonitor.on("shutdown", () => {
         quitting = true;
+        app.quit();
     });
 }
 
+/**
+ * Windows ending the session — a shutdown, a restart, a log-off — **which is not a quit** (ADR 0215).
+ *
+ * Electron emits neither `before-quit` nor `will-quit` for it, and Windows ends the process once
+ * `session-end` has been handled. So the teardown on `will-quit` never ran at a shutdown, the database
+ * was never closed, and the first launch of every day replayed its log: 8.8, 7.5 and 10.2 s of it in
+ * the one log we have, each after a night with no "quitting" line in it.
+ *
+ * Nothing here can be awaited, so it is not: the copy is closed synchronously, and this thread then
+ * **blocks** until the database's thread says it has closed too — which is possible only because that
+ * thread is not this one. Three seconds, inside the five or so Windows gives a process that is still
+ * answering before it ends it anyway. Once per session, whichever window hears it first.
+ */
+const sessionEndBudgetMs = 3_000;
+
 app.on("browser-window-created", (_event, window) => {
-    window.on("session-end", () => {
+    window.on("session-end", (event) => {
         quitting = true;
+        if (shuttingDown) {
+            return;
+        }
+        shuttingDown = true;
+        downloads?.flush();
+        updater?.stop();
+        const started = Date.now();
+        const closed = stopCoreNow(sessionEndBudgetMs);
+        log.info(
+            { closed, ms: Date.now() - started, reasons: event.reasons },
+            "the session is ending; closed the local copy"
+        );
     });
 });
 

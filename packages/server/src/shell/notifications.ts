@@ -55,7 +55,9 @@ export class NotificationService {
      * WebSocket anywhere in sight.
      */
     onNotification: ((delivery: NotificationDelivery) => void) | undefined;
-    onRead: ((event: { userId: string; ids: string[]; all: boolean; unreadCount: number }) => void) | undefined;
+    onRead:
+        | ((event: { userId: string; ids: string[]; all: boolean; unreadCount: number; removed?: boolean }) => void)
+        | undefined;
     onCleared: ((event: { userId: string }) => void) | undefined;
 
     constructor(
@@ -176,7 +178,9 @@ export class NotificationService {
             throw notFound("No such notification");
         }
         const unread = await this.unreadCount(userId);
-        this.onRead?.({ userId, ids: [id], all: false, unreadCount: unread });
+        // A read as far as a phone's shade is concerned — the push cancels it the same way — and a
+        // removal for every other window's list, which would otherwise keep the row, shown as read.
+        this.onRead?.({ userId, ids: [id], all: false, unreadCount: unread, removed: true });
         return unread;
     }
 

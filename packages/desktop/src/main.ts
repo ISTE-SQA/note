@@ -3,6 +3,7 @@ import {
     BrowserWindow,
     dialog,
     ipcMain,
+    Notification,
     powerMonitor,
     safeStorage,
     session as sessions,
@@ -30,7 +31,7 @@ import {
     vpnCommand
 } from "./core.js";
 import { Updater } from "./updater.js";
-import { appUserModelId, NativeNotifications } from "./notifications.js";
+import { activationId, appUserModelId, NativeNotifications, toastActivatorClsid } from "./notifications.js";
 import { Downloads, extensionOf, type DownloadCommand } from "./downloads.js";
 import { createWindow, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
@@ -211,8 +212,16 @@ async function start(): Promise<void> {
         // knows what the notification was about, and it is where every rule about *whether* a
         // container can be opened already lives. Only the window `reveal` just brought forward: every
         // window opening the same container at once is not what a click asked for.
-        onActivate: (id) => primaryWindow()?.webContents.send("note:notification-activated", id)
+        onActivate: activateInShell
     });
+    // Every click on Windows, whether or not its toast is still an object here (ADR 0214). Registered
+    // once the handler has somewhere to go; a click that started the app is replayed to it.
+    if (process.platform === "win32") {
+        Notification.handleActivation((details) => {
+            log.info({ type: details.type }, "a notification was activated");
+            notifications?.activated(activationId(details.arguments ?? ""));
+        });
+    }
 
     /*
      * Downloads land in the Downloads folder without a dialog, and are listed in the shell (ADR 0194).
@@ -464,6 +473,27 @@ function primaryWindow(): BrowserWindow | undefined {
     return live.find((window) => window.isVisible()) ?? live[0];
 }
 
+/**
+ * A clicked notification, for the shell to open (ADR 0214).
+ *
+ * Handed over only to a shell that has said it is listening: a click that started the app, or that
+ * came while the window was loading or on the sign-in page, would otherwise be sent to a page with
+ * nobody subscribed and lost — the window came forward and nothing opened. Held instead, newest
+ * wins, and taken by the next shell that subscribes (`note:notification-subscribe`).
+ */
+let pendingActivation: string | undefined;
+/** The web contents whose shell is listening for clicks right now. */
+const listening = new Set<number>();
+
+function activateInShell(id: string): void {
+    const window = primaryWindow();
+    if (window && listening.has(window.webContents.id) && !window.webContents.isLoading()) {
+        window.webContents.send("note:notification-activated", id);
+        return;
+    }
+    pendingActivation = id;
+}
+
 /** Says something about the app as a whole to every window, each of which is its own shell. */
 function broadcast(channel: string, ...args: unknown[]): void {
     for (const window of windows) {
@@ -663,6 +693,32 @@ function registerHandlers(): void {
      * Answers what happened rather than nothing: a shell that cannot tell "shown" from "this machine
      * has no notification service" has no way to fall back, and no way to say so in diagnostics.
      */
+    /** A shell starts listening for clicks, and takes the one that came before it could (ADR 0214). */
+    ipcMain.handle("note:notification-subscribe", (event) => {
+        const contents = event.sender;
+        if (!listening.has(contents.id)) {
+            listening.add(contents.id);
+            const forget = (): void => {
+                listening.delete(contents.id);
+            };
+            // A reload is a new shell that has not subscribed yet.
+            contents.once("did-start-loading", forget);
+            contents.once("destroyed", forget);
+        }
+        const pending = pendingActivation;
+        pendingActivation = undefined;
+        return pending ?? null;
+    });
+    ipcMain.on("note:notification-unsubscribe", (event) => {
+        listening.delete(event.sender.id);
+    });
+
+    /** Read or dismissed, here or on another device: its toast comes down (ADR 0214). */
+    ipcMain.handle("note:notify-close", (_event, value: unknown) => {
+        const ids = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : null;
+        notifications?.retract(ids);
+    });
+
     ipcMain.handle("note:notify", (_event, value: unknown) => {
         if (!notifications) {
             return { shown: false, reason: "unsupported" };
@@ -835,6 +891,16 @@ app.on("will-quit", (event) => {
 });
 
 if (singleInstance) {
+    if (process.platform === "win32") {
+        // Before ready, so it is the one registered for this run (ADR 0214). Left to Electron it is a
+        // new random one per launch, and a toast from the last run, clicked in Action Center, names
+        // a COM class nobody serves any more: Windows starts a second copy, which quits.
+        try {
+            app.setToastActivatorCLSID(toastActivatorClsid);
+        } catch (error) {
+            log.warn({ err: error }, "could not set the toast activator");
+        }
+    }
     app.whenReady().then(start, (error: unknown) => {
         log.error({ err: error }, "the desktop app could not start");
         app.quit();

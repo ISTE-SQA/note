@@ -1,5 +1,6 @@
 import { connection, type ConnectionState } from "@/lib/connection";
-import { announceNotification } from "@/lib/desktop-notifications";
+import { announceNotification, retractNotifications } from "@/lib/desktop-notifications";
+import { desktopServerSocket } from "@/lib/desktop-server";
 import { logger } from "@/lib/logger";
 import { api, authStatus } from "@/state/auth";
 import type {
@@ -48,6 +49,20 @@ export interface NotificationStoreOptions {
     subscribe?: (listener: (message: ServerMessage) => void) => () => void;
     /** Watched for reconnects: every frame missed while it was down is recovered by a refetch. */
     connectionState?: Ref<ConnectionState>;
+    /**
+     * Told of every other moment frames may have been missed without the window's socket closing,
+     * and answered with the same refetch. In the desktop and Android apps the window's socket ends in
+     * the app on loopback (ADR 0042) and stays open while the app's own socket to the server is down
+     * — a laptop asleep, a phone's app frozen in the background — so a read made on another device in
+     * that time never arrived, and nothing asked again. Returns the unsubscribe.
+     */
+    missed?: (listener: () => void) => () => void;
+    /**
+     * Takes the operating system's own notifications for these rows away — read or dismissed here or
+     * on another device, so a toast in Windows' Action Center or a phone's shade is no longer news.
+     * `"all"` is every one. Idempotent; called for rows that never had one too.
+     */
+    retract?: (ids: readonly string[] | "all") => void;
     /** What "open what this is about" means. The shell passes `openContainer`. */
     open?: (containerId: string) => Promise<void>;
     notice?: NotificationNotice;
@@ -164,6 +179,11 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             cursor.value = page.nextCursor;
             unread.value = page.unreadCount;
             loadedOnce = true;
+            // What was read somewhere while this window was not listening still has a toast up.
+            const read = page.items.filter((item) => item.readAt !== null).map((item) => item.id);
+            if (read.length > 0) {
+                options.retract?.(read);
+            }
         } catch (error) {
             report("Could not load your notifications", error);
         } finally {
@@ -508,13 +528,21 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
                 receive(message.notification, message.unreadCount);
             } else if (message.type === "notificationsRead") {
                 // Somebody read them, very probably in another tab. Same change, applied locally.
-                applyRead(message.ids, message.all);
+                if (message.removed === true) {
+                    // Dismissed there: gone here too, rather than left behind as read.
+                    const gone = new Set(message.ids);
+                    items.value = items.value.filter((item) => !gone.has(item.id));
+                } else {
+                    applyRead(message.ids, message.all);
+                }
                 unread.value = message.unreadCount;
+                options.retract?.(message.all ? "all" : message.ids);
             } else if (message.type === "notificationsCleared") {
                 // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
                 items.value = [];
                 cursor.value = null;
                 unread.value = message.unreadCount;
+                options.retract?.("all");
             }
         }) ?? (() => {});
 
@@ -561,6 +589,13 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
           })
         : () => {};
 
+    const stopMissing =
+        options.missed?.(() => {
+            if (loadedOnce && enabled()) {
+                void refresh();
+            }
+        }) ?? (() => {});
+
     function report(message: string, error: unknown): void {
         logger.warn(message, error);
         notice(message, { description: error instanceof Error ? error.message : undefined });
@@ -591,6 +626,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             unsubscribe();
             stopWaiting();
             stopWatching();
+            stopMissing();
         }
     };
 }
@@ -608,6 +644,31 @@ const store = createNotificationStore({
     },
     subscribe: (listener) => connection.on(listener),
     connectionState: connection.state,
+    missed: (listener) => {
+        // The app's own socket back from `false` — the first answer is not a reconnection.
+        const stopServer = watch(desktopServerSocket, (online, previous) => {
+            if (online === true && previous === false) {
+                listener();
+            }
+        });
+        // And a window back from the background after long enough for the app to have been frozen
+        // or asleep in it: Android stops a backgrounded app's Node within seconds.
+        let hiddenAt: number | undefined;
+        const visibility = (): void => {
+            if (document.visibilityState === "hidden") {
+                hiddenAt = Date.now();
+            } else if (hiddenAt !== undefined && Date.now() - hiddenAt > 10_000) {
+                hiddenAt = undefined;
+                listener();
+            }
+        };
+        globalThis.document?.addEventListener("visibilitychange", visibility);
+        return () => {
+            stopServer();
+            globalThis.document?.removeEventListener("visibilitychange", visibility);
+        };
+    },
+    retract: retractNotifications,
     enabled: () => authStatus.value === "authenticated",
     // Held back while what it is about is on screen in a window in front (`notification-attention.ts`).
     // Imported when it is needed, for the same two reasons as `open` below.

@@ -172,7 +172,12 @@ export const notificationsReadEventSchema = z.object({
     type: z.literal("notificationsRead"),
     ids: z.array(idSchema),
     all: z.boolean(),
-    unreadCount: z.number().int().nonnegative()
+    unreadCount: z.number().int().nonnegative(),
+    /**
+     * The rows were **dismissed**, not merely read: a window holding them drops them. Optional so that
+     * a shell older than the field keeps doing what it did — marks them read — which is still true.
+     */
+    removed: z.boolean().optional()
 });
 
 /**

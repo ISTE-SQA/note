@@ -213,6 +213,14 @@ async function main(): Promise<void> {
                 });
                 return { shown: true };
             }
+            case "notify-close": {
+                // `null` is every one; otherwise the ids, which are the notifications' own tags.
+                const ids = Array.isArray(payload)
+                    ? payload.filter((id): id is string => typeof id === "string")
+                    : null;
+                send({ type: "notify-close", ids });
+                return null;
+            }
             case "push":
                 return push.status();
             default:

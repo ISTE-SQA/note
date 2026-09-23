@@ -23,6 +23,8 @@ export interface ReadEvent {
     ids: string[];
     all: boolean;
     unreadCount: number;
+    /** The rows were dismissed rather than read: see `notificationsReadEventSchema`. */
+    removed?: boolean;
 }
 
 export class NotifyHub {
@@ -72,7 +74,8 @@ export class NotifyHub {
             type: "notificationsRead" as const,
             ids: event.ids,
             all: event.all,
-            unreadCount: event.unreadCount
+            unreadCount: event.unreadCount,
+            ...(event.removed === true && { removed: true })
         };
         this.deliver(event.userId, frame);
         this.bus.publish(topics.read, { userId: event.userId, frame });

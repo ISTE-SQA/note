@@ -23,6 +23,12 @@ import type { Logger } from "./logger.js";
 /** The identity a Windows toast is grouped under. Must be `appId` in `electron-builder.yml`. */
 export const appUserModelId = "org.note.desktop";
 
+/**
+ * The COM class Windows activates when a toast is clicked (ADR 0214). Fixed, and never to be changed:
+ * a toast in Action Center names the one that was current when it was shown.
+ */
+export const toastActivatorClsid = "{6F0B7C8E-2D4A-4E9B-9C1F-5A3E8D7B2C41}";
+
 /** What the shell asks to have said. Text only: the icon on the toast is the application's own. */
 export interface NativeNotificationRequest {
     /**
@@ -61,8 +67,14 @@ export interface NativeNotificationOptions {
     onActivate: (id: string) => void;
     /** Brings the window forward, because a click on a toast is a request to look at something. */
     reveal: () => void;
-    /** Injected by the test. Defaults to Electron's own. */
-    make?: (options: { title: string; body: string; silent: boolean }) => NativeToast;
+    /** Injected by the test. Defaults to Electron's own; `id` is the toast's tag. */
+    make?: (options: { id: string; title: string; body: string; silent: boolean }) => NativeToast;
+    /**
+     * Whether a toast the platform reported closed is still held, so that it can be taken back when
+     * it is read somewhere else. Windows reports a toast that timed out into Action Center as closed,
+     * and it is still there to be clicked and still worth removing. Defaults to Windows.
+     */
+    holdClosed?: boolean;
     /** Injected by the test. Defaults to whether this platform has a notification service. */
     supported?: () => boolean;
     now?: () => number;
@@ -113,12 +125,16 @@ export class NativeNotifications {
     private collapsed = false;
     /** When each toast was last shown, by what it said. See {@link repeatMs}. */
     private readonly recent = new Map<string, number>();
-    private readonly make: (options: { title: string; body: string; silent: boolean }) => NativeToast;
+    private readonly make: (options: { id: string; title: string; body: string; silent: boolean }) => NativeToast;
     private readonly supported: () => boolean;
     private readonly now: () => number;
+    private readonly holdClosed: boolean;
+    /** The last activation handed on, so the two reports Windows makes of one click are one click. */
+    private lastActivation: { id: string; at: number } | undefined;
 
     constructor(private readonly options: NativeNotificationOptions) {
-        this.make = options.make ?? ((created) => new Notification(created) as NativeToast);
+        this.make = options.make ?? electronToast;
+        this.holdClosed = options.holdClosed ?? process.platform === "win32";
         this.supported = options.supported ?? (() => Notification.isSupported());
         this.now = options.now ?? (() => Date.now());
     }
@@ -165,6 +181,43 @@ export class NativeNotifications {
             }
         }
         return this.recent.has(said);
+    }
+
+    /**
+     * A toast was clicked: the window comes forward and the shell is told which.
+     *
+     * Two routes lead here on Windows and both fire for one click while the toast's object is alive —
+     * its own `click`, and `Notification.handleActivation` in `main.ts`, which is the one that also
+     * hears a click in Action Center after the object is gone, or one that started the app. The
+     * second report of the same id inside a second is dropped.
+     */
+    activated(id: string): void {
+        const now = this.now();
+        if (this.lastActivation?.id === id && now - this.lastActivation.at < 1_000) {
+            return;
+        }
+        this.lastActivation = { id, at: now };
+        this.live.delete(id);
+        this.options.reveal();
+        this.options.onActivate(id);
+    }
+
+    /**
+     * Takes toasts back: read or dismissed, here or on another device (`note.closeNotifications`).
+     * `null` is every one. Only a toast this process still holds can be taken back.
+     */
+    retract(ids: readonly string[] | null): void {
+        if (ids === null) {
+            this.dismissAll();
+            return;
+        }
+        for (const id of ids) {
+            const toast = this.live.get(id);
+            if (toast) {
+                this.live.delete(id);
+                close(toast);
+            }
+        }
     }
 
     /** Closes everything still on screen. Called when the window goes, and on the way out. */
@@ -224,20 +277,18 @@ export class NativeNotifications {
         }
         let toast: NativeToast;
         try {
-            toast = this.make(created);
+            toast = this.make({ id, ...created });
         } catch (error) {
             // Constructing one can throw on a platform whose notification service went away between
             // `isSupported` and here. It is a sentence nobody reads, not a reason to lose the process.
             this.options.log.warn({ error: String(error) }, "could not build a native notification");
             return;
         }
-        toast.on("click", () => {
-            this.live.delete(id);
-            this.options.reveal();
-            this.options.onActivate(id);
-        });
+        toast.on("click", () => this.activated(id));
         toast.on("close", () => {
-            this.live.delete(id);
+            if (!this.holdClosed && this.live.get(id) === toast) {
+                this.live.delete(id);
+            }
         });
         this.live.set(id, toast);
         this.forget();
@@ -265,6 +316,54 @@ export class NativeNotifications {
             this.live.delete(oldest.value);
         }
     }
+}
+
+/**
+ * The launch argument a Windows toast carries, which is what `Notification.handleActivation` hands
+ * back when it is clicked — including after this process forgot the toast, or was not running.
+ */
+const launchPrefix = "note-notification:";
+
+/** The shell's id out of an activation's arguments; `""` (open the centre) for anything else. */
+export function activationId(argumentsString: string): string {
+    if (!argumentsString.startsWith(launchPrefix)) {
+        return "";
+    }
+    try {
+        return decodeURIComponent(argumentsString.slice(launchPrefix.length));
+    } catch {
+        return "";
+    }
+}
+
+/** A Windows toast's XML, with the id in `launch`: Electron's own carries nothing a click could use. */
+export function toastXml(created: { id: string; title: string; body: string; silent: boolean }): string {
+    const text = (value: string): string => `<text>${escapeXml(value)}</text>`;
+    return (
+        `<toast launch="${escapeXml(launchPrefix + encodeURIComponent(created.id))}" activationType="foreground">` +
+        `<visual><binding template="ToastGeneric">${text(created.title)}${created.body ? text(created.body) : ""}</binding></visual>` +
+        (created.silent ? `<audio silent="true"/>` : "") +
+        `</toast>`
+    );
+}
+
+function escapeXml(value: string): string {
+    return value.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+function electronToast(created: { id: string; title: string; body: string; silent: boolean }): NativeToast {
+    // The tag is the id, so a toast has a name the platform keeps. Windows allows 64 characters; a
+    // notification id is a UUID, and the collapsed toast's empty one is given a name of its own.
+    const options = {
+        title: created.title,
+        body: created.body,
+        silent: created.silent,
+        id: (created.id || "more").slice(0, 64)
+    };
+    if (process.platform === "win32") {
+        return new Notification({ ...options, toastXml: toastXml(created) }) as NativeToast;
+    }
+    return new Notification(options) as NativeToast;
 }
 
 function close(toast: NativeToast): void {

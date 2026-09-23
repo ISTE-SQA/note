@@ -14,7 +14,7 @@ vi.mock("electron", () => ({
     }
 }));
 
-const { appUserModelId, NativeNotifications } = await import("../src/notifications.js");
+const { activationId, appUserModelId, NativeNotifications, toastXml } = await import("../src/notifications.js");
 
 /**
  * The operating system's notifications (ADR 0151).
@@ -275,6 +275,88 @@ describe("a click", () => {
         notifications.show({ id: "a", title: "Second" });
 
         expect(drawn[0]!.closes).toBe(0);
+    });
+});
+
+/** ADR 0214: a click on Windows is reported twice, and one read elsewhere takes the toast back. */
+describe("a click reported twice", () => {
+    it("is one click", () => {
+        notifications.show({ id: "a", title: "Invoice is late" });
+        drawn[0]!.click();
+        notifications.activated("a");
+
+        expect(activated).toEqual(["a"]);
+        expect(reveals).toBe(1);
+    });
+
+    it("is two when they are a moment apart", () => {
+        notifications.activated("a");
+        now += 5_000;
+        notifications.activated("a");
+
+        expect(activated).toEqual(["a", "a"]);
+    });
+
+    it("of a toast this process never held still opens it", () => {
+        notifications.activated("gone");
+
+        expect(activated).toEqual(["gone"]);
+        expect(reveals).toBe(1);
+    });
+});
+
+describe("taking a toast back", () => {
+    it("closes the ones named, and only those", () => {
+        notifications.show({ id: "a", title: "One" });
+        notifications.show({ id: "b", title: "Two" });
+
+        notifications.retract(["a", "unknown"]);
+
+        expect(drawn.map((one) => one.closes)).toEqual([1, 0]);
+    });
+
+    it("closes every one for null", () => {
+        notifications.show({ id: "a", title: "One" });
+        notifications.show({ id: "b", title: "Two" });
+
+        notifications.retract(null);
+
+        expect(drawn.map((one) => one.closes)).toEqual([1, 1]);
+    });
+
+    /** Windows calls a toast that timed out into Action Center closed; it is still there to remove. */
+    it("still reaches one the platform called closed, where it is asked to hold them", () => {
+        notifications = new NativeNotifications({
+            log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+            onActivate: (id) => activated.push(id),
+            reveal: () => (reveals += 1),
+            make: toast,
+            supported: () => true,
+            now: () => now,
+            holdClosed: true
+        });
+        notifications.show({ id: "a", title: "One" });
+        drawn[0]!.dismiss();
+
+        notifications.retract(["a"]);
+
+        expect(drawn[0]!.closes).toBe(1);
+    });
+});
+
+describe("a Windows toast", () => {
+    it("carries its id in launch, which an activation hands back", () => {
+        const xml = toastXml({ id: "0192-ab", title: "Tom & Jerry <3", body: "", silent: true });
+
+        expect(xml).toContain('launch="note-notification:0192-ab"');
+        expect(xml).toContain("Tom &#38; Jerry &#60;3");
+        expect(xml).toContain('<audio silent="true"/>');
+        expect(activationId("note-notification:0192-ab")).toBe("0192-ab");
+    });
+
+    it("opens the centre for an activation it cannot place", () => {
+        expect(activationId("")).toBe("");
+        expect(activationId("--something-else")).toBe("");
     });
 });
 

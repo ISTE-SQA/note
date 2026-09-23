@@ -63,6 +63,21 @@
         return () => listeners.get(channel)?.delete(listener);
     };
 
+    // The back button (ADR 0214). MainActivity asks `__noteBack()` on every press and goes to the
+    // background only on `false`; the shell answers through the one listener it registers.
+    let back;
+    Object.defineProperty(window, "__noteBack", {
+        value: () => {
+            try {
+                return back ? back() === true : false;
+            } catch (error) {
+                // eslint-disable-next-line no-console
+                console.error(error);
+                return false;
+            }
+        }
+    });
+
     const note = {
         desktop: true,
         // Raised with the desktop's in step: `packages/desktop/preload.cjs`.
@@ -76,12 +91,21 @@
         vpn: (settings) => invoke("vpn", settings),
         onVpnChanged: (listener) => on("note:vpn-changed", () => listener()),
         notify: (notification) => invoke("notify", notification),
+        closeNotifications: (ids) => invoke("notify-close", Array.isArray(ids) ? ids : null),
         onNotificationActivated: (listener) => on("note:notification-activated", (id) => listener(String(id ?? ""))),
         info: () => invoke("info"),
         server: () => invoke("server"),
         onServerChanged: (listener) => on("note:server-changed", (online) => listener(Boolean(online))),
         // Whether this phone is registered for pushed notifications, for Settings (ADR 0211).
         push: () => invoke("push"),
+        onBack: (listener) => {
+            back = listener;
+            return () => {
+                if (back === listener) {
+                    back = undefined;
+                }
+            };
+        },
         // The status bar is drawn by the app and follows the shell's theme.
         setTheme: (dark) => window.NoteAndroid?.setTheme?.(Boolean(dark))
     };

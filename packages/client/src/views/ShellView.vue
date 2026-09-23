@@ -17,6 +17,7 @@ import { watchReachability } from "@/state/probe";
 import { watchDesktopServer } from "@/lib/desktop-server";
 import { watchNativeNotifications } from "@/lib/desktop-notifications";
 import { watchDownloads } from "@/state/downloads";
+import { watchBackButton } from "@/state/back";
 import { readWhenOpened } from "@/state/notification-attention";
 import { activateNotification } from "@/state/notifications";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
@@ -54,6 +55,8 @@ let stopWatchingNotifications: (() => void) | undefined;
 /** Notifications a workflow marked read-when-opened, read as they come on screen. */
 let stopReadingWhenOpened: (() => void) | undefined;
 let stopWatchingDownloads: (() => void) | undefined;
+/** The Android app's back button (ADR 0214). */
+let stopWatchingBack: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -73,6 +76,7 @@ onMounted(() => {
     stopWatchingNotifications = watchNativeNotifications((id) => void activateNotification(id));
     stopReadingWhenOpened = readWhenOpened();
     stopWatchingDownloads = watchDownloads();
+    stopWatchingBack = watchBackButton();
     void openDeepLink();
 });
 
@@ -83,6 +87,7 @@ onBeforeUnmount(() => {
     stopWatchingNotifications?.();
     stopReadingWhenOpened?.();
     stopWatchingDownloads?.();
+    stopWatchingBack?.();
 });
 
 /**

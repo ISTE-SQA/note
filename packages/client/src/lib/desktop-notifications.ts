@@ -32,6 +32,8 @@ interface Bridge {
         NativeNotificationResult | undefined
     >;
     onNotificationActivated?: (listener: (id: string) => void) => () => void;
+    /** Takes toasts away by id, or every one for `null`. Newer apps only; feature-detected. */
+    closeNotifications?: (ids: string[] | null) => Promise<void>;
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -75,6 +77,24 @@ export function announceNotification(notification: Notification, context: { cent
         return;
     }
     fallback(said);
+}
+
+/**
+ * Takes the operating system's notifications for these rows away: they were read or dismissed, here
+ * or on another device, and a toast still sitting in Windows' Action Center or a phone's shade is
+ * news that is no longer true. Feature-detected; an app without it keeps its toasts, as it did.
+ */
+export function retractNotifications(ids: readonly string[] | "all"): void {
+    const note = bridge();
+    if (!inDesktopApp() || typeof note?.closeNotifications !== "function") {
+        return;
+    }
+    if (ids !== "all" && ids.length === 0) {
+        return;
+    }
+    void note
+        .closeNotifications(ids === "all" ? null : [...ids])
+        .catch((error: unknown) => logger.debug("could not take a notification back", error));
 }
 
 /**

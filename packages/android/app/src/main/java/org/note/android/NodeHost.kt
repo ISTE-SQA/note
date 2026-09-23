@@ -245,6 +245,15 @@ object NodeHost {
                     notification.optString("body").ifBlank { null }
                 )
             }
+            // Read or dismissed, here or elsewhere (ADR 0214): the push says so too, when there is one.
+            "notify-close" -> {
+                val ids = message.optJSONArray("ids")
+                if (ids == null) {
+                    Notifier.cancelAll(app)
+                } else {
+                    Notifier.cancel(app, (0 until ids.length()).map { ids.getString(it) })
+                }
+            }
             "push-key" -> {
                 val key = message.getJSONObject("key")
                 Keys.savePushKey(

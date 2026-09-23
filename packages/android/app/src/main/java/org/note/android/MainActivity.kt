@@ -118,6 +118,20 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // The shell first (ADR 0214): a dialog, one of the phone's screens, a tab it opened.
+                // A shell too old to answer, or not loaded yet, says nothing and is treated as "no".
+                if (web.visibility != View.VISIBLE) {
+                    leave()
+                    return
+                }
+                web.evaluateJavascript("typeof window.__noteBack === 'function' && window.__noteBack()") { taken ->
+                    if (taken != "true") {
+                        leave()
+                    }
+                }
+            }
+
+            private fun leave() {
                 if (web.canGoBack()) {
                     web.goBack()
                 } else {

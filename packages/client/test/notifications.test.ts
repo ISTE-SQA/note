@@ -2,7 +2,7 @@ import type { ConnectionState } from "@/lib/connection";
 import { createNotificationStore, type NotificationStore, type NotificationTransport } from "@/state/notifications";
 import type { Notification, NotificationListResponse, NotificationMute, ServerMessage } from "@note/protocol";
 import { nextTick, ref, type Ref } from "vue";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The notification centre's state (Note.md §9). What is worth testing here is not that the API
@@ -227,6 +227,74 @@ describe("what the socket pushes", () => {
         expect(store.notifications.value.find((item) => item.id === second)!.readAt).not.toBeNull();
         expect(store.notifications.value.find((item) => item.id === first)!.readAt).toBeNull();
         expect(store.unreadCount.value).toBe(1);
+    });
+});
+
+/** ADR 0214: what another device did reaches this one, and the operating system's toasts. */
+describe("another device", () => {
+    function withDevice(): { retracted: (readonly string[] | "all")[]; missed: () => void } {
+        const retracted: (readonly string[] | "all")[] = [];
+        let listener: (message: ServerMessage) => void = () => {};
+        let missed: () => void = () => {};
+        push = (message) => listener(message);
+        store.dispose();
+        store = createNotificationStore({
+            transport: api,
+            subscribe: (fn) => {
+                listener = fn;
+                return () => {};
+            },
+            missed: (fn) => {
+                missed = fn;
+                return () => {};
+            },
+            retract: (ids) => retracted.push(ids)
+        });
+        return { retracted, missed: () => missed() };
+    }
+
+    it("dismissing a row drops it here, rather than leaving it read", async () => {
+        const device = withDevice();
+        api.pages = [page([note(), note({ id: second, createdAt: "2026-08-12T11:00:00.000Z" })], 2)];
+        await store.ensureLoaded();
+
+        push({
+            channel: "notify",
+            type: "notificationsRead",
+            ids: [second],
+            all: false,
+            unreadCount: 1,
+            removed: true
+        });
+
+        expect(store.notifications.value.map((item) => item.id)).toEqual([first]);
+        expect(device.retracted).toEqual([[second]]);
+    });
+
+    it("reading takes the toast back", async () => {
+        const device = withDevice();
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+
+        push({ channel: "notify", type: "notificationsRead", ids: [first], all: false, unreadCount: 0 });
+        push({ channel: "notify", type: "notificationsRead", ids: [], all: true, unreadCount: 0 });
+        push({ channel: "notify", type: "notificationsCleared", unreadCount: 0 });
+
+        expect(device.retracted).toEqual([[first], "all", "all"]);
+    });
+
+    it("a read missed while the app was away is caught up, toast and all", async () => {
+        const device = withDevice();
+        api.pages = [page([note()], 1), page([note({ readAt: "2026-08-12T12:00:00.000Z" })], 0)];
+        await store.ensureLoaded();
+        expect(store.unreadCount.value).toBe(1);
+
+        device.missed();
+        await vi.waitFor(() => expect(api.listCalls).toHaveLength(2));
+        await vi.waitFor(() => expect(store.unreadCount.value).toBe(0));
+
+        expect(store.notifications.value[0]!.readAt).not.toBeNull();
+        expect(device.retracted).toEqual([[first]]);
     });
 });
 

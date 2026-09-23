@@ -121,8 +121,27 @@ contextBridge.exposeInMainWorld("note", {
     onNotificationActivated: (listener) => {
         const wrapped = (_event, id) => listener(String(id ?? ""));
         ipcRenderer.on("note:notification-activated", wrapped);
-        return () => ipcRenderer.off("note:notification-activated", wrapped);
+        // Says it is listening, and is handed a click that came before it was (ADR 0214): the one
+        // that started the app, or one made while this window was loading.
+        void ipcRenderer
+            .invoke("note:notification-subscribe")
+            .then((pending) => {
+                if (typeof pending === "string") {
+                    listener(pending);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            ipcRenderer.off("note:notification-activated", wrapped);
+            ipcRenderer.send("note:notification-unsubscribe");
+        };
     },
+
+    /**
+     * Takes toasts back by id, or every one for `null`: read or dismissed, here or on another device
+     * (ADR 0214). Feature-detected by the shell.
+     */
+    closeNotifications: (ids) => ipcRenderer.invoke("note:notify-close", Array.isArray(ids) ? ids : null),
 
     /**
      * What this app has downloaded, and what to do about one (ADR 0194).

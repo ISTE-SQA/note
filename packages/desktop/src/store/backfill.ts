@@ -228,15 +228,6 @@ export interface BackfillOptions {
      */
     forget?: (containerId: string) => void;
     /**
-     * Hands a document this peer already holds to the live socket, which brings it up to date by the
-     * difference, and answers whether it took it (false with no socket).
-     *
-     * What the change feed's documents are for when the peer has them: a snapshot of each was the
-     * whole document again, every pass, for a document the socket's own catch-up had usually already
-     * adopted and synced by its version vector.
-     */
-    adopt?: (containerId: string, kind: "content" | "tree") => boolean;
-    /**
      * One container and everything under it, as the copy understands the tree.
      *
      * Only for a share that was withdrawn, which is the one disappearance that is not a removal: the
@@ -838,11 +829,7 @@ export class Backfill {
             await this.blobs(chunk);
         }
         for (const kind of ["content", "tree"] as const) {
-            const ids = feed.documents
-                .filter((entry) => entry.kind === kind)
-                .map((entry) => entry.containerId)
-                // Held and taken by the socket: brought up to date by its difference, not re-sent whole.
-                .filter((id) => !(this.options.documents?.has(id, kind) && this.options.adopt?.(id, kind)));
+            const ids = feed.documents.filter((entry) => entry.kind === kind).map((entry) => entry.containerId);
             for (const chunk of inChunks(ids)) {
                 if (this.cancelled) {
                     return;

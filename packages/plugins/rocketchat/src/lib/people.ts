@@ -19,10 +19,13 @@ export function readPeople(
     /*
      * **One walk for everyone asking at once.** The rail and the conversation both read the folder
      * when a server opens, and both again when a status moves — two walks of a folder that is the
-     * largest listing on a big server, a moment apart. A walk in flight is shared; one that has
-     * finished is not, because the next ask is somebody who was told that something changed.
+     * largest listing on a big server, a moment apart. Two asks in the same turn share one walk; see
+     * below for why nothing later does.
      */
-    const running = walking.get(folderId);
+    // Keyed by whether the asker can take a correction: a walk answered out of the desktop copy must
+    // not be handed to a caller that cannot be told when the server disagrees.
+    const key = `${folderId}|${options.onUpdate ? "copy" : "server"}`;
+    const running = walking.get(key);
     if (running) {
         if (options.onUpdate) {
             running.listeners.add(options.onUpdate);
@@ -30,9 +33,15 @@ export function readPeople(
         return running.people;
     }
     const listeners = new Set<() => void>(options.onUpdate ? [options.onUpdate] : []);
-    const people = walkPeople(containers, folderId, listeners.size > 0 ? () => listeners.forEach((each) => each()) : undefined)
-        .finally(() => walking.delete(folderId));
-    walking.set(folderId, { people, listeners });
+    const people = walkPeople(
+        containers,
+        folderId,
+        listeners.size > 0 ? () => listeners.forEach((each) => each()) : undefined
+    );
+    walking.set(key, { people, listeners });
+    // Shared by whoever asks **in the same turn** and nobody later: a later ask may be somebody who
+    // was just told something changed, and a walk that started before that change cannot answer it.
+    setTimeout(() => walking.get(key)?.people === people && walking.delete(key), 0);
     return people;
 }
 

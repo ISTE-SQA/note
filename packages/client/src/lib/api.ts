@@ -229,7 +229,27 @@ interface RequestOptions {
 const aheadOfServer = new WeakSet<object>();
 
 /** How long a read waits for its answer to start before it is asked again. See `ApiClient.send`. */
-const readFirstByteMs = 25_000;
+const readFirstByteMs = 30_000;
+
+/**
+ * Either signal, as one. `AbortSignal.any` where the engine has it (Chrome 116, Safari 17.4), and by
+ * hand where it does not — an Android WebView that has not been updated is exactly the device on a
+ * slow connection this deadline is for.
+ */
+function eitherSignal(first: AbortSignal, second: AbortSignal): AbortSignal {
+    if (typeof AbortSignal.any === "function") {
+        return AbortSignal.any([first, second]);
+    }
+    const both = new AbortController();
+    for (const signal of [first, second]) {
+        if (signal.aborted) {
+            both.abort(signal.reason);
+            break;
+        }
+        signal.addEventListener("abort", () => both.abort(signal.reason), { once: true });
+    }
+    return both.signal;
+}
 
 /** Whether this answer came from the desktop copy and the server is still to be asked. */
 export function answeredFromCopy(value: unknown): boolean {
@@ -1264,7 +1284,7 @@ export class ApiClient {
             for (let round = 0; ; round++) {
                 const deadline = new AbortController();
                 const timer = setTimeout(() => deadline.abort(), readFirstByteMs);
-                const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
+                const signal = options.signal ? eitherSignal(options.signal, deadline.signal) : deadline.signal;
                 try {
                     return await attempt(signal);
                 } catch (error) {

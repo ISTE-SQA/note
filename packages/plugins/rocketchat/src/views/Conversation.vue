@@ -1307,7 +1307,9 @@ async function load(): Promise<void> {
         const [page, owner] = await Promise.all([
             readPage({
                 onUpdate: () => {
-                    if (roomId.value === opened && atNewest.value) {
+                    // Only over the page it replaces: a person who has already scrolled up into
+                    // older pages keeps them, and the server's rows reach them as changes do.
+                    if (roomId.value === opened && atNewest.value && !paging.value && messages.value.length <= PAGE) {
                         void load();
                     }
                 }

@@ -420,9 +420,19 @@ function faceOf(row: RoomRow): InstanceType<typeof RoomFace>["$props"] {
  * point of the rail is that it is one list.
  */
 let railSoon: ReturnType<typeof setTimeout> | undefined;
+/** When the first change of the current burst arrived, so a long burst still redraws every two seconds. */
+let railBurstSince: number | undefined;
 function railChanged(): void {
     clearTimeout(railSoon);
-    railSoon = setTimeout(() => void load(), 250);
+    railBurstSince ??= Date.now();
+    const waited = Date.now() - railBurstSince;
+    railSoon = setTimeout(
+        () => {
+            railBurstSince = undefined;
+            void load();
+        },
+        waited >= 2000 ? 0 : 250
+    );
 }
 
 async function load(): Promise<void> {

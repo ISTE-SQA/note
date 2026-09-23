@@ -436,24 +436,6 @@ export class LocalStore {
     }
 
     /**
-     * The validator a held `200` was stored with, without opening its body — asked before every
-     * forwarded read, so it must cost a lookup and not an unseal.
-     */
-    etag(path: string): string | undefined {
-        const row = this.statement("select etag from response where path = ? and status = 200").get(path) as
-            | { etag: string | null }
-            | undefined;
-        if (!row?.etag) {
-            return undefined;
-        }
-        try {
-            return this.sealer.openText(Buffer.from(row.etag, "base64"));
-        } catch {
-            return undefined;
-        }
-    }
-
-    /**
      * The server said a held answer is still current (a 304): it is as fresh as if it had just been
      * fetched, and nothing about it needs writing but the time.
      */

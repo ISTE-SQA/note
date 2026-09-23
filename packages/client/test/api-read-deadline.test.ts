@@ -36,7 +36,7 @@ describe("a read that hears nothing", () => {
         const fetch = silentThen(["silent", "answer"]);
         vi.stubGlobal("fetch", fetch);
         const reading = new ApiClient().listChildren("01a00000-0000-7000-8000-000000000001");
-        await vi.advanceTimersByTimeAsync(25_000);
+        await vi.advanceTimersByTimeAsync(30_000);
         await expect(reading).resolves.toEqual({ items: [], nextCursor: null });
         expect(fetch).toHaveBeenCalledTimes(2);
     });
@@ -46,7 +46,7 @@ describe("a read that hears nothing", () => {
         vi.stubGlobal("fetch", silentThen(["silent", "silent"]));
         const reading = new ApiClient().listChildren("01a00000-0000-7000-8000-000000000001");
         const outcome = expect(reading).rejects.toBeInstanceOf(ApiRequestError);
-        await vi.advanceTimersByTimeAsync(50_000);
+        await vi.advanceTimersByTimeAsync(60_000);
         await outcome;
     });
 
@@ -55,7 +55,7 @@ describe("a read that hears nothing", () => {
         const fetch = silentThen(["silent", "answer"]);
         vi.stubGlobal("fetch", fetch);
         const writing = new ApiClient().deleteContainer("01a00000-0000-7000-8000-000000000001").catch(() => undefined);
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(70_000);
         expect(fetch).toHaveBeenCalledTimes(1);
         void writing;
     });

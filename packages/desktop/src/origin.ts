@@ -932,7 +932,10 @@ export class LocalOrigin {
          * window's HTTP cache, which outlives this copy — a server switch, a second account — and a
          * 304 about something the store does not hold would leave the store without it for good.
          */
-        const revalidate = store && request.method === "GET" ? store.etag(path) : undefined;
+        // The answer itself and not only its tag, read before asking: a 304 then always has something to
+        // answer with, whatever the store evicts or fails to open while the question is out.
+        const heldBefore = store && request.method === "GET" ? store.get(path, { touch: false }) : undefined;
+        const revalidate = heldBefore?.status === 200 ? heldBefore.etag : undefined;
         if (store) {
             headers.delete("if-none-match");
             if (revalidate) {
@@ -992,25 +995,23 @@ export class LocalOrigin {
             return;
         }
 
-        if (revalidate && store && upstream.status === 304) {
-            const held = store.get(path);
-            if (held) {
-                await upstream.body?.cancel();
-                store.revalidated(path);
-                const unchanged: Record<string, string> = {};
-                upstream.headers.forEach((value, name) => {
-                    if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
-                        unchanged[name] = value;
-                    }
-                });
-                response.writeHead(200, { ...unchanged, "content-type": held.contentType, etag: revalidate });
-                response.end(held.body);
-                return;
-            }
-            // Evicted between the question and the answer: ask again, for the whole of it.
-            headers.delete("if-none-match");
+        if (revalidate && heldBefore && store && upstream.status === 304) {
             await upstream.body?.cancel();
-            upstream = await fetch(target, { method: request.method, headers, redirect: "manual" });
+            store.revalidated(path);
+            const unchanged: Record<string, string> = {};
+            upstream.headers.forEach((value, name) => {
+                if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
+                    unchanged[name] = value;
+                }
+            });
+            response.writeHead(200, {
+                ...unchanged,
+                "content-type": heldBefore.contentType,
+                etag: revalidate,
+                ...blobPolicy(path)
+            });
+            response.end(heldBefore.body);
+            return;
         }
 
         const out: Record<string, string | string[]> = {};
@@ -2144,24 +2145,19 @@ export class LocalOrigin {
         optIntoEncoding(headers);
         // The walk re-reads what it holds on every pass; asked as "has this changed?", an unchanged
         // level or text is a 304 of a few hundred bytes. See the same thing in `forward`.
-        const revalidate = keep ? store.etag(path) : undefined;
+        const held = keep ? store.get(path, { touch: false }) : undefined;
+        const revalidate = held?.status === 200 ? held.etag : undefined;
         if (revalidate) {
             headers.set("if-none-match", revalidate);
         }
-        let upstream = await fetch(target, { headers, redirect: "manual", signal });
+        const upstream = await fetch(target, { headers, redirect: "manual", signal });
         quiet();
-        if (revalidate && upstream.status === 304) {
-            const held = store.get(path);
+        if (held && revalidate && upstream.status === 304) {
             await upstream.body?.cancel();
-            if (held) {
-                store.revalidated(path);
-                this.reached();
-                this.options.projection?.absorb(held.contentType, held.body, path);
-                return { status: 200, body: held.body };
-            }
-            headers.delete("if-none-match");
-            upstream = await fetch(target, { headers, redirect: "manual", signal });
-            quiet();
+            store.revalidated(path);
+            this.reached();
+            this.options.projection?.absorb(held.contentType, held.body, path);
+            return { status: 200, body: held.body };
         }
         this.reached();
         // What the server says is left of this caller's budget, so a walk can spend it rather than

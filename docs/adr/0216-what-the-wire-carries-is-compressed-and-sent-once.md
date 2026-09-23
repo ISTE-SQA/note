@@ -60,7 +60,8 @@ Option 3, in `packages/server/src/http/transport.ts`, applied to every answer th
 
 The core, from 1.0.22 on (`packages/desktop/src/origin.ts`), drops `Content-Encoding` from anything it
 forwards, asks for `br, gzip` with the opt-in header, keeps each stored answer's entity tag, and asks
-"has this changed?" with it — answering the window whole from the copy on a 304. The window's own
+"has this changed?" with it — answering the window whole from the copy on a 304. The held answer is
+read before the question goes up, so a 304 always has something to answer with. The window's own
 `If-None-Match` never goes up where there is a store.
 
 Separately, `GET /api/containers/:id/children` takes `type`, so a caller wanting three drafts out of a

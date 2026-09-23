@@ -94,6 +94,16 @@ const emit = defineEmits<{
             onClose?: () => void;
             /** Opened by a finger, so the actions belong in a sheet at the bottom rather than at the point. */
             touch?: boolean;
+            /**
+             * Reacting, for the sheet — which is the **only** way to a reaction on a phone.
+             *
+             * The smiley is on the hover toolbar, and a finger has no hover: the bar is drawn by
+             * `group-hover/message` and a touch device never enters that state, so without this a
+             * phone can read reactions and never leave one. It is passed rather than re-implemented
+             * because everything reacting needs is here — what this account has already left, the
+             * in-flight guard, and the RPC — and none of it is the sheet's business.
+             */
+            reactions?: { mine: string[]; pick: (shortcode: string) => void };
         }
     ];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
@@ -199,7 +209,13 @@ function onPointerDown(event: PointerEvent): void {
         // The one piece of feedback a finger gets that a mouse does not need: nothing has moved on
         // screen yet, and without it the menu appears to arrive from nowhere.
         navigator.vibrate?.(8);
-        emit("menu", { x, y, touch: true, onClose: endPress });
+        emit("menu", {
+            x,
+            y,
+            touch: true,
+            onClose: endPress,
+            reactions: { mine: reacted.value, pick }
+        });
     }, LONG_PRESS_MS);
 }
 

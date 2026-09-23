@@ -2297,7 +2297,14 @@ const log = computed(
 
 function openMessageMenu(
     entry: Entry,
-    at: { x: number; y: number; above?: number; onClose?: () => void; touch?: boolean },
+    at: {
+        x: number;
+        y: number;
+        above?: number;
+        onClose?: () => void;
+        touch?: boolean;
+        reactions?: { mine: string[]; pick: (shortcode: string) => void };
+    },
     where: "room" | "thread"
 ): void {
     const root = view.value;
@@ -2345,7 +2352,12 @@ function openMessageMenu(
      * is the shape a phone uses for exactly this, and it is the same `items` either way.
      */
     if (at.touch) {
-        sheet.value = { items, title: speakerName(entry.info) || "Message", onClose: at.onClose };
+        sheet.value = {
+            items,
+            title: speakerName(entry.info) || "Message",
+            reactions: at.reactions,
+            onClose: at.onClose
+        };
         return;
     }
     // `above` and `onClose` come from the ⋯ button and not from a right-click: a menu opened at the
@@ -2354,7 +2366,15 @@ function openMessageMenu(
 }
 
 /** The actions a long press opened, while they are up. See `MessageSheet`. */
-const sheet = ref<{ items: MenuItem[]; title: string; onClose?: () => void } | undefined>();
+const sheet = ref<
+    | {
+          items: MenuItem[];
+          title: string;
+          reactions?: { mine: string[]; pick: (shortcode: string) => void };
+          onClose?: () => void;
+      }
+    | undefined
+>();
 
 function closeSheet(): void {
     sheet.value?.onClose?.();
@@ -3038,6 +3058,7 @@ defineExpose({
             :open="true"
             :items="sheet.items"
             :title="sheet.title"
+            :reactions="sheet.reactions"
             @update:open="!$event && closeSheet()"
         />
     </div>

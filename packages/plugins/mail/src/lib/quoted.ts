@@ -602,11 +602,6 @@ function isQuote(line: string): boolean {
 
 /** The line a signature starts under (`-- `, RFC 3676 §4.3), with or without its trailing space. */
 const SIGNATURE = /^-- ?$/;
-/**
- * The same, glued onto the last quoted line by a flowed decoder that ignored quote depth — which is
- * how every flowed reply mirrored before `service/flowed.ts` is stored: `> … > -- Universität …`.
- */
-const GLUED_SIGNATURE = /^>[>\s]*-- \S/;
 
 /**
  * Where the quoted run ends when the mail goes on **below** it with a signature, or `undefined`.
@@ -624,9 +619,6 @@ function signedBelowQuote(all: string[], end: number): number | undefined {
     }
     if (last < 0) {
         return undefined;
-    }
-    if (GLUED_SIGNATURE.test(all[last])) {
-        return last + 1;
     }
     let next = last + 1;
     while (next < end && all[next].trim() === "") {

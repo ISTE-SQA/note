@@ -322,14 +322,6 @@ describe("splitQuoted", () => {
         expect(quoted.endsWith("Tel +49 711 000")).toBe(true);
     });
 
-    it("folds the same mail as mirrored before the flowed fix, signature glued onto the last quoted line", () => {
-        const { said, quoted } = splitQuoted(
-            "Sollen wir den Weg gehen?\n\nViele Grüße\nSteffen\n\n\nAm 27.08.26 um 02:06 schrieb Weber, Anna:\n> Hallo,\n> > Ich habe die Gedanken noch einmal > sortiert.\n> > \t\t\t\n> -- Universität Stuttgart - ISTE\nProf. Dr.-Ing. Steffen Becker\nTel +49 711 000"
-        );
-        expect(said.trim()).toBe("Sollen wir den Weg gehen?\n\nViele Grüße\nSteffen");
-        expect(quoted.endsWith("Tel +49 711 000")).toBe(true);
-    });
-
     it("leaves a mail alone when what is under the quote is an answer rather than a signature", () => {
         const body = "Oben.\n\nAm 27.08.26 um 02:06 schrieb Anna:\n> Frage?\n\nAntwort darunter.";
         expect(splitQuoted(body)).toEqual({ said: body, quoted: "" });

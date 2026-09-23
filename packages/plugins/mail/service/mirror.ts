@@ -108,6 +108,11 @@ export interface MailMessageConfig {
      * megabyte of markup nobody is looking at.
      */
     htmlBlobId?: string;
+    /**
+     * Which reading of a plain-text body this message's text was decoded by ({@link BODY_DECODED}).
+     * Absent on mail mirrored before there was more than one; `mendBodies` fetches those again.
+     */
+    bodyDecoded?: number;
 }
 
 /**
@@ -239,6 +244,27 @@ const MENDED_THREAD_DATES = 1;
  *   showed the first thing you sent in a thread and never the rest.
  */
 const MENDED_FILED = 1;
+
+/**
+ * Which reading of a plain-text body a message's text was decoded by, as `config.bodyDecoded`.
+ *
+ * - **1**: `format=flowed` unwrapped per quote depth (`flowed.ts`). Before it, `mailparser`'s decoder
+ *   joined a wrapped quoted line with the next line whatever its depth, so a quoted paragraph read
+ *   `> noch einmal > sortiert …` and a signature's `-- ` was glued onto the last quoted line.
+ *
+ * Raised when the decoding of a plain-text body changes, which is what sends every plain-text mail
+ * stored under the older reading back to the server once ({@link MailMirror.mendBodies}).
+ */
+const BODY_DECODED = 1;
+
+/** And the account's mark that none of its plain-text mail is left under an older reading. */
+const MENDED_BODIES = 1;
+
+/**
+ * How many mails one pass fetches again for {@link MailMirror.mendBodies}. Whole sources from the mail
+ * server, so fewer than a repair that only writes to the platform, and the pass's own mail goes first.
+ */
+const REDECODED_PER_PASS = 100;
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
@@ -435,6 +461,8 @@ interface AccountIndex {
      * platform's messages instead, filtered to the conversations this account holds.
      */
     messages: () => Promise<Map<string, Container>>;
+    /** Every conversation of this account, by id — Trash's and Junk's too. */
+    conversations: Set<string>;
 }
 
 /**
@@ -622,8 +650,106 @@ export class MailMirror {
                 }
             }
             await this.syncFlags(provider, polled, index);
+            await this.mendBodies(accountId, provider, index).catch((error: unknown) => {
+                this.deps.logger.warn(`could not fetch the plain-text mail of ${account.title} again`, error);
+            });
         } finally {
             await provider.close();
+        }
+    }
+
+    /**
+     * Plain-text mail stored under an older decoding ({@link BODY_DECODED}), fetched from the server
+     * again and written as it now decodes.
+     *
+     * Only mail without HTML: a body that had HTML was converted from the HTML, and its plain part was
+     * never read. Which of the rest is actually damaged cannot be told from what is stored — a quoted
+     * line that swallowed the unquoted line after it leaves no mark — so each is fetched once and its
+     * text replaced. A replace writes only what differs, so a mail that was intact costs one fetch and
+     * no change.
+     *
+     * Bounded at {@link REDECODED_PER_PASS} a pass. A mail the server no longer has at that uid is
+     * marked done: there is nothing left to decode, and the next move of it is a new mirror of it.
+     */
+    private async mendBodies(
+        accountId: string,
+        provider: MailProvider,
+        index: () => Promise<AccountIndex>
+    ): Promise<void> {
+        const account = await this.deps.client.getContainer(accountId);
+        if ((numberAt(account, "bodiesMended") ?? 0) >= MENDED_BODIES) {
+            return;
+        }
+        // Walked, not taken from the `path:uid` index: two mails can share a key there (a mailbox that
+        // renumbered), and the one it drops would never be looked at while the account was marked done.
+        const { conversations } = await index();
+        const owed: Container[] = [];
+        for await (const message of this.deps.client.iterateByType("mail-message", { limit: 500 })) {
+            if (
+                message.parentId &&
+                conversations.has(message.parentId) &&
+                !message.deletedAt &&
+                !textAt(message, "htmlBlobId") &&
+                (numberAt(message, "bodyDecoded") ?? 0) < BODY_DECODED
+            ) {
+                owed.push(message);
+            }
+        }
+        const batch = owed.slice(0, REDECODED_PER_PASS);
+        const byPath = new Map<string, Container[]>();
+        for (const message of batch) {
+            const path = textAt(message, "path") ?? "";
+            byPath.set(path, [...(byPath.get(path) ?? []), message]);
+        }
+        const upstreamPaths = new Set((await provider.listFolders()).map((folder) => folder.path));
+        const threads = new Set<string>();
+        let unfinished = false;
+        for (const [path, group] of byPath) {
+            let fetched: MailMessage[] = [];
+            if (upstreamPaths.has(path)) {
+                try {
+                    fetched = await provider.fetchUids(
+                        path,
+                        group.map((message) => numberAt(message, "uid") ?? 0)
+                    );
+                } catch (error) {
+                    // Asked again next pass: a folder that answered its listing and not this is a
+                    // server having a moment, not a mail that has gone.
+                    this.deps.logger.warn(`could not fetch the plain-text mail in ${path} again`, error);
+                    unfinished = true;
+                    continue;
+                }
+            }
+            const byUid = new Map(fetched.map((message) => [message.uid, message]));
+            for (const message of group) {
+                const upstream = byUid.get(numberAt(message, "uid") ?? 0);
+                const same = upstream && upstream.messageId === textAt(message, "messageId") && !upstream.html;
+                const preview = same ? previewOf(upstream.markdown) : undefined;
+                if (same) {
+                    await this.deps.client.writeContent(message.id, upstream.markdown, "replace");
+                }
+                // Read again: the flag pass above may have written this message a moment ago, and
+                // `config` is replaced whole.
+                const current = await this.deps.client.getContainer(message.id);
+                const moved = preview !== undefined && preview !== textAt(current, "preview");
+                await this.deps.client.updateContainer(current.id, {
+                    config: { ...configOf(current), ...(moved ? { preview } : {}), bodyDecoded: BODY_DECODED }
+                });
+                if (moved && current.parentId) {
+                    threads.add(current.parentId);
+                }
+            }
+        }
+        // A conversation's row carries its latest message's preview.
+        await this.resummarise(threads);
+        this.deps.logger.info(
+            `fetched ${batch.length} plain-text mail(s) of ${account.title} again; ${owed.length - batch.length} to go`
+        );
+        if (!unfinished && owed.length <= batch.length) {
+            const latest = await this.deps.client.getContainer(accountId);
+            await this.deps.client.updateContainer(latest.id, {
+                config: { ...configOf(latest), bodiesMended: MENDED_BODIES }
+            });
         }
     }
 
@@ -772,7 +898,13 @@ export class MailMirror {
             }
         }
         let building: Promise<Map<string, Container>> | undefined;
-        return { threads, links, isolated, messages: () => (building ??= this.indexMessages(mine)) };
+        return {
+            threads,
+            links,
+            isolated,
+            messages: () => (building ??= this.indexMessages(mine)),
+            conversations: mine
+        };
     }
 
     /**
@@ -2564,7 +2696,8 @@ export class MailMirror {
             seen: message.seen,
             hasAttachments: message.attachments.length > 0,
             preview: previewOf(message.markdown),
-            threadKey: threadKey ?? threadKeyOf(message)
+            threadKey: threadKey ?? threadKeyOf(message),
+            bodyDecoded: BODY_DECODED
         };
 
         const container = await this.deps.client.createContainer({

@@ -2010,3 +2010,45 @@ describe("conversations filed under a key nothing can match", () => {
         expect(readSummary(ofType(platform, "mail-thread")[0]!)).toMatchObject({ count: 2 });
     });
 });
+
+describe("plain-text mail stored under an older decoding", () => {
+    it("is fetched again and written as it now decodes, once, and HTML mail is left alone", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const damaged = "Oben.\n\nAm 27.08.26 um 02:06 schrieb Anna:\n> Hallo > sortiert\n> -- Uni Stuttgart\nTel 1";
+        const decoded = "Oben.\n\nAm 27.08.26 um 02:06 schrieb Anna:\n> Hallo sortiert\n\n-- \nUni Stuttgart\nTel 1";
+        const plain = message(1, "Re: Antrag", { markdown: damaged });
+        const rich = message(2, "Newsletter", { markdown: "rich", html: "<p>rich</p>" });
+        const { provider, state } = fakeMailbox([{ path: "INBOX", specialUse: "inbox", messages: [plain, rich] }]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        // What a mirror before BODY_DECODED left: the damaged text, no mark on the mail or the account.
+        const stored = ofType(platform, "mail-message");
+        for (const entry of stored) {
+            const config = { ...(entry.config as Record<string, unknown>) };
+            delete config.bodyDecoded;
+            await platform.client.updateContainer(entry.id, { config });
+        }
+        const accountConfig = { ...(platform.containers.get(account.id)!.config as Record<string, unknown>) };
+        delete accountConfig.bodiesMended;
+        await platform.client.updateContainer(account.id, { config: accountConfig });
+        const richId = stored.find((entry) => entry.title === "Newsletter")!.id;
+        platform.content.set(richId, "rich, as stored");
+
+        // The server's copy, decoded as it now is.
+        state.set("INBOX", [{ ...plain, markdown: decoded }, rich]);
+        await mirror.syncAccount(account.id);
+
+        const plainId = stored.find((entry) => entry.title === "Re: Antrag")!.id;
+        expect(platform.content.get(plainId)).toBe(decoded);
+        expect((platform.containers.get(plainId)!.config as Record<string, unknown>).bodyDecoded).toBe(1);
+        expect(platform.content.get(richId)).toBe("rich, as stored");
+        expect((platform.containers.get(account.id)!.config as Record<string, unknown>).bodiesMended).toBe(1);
+
+        // Done means done: the next pass fetches nothing again.
+        state.set("INBOX", [{ ...plain, markdown: "changed upstream" }, rich]);
+        await mirror.syncAccount(account.id);
+        expect(platform.content.get(plainId)).toBe(decoded);
+    });
+});

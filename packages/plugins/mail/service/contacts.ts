@@ -55,7 +55,7 @@ interface Book {
  * the mirror does not see: a message deleted upstream, one moved between accounts.
  */
 const ttlMs = 60 * 60 * 1000;
-/** A bound on one walk. A mailbox larger than this answers from its most recent thirty thousand. */
+/** A bound on one walk. A mailbox larger than this answers from the first thirty thousand it walks, folder by folder. */
 const maxMessages = 30_000;
 /** Threads read at once. A walk of a real mailbox is thousands of them, one listing each. */
 const walkConcurrency = 8;
@@ -63,6 +63,8 @@ const walkConcurrency = 8;
 const books = new Map<string, Book>();
 /** Walks in flight, so a person typing five letters into a cold composer starts one walk, not five. */
 const building = new Map<string, Promise<Book>>();
+/** Messages the mirror filed while a walk was running, so the book that walk makes has them too. */
+const filing = new Map<string, Container[]>();
 
 function text(container: Container, key: string): string {
     const config = (container.config as Record<string, unknown> | null) ?? {};
@@ -209,17 +211,28 @@ export function noteMessage(accountId: string, message: Container): void {
     if (book) {
         readMessage(book, message);
     }
+    filing.get(accountId)?.push(message);
 }
 
 function walk(client: PluginServiceClient, account: Container): Promise<Book> {
     let running = building.get(account.id);
     if (!running) {
+        const filedMeanwhile: Container[] = [];
+        filing.set(account.id, filedMeanwhile);
         running = build(client, account)
             .then((book) => {
+                // What the mirror filed while the walk ran may be behind where it had got to; adding
+                // it again at worst counts one message twice.
+                for (const message of filedMeanwhile) {
+                    readMessage(book, message);
+                }
                 books.set(account.id, book);
                 return book;
             })
-            .finally(() => building.delete(account.id));
+            .finally(() => {
+                building.delete(account.id);
+                filing.delete(account.id);
+            });
         building.set(account.id, running);
     }
     return running;

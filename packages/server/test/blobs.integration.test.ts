@@ -673,7 +673,7 @@ describe("GET /api/blobs/:id/content", () => {
 
         const first = await app.server.inject({ method: "GET", url, headers: auth(viewer.token) });
         const etag = String(first.headers.etag);
-        expect(etag).toMatch(/^"[0-9a-f]{64}"$/);
+        expect(etag).toMatch(/^W\/"[0-9a-f]{64}"$/);
 
         const again = await app.server.inject({
             method: "GET",

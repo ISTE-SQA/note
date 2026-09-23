@@ -15,6 +15,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { behindAppProxy } from "../http/transport.js";
 import type { Blob } from "@note/protocol";
 import type { Actor } from "../auth/principal.js";
 
@@ -130,7 +131,9 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             const content = await blobs.openContent(actorOf(request), request.params.id, request.query.containerId, {
                 download: request.query.download,
                 ...(request.headers.range && { range: request.headers.range }),
-                ...(request.headers["if-none-match"] && { ifNoneMatch: request.headers["if-none-match"] })
+                // Not for an installed app's window: see `behindAppProxy`.
+                ...(request.headers["if-none-match"] &&
+                    !behindAppProxy(request.headers) && { ifNoneMatch: request.headers["if-none-match"] })
             });
             if (content.status === 304) {
                 return reply
@@ -154,6 +157,9 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
                 .header("x-content-type-options", "nosniff")
                 .header("cache-control", "private, max-age=0, must-revalidate")
                 .header("etag", content.etag);
+            if (behindAppProxy(request.headers)) {
+                reply.removeHeader("etag");
+            }
             if (content.contentLength !== undefined) {
                 reply.header("content-length", String(content.contentLength));
             }

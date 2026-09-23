@@ -14,9 +14,29 @@ const big = {
     rows: Array.from({ length: 200 }, (_, i) => ({ id: i, title: `Row number ${i}`, config: { unread: 0 } }))
 };
 
+let sourceDestroyed = false;
+
 async function app() {
     const server = Fastify();
     registerTransport(server);
+    server.get("/asset", async (_request, reply) => {
+        reply.header("content-type", "text/javascript");
+        reply.header("cache-control", "public, max-age=31536000, immutable");
+        return reply.send(Buffer.from("export const x = 1;\n".repeat(400)));
+    });
+    server.get("/endless", async (_request, reply) => {
+        reply.header("content-type", "text/plain");
+        const source = new Readable({
+            read() {
+                this.push("more text that goes on and on ".repeat(100));
+            },
+            destroy(error, done) {
+                sourceDestroyed = true;
+                done(error);
+            }
+        });
+        return reply.send(source);
+    });
     server.get("/json", async () => big);
     server.get("/small", async () => ({ ok: true }));
     server.get("/stream", async (_request, reply) => {
@@ -89,6 +109,25 @@ describe("the transport hook", () => {
         expect(again.rawPayload.length).toBe(0);
     });
 
+    it("never tells an installed app's window 304, because its proxy only fills the copy from a 200", async () => {
+        const server = await app();
+        const first = await server.inject({ url: "/json", headers: { "user-agent": browser } });
+        const etag = first.headers.etag as string;
+        const window = await server.inject({
+            url: "/json",
+            headers: { "user-agent": electron, "if-none-match": etag }
+        });
+        expect(window.statusCode).toBe(200);
+        expect(window.headers.etag).toBeUndefined();
+        // A proxy that says it copes is answered like anybody else.
+        const updated = await server.inject({
+            url: "/json",
+            headers: { "user-agent": electron, [acceptsEncodingHeader]: "1", "if-none-match": etag }
+        });
+        expect(updated.statusCode).toBe(304);
+        expect(updated.headers.vary).toContain("accept-encoding");
+    });
+
     it("answers in full when what the caller has is out of date", async () => {
         const server = await app();
         const answer = await server.inject({ url: "/json", headers: { "if-none-match": 'W/"something-else"' } });
@@ -112,5 +151,35 @@ describe("the transport hook", () => {
         expect(small.headers["content-encoding"]).toBeUndefined();
         const png = await server.inject({ url: "/png", headers: { "user-agent": browser, "accept-encoding": "br" } });
         expect(png.headers["content-encoding"]).toBeUndefined();
+    });
+});
+
+describe("what compressing costs the server", () => {
+    it("closes the source of a compressed stream when the reader goes away", async () => {
+        const server = await app();
+        await server.listen({ port: 0, host: "127.0.0.1" });
+        const { port } = server.server.address() as { port: number };
+        const controller = new AbortController();
+        const response = await fetch(`http://127.0.0.1:${port}/endless`, {
+            headers: { "user-agent": browser, "accept-encoding": "gzip" },
+            signal: controller.signal
+        });
+        const reader = response.body!.getReader();
+        await reader.read();
+        controller.abort();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(sourceDestroyed).toBe(true);
+        await server.close();
+    });
+
+    it("answers an immutable asset with the same bytes whatever query string it is asked with", async () => {
+        const server = await app();
+        const answers = await Promise.all(
+            ["/asset", "/asset?1", "/asset?2"].map((url) =>
+                server.inject({ url, headers: { "user-agent": browser, "accept-encoding": "br" } })
+            )
+        );
+        expect(answers.every((answer) => answer.headers["content-encoding"] === "br")).toBe(true);
+        expect(new Set(answers.map((answer) => answer.rawPayload.toString("base64"))).size).toBe(1);
     });
 });

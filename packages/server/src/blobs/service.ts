@@ -7,6 +7,7 @@ import {
     worthKeeping,
     type StoredEncoding
 } from "@note/compression";
+import { matchesEtag } from "../http/etag.js";
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -526,7 +527,9 @@ export class BlobService {
          * Asked **after** the guard above, not instead of it: a 304 says "yes, you may still have
          * these", which is a read like any other and is refused like any other.
          */
-        const etag = `"${row.sha256}"`;
+        // Weak, because the same bytes may go out brotli-encoded (`http/transport.ts`) and a strong tag
+        // would promise they are byte-identical on the wire.
+        const etag = `W/"${row.sha256}"`;
         if (options.ifNoneMatch && !options.range && matchesEtag(options.ifNoneMatch, etag)) {
             return { status: 304, etag };
         }
@@ -1659,11 +1662,4 @@ export function toDto(row: BlobRow): Blob {
         extractionStatus: row.extractionStatus,
         createdAt: row.createdAt.toISOString()
     };
-}
-
-/** Whether an `If-None-Match` names this entity tag, by the weak comparison RFC 9110 prescribes for it. */
-export function matchesEtag(header: string, etag: string): boolean {
-    const bare = (tag: string) => tag.trim().replace(/^W\//, "");
-    const wanted = bare(etag);
-    return header.split(",").some((tag) => tag.trim() === "*" || bare(tag) === wanted);
 }

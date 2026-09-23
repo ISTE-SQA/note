@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
-import { Readable } from "node:stream";
+import { Readable, pipeline } from "node:stream";
 import { promisify } from "node:util";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { matchesEtag } from "../blobs/service.js";
+import { matchesEtag } from "./etag.js";
 
 /**
  * What the API sends, sent once and sent small: entity tags on every GET it answers in full, and
@@ -62,16 +62,29 @@ type Encoding = "br" | "gzip";
 const brotli = promisify(brotliCompress);
 const gzipped = promisify(gzip);
 
+/**
+ * Whether this request is a desktop or Android window, reaching the server through an installed
+ * app's proxy that has not said it copes with what this file does.
+ *
+ * That proxy is the 1.0.21 / 1.0.1 origin, and it gets neither half: not compression (it forwards the
+ * encoding with a body `fetch` already decoded) and **not a 304 either**. It only writes a 200 into the
+ * offline copy, and it forwards the window's own `If-None-Match` — so a window whose HTTP cache
+ * outlived the copy (a server switch, a second account, an evicted row) would be told "unchanged"
+ * about something the copy no longer holds, and the copy would never be filled again.
+ */
+export function behindAppProxy(headers: IncomingHttpHeaders): boolean {
+    if (headers[acceptsEncodingHeader] === "1") {
+        return false;
+    }
+    return /Electron\/|NoteAndroid\/|; wv\)/.test(headers["user-agent"] ?? "");
+}
+
 /** Whether this caller decodes what it is sent before anybody else sees it. See the file comment. */
 export function mayCompress(headers: IncomingHttpHeaders): boolean {
     if (headers[acceptsEncodingHeader] === "1") {
         return true;
     }
-    const agent = headers["user-agent"] ?? "";
-    if (!agent.startsWith("Mozilla/")) {
-        return false;
-    }
-    return !/Electron\/|NoteAndroid\/|; wv\)/.test(agent);
+    return (headers["user-agent"] ?? "").startsWith("Mozilla/") && !behindAppProxy(headers);
 }
 
 /** The encoding to use, from what the caller accepts: brotli where it can, gzip where it cannot. */
@@ -99,29 +112,48 @@ export function chooseEncoding(headers: IncomingHttpHeaders): Encoding | undefin
 }
 
 /**
- * Compressed copies of immutable responses, by URL, encoding and a hash of the bytes.
+ * Compressed copies of immutable responses, by encoding and a hash of the bytes.
  *
  * A plugin's entry file is hundreds of kilobytes and is asked for by every window that loads the
  * plugin; compressing it at a high quality every time would be the slowest thing this server does.
- * Bounded by bytes, oldest first.
+ * Keyed by the bytes and not the URL, so a query string cannot make every request a miss on a route
+ * that needs no sign-in. Bounded by bytes, oldest first, and a compression already running is
+ * awaited rather than started again — a plugin upgrade is every open window asking at once.
  */
 class CompressedCache {
     private readonly entries = new Map<string, Buffer>();
+    private readonly running = new Map<string, Promise<Buffer>>();
     private bytes = 0;
 
     constructor(private readonly maxBytes: number) {}
 
-    get(key: string): Buffer | undefined {
+    /** Whether a body of this size is kept at all; one that is not is compressed as cheaply as a JSON answer. */
+    fits(size: number): boolean {
+        return size <= this.maxBytes / 4;
+    }
+
+    async get(key: string, make: () => Promise<Buffer>): Promise<Buffer> {
         const hit = this.entries.get(key);
         if (hit) {
             this.entries.delete(key);
             this.entries.set(key, hit);
+            return hit;
         }
-        return hit;
+        let pending = this.running.get(key);
+        if (!pending) {
+            pending = make()
+                .then((value) => {
+                    this.set(key, value);
+                    return value;
+                })
+                .finally(() => this.running.delete(key));
+            this.running.set(key, pending);
+        }
+        return pending;
     }
 
-    set(key: string, value: Buffer): void {
-        if (value.length > this.maxBytes / 4) {
+    private set(key: string, value: Buffer): void {
+        if (!this.fits(value.length) || this.entries.has(key)) {
             return;
         }
         this.entries.set(key, value);
@@ -171,7 +203,21 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
         if (payload === null || payload === undefined || skip(request, reply)) {
             return payload;
         }
-        if (request.method === "GET" && reply.statusCode === 200 && !reply.hasHeader("etag")) {
+        // Whatever this answer is, a cache in between must not give it to a caller that asked with a
+        // different `Accept-Encoding`, or with a different agent — the one thing it depends on. Set
+        // first, because a 304 carries it too.
+        let vary = reply.getHeader("vary");
+        for (const name of ["accept-encoding", "user-agent", acceptsEncodingHeader]) {
+            vary = appendVary(vary, name);
+        }
+        reply.header("vary", vary as string);
+
+        if (
+            request.method === "GET" &&
+            reply.statusCode === 200 &&
+            !reply.hasHeader("etag") &&
+            !behindAppProxy(request.headers)
+        ) {
             const whole =
                 typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
             if (whole) {
@@ -184,18 +230,12 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
                 if (asked && matchesEtag(asked, etag)) {
                     reply.code(304);
                     reply.removeHeader("content-length");
+                    reply.removeHeader("content-type");
                     return "";
                 }
             }
         }
         const encoding = chooseEncoding(request.headers);
-        // Whatever this answer is, a cache in between must not give it to a caller that asked with a
-        // different `Accept-Encoding`, or with a different agent — the one thing it depends on.
-        let vary = reply.getHeader("vary");
-        for (const name of ["accept-encoding", "user-agent", acceptsEncodingHeader]) {
-            vary = appendVary(vary, name);
-        }
-        reply.header("vary", vary as string);
         if (!encoding) {
             return payload;
         }
@@ -207,8 +247,10 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
                 encoding === "br"
                     ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: dynamicQuality } })
                     : createGzip();
-            payload.on("error", (error) => stream.destroy(error));
-            return payload.pipe(stream);
+            // `pipeline`, not `pipe`: a reader who goes away destroys what Fastify was handed — the
+            // compressor — and `pipe` would leave the source open behind it. For a blob that is a
+            // socket to the object store, and the pool of those is fifty.
+            return pipeline(payload, stream, () => undefined);
         }
 
         const body =
@@ -220,13 +262,9 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
         const cacheControl = String(reply.getHeader("cache-control") ?? "");
         const immutable = cacheControl.includes("immutable");
         let encoded: Buffer | undefined;
-        if (immutable) {
-            const key = `${encoding} ${request.url} ${createHash("sha1").update(body).digest("base64url")}`;
-            encoded = cache.get(key);
-            if (!encoded) {
-                encoded = await encode(body, encoding, immutableQuality);
-                cache.set(key, encoded);
-            }
+        if (immutable && cache.fits(body.length)) {
+            const key = `${encoding} ${createHash("sha1").update(body).digest("base64url")}`;
+            encoded = await cache.get(key, () => encode(body, encoding, immutableQuality));
         } else {
             encoded = await encode(body, encoding, dynamicQuality);
         }

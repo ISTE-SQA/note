@@ -40,6 +40,7 @@ import type { WindowBounds } from "./session.js";
 import { tunnelBinary } from "./vpn/binary.js";
 import { systemClock } from "./clock.js";
 import { watchNetworkCost } from "./network-cost.js";
+import { showSplash, type Splash } from "./splash.js";
 import type { NativeNotificationRequest } from "./notifications.js";
 
 /**
@@ -115,6 +116,8 @@ let tray: Tray | undefined;
 let updater: Updater | undefined;
 let notifications: NativeNotifications | undefined;
 let downloads: Downloads | undefined;
+/** The logo on screen until the first window has painted (`splash.ts`). */
+let splash: Splash | undefined;
 /** Set by the first `will-quit`, so the teardown below runs once rather than once per pass. */
 let shuttingDown = false;
 /** Whether a window asked for during that teardown has already arranged a fresh start. */
@@ -144,6 +147,8 @@ function sinceLaunch(): number {
 
 async function start(): Promise<void> {
     log.info({ sinceLaunchMs: sinceLaunch() }, "the app is ready; starting");
+    // First, before anything that can take time: until the window paints, this is all there is.
+    splash = showSplash();
     // The session, the VPN's decision, the shell source, the origin and the copy (`core.ts`).
     await startCore({
         userData: app.getPath("userData"),
@@ -360,7 +365,11 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
     // is the renderer's, and this is how it reaches the log (`renderer-log.ts`).
     watchRenderer(window, log, sinceLaunch);
     if (windows.size === 1) {
-        window.once("ready-to-show", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window has painted"));
+        window.once("ready-to-show", () => {
+            log.info({ sinceLaunchMs: sinceLaunch() }, "the window has painted");
+            splash?.close();
+            splash = undefined;
+        });
     }
     focused = window;
 

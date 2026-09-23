@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-23 — data usage (ADR 0216), and mail's To/Cc completing.**
+
+- **Mail To/Cc** complete from a book the composer fetches once and searches itself. The service's
+  walk (one listing per thread, five-minute life, a new walk per keystroke) was why it never looked
+  like an autocomplete on a real mailbox.
+- **`GET …/children?type=`**: opening a chat room listed the whole transcript to find its drafts.
+- **The API compresses and sends entity tags** (browsers, and the core from 1.0.22 via
+  `x-note-accept-encoding`); the socket negotiates `permessage-deflate`; nginx gzips the shell. **Not
+  for the 1.0.21 / 1.0.1 windows**: their proxy forwards `Content-Encoding` with a decoded body, which
+  in the offline harness failed every plugin with `ERR_CONTENT_DECODING_FAILED`.
+- **The core** (desktop and Android) asks for compressed answers and revalidates what its copy holds,
+  so the copy-first re-read is a 304.
+- **Reads have a deadline** in the browser client: 30 s to the first byte, one retry.
+- Measured on this box (room of 1,500 messages, 86 people), same stack, before → after:
+
+  ```
+                           browser               core 1.0.21 → this core
+  cold sign-in             20.2 MB → 8.4 MB      54.1 MB → 14.6 MB (plugins' code copied)
+  first open of the room   1398 KB → 105 KB      104 KB → 50 KB
+  switch back to it        1154 KB → 14 KB       65 KB → 16 KB
+  walk of the fixture      —                     2.6 MB → 0.8 MB
+  ```
+
+**Not done, and worth knowing:** the core half reaches nobody until desktop 1.0.22 / Android 1.0.2
+are built and published — nothing was released. A desktop window idle and visible still asks
+`/api/health` every 8 s (~315 KB an hour); left alone on purpose (`client/src/state/probe.ts`). A
+browser tab still keeps no local copy of documents, so every first open is a whole Loro snapshot
+(compressed now). Unit suites run were the touched ones; the offline e2e suite passed (26/26 after
+`CHANGE_SETTLE_SECONDS=2` went into this box's `.env`); the browser e2e suite was not run.
+
 **2026-09-23 — the phone's layout, round two (ADR 0213).**
 
 - **A desktop window never becomes the phone shell**, however narrow. Browser windows and the

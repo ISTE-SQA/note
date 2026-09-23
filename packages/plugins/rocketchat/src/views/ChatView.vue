@@ -17,6 +17,7 @@ import { registerNavigator } from "../lib/navigators";
 import { drawnIndexOf, FLAT, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
+import { readPeople } from "../lib/people";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { noClickThrough } from "@note/ui/lib/click-through";
@@ -365,18 +366,10 @@ async function loadPeople(): Promise<void> {
             people.value = new Map();
             return;
         }
-        // All of them: a person past the first page had no name and no status beside their face.
-        const found = new Map<string, { status: string; name: string }>();
-        for (const person of await everyChild(props.ctx.containers, folder.id, { onUpdate: peopleChanged })) {
-            const config = (person.config as Record<string, unknown> | null) ?? {};
-            if (typeof config.username === "string" && config.username) {
-                found.set(config.username, {
-                    status: typeof config.status === "string" ? config.status : "offline",
-                    name: typeof config.name === "string" ? config.name : person.title
-                });
-            }
-        }
-        people.value = found;
+        // All of them: a person past the first page had no name and no status beside their face. The
+        // conversation beside the rail reads the same folder as it opens, and `readPeople` makes
+        // the two one walk.
+        people.value = await readPeople(props.ctx.containers, folder.id, { onUpdate: peopleChanged });
     } catch {
         // A room without a face is still a room with a name. Nothing here is worth an error line.
     }
@@ -598,7 +591,10 @@ onMounted(() => {
             event.parentId === props.ctx.containerId ||
             groups.value.some((group) => group.container.id === event.parentId);
         if (known) {
-            void load();
+            // Debounced like every other re-read here: the mirror's pass rewrites a room's unread
+            // count and last-synced time as two writes, and a read marks one more, and each of them
+            // used to be one whole re-listing of every room in every section.
+            railChanged();
         }
         // A status moving, a person arriving, or — for a section, whose server is fetched rather than
         // handed in — a new face on the server.

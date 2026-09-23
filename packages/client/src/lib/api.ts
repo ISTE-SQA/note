@@ -228,6 +228,9 @@ interface RequestOptions {
  */
 const aheadOfServer = new WeakSet<object>();
 
+/** How long a read waits for its answer to start before it is asked again. See `ApiClient.send`. */
+const readFirstByteMs = 25_000;
+
 /** Whether this answer came from the desktop copy and the server is still to be asked. */
 export function answeredFromCopy(value: unknown): boolean {
     return typeof value === "object" && value !== null && aheadOfServer.has(value);
@@ -1231,16 +1234,47 @@ export class ApiClient {
             headers["x-note-copy-first"] = "1";
         }
 
-        try {
-            return await fetch(`${this.baseUrl}${path}`, {
-                method: options.method ?? "GET",
+        const method = options.method ?? "GET";
+        const attempt = (signal: AbortSignal | undefined): Promise<Response> =>
+            fetch(`${this.baseUrl}${path}`, {
+                method,
                 headers,
                 // The refresh cookie is httpOnly and same-site; it rides along automatically.
                 credentials: "include",
                 ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
-                ...(options.signal && { signal: options.signal }),
+                ...(signal && { signal }),
                 ...(options.keepalive === true && { keepalive: true })
             });
+
+        try {
+            if (method !== "GET") {
+                return await attempt(options.signal);
+            }
+            /*
+             * **A read that hears nothing is asked again, and then given up on.**
+             *
+             * `fetch` has no deadline of its own, and a connection that goes quiet — a phone between
+             * cells, a laptop waking on a network that has not finished coming up — leaves it pending
+             * for as long as TCP takes to notice, which is minutes. Every view waits on its reads, so
+             * that was a room that said "Loading…" for ever. A read whose answer has not *started*
+             * within {@link readFirstByteMs} is abandoned and asked once more on a fresh request, which
+             * usually lands; a second silence is the network error every view already knows how to
+             * show. Only the first byte is timed: a large answer arriving slowly is still arriving.
+             */
+            for (let round = 0; ; round++) {
+                const deadline = new AbortController();
+                const timer = setTimeout(() => deadline.abort(), readFirstByteMs);
+                const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
+                try {
+                    return await attempt(signal);
+                } catch (error) {
+                    if (!deadline.signal.aborted || options.signal?.aborted || round > 0) {
+                        throw error;
+                    }
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
         } catch (error) {
             throw new ApiRequestError("network", "Cannot reach the server", 0, {
                 cause: error instanceof Error ? error.message : String(error)

@@ -11,11 +11,39 @@ export interface Person {
  * The server's people folder read into `handle → person` — the faces' dots, the cards, and the names a
  * mention is drawn with. Every page, because somebody past the first one is still somebody.
  */
-export async function readPeople(
+export function readPeople(
     containers: ContainerApi,
     folderId: string,
     options: { onUpdate?: () => void } = {}
 ): Promise<Map<string, Person>> {
+    /*
+     * **One walk for everyone asking at once.** The rail and the conversation both read the folder
+     * when a server opens, and both again when a status moves — two walks of a folder that is the
+     * largest listing on a big server, a moment apart. A walk in flight is shared; one that has
+     * finished is not, because the next ask is somebody who was told that something changed.
+     */
+    const running = walking.get(folderId);
+    if (running) {
+        if (options.onUpdate) {
+            running.listeners.add(options.onUpdate);
+        }
+        return running.people;
+    }
+    const listeners = new Set<() => void>(options.onUpdate ? [options.onUpdate] : []);
+    const people = walkPeople(containers, folderId, listeners.size > 0 ? () => listeners.forEach((each) => each()) : undefined)
+        .finally(() => walking.delete(folderId));
+    walking.set(folderId, { people, listeners });
+    return people;
+}
+
+const walking = new Map<string, { people: Promise<Map<string, Person>>; listeners: Set<() => void> }>();
+
+async function walkPeople(
+    containers: ContainerApi,
+    folderId: string,
+    onUpdate: (() => void) | undefined
+): Promise<Map<string, Person>> {
+    const options = onUpdate ? { onUpdate } : {};
     const found = new Map<string, Person>();
     for (const person of await everyChild(containers, folderId, options)) {
         const config = (person.config as Record<string, unknown> | null) ?? {};

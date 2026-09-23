@@ -1126,12 +1126,17 @@ if (props.roomId === undefined) {
  * `desc` answers newest first, so a page taken from the older end arrives backwards and is turned
  * round here — the window is always oldest-first, because that is the order it is drawn in.
  */
-async function readPage(options: { before?: string; after?: string }): Promise<{ rows: Stored[]; more: boolean }> {
+async function readPage(options: {
+    before?: string;
+    after?: string;
+    onUpdate?: () => void;
+}): Promise<{ rows: Stored[]; more: boolean }> {
     const descending = options.after === undefined;
     const answer = await props.ctx.containers.children(roomId.value, {
         limit: PAGE,
         dir: descending ? "desc" : "asc",
-        ...(descending ? (options.before ? { after: options.before } : {}) : { after: options.after })
+        ...(descending ? (options.before ? { after: options.before } : {}) : { after: options.after }),
+        ...(options.onUpdate && { onUpdate: options.onUpdate })
     });
     const rows = answer.items
         .filter((child) => child.type === "rocketchat-message")
@@ -1293,8 +1298,20 @@ async function load(): Promise<void> {
 
         // The server is for the faces and the header, not for the messages: a lookup that failed is
         // drawn without them, and the next reload asks again, rather than failing the whole room.
+        // The newest page **from this machine's copy** where there is one (ADR 0173): a room the desktop
+        // app holds is drawn without waiting for the network, which on a slow connection was the
+        // whole of "the chat loads forever". The server's page follows behind, and a room it says
+        // differs is read again — from the server this time, which is what `copyFirst` does with a
+        // question the server has just answered, so this cannot go round.
+        const opened = roomId.value;
         const [page, owner] = await Promise.all([
-            readPage({}),
+            readPage({
+                onUpdate: () => {
+                    if (roomId.value === opened && atNewest.value) {
+                        void load();
+                    }
+                }
+            }),
             findServer(container).catch((error: unknown) => {
                 props.ctx.log.debug("could not find the server above a room", { error: String(error) });
                 return undefined;

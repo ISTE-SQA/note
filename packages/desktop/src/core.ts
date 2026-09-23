@@ -337,10 +337,22 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
     }, 60_000);
     enforcing.unref?.();
 
-    // The tunnel, if the settings ask for one. Awaited rather than left running, so that the shell
-    // request below goes through it instead of failing and falling back to the bundled floor.
-    await vpn.refresh();
-    log.info({ sinceLaunchMs: sinceLaunch(), vpn: vpn.status().state }, "the route to the server is decided");
+    /*
+     * The tunnel, if the settings ask for one — **beside the origin, not ahead of it** (ADR 0215).
+     *
+     * It used to be awaited here so that the shell check would go through it, and the check has run
+     * behind the window since ADR 0174: {@link refreshShellBehindTheWindow} waits for this instead.
+     * Awaited here, it was the window waiting for the network. With no network at all, `auto` spent
+     * four seconds asking whether the server answers directly and then failed to find the gateway's
+     * name, and the origin started serving at 16.6 s — on the one launch where the copy was all there
+     * was to show. The socket dials when it dials; a tunnel that comes up afterwards nudges it.
+     */
+    routing = vpn
+        .refresh()
+        .then(() =>
+            log.info({ sinceLaunchMs: sinceLaunch(), vpn: vpn?.status().state }, "the route to the server is decided")
+        )
+        .catch((error: unknown) => log.warn({ err: error }, "could not decide the route to the server"));
 
     running = await origin.start();
     log.info({ sinceLaunchMs: sinceLaunch() }, "the local origin is serving");
@@ -352,10 +364,12 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
  * shell that has really moved is a reload a moment later.
  */
 export function refreshShellBehindTheWindow(): void {
-    void shellSource
-        ?.refresh()
-        .then(({ changed }) => {
-            if (changed && running) {
+    // Through the tunnel when there is to be one: asked before it is up, a server inside the
+    // university answers nothing, and the check would settle for the bundled floor.
+    void (routing ?? Promise.resolve())
+        .then(() => shellSource?.refresh())
+        .then((checked) => {
+            if (checked?.changed && running) {
                 host.reloadShell(running.url);
             }
         })
@@ -488,6 +502,8 @@ let pluginAssets: PluginAssets | undefined;
 let copyingPlugins: ReturnType<typeof setInterval> | undefined;
 let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
+/** The VPN's first decision at launch, which the shell check waits for. See `startCore`. */
+let routing: Promise<void> | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 /** The store's key, when the operating system will hold one. Absent means no local copy, ever. */
 let sealer: Sealer | undefined;

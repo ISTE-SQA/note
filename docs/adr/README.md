@@ -245,3 +245,4 @@ Nothing outstanding.
 | [0212](0212-an-apk-is-a-release-the-instance-serves.md)                        | An APK is a release the instance serves, and it is built in a container                                  | accepted   |
 | [0213](0213-a-desktop-window-is-never-the-phone.md)                            | A desktop window is never the phone, and a long menu is a panel on one                                   | accepted   |
 | [0214](0214-back-undoes-and-a-notification-is-one-thing-everywhere.md)         | The phone's back undoes, and a notification is one thing on every device                                 | accepted   |
+| [0215](0215-the-database-has-a-thread-and-the-window-does-not-wait.md)         | The local database has a thread, and the window waits for neither it nor the VPN                         | accepted   |

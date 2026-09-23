@@ -846,6 +846,28 @@ const reach = computed(() => `${-(GUTTER + INDENT * props.depth)}px`);
 const indent = computed(() => `${INDENT * props.depth}px`);
 const guides = computed(() => Array.from({ length: props.depth }, (_, level) => `${GUIDE_OFFSET + INDENT * level}px`));
 
+/**
+ * A held finger opens **this** row's menu and not the tree's as well.
+ *
+ * `ContainerTree` wraps the whole rows container in a `ContextMenuTrigger` of its own, so that the
+ * empty run under the last row is the top level and can be right-clicked into. Every row is inside
+ * it. reka opens a context menu on touch by timing a `pointerdown`, and a `pointerdown` on a row
+ * reaches both triggers — so a long press opened the row's ten-item menu **and** the tree's
+ * three-item one, one on top of the other.
+ *
+ * Invisible until now: both were drawn at the point that was pressed, one over the other, and read as
+ * a single menu with an odd first item. Drawn as panels at the bottom edge they are two panels.
+ *
+ * The mouse needs none of this — reka's `contextmenu` handler stops its own event, so a right-click
+ * has always opened one — which is why this is narrowed to touch rather than stopping every
+ * `pointerdown` a row sees. Measured both ways, at both widths, before and after.
+ */
+function onPointerDown(event: PointerEvent): void {
+    if (event.pointerType === "touch") {
+        event.stopPropagation();
+    }
+}
+
 function onDragStart(event: DragEvent): void {
     if (renaming.value) {
         event.preventDefault();
@@ -1357,6 +1379,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"
+                    @pointerdown="onPointerDown"
                     @click="open"
                     @focusin="onFocusIn"
                     @focusout="onFocusOut"
@@ -1523,14 +1546,21 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 </div>
             </ContextMenuTrigger>
 
-            <ContextMenuContent class="w-56" @close-auto-focus="onCloseAutoFocus">
+            <!--
+                `note-phone-sheet`: on a phone this menu is a panel at the bottom edge rather than a
+                box at the finger (`@note/ui/base.css`). It is the longest menu in the product —
+                twelve items, plus one entry per creatable type and one per plugin action — and it is
+                opened by holding a row, so the point it would otherwise open at is under the hand
+                that opened it. The submenu comes with it, or "New…" would drill down into a flyout.
+            -->
+            <ContextMenuContent class="note-phone-sheet w-56" @close-auto-focus="onCloseAutoFocus">
                 <ContextMenuSub>
                     <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
                     <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
                         <Plus class="size-4 text-muted-foreground" />
                         New…
                     </ContextMenuSubTrigger>
-                    <ContextMenuSubContent class="w-52">
+                    <ContextMenuSubContent class="note-phone-sheet w-52">
                         <!--
                             `text-muted-foreground` spelled out, on every one of these. The menu item
                             mutes its icons with `[&_svg:not([class*='text-'])]`, and lucide puts the

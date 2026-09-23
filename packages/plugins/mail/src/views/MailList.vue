@@ -1551,7 +1551,9 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                         </ContextMenuTrigger>
                         <!-- The row's menu (see `menuRow`): what the buttons under an open mail do, for a
                              mail that is not open. -->
-                        <ContextMenuContent v-if="menuRow" class="w-56" data-testid="mail-row-menu">
+                        <!-- A panel at the bottom edge on a phone, for the reason the tree's row menu is one: it is
+                             held open on a row in a list, so the place it would open is covered. -->
+                        <ContextMenuContent v-if="menuRow" class="note-phone-sheet w-56" data-testid="mail-row-menu">
                             <ContextMenuItem @select="openThread(menuRow)">
                                 <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
                                 Open

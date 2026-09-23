@@ -948,7 +948,9 @@ async function onDrop(event: DragEvent): Promise<void> {
                     <!-- The room's menu (see `menuRoom`). What the sidebar's menu on the same room offers
                      that is about the room — its declared actions — plus what only a rail can mean:
                      open it here, or on its own. -->
-                    <ContextMenuContent v-if="menuRoom" class="w-60" data-testid="chat-room-menu">
+                    <!-- A panel at the bottom edge on a phone (`@note/ui/base.css`): held open on a room in
+                         the list, and as long as the plugin's declared actions make it. -->
+                    <ContextMenuContent v-if="menuRoom" class="note-phone-sheet w-60" data-testid="chat-room-menu">
                         <ContextMenuItem @select="openRoom(menuRoom.container)">
                             <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
                             Open

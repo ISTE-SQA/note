@@ -610,3 +610,174 @@
         transition: none;
     }
 }
+
+/**
+ * **A menu that asks for it becomes a panel at the bottom edge on a phone.**
+ *
+ * A context menu is shaped for a pointer: it opens *at* a point, it is as wide as its longest label,
+ * and its rows are the height of a line of text. Past a certain size none of that survives a thumb.
+ * The tree's row menu is the clearest case — twelve items and two generated groups — and at 390px
+ * reka gave it a 224x106 box with 32px rows and the rest clipped, which is a menu you cannot read,
+ * let alone hit.
+ *
+ * **Opt-in, one menu at a time**, by putting `note-phone-sheet` on the content. Deliberately not
+ * every menu: a three-item menu is perfectly good where it is, and turning it into a panel across the
+ * bottom of the screen makes a small thing loud and adds a screen's worth of travel to reach it.
+ *
+ * The line that has held so far is *how it is opened*. A menu reached by **holding a row in a list**
+ * has no anchor the finger is not already covering, and tends to be long — it becomes a panel. A menu
+ * behind a **`⋯` button** is a deliberate tap on a control in a known place with a short list under
+ * it, and it stays where the button is; the header's `⋯` especially, where a panel at the far end of
+ * the screen is the opposite of what tapping the top corner asked for.
+ *
+ * What the marker buys is that the **items stay where they are declared** — `ContextMenuItem`s in the
+ * template that owns them, with their own `v-if`s, their own `v-for`s over container types and plugin
+ * actions, their own handlers — and nothing has to be lifted out into a list of data first. One class
+ * converts a menu; nothing else about it changes.
+ *
+ * It works because reka positions a menu on a **wrapper** it puts around the content
+ * (`[data-reka-popper-content-wrapper]`, `position: fixed` with an inline `transform`), so there is
+ * exactly one element to take the positioning off, and `:has()` finds it from the content that
+ * carries the class.
+ *
+ * **`data-phone` rather than a media query**, because the two are no longer the same question: the
+ * desktop app keeps its layout at any width (`state/compact.ts`), and a narrow desktop window must
+ * keep pointer-shaped menus to go with it. The shell writes the attribute on `<html>`, and
+ * `ContainerHost` writes it on each plugin's mount element.
+ *
+ * **Two selectors for every rule, and the second is not redundant.** In the document the marked
+ * element is `<html>` and the menu is a descendant of it. In a plugin the marked element is the
+ * **shadow host** — the same element reka teleports the plugin's menus into (ADR 0026) — and from
+ * inside a shadow tree the host is not an ancestor a combinator can walk to: it is outside the tree,
+ * and `:host()` is the only way to ask about it. The sheet is adopted into both trees, so both forms
+ * are written and exactly one of them ever matches. Without the second, a plugin's menus kept their
+ * pointer shape while the shell's converted, with the attribute sitting on the element being asked
+ * about.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet),
+:host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet) {
+    /* The three things the popper decided, undone. `!important` because they are inline styles. */
+    position: fixed !important;
+    inset: auto 0 var(--sheet-inset-bottom, 0px) 0 !important;
+    transform: none !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    width: auto !important;
+}
+
+/*
+ * A submenu goes **over** its parent, which on a pointer it never has to: a flyout opens beside the
+ * menu it came from and the two are read together. Stacked at the same edge they are read as one
+ * panel, and reka renders the sub inside the parent's own content — so without this the parent's rows
+ * painted over it and all that showed of "New…" was a row peeking above.
+ *
+ * Over rather than instead of: the parent is still open and still where Back returns to, and a
+ * drill-down that covers what it came from is how a phone has always done this.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"]),
+:host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"]) {
+    z-index: 60 !important;
+}
+
+/*
+ * The dimming, which a context menu has never had — it is not a modal, and on a pointer it does not
+ * need to be. A panel across the bottom of a phone is one in every way that matters, and without a
+ * dim behind it the rows underneath still read as the things being chosen between.
+ *
+ * `pointer-events: none` is load-bearing: this is a child of the wrapper, so a tap on it would count
+ * as a tap *inside* the menu and reka would not dismiss. Transparent to the pointer, the tap lands on
+ * whatever is beneath and the menu closes the way it always did.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet)::before,
+:host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 0.45);
+    pointer-events: none;
+}
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet,
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    /*
+     * A cap of its own, because the popper's `--reka-*-available-height` was measured for a box at a
+     * point and is meaningless once the box is at the bottom edge. 70vh for the reason the bottom
+     * sheet uses it: a panel that covers the screen is a page, and the point of one is that what it
+     * was opened from stays visible behind it.
+     */
+    max-height: 70vh !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: calc(var(--radius) + 6px) calc(var(--radius) + 6px) 0 0;
+    border-width: 1px 0 0 0;
+    padding: 0.75rem 0 max(0.5rem, env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 30px rgb(0 0 0 / 0.28);
+}
+
+/*
+ * The grab handle: the one piece of the shape that says this came from the bottom edge and goes back
+ * there. Drawn on the content rather than added to every menu's markup, and `sticky` so it stays at
+ * the top of a list long enough to scroll.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet::before,
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: 0;
+    width: 2.25rem;
+    height: 0.25rem;
+    margin: -0.25rem auto 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+}
+
+/*
+ * The rows. 48px and the full width of the panel, which is the size of the thing choosing one — and
+ * the reason the menu is here at all. Text goes up to 0.9375rem: a 12px label on a 48px row reads as
+ * a row that failed to fill rather than as a choice.
+ */
+
+[data-phone] .note-phone-sheet [data-slot$="menu-item"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-item"],
+[data-phone] .note-phone-sheet [data-slot$="menu-sub-trigger"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-sub-trigger"],
+[data-phone] .note-phone-sheet [data-slot$="menu-checkbox-item"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-checkbox-item"],
+[data-phone] .note-phone-sheet [data-slot$="menu-radio-item"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-radio-item"] {
+    min-height: 3rem;
+    gap: 0.75rem;
+    border-radius: 0;
+    padding-inline: 1.25rem;
+    font-size: 0.9375rem;
+}
+
+[data-phone] .note-phone-sheet [data-slot$="menu-item"] > svg,
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-item"] > svg,
+[data-phone] .note-phone-sheet [data-slot$="menu-sub-trigger"] > svg,
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-sub-trigger"] > svg {
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+[data-phone] .note-phone-sheet [data-slot$="menu-label"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-label"] {
+    padding-inline: 1.25rem;
+}
+
+/*
+ * A keyboard shortcut on a phone is a fact about a keyboard nobody has. It is the widest thing in
+ * several of these rows and the one thing in them that cannot be acted on.
+ */
+
+[data-phone] .note-phone-sheet [data-slot$="menu-shortcut"],
+:host([data-phone]) .note-phone-sheet [data-slot$="menu-shortcut"] {
+    display: none;
+}

@@ -9,6 +9,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
+import { compact } from "@/state/compact";
 import { containerPresence, containersById } from "@/state/containers";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
@@ -448,11 +449,18 @@ watch(theme, () => {
             `z-index` is. Telling it where the shell's chrome starts lets it stop above the bar
             instead of behind it. Nothing outside the phone shell sets `--mobile-bar`, so everywhere
             else this is zero and a sheet reaches the bottom of the window as it should.
+
+            `data-phone` is the same problem once more, for the menus a plugin opens. They are
+            restyled into a panel at the bottom edge on a phone by a rule in `@note/ui/base.css`, and
+            reka teleports them *into this element* (ADR 0026) — so a selector rooted at the document
+            never reaches them, and the shell's own `data-phone` on `<html>` is on the far side of a
+            shadow boundary. The attribute is put where the menus land.
         -->
         <div
             v-show="!failure && registration && !noView"
             ref="host"
             class="isolate h-full [--sheet-inset-bottom:var(--mobile-bar,0px)]"
+            :data-phone="compact || undefined"
         />
 
         <div v-if="problem" class="flex h-full items-start justify-center overflow-hidden p-6">

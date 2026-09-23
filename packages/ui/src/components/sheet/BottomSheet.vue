@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
+import { noClickThrough } from "@note/ui/lib/click-through";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import type { HTMLAttributes } from "vue";
 
@@ -70,6 +71,7 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
             />
             <DialogContent
                 data-slot="bottom-sheet"
+                @pointer-down-outside="noClickThrough"
                 :class="
                     cn(
                         'fixed inset-x-0 bottom-[var(--sheet-inset-bottom,0px)] z-50 flex flex-col rounded-t-xl border-t border-border bg-popover pb-[max(0px,calc(env(safe-area-inset-bottom)-var(--sheet-inset-bottom,0px)))] text-popover-foreground shadow-[0_-8px_30px_rgba(0,0,0,0.28)] duration-200 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom',

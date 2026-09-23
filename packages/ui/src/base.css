@@ -686,9 +686,19 @@
  * need to be. A panel across the bottom of a phone is one in every way that matters, and without a
  * dim behind it the rows underneath still read as the things being chosen between.
  *
- * `pointer-events: none` is load-bearing: this is a child of the wrapper, so a tap on it would count
- * as a tap *inside* the menu and reka would not dismiss. Transparent to the pointer, the tap lands on
- * whatever is beneath and the menu closes the way it always did.
+ * **It catches the tap.** It used to be `pointer-events: none`, on the theory that a tap on it would
+ * fall through to the page and reka would close the menu on the way. The first half was true: the tap
+ * fell through to the row that was dimmed behind the panel — pointerdown, pointerup and click, every
+ * one of them on that row — and the menu stayed open, so tapping the dark part to close the panel
+ * opened, selected or expanded whatever was under the finger instead. Reported as "clicking on top of
+ * it also interacts with the background", and measured 10 of 10.
+ *
+ * `auto` makes the dim the target. It is drawn by reka's popper **wrapper**, and the dismissable layer
+ * is the menu content inside that wrapper, so a tap on the dim is a tap outside the layer and closes
+ * the menu — while being a tap on nothing else. It has to be said explicitly: reka puts
+ * `pointer-events: none` on `<body>` while a modal menu is open, and the wrapper inherits it.
+ * `noClickThrough` (`@note/ui/lib/click-through`) covers the other half, the click the same tap sends
+ * a moment later when the panel has gone.
  */
 
 [data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet)::before,
@@ -697,7 +707,7 @@
     position: fixed;
     inset: 0;
     background: rgb(0 0 0 / 0.45);
-    pointer-events: none;
+    pointer-events: auto;
 }
 
 [data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet,

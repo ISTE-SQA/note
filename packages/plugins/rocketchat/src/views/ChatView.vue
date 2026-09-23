@@ -19,6 +19,7 @@ import { startChatDrag } from "../lib/drag";
 import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
+import { noClickThrough } from "@note/ui/lib/click-through";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -950,7 +951,12 @@ async function onDrop(event: DragEvent): Promise<void> {
                      open it here, or on its own. -->
                     <!-- A panel at the bottom edge on a phone (`@note/ui/base.css`): held open on a room in
                          the list, and as long as the plugin's declared actions make it. -->
-                    <ContextMenuContent v-if="menuRoom" class="note-phone-sheet w-60" data-testid="chat-room-menu">
+                    <ContextMenuContent
+                        v-if="menuRoom"
+                        class="note-phone-sheet w-60"
+                        data-testid="chat-room-menu"
+                        @pointer-down-outside="noClickThrough"
+                    >
                         <ContextMenuItem @select="openRoom(menuRoom.container)">
                             <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
                             Open

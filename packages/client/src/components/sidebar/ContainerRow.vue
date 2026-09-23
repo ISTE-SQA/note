@@ -16,6 +16,7 @@ import { api } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { slowWhile } from "@/lib/slow";
 import { focusWasWalkedHere } from "@note/ui/lib/gesture";
+import { noClickThrough } from "@note/ui/lib/click-through";
 import { Input } from "@note/ui/input";
 import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
@@ -1553,7 +1554,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 opened by holding a row, so the point it would otherwise open at is under the hand
                 that opened it. The submenu comes with it, or "New…" would drill down into a flyout.
             -->
-            <ContextMenuContent class="note-phone-sheet w-56" @close-auto-focus="onCloseAutoFocus">
+            <ContextMenuContent
+                class="note-phone-sheet w-56"
+                @close-auto-focus="onCloseAutoFocus"
+                @pointer-down-outside="noClickThrough"
+            >
                 <ContextMenuSub>
                     <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
                     <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">

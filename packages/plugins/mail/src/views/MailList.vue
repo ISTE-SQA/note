@@ -9,6 +9,7 @@ import {
     ContextMenuTrigger
 } from "@note/ui/context-menu";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { noClickThrough } from "@note/ui/lib/click-through";
 import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { ownAddress, readDraft } from "../lib/draft";
@@ -1553,7 +1554,12 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                              mail that is not open. -->
                         <!-- A panel at the bottom edge on a phone, for the reason the tree's row menu is one: it is
                              held open on a row in a list, so the place it would open is covered. -->
-                        <ContextMenuContent v-if="menuRow" class="note-phone-sheet w-56" data-testid="mail-row-menu">
+                        <ContextMenuContent
+                            v-if="menuRow"
+                            class="note-phone-sheet w-56"
+                            data-testid="mail-row-menu"
+                            @pointer-down-outside="noClickThrough"
+                        >
                             <ContextMenuItem @select="openThread(menuRow)">
                                 <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
                                 Open

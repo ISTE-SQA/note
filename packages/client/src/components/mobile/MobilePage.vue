@@ -40,8 +40,19 @@ let scroller: HTMLElement | undefined;
 let last = 0;
 let anchor = 0;
 let direction: 1 | -1 | 0 = 0;
-/** Set while the page moves its own scroller, so that movement is not read as the person scrolling. */
-let adjusting = false;
+/**
+ * Until when the scroller's movement is the layout settling after the bars moved, not the person.
+ *
+ * A window rather than one scroll event, because the page's own correction is not the only scroll the
+ * bars cause. The view inside answers its box changing size too, a frame or two later: a chat still
+ * pinned to its newest message (`Conversation.vue`, within 120px of it) scrolls back to its end from a
+ * `ResizeObserver`. Scrolling up from the end brought the bars out, the shrunken chat jumped down to
+ * its end, that read as a scroll down past `HIDE_AFTER` and put them away again — measured at sixteen
+ * flips in four seconds, the reader unable to get more than a few rows up ("it always jumps back when
+ * it tries to hide the bottom stuff", 2026-09-23, a room with the composer focused).
+ */
+let settlingUntil = 0;
+const SETTLE = 250;
 
 function scrollsVertically(element: HTMLElement): boolean {
     if (element.scrollHeight <= element.clientHeight + 1) {
@@ -80,9 +91,9 @@ function onScroll(): void {
         return;
     }
     const top = scroller.scrollTop;
-    if (adjusting) {
-        adjusting = false;
+    if (performance.now() < settlingUntil) {
         last = anchor = top;
+        direction = 0;
         return;
     }
     const delta = top - last;
@@ -142,11 +153,8 @@ watch(
         if (!target?.isConnected) {
             return;
         }
-        const before = target.scrollTop;
-        target.scrollTop = before + (hidden ? -headHeight() : headHeight());
-        if (target.scrollTop !== before) {
-            adjusting = true;
-        }
+        settlingUntil = performance.now() + SETTLE;
+        target.scrollTop = target.scrollTop + (hidden ? -headHeight() : headHeight());
     },
     { flush: "post" }
 );

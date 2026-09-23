@@ -105,6 +105,9 @@ kotlin {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
+    // The launch screen (`Theme.Note.Starting`): the same system splash on Android 10 and 11 as on 12
+    // and newer, and a way to keep it up until the shell has loaded rather than for one frame.
+    implementation("androidx.core:core-splashscreen:1.2.0")
     implementation("androidx.activity:activity-ktx:1.11.0")
     // Declared rather than inherited: `registerForActivityResult` needs Fragment 1.3.0 or newer, and
     // what arrived transitively was older — which release lint refuses (InvalidFragmentVersionForActivityResult)

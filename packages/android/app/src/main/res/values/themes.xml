@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      The launch screen: the mark on the app's own background, held by `MainActivity` until the
+      shell has loaded — so a cold start is the logo, and never the bare "Starting…" that used to be
+      under it. The colour resolves per night mode, so one definition covers both.
+    -->
+    <style name="Theme.Note.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Note</item>
+    </style>
+
     <style name="Theme.Note" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>

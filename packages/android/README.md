@@ -66,7 +66,7 @@ adb install -r ~/workspace/note.apk
 adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
 ```
 
-1. **First run.** It says "Starting…" while it unpacks the payload (a few seconds, once per build),
+1. **First run.** It shows the logo while it unpacks the payload (a few seconds, once per build),
    then the first-run page. Enter the server — `http://localhost:4242` where the device's loopback is
    forwarded to the dev stack (plain `http` is refused anywhere but loopback) — and sign in.
 2. **The shell.** The phone layout (ADR 0210). Settings → Storage has the offline copy and "Sync over

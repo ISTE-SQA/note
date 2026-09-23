@@ -28,6 +28,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,6 +50,9 @@ import org.json.JSONObject
  */
 class MainActivity : ComponentActivity() {
     companion object {
+        /** The longest the launch screen is held. See [holdingSplash]. */
+        private const val SPLASH_AT_MOST = 15_000L
+
         /** Whether a window exists at all; the background job leaves the Node running while one does. */
         @Volatile
         var alive = false
@@ -61,6 +65,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var web: WebView
+    /**
+     * Whether the launch screen stays up: until the first page has loaded, the Node has said it
+     * failed, or [SPLASH_AT_MOST] has passed — after which the "Starting…" under it is the honest thing
+     * to show, rather than a logo that never goes away.
+     */
+    @Volatile
+    private var holdingSplash = true
     private lateinit var status: TextView
     private var bridge: ScriptHandler? = null
     private var bridgeOrigin: String? = null
@@ -78,6 +89,8 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before `super`, as the library requires: it swaps `Theme.Note.Starting` for `Theme.Note`.
+        installSplashScreen().setKeepOnScreenCondition { holdingSplash }
         super.onCreate(savedInstanceState)
         alive = true
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -110,6 +123,8 @@ class MainActivity : ComponentActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
+
+        window.decorView.postDelayed({ holdingSplash = false }, SPLASH_AT_MOST)
 
         web.addJavascriptInterface(ThemeBridge(), "NoteAndroid")
         web.webViewClient = Client()
@@ -185,6 +200,7 @@ class MainActivity : ComponentActivity() {
             "load" -> NodeHost.ready?.let { show(message.getString("url"), it.port, force = true) }
             "confirm-server" -> confirmServer(message)
             "failed" -> {
+                holdingSplash = false
                 status.visibility = View.VISIBLE
                 status.text = message.optString("message", getString(R.string.failed))
             }
@@ -284,6 +300,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            holdingSplash = false
             web.visibility = View.VISIBLE
             status.visibility = View.GONE
             pendingActivation?.let { id ->

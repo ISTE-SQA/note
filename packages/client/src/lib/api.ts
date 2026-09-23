@@ -672,6 +672,7 @@ export class ApiClient {
             query?: string | undefined;
             sort?: ChildrenSort | undefined;
             dir?: SortDirection | undefined;
+            type?: string | undefined;
             copyFirst?: boolean | undefined;
         } = {}
     ): Promise<ContainerPage> {
@@ -684,7 +685,8 @@ export class ApiClient {
                 // fallback for a level its model has not seen to the end is the response cache, keyed
                 // by the URL the walk stored it under, and two extra parameters would miss every one.
                 sort: options.sort === "tree" ? undefined : options.sort,
-                dir: options.dir === "asc" ? undefined : options.dir
+                dir: options.dir === "asc" ? undefined : options.dir,
+                type: options.type
             }),
             { copyFirst: options.copyFirst === true }
         );

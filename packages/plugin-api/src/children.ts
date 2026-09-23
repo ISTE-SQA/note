@@ -27,7 +27,7 @@ import type { ContainerApi } from "./context.js";
 export async function everyChild(
     containers: ContainerApi,
     containerId: string,
-    options: { onUpdate?: () => void } = {}
+    options: { onUpdate?: () => void; type?: string } = {}
 ): Promise<Container[]> {
     const items: Container[] = [];
     let after: string | undefined;
@@ -35,9 +35,11 @@ export async function everyChild(
         const page = await containers.children(containerId, {
             limit: 500,
             ...(after ? { after } : {}),
+            ...(options.type ? { type: options.type } : {}),
             ...(options.onUpdate ? { onUpdate: options.onUpdate } : {})
         });
-        items.push(...page.items);
+        // A server older than `type` answers every child, so the filter is applied here as well.
+        items.push(...(options.type ? page.items.filter((item) => item.type === options.type) : page.items));
         after = page.nextCursor ?? undefined;
     } while (after);
     return items;

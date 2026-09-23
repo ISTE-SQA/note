@@ -90,6 +90,8 @@ export interface ContainerApi {
             query?: string;
             sort?: ChildrenSort;
             dir?: SortDirection;
+            /** Only children of this type. An older server answers every child; filter as well. */
+            type?: string;
             onUpdate?: CopyFirstUpdate<ContainerPage>;
         }
     ): Promise<ContainerPage>;

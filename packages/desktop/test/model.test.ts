@@ -258,6 +258,16 @@ describe("the container model", () => {
         expect(filtered?.items.map((item) => item.id)).toEqual([id(2)]);
     });
 
+    it("lists only the children of one type when asked, as the platform does", async () => {
+        await level([
+            container({ id: id(1), title: "hello", type: "rocketchat-message" }),
+            container({ id: id(2), title: "Draft message", type: "rocketchat-draft" }),
+            container({ id: id(3), title: "again", type: "rocketchat-message" })
+        ]);
+        const drafts = await model.children(parent, { limit: 200, includeDeleted: false, type: "rocketchat-draft" });
+        expect(drafts?.items.map((item) => item.id)).toEqual([id(2)]);
+    });
+
     it("takes a wildcard in a query as a character, not as a wildcard", async () => {
         await level([container({ id: id(1), title: "100% cotton" }), container({ id: id(2), title: "10 cotton" })]);
         const found = await model.children(parent, { limit: 200, includeDeleted: false, query: "100%" });

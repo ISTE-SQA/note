@@ -96,12 +96,16 @@ export function draftConfig(fields: DraftFields, sending?: DraftSending): Record
  * mirrored transcript, drafts included and appended after it, so the single page of 200 this used to
  * take stopped short of the draft in any room with a longer history than that: the box came up inert,
  * the agent's draft was never offered, and every click on the placeholder made one more draft that
- * the next listing could not see either. The cost is the cost `Conversation` already pays to draw the
- * transcript, in pages of 500 rather than 200.
+ * the next listing could not see either.
+ *
+ * **Asked for by type**, so the server pages through the drafts and not the transcript around them. It
+ * used to be the whole transcript — 1.1 MB for a room of 1,500 messages, on every open of that room,
+ * which was most of what opening a room cost. `everyChild` still filters, for a server older than the
+ * `type` parameter.
  */
 export async function listDrafts(ctx: ContainerContext, roomId: string, threadId: string): Promise<Container[]> {
-    const children = await everyChild(ctx.containers, roomId);
-    return children.filter((child) => child.type === "rocketchat-draft" && readDraft(child).threadId === threadId);
+    const children = await everyChild(ctx.containers, roomId, { type: "rocketchat-draft" });
+    return children.filter((child) => readDraft(child).threadId === threadId);
 }
 
 /** A new one, titled so that the tree row says what it is about rather than "Untitled". */

@@ -514,6 +514,7 @@ export async function listChildrenPage(
         query?: string | undefined;
         sort?: ChildrenSort | undefined;
         dir?: SortDirection | undefined;
+        type?: string | undefined;
         onUpdate?: ((page: ContainerPage) => void) | undefined;
     } = {}
 ): Promise<ContainerPage> {
@@ -537,7 +538,7 @@ export async function listChildrenPage(
          * answering about any page of it is the server answering about the level, so the walk that
          * follows an update is the server's from its first page.
          */
-        key: `children:${parentId}:${limit}:${ask.query ?? ""}:${ask.sort ?? ""}:${ask.dir ?? ""}`,
+        key: `children:${parentId}:${limit}:${ask.query ?? ""}:${ask.sort ?? ""}:${ask.dir ?? ""}:${ask.type ?? ""}`,
         ask: async (copyFirstRead) => {
             const page = await api.listChildren(parentId, { ...ask, limit, copyFirst: copyFirstRead });
             return { value: keep(page), fromCopy: answeredFromCopy(page) };

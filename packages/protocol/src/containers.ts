@@ -443,7 +443,17 @@ export const childrenQuerySchema = z.object({
      * keeps the desktop copy's fallback cache keys unchanged for the default listing (ADR 0135).
      */
     sort: z.enum(childrenSorts).default("tree"),
-    dir: z.enum(sortDirections).default("asc")
+    dir: z.enum(sortDirections).default("asc"),
+    /**
+     * Only children of this type.
+     *
+     * For a caller that wants a handful of rows out of a long level — the drafts in a chat room, whose
+     * other children are its whole mirrored transcript. Without it the only way to find three drafts
+     * among two thousand messages was to page through all two thousand, which is what opening a room
+     * used to cost. A server older than this ignores it and answers the whole level, so a caller keeps
+     * its own filter as well.
+     */
+    type: z.string().min(1).max(120).optional()
 });
 
 export const containerPageSchema = z.object({

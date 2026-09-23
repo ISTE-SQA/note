@@ -313,6 +313,7 @@ export class ContainerService {
             query?: string | undefined;
             sort?: ChildrenSort | undefined;
             dir?: SortDirection | undefined;
+            type?: string | undefined;
         }
     ): Promise<ContainerPage> {
         const parentPermission = await this.acl.requireActor(actor, parentId, "view");
@@ -347,6 +348,9 @@ export class ContainerService {
         }
         if (options.query) {
             conditions.push(titleMatches(options.query));
+        }
+        if (options.type) {
+            conditions.push(eq(containers.type, options.type));
         }
 
         const rows = await this.db

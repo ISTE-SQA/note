@@ -77,6 +77,7 @@ export interface ChildrenOptions {
     query?: string | undefined;
     sort?: ChildrenSort | undefined;
     dir?: "asc" | "desc" | undefined;
+    type?: string | undefined;
 }
 
 /**
@@ -362,6 +363,10 @@ export class ContainerModel {
         if (options.query) {
             params.push(likePattern(options.query));
             conditions.push(`${displayedTitle} ilike $${params.length} escape '\\'`);
+        }
+        if (options.type) {
+            params.push(options.type);
+            conditions.push(`c.type = $${params.length}`);
         }
         // The cursor's own value under this order, so that a page boundary means what the ORDER BY
         // means. Resolved in the query rather than in a round trip of its own; the cursor is known to

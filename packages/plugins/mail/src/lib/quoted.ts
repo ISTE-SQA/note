@@ -600,6 +600,41 @@ function isQuote(line: string): boolean {
     return line.trimStart().startsWith(">");
 }
 
+/** The line a signature starts under (`-- `, RFC 3676 §4.3), with or without its trailing space. */
+const SIGNATURE = /^-- ?$/;
+/**
+ * The same, glued onto the last quoted line by a flowed decoder that ignored quote depth — which is
+ * how every flowed reply mirrored before `service/flowed.ts` is stored: `> … > -- Universität …`.
+ */
+const GLUED_SIGNATURE = /^>[>\s]*-- \S/;
+
+/**
+ * Where the quoted run ends when the mail goes on **below** it with a signature, or `undefined`.
+ *
+ * Thunderbird and others put the signature under the quote when the reply is written above it, and
+ * then the quote is not the last thing in the mail — so {@link splitQuoted}, which folds the run that
+ * closes a message, found nothing to fold and left the whole conversation open. A signature is not
+ * something written *about* the quote, so it goes into the fold with it. Anything else below the
+ * quote is an answer written under it, and leaves the mail as it is.
+ */
+function signedBelowQuote(all: string[], end: number): number | undefined {
+    let last = end - 1;
+    while (last >= 0 && !isQuote(all[last])) {
+        last -= 1;
+    }
+    if (last < 0) {
+        return undefined;
+    }
+    if (GLUED_SIGNATURE.test(all[last])) {
+        return last + 1;
+    }
+    let next = last + 1;
+    while (next < end && all[next].trim() === "") {
+        next += 1;
+    }
+    return next < end && SIGNATURE.test(all[next]) ? last + 1 : undefined;
+}
+
 /**
  * What a plain-text mail says, and what it quotes.
  *
@@ -621,8 +656,15 @@ export function splitQuoted(markdown: string): SplitBody {
     while (start > 0 && all[start - 1].trim() === "") {
         start -= 1;
     }
-    if (start === 0 || !isQuote(all[start - 1])) {
+    if (start === 0) {
         return { said: markdown, quoted: "" };
+    }
+    if (!isQuote(all[start - 1])) {
+        const quoteEnd = signedBelowQuote(all, start);
+        if (quoteEnd === undefined) {
+            return { said: markdown, quoted: "" };
+        }
+        start = quoteEnd;
     }
     while (start > 0 && (isQuote(all[start - 1]) || all[start - 1].trim() === "")) {
         start -= 1;

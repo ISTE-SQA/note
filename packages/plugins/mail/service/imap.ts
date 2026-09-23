@@ -24,6 +24,7 @@ import type {
     SentMail
 } from "./provider.js";
 import { messageIdsIn } from "../src/lib/thread.js";
+import { useQuoteAwareFlowedDecoding } from "./flowed.js";
 
 /**
  * IMAP and SMTP behind {@link MailProvider} (D11). The only file in the plugin that knows either
@@ -61,6 +62,9 @@ import { messageIdsIn } from "../src/lib/thread.js";
  * `content` is `Buffer.from(...)`, never a path or a URL. **If either of those ever becomes a value
  * from outside, this comment is wrong and the upgrade is no longer optional.**
  */
+
+// Before anything is parsed: `mailparser`'s own unwrapping of flowed text ignores quote depth.
+useQuoteAwareFlowedDecoding();
 
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 // A mail's HTML is full of layout: tables used as columns, spacer images, tracking pixels, styles.

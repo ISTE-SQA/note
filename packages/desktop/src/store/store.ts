@@ -87,6 +87,8 @@ export interface CachedResponse {
     body: Buffer;
     /** When it was fetched, so a caller can say how old what it is showing is. */
     fetchedAt: number;
+    /** The server's entity tag for it, so the next fetch can ask "has this changed?" instead. */
+    etag?: string;
 }
 
 const schema = `
@@ -207,9 +209,13 @@ const evictPage = 5_000;
  *
  * `encoding` says how a row's body is stored (ADR 0181). Every row written before it existed is
  * `identity`, which is the default and is also what it actually is.
+ *
+ * `etag` is the server's validator for the body, sealed like the content type. A row without one is
+ * simply fetched in full next time, which is what every row was before.
  */
 const additions: { table: string; column: string; definition: string }[] = [
-    { table: "response", column: "encoding", definition: "text not null default 'identity'" }
+    { table: "response", column: "encoding", definition: "text not null default 'identity'" },
+    { table: "response", column: "etag", definition: "text" }
 ];
 
 export class LocalStore {
@@ -337,9 +343,16 @@ export class LocalStore {
      */
     get(path: string, options: { touch?: boolean } = {}): CachedResponse | undefined {
         const row = this.statement(
-            "select status, content_type, body, encoding, fetched_at from response where path = ?"
+            "select status, content_type, body, encoding, fetched_at, etag from response where path = ?"
         ).get(path) as
-            | { status: number; content_type: string; body: Uint8Array; encoding: string; fetched_at: number }
+            | {
+                  status: number;
+                  content_type: string;
+                  body: Uint8Array;
+                  encoding: string;
+                  fetched_at: number;
+                  etag: string | null;
+              }
             | undefined;
         if (!row) {
             return undefined;
@@ -360,7 +373,8 @@ export class LocalStore {
                 status: row.status,
                 contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),
                 body,
-                fetchedAt: row.fetched_at
+                fetchedAt: row.fetched_at,
+                ...(row.etag && { etag: this.sealer.openText(Buffer.from(row.etag, "base64")) })
             };
         } catch (error) {
             this.log.warn({ err: error, path }, "a stored response could not be opened; dropping it");
@@ -386,15 +400,18 @@ export class LocalStore {
      * spent against and what the eviction frees, so a compressed body is a file that fits rather than
      * one that pushes something else out.
      */
-    put(path: string, response: { status: number; contentType: string; body: Buffer }): void {
+    put(
+        path: string,
+        response: { status: number; contentType: string; body: Buffer; etag?: string | undefined }
+    ): void {
         const stored = encode(response.body, response.contentType);
         const sealed = this.sealer.seal(stored.bytes);
         this.group();
         const now = this.stamp();
         this.db
             .prepare(
-                `insert into response (path, status, content_type, body, encoding, bytes, fetched_at, used_at)
-                 values (?, ?, ?, ?, ?, ?, ?, ?)
+                `insert into response (path, status, content_type, body, encoding, bytes, fetched_at, used_at, etag)
+                 values (?, ?, ?, ?, ?, ?, ?, ?, ?)
                  on conflict(path) do update set
                     status = excluded.status,
                     content_type = excluded.content_type,
@@ -402,7 +419,8 @@ export class LocalStore {
                     encoding = excluded.encoding,
                     bytes = excluded.bytes,
                     fetched_at = excluded.fetched_at,
-                    used_at = excluded.used_at`
+                    used_at = excluded.used_at,
+                    etag = excluded.etag`
             )
             .run(
                 path,
@@ -412,8 +430,37 @@ export class LocalStore {
                 stored.encoding,
                 sealed.length,
                 now,
-                now
+                now,
+                response.etag ? this.sealer.seal(response.etag).toString("base64") : null
             );
+    }
+
+    /**
+     * The validator a held `200` was stored with, without opening its body — asked before every
+     * forwarded read, so it must cost a lookup and not an unseal.
+     */
+    etag(path: string): string | undefined {
+        const row = this.statement("select etag from response where path = ? and status = 200").get(path) as
+            | { etag: string | null }
+            | undefined;
+        if (!row?.etag) {
+            return undefined;
+        }
+        try {
+            return this.sealer.openText(Buffer.from(row.etag, "base64"));
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
+     * The server said a held answer is still current (a 304): it is as fresh as if it had just been
+     * fetched, and nothing about it needs writing but the time.
+     */
+    revalidated(path: string): void {
+        this.group();
+        const now = this.stamp();
+        this.statement("update response set fetched_at = ?, used_at = ? where path = ?").run(now, now, path);
     }
 
     forget(path: string): void {

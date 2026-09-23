@@ -378,3 +378,14 @@ export function match(method: string, pathname: string): RouteName | undefined {
     }
     return best?.name;
 }
+
+/**
+ * Sent by a client that decodes what it is sent before anything else reads it — the desktop and
+ * Android core from 1.0.22 on — to be answered compressed and with entity tags.
+ *
+ * A browser does not need it; the server recognises one by its user agent. The core does, because its
+ * window's user agent is Electron's or the WebView's, and the proxies of 1.0.21 and 1.0.1 forwarded a
+ * compressed answer's `Content-Encoding` with a body `fetch` had already decoded
+ * (`packages/server/src/http/transport.ts`).
+ */
+export const acceptsEncodingHeader = "x-note-accept-encoding";

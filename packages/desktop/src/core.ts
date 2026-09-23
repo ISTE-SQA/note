@@ -879,6 +879,13 @@ function openCopy(account: { id: string; email: string }): void {
         log,
         // What the change feed's removals drop. See `forgetContainer`.
         forget: forgetContainer,
+        adopt: (containerId, kind) => {
+            if (!gateway?.online) {
+                return false;
+            }
+            gateway.adopt(containerId, kind);
+            return true;
+        },
         // And what a withdrawn share drops, which is the one disappearance no feed reports.
         levelsKnown: async (containerIds) => projection?.markManyListed(containerIds),
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [containerId],

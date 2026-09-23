@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { Readable, pipeline } from "node:stream";
 import { promisify } from "node:util";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
+import { acceptsEncodingHeader } from "@note/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { matchesEtag } from "./etag.js";
 
@@ -44,7 +45,7 @@ import { matchesEtag } from "./etag.js";
  * connection by both ends, and the desktop core's socket is `ws`, which offers it by default. See
  * `app.ts`.
  */
-export const acceptsEncodingHeader = "x-note-accept-encoding";
+export { acceptsEncodingHeader };
 
 /** Below this, the headers the encoding adds and the CPU it costs are not worth the bytes saved. */
 const minimumBytes = 1024;

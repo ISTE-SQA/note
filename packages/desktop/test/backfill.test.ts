@@ -96,6 +96,8 @@ interface Harness {
         unanswered?: (path: string) => boolean;
         /** The pass's own sleeps, for a test about how long it waited. */
         sleep?: (ms: number) => Promise<void>;
+        /** The live socket taking a held document, as `core.ts` wires it. */
+        adopt?: (containerId: string, kind: "content" | "tree") => boolean;
     }): Backfill;
 }
 
@@ -281,7 +283,8 @@ function harness(): Harness {
                 log,
                 sleep: overrides.sleep ?? (async () => {}),
                 burstPerSecond: 1000,
-                ...(overrides.onProgress && { onProgress: overrides.onProgress })
+                ...(overrides.onProgress && { onProgress: overrides.onProgress }),
+                ...(overrides.adopt && { adopt: overrides.adopt })
             });
         }
     };
@@ -980,6 +983,44 @@ describe("the local copy's clock", () => {
         // The container that did not change is not visited at all.
         expect(it_.asked).not.toContain("/api/containers/file/text");
         expect(it_.meta.get(watermarkKey)).toBe("950");
+    });
+
+    it("hands a changed document it holds to the socket, rather than fetching it whole again", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        it_.peerHolds.add("doc|content");
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [
+                {
+                    container: { id: "doc", type: "document", title: "A document", parentId: "root", deletedAt: null },
+                    rev: 950
+                },
+                {
+                    container: { id: "new", type: "document", title: "Another", parentId: "root", deletedAt: null },
+                    rev: 951
+                }
+            ],
+            documents: [
+                { containerId: "doc", kind: "content" },
+                { containerId: "new", kind: "content" }
+            ],
+            removed: [],
+            watermark: 951,
+            now: 951,
+            complete: true
+        });
+        const adopted: string[] = [];
+        const backfill = it_.make({ rows, adopt: (id) => (adopted.push(id), true) });
+        backfill.start();
+        await settle(backfill);
+
+        expect(adopted).toEqual(["doc"]);
+        const snapshots = it_.asked.filter((path) => path.startsWith("/api/containers/crdt?ids="));
+        // The one the peer does not hold is still fetched whole; the one it does is not asked for.
+        expect(snapshots.some((path) => path.includes("new"))).toBe(true);
+        expect(snapshots.some((path) => /ids=([^&]*,)?doc(,|&)/.test(path))).toBe(false);
     });
 
     /**

@@ -4,7 +4,14 @@ import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import { connectVerified } from "./tls/verify.js";
-import { childrenQuerySchema, idSchema, isContentHashed, match, type RouteName } from "@note/protocol";
+import {
+    acceptsEncodingHeader,
+    childrenQuerySchema,
+    idSchema,
+    isContentHashed,
+    match,
+    type RouteName
+} from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
@@ -690,6 +697,7 @@ export class LocalOrigin {
             }
             headers.set(name, Array.isArray(value) ? value.join(", ") : value);
         }
+        optIntoEncoding(headers);
         this.rememberBearer(headers.get("authorization"));
         // The session's own cookie, held here and never given to the page. `/api/auth/*` is the only
         // path that has ever needed it — the server scopes it there — so it is the only path it goes to.
@@ -912,6 +920,26 @@ export class LocalOrigin {
          * clearing the timer once the headers are in leaves a 500 MB attachment as long as it needs
          * while still refusing to wait forever for a server that will never speak.
          */
+        /*
+         * **"Has this changed?", when this machine holds the answer.**
+         *
+         * A read the copy already holds was fetched whole every time: the shell's second, server-side
+         * read behind a copy-first answer (ADR 0173) is exactly that, on every room opened and every
+         * level expanded, so the copy saved the window the wait and saved the network nothing. The
+         * stored answer's entity tag goes up instead, and a 304 is answered out of the store.
+         *
+         * **The window's own validator never goes up** where there is a store. It came from the
+         * window's HTTP cache, which outlives this copy — a server switch, a second account — and a
+         * 304 about something the store does not hold would leave the store without it for good.
+         */
+        const revalidate = store && request.method === "GET" ? store.etag(path) : undefined;
+        if (store) {
+            headers.delete("if-none-match");
+            if (revalidate) {
+                headers.set("if-none-match", revalidate);
+            }
+        }
+
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
         const waiting = setTimeout(() => giveUp.abort(), deadline);
@@ -964,9 +992,30 @@ export class LocalOrigin {
             return;
         }
 
+        if (revalidate && store && upstream.status === 304) {
+            const held = store.get(path);
+            if (held) {
+                await upstream.body?.cancel();
+                store.revalidated(path);
+                const unchanged: Record<string, string> = {};
+                upstream.headers.forEach((value, name) => {
+                    if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
+                        unchanged[name] = value;
+                    }
+                });
+                response.writeHead(200, { ...unchanged, "content-type": held.contentType, etag: revalidate });
+                response.end(held.body);
+                return;
+            }
+            // Evicted between the question and the answer: ask again, for the whole of it.
+            headers.delete("if-none-match");
+            await upstream.body?.cancel();
+            upstream = await fetch(target, { method: request.method, headers, redirect: "manual" });
+        }
+
         const out: Record<string, string | string[]> = {};
         upstream.headers.forEach((value, name) => {
-            if (hopByHop.has(name)) {
+            if (hopByHop.has(name) || decodedAway.has(name)) {
                 return;
             }
             if (name === "set-cookie") {
@@ -1052,7 +1101,12 @@ export class LocalOrigin {
         }
         if (keeping && store) {
             try {
-                store.put(path, { status: upstream.status, contentType, body });
+                store.put(path, {
+                    status: upstream.status,
+                    contentType,
+                    body,
+                    etag: upstream.headers.get("etag") ?? undefined
+                });
             } catch (error) {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
@@ -1823,6 +1877,7 @@ export class LocalOrigin {
             }
             headers.set(name, Array.isArray(value) ? value.join(", ") : value);
         }
+        optIntoEncoding(headers);
         // Both outcomes are recorded, because the paths that come through here — a structural change,
         // a deferrable send — return before the ordinary proxy is reached. A session spent creating
         // containers offline would otherwise leave `seemsOffline` reporting nothing was ever tried.
@@ -2085,12 +2140,29 @@ export class LocalOrigin {
         signal: AbortSignal,
         quiet: () => void
     ): Promise<WarmedResponse | undefined> {
-        const upstream = await fetch(target, {
-            headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
-            redirect: "manual",
-            signal
-        });
+        const headers = new Headers({ authorization: `Bearer ${bearer}`, accept: "*/*" });
+        optIntoEncoding(headers);
+        // The walk re-reads what it holds on every pass; asked as "has this changed?", an unchanged
+        // level or text is a 304 of a few hundred bytes. See the same thing in `forward`.
+        const revalidate = keep ? store.etag(path) : undefined;
+        if (revalidate) {
+            headers.set("if-none-match", revalidate);
+        }
+        let upstream = await fetch(target, { headers, redirect: "manual", signal });
         quiet();
+        if (revalidate && upstream.status === 304) {
+            const held = store.get(path);
+            await upstream.body?.cancel();
+            if (held) {
+                store.revalidated(path);
+                this.reached();
+                this.options.projection?.absorb(held.contentType, held.body, path);
+                return { status: 200, body: held.body };
+            }
+            headers.delete("if-none-match");
+            upstream = await fetch(target, { headers, redirect: "manual", signal });
+            quiet();
+        }
         this.reached();
         // What the server says is left of this caller's budget, so a walk can spend it rather than
         // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.
@@ -2139,7 +2211,7 @@ export class LocalOrigin {
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         if (keep) {
             try {
-                store.put(path, { status: 200, contentType, body });
+                store.put(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined });
             } catch (error) {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
@@ -2458,12 +2530,32 @@ async function collect(request: IncomingMessage): Promise<Buffer> {
 async function pipeJson(upstream: Response, response: ServerResponse): Promise<void> {
     const out: Record<string, string> = {};
     upstream.headers.forEach((value, name) => {
-        if (!hopByHop.has(name) && name !== "set-cookie") {
+        if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
             out[name] = value;
         }
     });
     response.writeHead(upstream.status, out);
     response.end(Buffer.from(await upstream.arrayBuffer()));
+}
+
+/**
+ * Headers that describe a body `fetch` has already undone.
+ *
+ * `fetch` decodes a compressed answer as it reads it, so what reaches the window is the plain bytes
+ * and a `Content-Encoding` beside them would be a lie the window's network stack acts on — it tries to
+ * inflate JSON and fails the request. Every build up to 1.0.21 forwarded it, which is why the server
+ * compresses nothing for those (`packages/server/src/http/transport.ts`).
+ */
+const decodedAway = new Set(["content-encoding"]);
+
+/**
+ * Asks the server for its compressed, validated answers: this proxy decodes before the window sees
+ * anything ({@link decodedAway}), and says so, because the server cannot tell it from 1.0.21 by the
+ * window's user agent. The encodings are the ones `fetch` can undo, not the ones the window offered.
+ */
+function optIntoEncoding(headers: Headers): void {
+    headers.set("accept-encoding", "br, gzip, deflate");
+    headers.set(acceptsEncodingHeader, "1");
 }
 
 /** Headers that describe *this* connection and must not be forwarded onto the next one. */

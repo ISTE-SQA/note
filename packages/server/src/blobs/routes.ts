@@ -129,8 +129,16 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
         async (request, reply) => {
             const content = await blobs.openContent(actorOf(request), request.params.id, request.query.containerId, {
                 download: request.query.download,
-                ...(request.headers.range && { range: request.headers.range })
+                ...(request.headers.range && { range: request.headers.range }),
+                ...(request.headers["if-none-match"] && { ifNoneMatch: request.headers["if-none-match"] })
             });
+            if (content.status === 304) {
+                return reply
+                    .status(304)
+                    .header("etag", content.etag)
+                    .header("cache-control", "private, max-age=0, must-revalidate")
+                    .send();
+            }
             reply
                 .status(content.status)
                 .header("content-type", content.contentType)
@@ -144,7 +152,8 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
                 // only policy these responses will ever carry.
                 .header("content-security-policy", "sandbox; default-src 'none'")
                 .header("x-content-type-options", "nosniff")
-                .header("cache-control", "private, max-age=0, must-revalidate");
+                .header("cache-control", "private, max-age=0, must-revalidate")
+                .header("etag", content.etag);
             if (content.contentLength !== undefined) {
                 reply.header("content-length", String(content.contentLength));
             }

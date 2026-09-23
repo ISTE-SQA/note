@@ -1,0 +1,252 @@
+import { createHash } from "node:crypto";
+import type { IncomingHttpHeaders } from "node:http";
+import { Readable } from "node:stream";
+import { promisify } from "node:util";
+import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { matchesEtag } from "../blobs/service.js";
+
+/**
+ * What the API sends, sent once and sent small: entity tags on every GET it answers in full, and
+ * compression on what is left.
+ *
+ * **Validators first.** Most of what a window reads is what it read a minute ago — the plugin
+ * registry and the container types on every load, a rail of rooms re-listed on every nudge, a copy
+ * of the desktop app re-reading behind its own answer (ADR 0173). A weak `ETag` over the body makes
+ * each of those a `304` of a few hundred bytes when nothing changed, and costs a hash. The body is
+ * still made — this saves the wire, not the database — and `private, no-cache` makes the browser
+ * keep the body and ask every time, so nothing is ever answered without the server agreeing.
+ *
+ * **Then compression** — JSON above all, and the plugins' code.
+ *
+ * Nothing on the wire was compressed before this, and the API is JSON: a page of fifty chat messages,
+ * a people folder, a rail of rooms. JSON of that shape is five to ten times smaller as brotli, and
+ * every one of those bytes was going over a phone's data plan.
+ *
+ * **Who may be sent a compressed body is the whole difficulty**, and it is not the browser. The
+ * desktop app and the Android app (they share `packages/desktop/src/core.ts`) put a proxy between the
+ * window and this server: the window's own `Accept-Encoding` goes up with the request, Node's `fetch`
+ * *decodes* the answer, and the proxy then copied every upstream header — `content-encoding`
+ * included — onto a body that was no longer encoded. The window's network stack tries to inflate
+ * plain JSON and the request fails. That code is in every installed app and a shell update cannot
+ * reach it (CLAUDE.md, "Releasing the desktop app"), so the server must never compress for it.
+ *
+ * So the rule is an allowlist, not a denylist:
+ *
+ * - a request that says {@link acceptsEncodingHeader} is from a client that decodes what it forwards
+ *   (the desktop core from 1.0.22 on), and is compressed;
+ * - a browser is compressed — a user agent that starts `Mozilla/` and is neither Electron nor the
+ *   Android WebView, both of which reach this server only *through* that proxy;
+ * - everything else — `node`, `curl`, the plugin services, an old app's own background fetches — is
+ *   sent exactly what it was sent before.
+ *
+ * The WebSocket is the other half and needs none of this: `permessage-deflate` is negotiated per
+ * connection by both ends, and the desktop core's socket is `ws`, which offers it by default. See
+ * `app.ts`.
+ */
+export const acceptsEncodingHeader = "x-note-accept-encoding";
+
+/** Below this, the headers the encoding adds and the CPU it costs are not worth the bytes saved. */
+const minimumBytes = 1024;
+
+/** Brotli at 4 is about gzip's speed with a better ratio, which is right for JSON made per request. */
+const dynamicQuality = 4;
+/** Content-hashed files are compressed once and kept, so they can afford to be compressed hard. */
+const immutableQuality = 9;
+
+const compressible =
+    /^(application\/(json|javascript|wasm|xml|[a-z.+-]*\+json|[a-z.+-]*\+xml)|text\/(?!event-stream)[a-z.+-]+|image\/svg\+xml)/;
+
+type Encoding = "br" | "gzip";
+
+const brotli = promisify(brotliCompress);
+const gzipped = promisify(gzip);
+
+/** Whether this caller decodes what it is sent before anybody else sees it. See the file comment. */
+export function mayCompress(headers: IncomingHttpHeaders): boolean {
+    if (headers[acceptsEncodingHeader] === "1") {
+        return true;
+    }
+    const agent = headers["user-agent"] ?? "";
+    if (!agent.startsWith("Mozilla/")) {
+        return false;
+    }
+    return !/Electron\/|NoteAndroid\/|; wv\)/.test(agent);
+}
+
+/** The encoding to use, from what the caller accepts: brotli where it can, gzip where it cannot. */
+export function chooseEncoding(headers: IncomingHttpHeaders): Encoding | undefined {
+    if (!mayCompress(headers)) {
+        return undefined;
+    }
+    const accepted = new Map<string, number>();
+    for (const part of String(headers["accept-encoding"] ?? "").split(",")) {
+        const [name, ...params] = part.trim().toLowerCase().split(";");
+        if (!name) {
+            continue;
+        }
+        const q = params.map((param) => /^\s*q=([0-9.]+)\s*$/.exec(param)?.[1]).find(Boolean);
+        accepted.set(name, q === undefined ? 1 : Number(q));
+    }
+    const allowed = (name: string) => (accepted.get(name) ?? accepted.get("*") ?? 0) > 0;
+    if (allowed("br")) {
+        return "br";
+    }
+    if (allowed("gzip")) {
+        return "gzip";
+    }
+    return undefined;
+}
+
+/**
+ * Compressed copies of immutable responses, by URL, encoding and a hash of the bytes.
+ *
+ * A plugin's entry file is hundreds of kilobytes and is asked for by every window that loads the
+ * plugin; compressing it at a high quality every time would be the slowest thing this server does.
+ * Bounded by bytes, oldest first.
+ */
+class CompressedCache {
+    private readonly entries = new Map<string, Buffer>();
+    private bytes = 0;
+
+    constructor(private readonly maxBytes: number) {}
+
+    get(key: string): Buffer | undefined {
+        const hit = this.entries.get(key);
+        if (hit) {
+            this.entries.delete(key);
+            this.entries.set(key, hit);
+        }
+        return hit;
+    }
+
+    set(key: string, value: Buffer): void {
+        if (value.length > this.maxBytes / 4) {
+            return;
+        }
+        this.entries.set(key, value);
+        this.bytes += value.length;
+        for (const [oldest, buffer] of this.entries) {
+            if (this.bytes <= this.maxBytes) {
+                break;
+            }
+            this.entries.delete(oldest);
+            this.bytes -= buffer.length;
+        }
+    }
+}
+
+async function encode(body: Buffer, encoding: Encoding, quality: number): Promise<Buffer> {
+    if (encoding === "br") {
+        return brotli(body, {
+            params: {
+                [constants.BROTLI_PARAM_QUALITY]: quality,
+                [constants.BROTLI_PARAM_SIZE_HINT]: body.length,
+                [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT
+            }
+        });
+    }
+    return gzipped(body, { level: quality >= immutableQuality ? 9 : 6 });
+}
+
+function contentTypeOf(reply: FastifyReply): string {
+    const value = reply.getHeader("content-type");
+    return typeof value === "string" ? value.toLowerCase() : "";
+}
+
+function skip(request: FastifyRequest, reply: FastifyReply): boolean {
+    if (request.method === "HEAD" || reply.statusCode === 204 || reply.statusCode === 304) {
+        return true;
+    }
+    if (reply.hasHeader("content-encoding") || reply.hasHeader("content-range")) {
+        return true;
+    }
+    return !compressible.test(contentTypeOf(reply));
+}
+
+export function registerTransport(app: FastifyInstance, options: { cacheBytes?: number } = {}): void {
+    const cache = new CompressedCache(options.cacheBytes ?? 64 * 1024 * 1024);
+
+    app.addHook("onSend", async (request, reply, payload) => {
+        if (payload === null || payload === undefined || skip(request, reply)) {
+            return payload;
+        }
+        if (request.method === "GET" && reply.statusCode === 200 && !reply.hasHeader("etag")) {
+            const whole =
+                typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
+            if (whole) {
+                const etag = `W/"${createHash("sha1").update(whole).digest("base64url")}"`;
+                reply.header("etag", etag);
+                if (!reply.hasHeader("cache-control")) {
+                    reply.header("cache-control", "private, no-cache");
+                }
+                const asked = request.headers["if-none-match"];
+                if (asked && matchesEtag(asked, etag)) {
+                    reply.code(304);
+                    reply.removeHeader("content-length");
+                    return "";
+                }
+            }
+        }
+        const encoding = chooseEncoding(request.headers);
+        // Whatever this answer is, a cache in between must not give it to a caller that asked with a
+        // different `Accept-Encoding`, or with a different agent — the one thing it depends on.
+        let vary = reply.getHeader("vary");
+        for (const name of ["accept-encoding", "user-agent", acceptsEncodingHeader]) {
+            vary = appendVary(vary, name);
+        }
+        reply.header("vary", vary as string);
+        if (!encoding) {
+            return payload;
+        }
+
+        if (payload instanceof Readable) {
+            reply.header("content-encoding", encoding);
+            reply.removeHeader("content-length");
+            const stream =
+                encoding === "br"
+                    ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: dynamicQuality } })
+                    : createGzip();
+            payload.on("error", (error) => stream.destroy(error));
+            return payload.pipe(stream);
+        }
+
+        const body =
+            typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
+        if (!body || body.length < minimumBytes) {
+            return payload;
+        }
+
+        const cacheControl = String(reply.getHeader("cache-control") ?? "");
+        const immutable = cacheControl.includes("immutable");
+        let encoded: Buffer | undefined;
+        if (immutable) {
+            const key = `${encoding} ${request.url} ${createHash("sha1").update(body).digest("base64url")}`;
+            encoded = cache.get(key);
+            if (!encoded) {
+                encoded = await encode(body, encoding, immutableQuality);
+                cache.set(key, encoded);
+            }
+        } else {
+            encoded = await encode(body, encoding, dynamicQuality);
+        }
+        if (encoded.length >= body.length) {
+            return payload;
+        }
+        reply.header("content-encoding", encoding);
+        reply.header("content-length", encoded.length);
+        return encoded;
+    });
+}
+
+function appendVary(existing: unknown, name: string): string {
+    const current = typeof existing === "string" ? existing : Array.isArray(existing) ? existing.join(", ") : "";
+    const names = current
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+    if (names.some((entry) => entry === "*" || entry.toLowerCase() === name)) {
+        return current;
+    }
+    return [...names, name].join(", ");
+}

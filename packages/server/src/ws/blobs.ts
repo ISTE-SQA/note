@@ -233,6 +233,10 @@ export class BlobPush {
             return true;
         }
 
+        if (opened.status === 304) {
+            // Unreachable — nothing above asks conditionally — and here only so the type says so.
+            return true;
+        }
         if (opened.contentLength !== undefined && opened.contentLength > largestPushedBytes) {
             opened.body.destroy();
             this.log.info({ blobId, bytes: opened.contentLength }, "too big to push; left on HTTP");

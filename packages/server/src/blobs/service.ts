@@ -498,19 +498,37 @@ export class BlobService {
         actor: Actor,
         blobId: string,
         containerId: string,
-        options: { download: boolean; range?: string }
-    ): Promise<{
-        body: Readable;
-        contentType: string;
-        disposition: string;
-        status: 200 | 206;
-        contentLength?: number;
-        contentRange?: string;
-    }> {
+        options: { download: boolean; range?: string; ifNoneMatch?: string }
+    ): Promise<
+        | {
+              body: Readable;
+              contentType: string;
+              disposition: string;
+              status: 200 | 206;
+              etag: string;
+              contentLength?: number;
+              contentRange?: string;
+          }
+        | { status: 304; etag: string }
+    > {
         const row = await this.reachable(actor, blobId, containerId, "view");
         if (row.status !== "ready") {
             // Unverified bytes are not served at all, to anyone, for any reason.
             throw notFound("No such blob");
+        }
+
+        /*
+         * **The same bytes are not sent twice.** A blob's bytes never change — the row is its digest —
+         * so the digest is a validator nothing can invalidate, and a caller that already holds them
+         * is told so in a few hundred bytes. Every avatar in a chat room was downloaded again on every
+         * open of it before this, because the answer carried no validator to ask with.
+         *
+         * Asked **after** the guard above, not instead of it: a 304 says "yes, you may still have
+         * these", which is a read like any other and is refused like any other.
+         */
+        const etag = `"${row.sha256}"`;
+        if (options.ifNoneMatch && !options.range && matchesEtag(options.ifNoneMatch, etag)) {
+            return { status: 304, etag };
         }
 
         // The name the file is saved under comes from the container the caller asked through, so the
@@ -540,6 +558,7 @@ export class BlobService {
             contentType,
             disposition: contentDisposition(filename, download),
             status: object.contentRange ? 206 : 200,
+            etag,
             ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
             ...(object.contentRange !== undefined && { contentRange: object.contentRange })
         };
@@ -1640,4 +1659,11 @@ export function toDto(row: BlobRow): Blob {
         extractionStatus: row.extractionStatus,
         createdAt: row.createdAt.toISOString()
     };
+}
+
+/** Whether an `If-None-Match` names this entity tag, by the weak comparison RFC 9110 prescribes for it. */
+export function matchesEtag(header: string, etag: string): boolean {
+    const bare = (tag: string) => tag.trim().replace(/^W\//, "");
+    const wanted = bare(etag);
+    return header.split(",").some((tag) => tag.trim() === "*" || bare(tag) === wanted);
 }

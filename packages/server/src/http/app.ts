@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
+import { registerTransport } from "./transport.js";
 import { LogController, fastify, type FastifyInstance, type FastifyRequest } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -351,8 +352,28 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         allowList: (request) => request.url.startsWith("/api/health")
     });
 
+    // Before any route, so every answer this server gives goes through it. See `transport.ts`.
+    registerTransport(server);
+
     await server.register(websocket, {
-        options: { maxPayload: 8 * 1024 * 1024 }
+        options: {
+            maxPayload: 8 * 1024 * 1024,
+            /*
+             * **The socket is compressed too**, when the far end asks — and both ends of every
+             * socket this server holds do: browsers always offer `permessage-deflate`, and so does
+             * `ws`, which is what the desktop and Android apps connect with. A container frame is
+             * JSON and a snapshot is a Loro export; both shrink severalfold.
+             *
+             * Below a kilobyte the deflate costs more than it saves. `serverMaxWindowBits` bounds
+             * what each connection holds for its compression context — about 32 KB instead of 256 —
+             * because this is kept per socket for as long as the socket lives.
+             */
+            perMessageDeflate: {
+                threshold: 1024,
+                serverMaxWindowBits: 12,
+                zlibDeflateOptions: { level: 4, memLevel: 7 }
+            }
+        }
     });
 
     await server.register(authPlugin);

@@ -667,6 +667,31 @@ describe("GET /api/blobs/:id/content", () => {
         expect(response.headers.location).toBeUndefined();
     });
 
+    it("names the bytes by their digest, and does not send them to a caller who has them", async () => {
+        const blob = await upload(owner.token, folderA, tinyPdf(`Unchanged ${prefix}`), "application/pdf");
+        const url = `/api/blobs/${blob.id}/content?containerId=${folderA}`;
+
+        const first = await app.server.inject({ method: "GET", url, headers: auth(viewer.token) });
+        const etag = String(first.headers.etag);
+        expect(etag).toMatch(/^"[0-9a-f]{64}"$/);
+
+        const again = await app.server.inject({
+            method: "GET",
+            url,
+            headers: { ...auth(viewer.token), "if-none-match": etag }
+        });
+        expect(again.statusCode).toBe(304);
+        expect(again.rawPayload.length).toBe(0);
+
+        // A 304 is still a read: somebody who may not see the file is not told it is unchanged.
+        const stranged = await app.server.inject({
+            method: "GET",
+            url,
+            headers: { ...auth(stranger.token), "if-none-match": etag }
+        });
+        expect(stranged.statusCode).toBe(404);
+    });
+
     it("answers a range request with 206 and only those bytes", async () => {
         const bytes = tinyPdf(`Seekable ${prefix}`);
         const blob = await upload(owner.token, folderA, bytes, "application/pdf");

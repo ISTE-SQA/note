@@ -24,6 +24,26 @@ Checked in a browser at 390×844 throughout. **Not checked:** the mail row menu 
 opened (no mail fixture; same mechanism as the chat room menu, which was), nothing on a real phone,
 and no e2e run — the suite owns the stack.
 
+**2026-09-23 — cluster6 on `v1.0.19`, desktop 1.0.21 and Android 1.0.1.**
+
+- Deployed `image_tag = "v1.0.19"` (the tag is `c6b88640`): twelve images by digest, all thirteen
+  Deployments ready, the five `*-v1-0-19` jobs Completed, `/api/health` `ok`.
+- **Desktop 1.0.21** and **Android 1.0.1**, both built from `0fda75e6` and published: the win-x64
+  feed says `sha512 7hGfSo…WFWqA==`, `size 131209386`, and a download through the name is
+  byte-identical; the APK on the instance is `sha512 dmQik/…Oy/RbA==`, `size 101135894`, equal to
+  the file, and it is a signed release so it installs over 1.0.0. The one-day token is revoked (204).
+- **The apps are ahead of the server, and deliberately so.** `v1.0.19` is `c6b88640`; the commits
+  after it — the local database on a thread of its own, the splash held until first paint, the
+  session-end close, `BottomSheet`, the reveal that stops when the reader scrolls, the Rocket.Chat
+  quote fix — are in the installers but not in any image. The main-process half of that only ever
+  ships in an installer (ADR 0101), so those are delivered; the **shell** half needs a new tag before
+  anyone sees it. `v1.0.20` from `0fda75e6` is the next release, and until it exists the deployed
+  client is the older one.
+- Two things this run learned. Docker Desktop was not running after the reboot and the build wrappers
+  fail with `failed to connect to the docker API at npipe:…`; starting `Docker Desktop.exe` and
+  waiting for `docker info` is the fix. And `kubectl` here defaults to a local kind cluster —
+  `--context cluster6` (what `terraform.tfvars` names) is needed for anything about the instance.
+
 **2026-09-22, night — cluster6 on `v1.0.18`, desktop 1.0.20 and the first APK published.**
 
 - Deployed `image_tag = "v1.0.18"` (the newest images in the registry, built from `e921bc1e`):

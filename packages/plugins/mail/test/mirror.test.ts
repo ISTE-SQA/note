@@ -2,7 +2,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { MailMirror } from "../service/mirror.js";
 import { fakePlatform, ofType, silent } from "./platform.js";
-import { readSummary } from "../src/lib/thread.js";
+import { FILED_VERSION, isFiled, readSummary } from "../src/lib/thread.js";
 import type { MailFolderRole, MailMessage, MailProvider } from "../service/provider.js";
 
 /**
@@ -648,11 +648,82 @@ describe("a conversation across folders", () => {
 
         // And INBOX — where the reply actually arrived — points at it rather than keeping a copy,
         // recording the conversation so the list does not have to read the message's parent for it.
+        // Sent points at the mail that started it too: a folder's rows are its mail, one each, and
+        // the conversation living there is not a row of its own (FILED_VERSION).
         const links = ofType(platform, "link");
-        expect(links).toHaveLength(1);
-        expect(links[0]!.parentId).toBe(inbox.id);
-        expect(links[0]!.linkTo).toBe(messages.find((entry) => entry.title === "Re: Lunch?")!.id);
-        expect((links[0]!.config as Record<string, unknown>).conversation).toBe(threads[0]!.id);
+        expect(links).toHaveLength(2);
+        const inInbox = links.find((link) => link.parentId === inbox.id)!;
+        expect(inInbox.linkTo).toBe(messages.find((entry) => entry.title === "Re: Lunch?")!.id);
+        expect((inInbox.config as Record<string, unknown>).conversation).toBe(threads[0]!.id);
+        const inSent = links.find((link) => link.parentId === sent.id)!;
+        expect(inSent.linkTo).toBe(messages.find((entry) => entry.title === "Lunch?")!.id);
+        expect((threads[0]!.config as Record<string, unknown>).filed).toBe(FILED_VERSION);
+    });
+
+    it("gives every mail you send in a thread you started its own row in Sent", async () => {
+        // The report: the second thing you sent in an exchange you had started was nowhere in Sent,
+        // and the one row that was drew the other person's latest answer.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([
+            { path: "INBOX", messages: [] },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const thread = { references: ["<sent-1@note.test>"], inReplyTo: "<sent-1@note.test>" };
+        state.set("INBOX", [message(1, "Re: Lunch?", thread)]);
+        state.set("Sent", [
+            outgoing(1, "Lunch?"),
+            { ...outgoing(2, "Re: Lunch?"), references: ["<sent-1@note.test>", "<1@note.test>"] }
+        ]);
+        await mirror.syncAccount(account.id);
+
+        const sent = ofType(platform, "mail-folder").find((folder) => folder.title === "Sent")!;
+        const mine = ofType(platform, "mail-message").filter(
+            (entry) => (entry.config as Record<string, unknown>).from === "alice@note.test"
+        );
+        expect(mine).toHaveLength(2);
+        const rows = ofType(platform, "link").filter((link) => link.parentId === sent.id);
+        expect(rows.map((link) => link.linkTo).sort()).toEqual(mine.map((entry) => entry.id).sort());
+        expect(ofType(platform, "mail-thread")).toHaveLength(1);
+    });
+
+    it("links the mail of a conversation mirrored before every mail had a row, once, and marks it", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", messages: [message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"] })] },
+            {
+                path: "Sent",
+                specialUse: "sent",
+                messages: [outgoing(1, "Lunch?"), { ...outgoing(2, "Re: Lunch?"), references: ["<sent-1@note.test>"] }]
+            }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        // What an older mirror left: no rows in the conversation's own folder, and no mark on it.
+        const sent = ofType(platform, "mail-folder").find((folder) => folder.title === "Sent")!;
+        for (const link of ofType(platform, "link").filter((entry) => entry.parentId === sent.id)) {
+            await platform.client.deleteContainer(link.id);
+        }
+        const [thread] = ofType(platform, "mail-thread");
+        const unfiled = { ...(thread!.config as Record<string, unknown>) };
+        delete unfiled.filed;
+        await platform.client.updateContainer(thread!.id, { config: unfiled });
+        const unmarked = { ...(platform.containers.get(account.id)!.config as Record<string, unknown>) };
+        delete unmarked.mailFiledMended;
+        await platform.client.updateContainer(account.id, { config: unmarked });
+
+        await mirror.syncAccount(account.id);
+        await mirror.syncAccount(account.id);
+
+        const rows = ofType(platform, "link").filter((link) => link.parentId === sent.id);
+        expect(rows).toHaveLength(2);
+        expect(isFiled(platform.containers.get(thread!.id)!)).toBe(true);
+        expect((platform.containers.get(account.id)!.config as Record<string, unknown>).mailFiledMended).toBe(1);
     });
 
     it("dates the folder's pointer by the mail it points at, not by the pass that wrote it", async () => {
@@ -890,7 +961,8 @@ describe("a conversation across folders", () => {
         await platform.client.updateContainer(inbox.id, { config: { path: "INBOX" } });
         await mirror.syncAccount(account.id);
 
-        expect(ofType(platform, "link")).toHaveLength(1);
+        // One row per mail, in the folder it arrived in — and still one each after the re-read.
+        expect(ofType(platform, "link")).toHaveLength(2);
         expect(ofType(platform, "mail-message")).toHaveLength(2);
     });
 

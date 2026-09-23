@@ -95,6 +95,30 @@ function configOf(container: Container): Record<string, unknown> {
 }
 
 /**
+ * Which reading of "every mail in this conversation is a row of the folder it arrived in" a
+ * conversation carries, as `config.filed`.
+ *
+ * A folder lists **mail**, one row each: `Sent` is what was sent, not the conversations somebody
+ * took part in. A conversation lives in the folder its first mail landed in, and it used to stand
+ * for every mail of its own that arrived there — so the second mail you sent in a thread you had
+ * started had no row in `Sent` at all, and the one row there drew whatever the thread said last,
+ * which was the other person's answer. Now every mail gets a link in the folder it arrived in,
+ * wherever its conversation lives, and a conversation that says it is filed is not a row of its own:
+ * its links are.
+ *
+ * A version on the conversation rather than a question the list asks, because the list is paged and
+ * a thread and the links into it can be on different pages. A conversation that does not carry it
+ * was mirrored before and draws as it always did until `mendAccount` has linked its mail.
+ */
+export const FILED_VERSION = 1;
+
+/** Whether a conversation's mail is all linked from its folders, so the conversation is not a row itself. */
+export function isFiled(container: Container): boolean {
+    const filed = configOf(container).filed;
+    return typeof filed === "number" && filed >= FILED_VERSION;
+}
+
+/**
  * What a thread says about itself, or nothing.
  *
  * Nothing rather than a default, because the two states a caller has to tell apart are "this

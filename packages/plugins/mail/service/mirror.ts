@@ -10,7 +10,16 @@ import { ImapMailProvider } from "./imap.js";
 import { previewOf } from "../src/lib/preview.js";
 // Shared with the browser half for the same reason: the row a conversation draws is stored on the
 // conversation (ADR 0090), and the list has to read exactly what the mirror wrote.
-import { messageIdsIn, readSummary, summarise, threadDates, withMessage, withSummary } from "../src/lib/thread.js";
+import {
+    FILED_VERSION,
+    isFiled,
+    messageIdsIn,
+    readSummary,
+    summarise,
+    threadDates,
+    withMessage,
+    withSummary
+} from "../src/lib/thread.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 import { randomUUID } from "node:crypto";
 
@@ -220,6 +229,16 @@ const MENDED_PER_PASS = 200;
  *   order an import happened to run in, and has nothing to do with when anybody wrote the mail.
  */
 const MENDED_THREAD_DATES = 1;
+
+/**
+ * Which reading of "every mail in this account is a row of the folder it arrived in" the mark on it
+ * is — see {@link FILED_VERSION}, which each conversation carries once its mail is linked.
+ *
+ * - **1**: conversations mirrored while a folder's row for a conversation living in it stood for
+ *   every mail of it that arrived there. Their later mail in that folder has no link, so `Sent`
+ *   showed the first thing you sent in a thread and never the rest.
+ */
+const MENDED_FILED = 1;
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
@@ -944,7 +963,7 @@ export class MailMirror {
         const filed = existing
             ? await this.storeIntoThread(thread, message, path, account)
             : { container: await this.createMessage(thread, message, path, account, key), created: true };
-        // Nothing when the conversation is in this folder, which is every mail that started one here.
+        // Wherever the conversation lives, this folder gets a row for the mail (FILED_VERSION).
         await this.fileHere(folder, thread, filed.container, index);
         if (filed.created) {
             // The row this conversation draws, brought forward by the message just filed into it. The
@@ -1696,6 +1715,10 @@ export class MailMirror {
         }
         this.deps.logger.info(`moving the conversation ${thread.title} out of Drafts into ${home.title}`);
         await this.deps.client.moveContainer(thread.id, { parentId: home.id });
+        if (isFiled(current)) {
+            // Its links are its rows (FILED_VERSION), in whichever folder each mail arrived in.
+            return;
+        }
         const own = new Set(messages.map((message) => message.id));
         for await (const child of this.deps.client.iterateChildren(home.id)) {
             if (child.type === "link" && child.linkTo && own.has(child.linkTo)) {
@@ -1728,7 +1751,8 @@ export class MailMirror {
         const keysOwed = (numberAt(account, "threadKeysMended") ?? 0) < MENDED_KEYS;
         const datesOwed = (numberAt(account, "linkDatesMended") ?? 0) < MENDED_LINK_DATES;
         const threadsOwed = (numberAt(account, "threadDatesMended") ?? 0) < MENDED_THREAD_DATES;
-        if (!keysOwed && !datesOwed && !threadsOwed) {
+        const filedOwed = (numberAt(account, "mailFiledMended") ?? 0) < MENDED_FILED;
+        if (!keysOwed && !datesOwed && !threadsOwed && !filedOwed) {
             return;
         }
 
@@ -1795,6 +1819,10 @@ export class MailMirror {
          */
         const threaded = threadsOwed ? await this.mendThreadDates(conversations) : false;
         const dated = datesOwed && (threaded || !threadsOwed) ? await this.mendLinkDates(links) : false;
+        // Last, and only once the dates are settled, for the same reason the links wait for the
+        // conversations: one repair's budget per pass.
+        const settled = (!threadsOwed || threaded) && (!datesOwed || dated);
+        const filed = filedOwed && settled ? await this.mendFiled(conversations, folders, links) : false;
         const current = await this.deps.client.getContainer(account.id);
         await this.deps.client.updateContainer(current.id, {
             config: {
@@ -1803,9 +1831,83 @@ export class MailMirror {
                 ...(threaded ? { threadDatesMended: MENDED_THREAD_DATES } : {}),
                 // Only when the whole of it was walked: a pass that stopped at its bound leaves the
                 // mark where it was, and the next one carries on with what is left.
-                ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {})
+                ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {}),
+                ...(filed ? { mailFiledMended: MENDED_FILED } : {})
             }
         });
+    }
+
+    /**
+     * Every mail given its row in the folder it arrived in, and whether that was all of them
+     * ({@link MENDED_FILED}).
+     *
+     * A conversation mirrored before {@link FILED_VERSION} has links only for the mail that arrived
+     * somewhere other than where the conversation lives. This lists each such conversation once,
+     * links whatever of its mail has no row in its own folder, and marks the conversation filed —
+     * which is what takes the conversation's own row out of the list, now that its mail has rows.
+     *
+     * Bounded at {@link MENDED_PER_PASS} writes, and resumable by the mark on each conversation: one
+     * already filed is passed over without a request, so each pass starts where the last one stopped.
+     */
+    private async mendFiled(
+        conversations: Container[],
+        folders: Container[],
+        links: Map<string, Container[]>
+    ): Promise<boolean> {
+        const byPath = new Map<string, Container>();
+        for (const folder of folders) {
+            const path = textAt(folder, "path");
+            if (path) {
+                byPath.set(path, folder);
+            }
+        }
+        let written = 0;
+        let mended = 0;
+        for (const thread of conversations) {
+            if (isFiled(thread)) {
+                continue;
+            }
+            if (written >= MENDED_PER_PASS) {
+                this.deps.logger.info(`filed the mail of ${mended} conversation(s); more to do on the next pass`);
+                return false;
+            }
+            // Read again: joining a split conversation above may have emptied and removed it.
+            const current = await this.deps.client.getContainer(thread.id).catch(() => undefined);
+            if (!current || current.deletedAt || isFiled(current)) {
+                continue;
+            }
+            for await (const child of this.deps.client.iterateChildren(thread.id)) {
+                if (child.type !== "mail-message") {
+                    continue;
+                }
+                // A mail read from a mailbox this account no longer mirrors has no folder to be a row
+                // of; the conversation is still filed, because there is nothing more to do for it.
+                const folder = byPath.get(textAt(child, "path") ?? "");
+                const held = links.get(child.id) ?? [];
+                if (!folder || held.some((link) => link.parentId === folder.id)) {
+                    continue;
+                }
+                const link = await this.deps.client.createContainer({
+                    type: "link",
+                    parentId: folder.id,
+                    title: "",
+                    linkTo: child.id,
+                    config: { conversation: current.id },
+                    ...linkDates(child)
+                });
+                links.set(child.id, [...held, link]);
+                written += 1;
+            }
+            await this.deps.client.updateContainer(current.id, {
+                config: { ...configOf(current), filed: FILED_VERSION }
+            });
+            written += 1;
+            mended += 1;
+        }
+        if (mended > 0) {
+            this.deps.logger.info(`filed the mail of ${mended} conversation(s) in the folders it arrived in`);
+        }
+        return true;
     }
 
     /**
@@ -1997,15 +2099,19 @@ export class MailMirror {
                     });
                 }
             }
-            // The folder this conversation stood in still holds the mail, and now holds it elsewhere.
-            if (target.parentId !== folder.id && (links.get(message.id) ?? []).length === 0) {
-                await this.deps.client.createContainer({
+            // The folder this conversation stood in still holds the mail, and now holds it elsewhere —
+            // and a row for it even when that is where the target lives, because every mail is a row
+            // of its folder (FILED_VERSION). Dated by the mail, as every link is (`linkDates`).
+            if ((links.get(message.id) ?? []).length === 0) {
+                const link = await this.deps.client.createContainer({
                     type: "link",
                     parentId: folder.id,
                     title: "",
                     linkTo: message.id,
-                    config: { conversation: target.id }
+                    config: { conversation: target.id },
+                    ...linkDates(message)
                 });
+                links.set(message.id, [link]);
             }
         }
 
@@ -2323,13 +2429,17 @@ export class MailMirror {
     }
 
     /**
-     * This folder's own view of a mail that is filed somewhere else: a link, or nothing when the mail
-     * is already here (ADR 0027).
+     * This folder's row for one mail the server put in it: a link to the message (ADR 0027).
      *
      * The link points at the **message**, not at the conversation holding it, because the folder is a
      * record of what the server put in it: a `Sent` folder whose rows were conversations would show
      * you the last thing the *other* person said under the heading "Sent". Opening one still lands in
      * the conversation — the reader walks up — so nothing is lost by pointing at the smaller thing.
+     *
+     * **Also when the conversation lives in this folder** ({@link FILED_VERSION}). It used to be
+     * nothing then, on the grounds that the conversation's own row was already here — but that row
+     * is one row for the whole exchange, so the second mail you sent in a thread you had started was
+     * not in `Sent` at all, and the row that was drew the other person's latest answer.
      *
      * **And the conversation is written on the link**, in the link's own config. A row drawn from one
      * of these is opened as its conversation and *referenced* as its conversation (ADR 0090), and
@@ -2337,9 +2447,6 @@ export class MailMirror {
      * per link row, on every listing, which is the cost this whole shape exists to avoid.
      */
     private async fileHere(folder: Container, home: Container, target: Container, index: AccountIndex): Promise<void> {
-        if (home.parentId === folder.id) {
-            return;
-        }
         const linked = index.links.get(folder.id) ?? new Set<string>();
         if (linked.has(target.id)) {
             return;
@@ -2374,7 +2481,9 @@ export class MailMirror {
             type: "mail-thread",
             parentId: folder.id,
             title,
-            config: { threadKey: key }
+            // Filed from its first mail: everything that lands in it from now on is linked where it
+            // arrived, so there is nothing of an older reading for `mendAccount` to mend in it.
+            config: { threadKey: key, filed: FILED_VERSION }
         });
     }
 

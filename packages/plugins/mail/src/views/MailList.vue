@@ -23,7 +23,7 @@ import {
     type MessageInfo,
     type RowParty
 } from "../lib/config";
-import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
+import { isFiled, readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
 import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
@@ -228,6 +228,8 @@ const scope = (name: string): string => (props.folderId ? `${props.folderId}:${n
 
 const filter = props.ctx.view.ref(scope("filter"), "");
 const selected = props.ctx.view.ref<string | undefined>(scope("selected"), undefined);
+/** The row that was clicked to open what is beside the list — see {@link isReading}. */
+const selectedRow = props.ctx.view.ref<string | undefined>(scope("selectedRow"), undefined);
 /** The subject of what is open beside the list, for the reader's header when it is not a row here. */
 const selectedSubject = props.ctx.view.ref(scope("selectedSubject"), "");
 /** The list's scroll offset. Written as it scrolls, applied once the rows are on screen. */
@@ -382,6 +384,13 @@ async function describe(child: Container): Promise<Row | undefined> {
         return describeDraft(child);
     }
     if (child.type === "mail-thread") {
+        // Its mail is listed one row each, through the links the mirror files for every mail in the
+        // folder it arrived in (`FILED_VERSION`) — so the conversation itself is not a row as well.
+        // One holding nothing but a draft has no mail to be listed by, and stays.
+        const summary = readSummary(child);
+        if (isFiled(child) && (summary === undefined || summary.count > 0)) {
+            return undefined;
+        }
         return await describeThread(child);
     }
     return child.type === "link" ? await describeLink(child) : undefined;
@@ -437,7 +446,9 @@ async function describeLink(link: Container): Promise<Row | undefined> {
             id: link.id,
             linked: true,
             reference: conversationId || row.reference,
-            count: summary?.count ?? row.count
+            count: summary?.count ?? row.count,
+            // The reply being written in this exchange, which the conversation's own row used to say.
+            draft: row.draft || (summary?.drafts ?? 0) > 0
         };
     } catch {
         return undefined;
@@ -771,7 +782,14 @@ async function refreshRow(containerId: string): Promise<void> {
         // The row keeps its own identity: for a link, that is the link's id and not the mail's, and
         // re-describing the target must not turn the row into the thing it points at — nor into a
         // reference to it, which is the link's own record and not the target's.
-        const replacement = { ...described, id: existing.id, linked: existing.linked, reference: existing.reference };
+        // Nor into a mail on its own: a link's badge and draft mark are its conversation's.
+        const replacement = {
+            ...described,
+            id: existing.id,
+            linked: existing.linked,
+            reference: existing.reference,
+            ...(existing.linked ? { count: existing.count, draft: existing.draft } : {})
+        };
         rows.value = rows.value.map((row) => (row.container.id === containerId ? replacement : row));
     } catch {
         // Gone, or no longer readable. The row stays as it was until the folder is listed again,
@@ -823,6 +841,9 @@ function onScroll(): void {
  * {@link follow} hoists a mail into the conversation holding it when there is one. Only the scrolling
  * needs a row, because only a row is a thing on screen to scroll to.
  */
+/** The mail inside {@link revealed} that was asked for, when the asker knew — see {@link showRevealed}. */
+let revealedMessage: string | undefined;
+
 async function showRevealed(): Promise<void> {
     const id = revealed.value;
     if (!id) {
@@ -830,6 +851,7 @@ async function showRevealed(): Promise<void> {
     }
     revealed.value = undefined;
     selected.value = id;
+    selectedRow.value = undefined;
     // A filter typed earlier can be hiding the very row that was asked for, and a list that answers
     // "no thread matches" to a mail somebody has just clicked on is the search saying it found
     // nothing where it has in fact found something. Clearing it lists the folder again, so this
@@ -840,15 +862,27 @@ async function showRevealed(): Promise<void> {
     }
     // A hit is as likely to be the oldest mail in the folder as the newest, and the folder is paged:
     // the row may be in a page nobody has asked for yet.
-    let at = shown.value.findIndex((candidate) => candidate.container.id === id);
+    // A conversation is listed by its mail (`FILED_VERSION`): the row for the very mail that was
+    // asked for when this folder has one, and otherwise any row whose conversation it is — the newest
+    // of them, which is the first one down.
+    const message = revealedMessage;
+    revealedMessage = undefined;
+    const find = (): number => {
+        const exact = message ? shown.value.findIndex((candidate) => candidate.container.id === message) : -1;
+        return exact >= 0
+            ? exact
+            : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
+    };
+    let at = find();
     for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
         await loadMore();
-        at = shown.value.findIndex((candidate) => candidate.container.id === id);
+        at = find();
     }
     if (at < 0) {
         return;
     }
     selectedSubject.value = shown.value[at]!.subject;
+    selectedRow.value = shown.value[at]!.id;
     await nextTick();
     scrollToIndex(at);
 }
@@ -871,6 +905,7 @@ async function revealHere(target: MailTarget): Promise<boolean> {
         return true;
     }
     revealed.value = target.rowId;
+    revealedMessage = target.messageId;
     if (!loading.value) {
         await showRevealed();
     }
@@ -977,7 +1012,11 @@ watch(
 );
 onBeforeUnmount(() => withdrawBack?.());
 /** The row being read, for the reader's header — which is the only caption that conversation gets. */
-const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
+const readingRow = computed(
+    () =>
+        rows.value.find((row) => row.id === selectedRow.value) ??
+        rows.value.find((row) => row.container.id === reading.value)
+);
 /** …falling back to what the row said when it was clicked, for a conversation that is not a row here. */
 const readingSubject = computed(() => readingRow.value?.subject ?? selectedSubject.value);
 const readingCount = computed(() => readingRow.value?.count ?? 0);
@@ -995,13 +1034,14 @@ const readingCount = computed(() => readingRow.value?.count ?? 0);
  */
 async function follow(): Promise<void> {
     const id = selected.value;
-    if (!id || rows.value.some((row) => row.container.id === id)) {
+    if (!id || rows.value.some((row) => row.container.id === id || row.reference === id)) {
         return;
     }
     try {
         const container = await props.ctx.containers.get(id);
         if (container.parentId && rows.value.some((row) => row.container.id === container.parentId)) {
             selected.value = container.parentId;
+            selectedRow.value = undefined;
             return;
         }
         /**
@@ -1016,6 +1056,7 @@ async function follow(): Promise<void> {
                 ? rows.value.find((candidate) => text(candidate.container, "threadKey") === key)
                 : undefined;
             selected.value = row?.container.id;
+            selectedRow.value = row?.id;
         }
     } catch {
         /**
@@ -1041,15 +1082,41 @@ async function follow(): Promise<void> {
  */
 function openThread(row: Row): void {
     selected.value = row.reference;
+    selectedRow.value = row.id;
     // What the reader's header says. A conversation opened from a link is not a row of this folder, so
     // the header has nothing of its own to read — and an empty strip above a mail is worse than the
     // subject that was on the row you clicked.
     selectedSubject.value = row.subject;
+    // A row is one mail, and the conversation opens **at** it: the mail you sent, in the exchange
+    // that has since gone on past it. Told directly when that conversation is already drawn, left for
+    // it to pick up as it mounts otherwise.
+    if (row.container.type === "mail-message" && row.reference !== row.container.id) {
+        if (!showInThread(row.reference, row.container.id)) {
+            queueMessage(row.reference, row.container.id);
+        }
+    }
 }
 
 function closeReader(): void {
     selected.value = undefined;
+    selectedRow.value = undefined;
     selectedSubject.value = "";
+}
+
+/**
+ * Whether a row is the one being read.
+ *
+ * The **row** that was clicked, when there is one: several rows can open the same conversation — the
+ * three mails you sent in it are three rows of `Sent` — and marking all of them says nothing about
+ * which one you are looking at. Otherwise, whatever row holds what the reader is showing, which is
+ * how a search hit or a conversation opened from elsewhere is marked.
+ */
+function isReading(row: Row): boolean {
+    const clicked = selectedRow.value;
+    if (clicked && rows.value.some((candidate) => candidate.id === clicked)) {
+        return row.id === clicked;
+    }
+    return row.container.id === reading.value;
 }
 
 /**
@@ -1516,8 +1583,8 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                         draggable="true"
                                         :data-row="row.id"
                                         :data-unread="row.unread || undefined"
-                                        :data-selected="row.container.id === reading || undefined"
-                                        :aria-current="row.container.id === reading ? 'true' : undefined"
+                                        :data-selected="isReading(row) || undefined"
+                                        :aria-current="isReading(row) ? 'true' : undefined"
                                         @click="openThread(row)"
                                         @dragstart="startMailDrag($event, row.reference, row.subject)"
                                     >

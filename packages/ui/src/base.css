@@ -657,10 +657,18 @@
 
 [data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet),
 :host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet) {
-    /* The three things the popper decided, undone. `!important` because they are inline styles. */
+    /* The things the popper decided, undone. `!important` because they are inline styles. */
     position: fixed !important;
     inset: auto 0 var(--sheet-inset-bottom, 0px) 0 !important;
     transform: none !important;
+    /*
+     * floating-ui adds `will-change: transform` on any screen at 1.5x or more — every phone, and a
+     * laptop's — and that, like a transform, makes the wrapper the box its `position: fixed`
+     * descendants are placed in. The dim below is one: it shrank to the panel's own size, so nothing
+     * over the rest of the screen was dimmed and a tap there went to the tree instead of closing the
+     * panel. Invisible at 1x, which is where it was first measured.
+     */
+    will-change: auto !important;
     min-width: 0 !important;
     max-width: none !important;
     width: auto !important;

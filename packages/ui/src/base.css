@@ -713,6 +713,18 @@
 
 [data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet,
 :host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet {
+    /*
+     * Positioned, so it paints **over** the dim. The dim is the wrapper's `::before`, a positioned box
+     * the size of the screen, and a positioned box paints above an unpositioned sibling whatever the
+     * order. While the entrance ran, its transform lifted the panel above the dim; the moment it
+     * ended, the dim covered the panel and darkened it to 55% — "changes its background colour a few
+     * milliseconds after it opens", measured as 16,24,40 -> 8,13,22 at ~230ms. Positioned boxes at
+     * `z-index: auto` paint in tree order, and the `::before` comes first.
+     *
+     * **No `z-index` here**: reka copies the content's z-index onto the wrapper it positions, so a
+     * `z-index: 1` put the whole menu under the page.
+     */
+    position: relative;
     width: 100% !important;
     max-width: none !important;
     /*
@@ -731,9 +743,8 @@
     /*
      * It slides in from the edge it belongs to, **opaque the whole way**. The menu's own entrance is
      * a popover's — fade from 0 and grow from 95% at the point it was opened — and on a panel that
-     * read as the panel changing colour a moment after it appeared: for the first 100ms it was
-     * see-through, the rows behind showing in it, and then it went solid. The same keyframes, with
-     * the variables they read set for an edge rather than a point.
+     * was 100ms of see-through, the rows behind showing in it. The same keyframes, with the variables
+     * they read set for an edge rather than a point.
      */
     --tw-enter-opacity: 1;
     --tw-enter-scale: 1;

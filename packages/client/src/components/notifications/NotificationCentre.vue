@@ -210,6 +210,7 @@ function close(): void {
                     v-for="notification in notifications"
                     :key="notification.id"
                     :notification="notification"
+                    :swipe="props.screen"
                 />
 
                 <!--

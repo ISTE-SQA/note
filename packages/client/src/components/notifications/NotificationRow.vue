@@ -62,7 +62,8 @@ import { computed, ref, useTemplateRef } from "vue";
  * question, asked again whenever the element resizes. A card that appears and repeats what is
  * already legible is a card that teaches people to ignore it.
  */
-const props = defineProps<{ notification: Notification }>();
+/** `swipe`: the phone's Activity screen, where a row is dismissed by flicking it sideways. */
+const props = defineProps<{ notification: Notification; swipe?: boolean }>();
 
 const unread = computed(() => props.notification.readAt === null);
 
@@ -106,6 +107,103 @@ useResizeObserver(body, ([entry]) => {
 function act(action: NotificationAction): void {
     void runAction(props.notification, action);
 }
+
+// --- the swipe ------------------------------------------------------------------------------------
+
+/**
+ * Sideways, either way, dismisses — the gesture every phone's notification shade has, and the only
+ * one here: the dismiss button appears on hover, and a finger does not hover.
+ *
+ * The row follows the finger once the movement is clearly sideways (`touch-pan-y` leaves vertical
+ * movement to the list's scroller), and past {@link SWIPE_FRACTION} of its width it flies off in the
+ * direction it was going and is dismissed. Short of that it springs back. Touch only: a mouse
+ * dragging across a list is selecting text, and has the button.
+ */
+const SWIPE_SLOP = 10;
+const SWIPE_FRACTION = 0.35;
+const row = useTemplateRef<HTMLElement>("row");
+const offset = ref(0);
+const leaving = ref(false);
+let start: { x: number; y: number; id: number; sideways: boolean } | undefined;
+/** Set by a swipe, read by the click that a touch can still produce after it, which it swallows. */
+let swallowClick = false;
+
+function onPointerDown(event: PointerEvent): void {
+    if (!props.swipe || event.pointerType === "mouse" || leaving.value) {
+        return;
+    }
+    start = { x: event.clientX, y: event.clientY, id: event.pointerId, sideways: false };
+}
+
+function onPointerMove(event: PointerEvent): void {
+    if (!start || event.pointerId !== start.id) {
+        return;
+    }
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!start.sideways) {
+        if (Math.abs(dy) > SWIPE_SLOP && Math.abs(dy) >= Math.abs(dx)) {
+            start = undefined;
+            return;
+        }
+        if (Math.abs(dx) <= SWIPE_SLOP) {
+            return;
+        }
+        start.sideways = true;
+        row.value?.setPointerCapture(event.pointerId);
+    }
+    offset.value = dx;
+}
+
+function onPointerUp(event: PointerEvent): void {
+    if (!start || event.pointerId !== start.id) {
+        return;
+    }
+    const sideways = start.sideways;
+    start = undefined;
+    if (!sideways) {
+        return;
+    }
+    // A touch that moved usually produces no click at all, so this must not outlive the gesture and
+    // eat the next honest tap.
+    swallowClick = true;
+    window.setTimeout(() => (swallowClick = false), 400);
+    const width = row.value?.offsetWidth ?? 320;
+    if (Math.abs(offset.value) < width * SWIPE_FRACTION) {
+        offset.value = 0;
+        return;
+    }
+    leaving.value = true;
+    offset.value = Math.sign(offset.value) * width;
+    // After the row has left rather than while it is leaving: the store drops it at once, and a row
+    // that vanishes mid-flight looks like a glitch instead of a gesture that finished.
+    window.setTimeout(() => void dismiss(props.notification.id), 180);
+}
+
+function onPointerCancel(): void {
+    start = undefined;
+    if (!leaving.value) {
+        offset.value = 0;
+    }
+}
+
+function onClickCapture(event: MouseEvent): void {
+    if (swallowClick) {
+        swallowClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+    }
+}
+
+const swipeStyle = computed(() =>
+    props.swipe && (offset.value !== 0 || leaving.value)
+        ? {
+              transform: `translateX(${offset.value}px)`,
+              opacity: String(Math.max(0.2, 1 - Math.abs(offset.value) / ((row.value?.offsetWidth ?? 320) * 1.2))),
+              transition: start ? "none" : "transform 180ms ease-out, opacity 180ms ease-out"
+          }
+        : undefined
+);
 </script>
 
 <template>
@@ -124,8 +222,15 @@ function act(action: NotificationAction): void {
                 row to mean "selected".
             -->
             <li
+                ref="row"
                 class="group relative flex items-start gap-2.5 border-b border-l-2 py-2.5 pr-3 pl-2.5 last:border-b-0 hover:bg-accent/50"
-                :class="unread ? 'border-l-brand' : 'border-l-transparent'"
+                :class="[unread ? 'border-l-brand' : 'border-l-transparent', swipe && 'touch-pan-y bg-background']"
+                :style="swipeStyle"
+                @pointerdown="onPointerDown"
+                @pointermove="onPointerMove"
+                @pointerup="onPointerUp"
+                @pointercancel="onPointerCancel"
+                @click.capture="onClickCapture"
                 data-testid="notification-row"
                 :data-notification-id="notification.id"
                 :data-unread="unread ? 'true' : 'false'"

@@ -45,8 +45,8 @@ android {
         applicationId = "org.note.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
         buildConfigField("String", "FCM_PROJECT_ID", "\"${firebase["projectId"] ?: ""}\"")
         buildConfigField("String", "FCM_SENDER_ID", "\"${firebase["senderId"] ?: ""}\"")
         buildConfigField("String", "FCM_APP_ID", "\"${firebase["appId"] ?: ""}\"")

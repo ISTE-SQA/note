@@ -30,6 +30,7 @@ import {
     isStructural
 } from "@/state/container-types";
 import { requestConfirmation } from "@/state/confirm";
+import { requestName } from "@/state/name-prompt";
 import { toast } from "vue-sonner";
 import {
     canPaste,
@@ -650,7 +651,18 @@ async function pasteLinkHere(): Promise<void> {
     }
 }
 
-function renameFromMenu(): void {
+async function renameFromMenu(): Promise<void> {
+    if (compact.value) {
+        // A phone's row is too narrow for a box and scrolls under the keyboard; it asks in a dialog.
+        if (!canEdit.value) {
+            return;
+        }
+        const title = await requestName("Rename", { initial: props.container.title });
+        if (title !== undefined && title !== props.container.title) {
+            void renameContainer(props.container.id, title);
+        }
+        return;
+    }
     keepFocusOnClose.value = true;
     void startRename();
 }

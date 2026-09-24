@@ -5,6 +5,7 @@ import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue"
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
 import IconPickerHost from "@/components/IconPickerHost.vue";
 import ImagePreview from "@/components/ImagePreview.vue";
+import NamePromptDialog from "@/components/NamePromptDialog.vue";
 import PluginTooltip from "@/components/PluginTooltip.vue";
 import SearchPalette from "@/components/search/SearchPalette.vue";
 import { Toaster } from "@note/ui/sonner";
@@ -52,6 +53,8 @@ onBeforeUnmount(() => {
         <RouterView />
         <Toaster :theme="theme" rich-colors />
         <ConfirmDialog />
+        <!-- The phone's rename and create: a row too narrow for a box asks here (`state/name-prompt.ts`). -->
+        <NamePromptDialog />
         <!-- In the shell, not in the chat panel: an approval is addressed to the person, and the turn
              behind it is blocked wherever they happen to be looking (ADR 0035, ADR 0037). -->
         <ApprovalDialog />

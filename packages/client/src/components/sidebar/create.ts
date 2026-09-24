@@ -4,6 +4,8 @@ import { api } from "@/state/auth";
 import { requestConfiguration } from "@/state/configure";
 import { creatableIn, describeType, isStructural } from "@/state/container-types";
 import { create, reveal } from "@/state/containers";
+import { compact } from "@/state/compact";
+import { requestName } from "@/state/name-prompt";
 import type { Container } from "@note/protocol";
 import { requestRename } from "./state";
 
@@ -35,6 +37,8 @@ export function creatableTypes(parentType: string): ContainerTypeDescriptor[] {
 /**
  * Creates, shows and starts renaming. Returns whether anything was created.
  *
+ * On a phone the rename comes first instead, as a dialog, and the container is created with its answer.
+ *
  * A type that {@link ContainerTypeDescriptor.requiresConfiguration} takes the other road: it is asked
  * for its answers first (ADR 0010), and the rename is skipped because the dialog already asked for a
  * name. Everything after that is the same, which is why the two share this function rather than the
@@ -49,7 +53,16 @@ export async function createInto(parentId: string, descriptor: ContainerTypeDesc
         return false;
     }
 
-    const created = await create(parentId, descriptor.type, `New ${descriptor.label}`);
+    // On a phone the name is asked for first (`state/name-prompt.ts`): the row that would host the
+    // rename box is on the tree screen, and opening the new thing takes that screen away.
+    const placeholder = `New ${descriptor.label}`;
+    const title = compact.value
+        ? await requestName(`New ${descriptor.label.toLowerCase()}`, { initial: placeholder, confirmLabel: "Create" })
+        : placeholder;
+    if (title === undefined) {
+        return false;
+    }
+    const created = await create(parentId, descriptor.type, title);
     if (!created) {
         return false;
     }
@@ -67,7 +80,9 @@ export async function createInto(parentId: string, descriptor: ContainerTypeDesc
     } else {
         void openContainer(created.id, { exact: true });
     }
-    requestRename(created.id);
+    if (!compact.value) {
+        requestRename(created.id);
+    }
     return true;
 }
 

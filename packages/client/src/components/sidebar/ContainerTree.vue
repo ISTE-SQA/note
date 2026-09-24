@@ -8,6 +8,7 @@ import {
     ContextMenuSubTrigger,
     ContextMenuTrigger
 } from "@note/ui/context-menu";
+import { noClickThrough } from "@note/ui/lib/click-through";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Skeleton } from "@note/ui/skeleton";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
@@ -474,38 +475,58 @@ async function onDrop(event: DragEvent): Promise<void> {
                         </div>
                     </ContextMenuTrigger>
 
-                    <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
-                        <ContextMenuSub>
-                            <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
-                            <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
-                                <Plus class="size-4 text-muted-foreground" />
-                                New…
-                            </ContextMenuSubTrigger>
-                            <ContextMenuSubContent class="w-52">
-                                <!-- The colour is explicit for the reason `ContainerRow`'s copy of this
+                    <!-- A panel at the bottom edge on a phone, as a row's menu is (`ContainerRow`): a long press on
+                         the empty space is the same gesture as one on a row. -->
+                    <ContextMenuContent
+                        class="note-phone-sheet w-56"
+                        data-testid="tree-menu"
+                        @close-auto-focus="onCloseAutoFocus"
+                        @pointer-down-outside="noClickThrough"
+                    >
+                        <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                            <ContextMenuSub>
+                                <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
+                                <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
+                                    <Plus class="size-4 text-muted-foreground" />
+                                    New…
+                                </ContextMenuSubTrigger>
+                                <ContextMenuSubContent class="note-phone-sheet w-52">
+                                    <ScrollArea
+                                        class="scroll-area-bounded"
+                                        style="--scroll-area-bound: calc(70vh - 3rem)"
+                                    >
+                                        <!-- The colour is explicit for the reason `ContainerRow`'s copy of this
                                      menu explains: lucide's class names collide with the item's own
                                      "leave a coloured icon alone" selector. -->
-                                <ContextMenuItem
-                                    v-for="descriptor in types"
-                                    :key="descriptor.type"
-                                    @select="createAtTopLevel(descriptor)"
-                                >
-                                    <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
-                                    {{ descriptor.label }}
-                                </ContextMenuItem>
-                                <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
-                                    Nothing can be added here
-                                </div>
-                            </ContextMenuSubContent>
-                        </ContextMenuSub>
-                        <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
-                            <ClipboardPaste class="size-4 text-muted-foreground" />
-                            {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
-                        </ContextMenuItem>
-                        <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
-                            <Link2 class="size-4 text-muted-foreground" />
-                            Paste reference
-                        </ContextMenuItem>
+                                        <ContextMenuItem
+                                            v-for="descriptor in types"
+                                            :key="descriptor.type"
+                                            @select="createAtTopLevel(descriptor)"
+                                        >
+                                            <component
+                                                :is="typeIcon(descriptor)"
+                                                class="size-4 text-muted-foreground"
+                                            />
+                                            {{ descriptor.label }}
+                                        </ContextMenuItem>
+                                        <div
+                                            v-if="types.length === 0"
+                                            class="px-2 py-1.5 text-sm text-muted-foreground"
+                                        >
+                                            Nothing can be added here
+                                        </div>
+                                    </ScrollArea>
+                                </ContextMenuSubContent>
+                            </ContextMenuSub>
+                            <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
+                                <ClipboardPaste class="size-4 text-muted-foreground" />
+                                {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
+                            </ContextMenuItem>
+                            <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
+                                <Link2 class="size-4 text-muted-foreground" />
+                                Paste reference
+                            </ContextMenuItem>
+                        </ScrollArea>
                     </ContextMenuContent>
                 </ContextMenu>
             </ScrollArea>

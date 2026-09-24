@@ -17,6 +17,7 @@ import { vTooltip } from "@/state/tooltip";
 import { slowWhile } from "@/lib/slow";
 import { focusWasWalkedHere } from "@note/ui/lib/gesture";
 import { noClickThrough } from "@note/ui/lib/click-through";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
@@ -1571,126 +1572,130 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 @close-auto-focus="onCloseAutoFocus"
                 @pointer-down-outside="noClickThrough"
             >
-                <ContextMenuSub>
-                    <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
-                    <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
-                        <Plus class="size-4 text-muted-foreground" />
-                        New…
-                    </ContextMenuSubTrigger>
-                    <ContextMenuSubContent class="note-phone-sheet w-52">
-                        <!--
+                <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                    <ContextMenuSub>
+                        <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
+                        <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
+                            <Plus class="size-4 text-muted-foreground" />
+                            New…
+                        </ContextMenuSubTrigger>
+                        <ContextMenuSubContent class="note-phone-sheet w-52">
+                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                                <!--
                             `text-muted-foreground` spelled out, on every one of these. The menu item
                             mutes its icons with `[&_svg:not([class*='text-'])]`, and lucide puts the
                             icon's own name in its class list — so `lucide-file-text` matched the
                             escape hatch, and "Document" was the one entry in the list drawn in full
                             black. The same trap waits for any icon with "text" in its name.
                         -->
-                        <ContextMenuItem
-                            v-for="descriptor in types"
-                            :key="descriptor.type"
-                            @select="createChild(descriptor)"
-                        >
-                            <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
-                            {{ descriptor.label }}
-                        </ContextMenuItem>
-                        <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
-                            Nothing can be added here
-                        </div>
-                    </ContextMenuSubContent>
-                </ContextMenuSub>
-                <!--
+                                <ContextMenuItem
+                                    v-for="descriptor in types"
+                                    :key="descriptor.type"
+                                    @select="createChild(descriptor)"
+                                >
+                                    <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
+                                    {{ descriptor.label }}
+                                </ContextMenuItem>
+                                <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
+                                    Nothing can be added here
+                                </div>
+                            </ScrollArea>
+                        </ContextMenuSubContent>
+                    </ContextMenuSub>
+                    <!--
                     The plugin's own items (ADR 0023), directly under "New…" because they are the
                     reason somebody opened this menu on a mirrored container — and, since `derived`
                     took rename, appearance, cut and delete off these rows, very nearly the only
                     reason. "Fetch the whole history" is what *this* row does; the rest of the menu is
                     what any row does.
                 -->
-                <template v-if="pluginActions.actions.length > 0">
+                    <template v-if="pluginActions.actions.length > 0">
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                            v-for="action in pluginActions.actions"
+                            :key="action.id"
+                            v-tooltip="action.description"
+                            :disabled="!mayRun(action)"
+                            @select="runPluginAction(action)"
+                        >
+                            <component :is="resolveIcon(action.icon)" class="size-4 text-muted-foreground" />
+                            {{ action.name }}
+                        </ContextMenuItem>
+                    </template>
                     <ContextMenuSeparator />
-                    <ContextMenuItem
-                        v-for="action in pluginActions.actions"
-                        :key="action.id"
-                        v-tooltip="action.description"
-                        :disabled="!mayRun(action)"
-                        @select="runPluginAction(action)"
-                    >
-                        <component :is="resolveIcon(action.icon)" class="size-4 text-muted-foreground" />
-                        {{ action.name }}
+                    <ContextMenuItem v-if="!derived" :disabled="!canEdit" @select="cutToClipboard(container.id)">
+                        <Scissors class="size-4 text-muted-foreground" />
+                        Cut
                     </ContextMenuItem>
-                </template>
-                <ContextMenuSeparator />
-                <ContextMenuItem v-if="!derived" :disabled="!canEdit" @select="cutToClipboard(container.id)">
-                    <Scissors class="size-4 text-muted-foreground" />
-                    Cut
-                </ContextMenuItem>
-                <!--
+                    <!--
                     Hidden rather than greyed on a derived row, where it can never come back: every
                     such type is `copyable: false`, because a second copy of a mirror is a copy of
                     nothing. Paste and its reference below stay, greyed, because those two are about
                     the clipboard rather than about this row — the answer changes as soon as somebody
                     copies something.
                 -->
-                <ContextMenuItem v-if="!derived" :disabled="!canCopy" @select="copyToClipboard(container.id)">
-                    <Copy class="size-4 text-muted-foreground" />
-                    Copy
-                </ContextMenuItem>
-                <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
-                    <ClipboardPaste class="size-4 text-muted-foreground" />
-                    {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
-                </ContextMenuItem>
-                <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
-                    <Link2 class="size-4 text-muted-foreground" />
-                    Paste reference
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem v-if="!derived" :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
-                    <Pencil class="size-4 text-muted-foreground" />
-                    Rename
-                </ContextMenuItem>
-                <!-- Only for a type that had to be configured to exist: a mail account, a chat server.
+                    <ContextMenuItem v-if="!derived" :disabled="!canCopy" @select="copyToClipboard(container.id)">
+                        <Copy class="size-4 text-muted-foreground" />
+                        Copy
+                    </ContextMenuItem>
+                    <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
+                        <ClipboardPaste class="size-4 text-muted-foreground" />
+                        {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
+                    </ContextMenuItem>
+                    <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
+                        <Link2 class="size-4 text-muted-foreground" />
+                        Paste reference
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem v-if="!derived" :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
+                        <Pencil class="size-4 text-muted-foreground" />
+                        Rename
+                    </ContextMenuItem>
+                    <!-- Only for a type that had to be configured to exist: a mail account, a chat server.
                      Everything else has nothing to ask. -->
-                <ContextMenuItem v-if="configurable" :disabled="!canEdit" @select="configureFromMenu">
-                    <Settings2 class="size-4 text-muted-foreground" />
-                    Configure…
-                </ContextMenuItem>
-                <ContextMenuItem
-                    v-if="!derived"
-                    :disabled="!canEdit || linkTo !== null"
-                    @select="appearanceOpen = true"
-                >
-                    <Palette class="size-4 text-muted-foreground" />
-                    Appearance…
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <!--
+                    <ContextMenuItem v-if="configurable" :disabled="!canEdit" @select="configureFromMenu">
+                        <Settings2 class="size-4 text-muted-foreground" />
+                        Configure…
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                        v-if="!derived"
+                        :disabled="!canEdit || linkTo !== null"
+                        @select="appearanceOpen = true"
+                    >
+                        <Palette class="size-4 text-muted-foreground" />
+                        Appearance…
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <!--
                     Sharing, on every row (§3.5). The item is the same door whoever opens it and the
                     dialog decides what it shows: the owner edits the list, everybody else reads it —
                     which is worth having on a row you do not own, because "who else can see this"
                     is a question about something you are looking at.
                 -->
-                <ContextMenuItem v-if="mayShare" @select="openSharingDialog">
-                    <Share2 class="size-4 text-muted-foreground" />
-                    {{ owned ? "Share…" : "Sharing…" }}
-                </ContextMenuItem>
-                <!--
+                    <ContextMenuItem v-if="mayShare" @select="openSharingDialog">
+                        <Share2 class="size-4 text-muted-foreground" />
+                        {{ owned ? "Share…" : "Sharing…" }}
+                    </ContextMenuItem>
+                    <!--
                     And the recipient's one write: giving a share back. Only on the row where the
                     share begins — leaving from halfway down a shared folder would be asking for a
                     grant to be taken off a container that never had one.
                 -->
-                <ContextMenuItem v-if="sharedIn" @select="leaveShared">
-                    <LogOut class="size-4 text-muted-foreground" />
-                    Remove from shared with me
-                </ContextMenuItem>
-                <!-- Offered on every row, including one somebody else shared: a favourite is this
+                    <ContextMenuItem v-if="sharedIn" @select="leaveShared">
+                        <LogOut class="size-4 text-muted-foreground" />
+                        Remove from shared with me
+                    </ContextMenuItem>
+                    <!-- Offered on every row, including one somebody else shared: a favourite is this
                      person's shortcut and needs no permission over what it points at. -->
-                <ContextMenuItem @select="toggleFavourite(treeId)">
-                    <component :is="favourited ? StarOff : Star" class="size-4 text-muted-foreground" />
-                    {{ favourited ? "Remove from favourites" : "Add to favourites" }}
-                </ContextMenuItem>
-                <ContextMenuItem v-if="!derived" variant="destructive" :disabled="!canEdit" @select="deleteSelf">
-                    <Trash2 class="size-4" />
-                    Delete
-                </ContextMenuItem>
+                    <ContextMenuItem @select="toggleFavourite(treeId)">
+                        <component :is="favourited ? StarOff : Star" class="size-4 text-muted-foreground" />
+                        {{ favourited ? "Remove from favourites" : "Add to favourites" }}
+                    </ContextMenuItem>
+                    <ContextMenuItem v-if="!derived" variant="destructive" :disabled="!canEdit" @select="deleteSelf">
+                        <Trash2 class="size-4" />
+                        Delete
+                    </ContextMenuItem>
+                </ScrollArea>
             </ContextMenuContent>
         </ContextMenu>
 

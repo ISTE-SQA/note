@@ -781,6 +781,31 @@
 }
 
 /*
+ * A sheet whose items are in a `ScrollArea` scrolls there and nowhere else — the tree's menus
+ * (`ContainerRow`, `ContainerTree`). The native `overflow-y` above stays for the menus that are not
+ * wrapped, but on a phone it is the platform's overlay bar, which the dressed fallback does not reach.
+ *
+ * And a sheet with its submenu open over it shows **one** bar: "New…" covers its parent, and the
+ * parent's bar beside the submenu's read as two scrollers for one panel.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet:has(> [data-slot="scroll-area"]),
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet:has(> [data-slot="scroll-area"]) {
+    overflow-y: hidden;
+}
+
+[data-phone]
+    .note-phone-sheet:has([data-slot$="menu-sub-content"])
+    > [data-slot="scroll-area"]
+    > [data-slot="scroll-area-scrollbar"],
+:host([data-phone])
+    .note-phone-sheet:has([data-slot$="menu-sub-content"])
+    > [data-slot="scroll-area"]
+    > [data-slot="scroll-area-scrollbar"] {
+    display: none;
+}
+
+/*
  * The grab handle: the one piece of the shape that says this came from the bottom edge and goes back
  * there. Drawn on the content rather than added to every menu's markup, and `sticky` so it stays at
  * the top of a list long enough to scroll.

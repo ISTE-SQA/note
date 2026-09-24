@@ -2,6 +2,20 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-24 — the phone's layout, round three, and where a notification opens.**
+
+- **Create and rename ask in a dialog on a phone** (`state/name-prompt.ts`, `NamePromptDialog`): the
+  name comes first and the container is created with it, because opening the new thing took the
+  tree — and the row's rename box — off screen. The desktop still renames inline.
+- **Search is in the header's ⋯ menu**: the front tab's find panel over the whole screen
+  (`MobileSearchDialog`); `EditorPane` no longer draws it beside the tab on a phone.
+- **Notifications swipe away** sideways on the Activity screen (`NotificationRow`'s `swipe`).
+- **A notification opens where it is already shown** (`openWhereShown` in `search/navigate.ts`): a
+  tab of the container, or of a capturing ancestor (the chat server), in any open workspace — the
+  one in front first — and that workspace is switched to. A single room's tab does not count.
+- Checked in a 390px touch browser against the dev stack; targeted browser e2e (8 tests: tree
+  create/rename, undo rename, the centre, container search) passed. No phone e2e spec exists yet.
+
 **2026-09-23 — data usage (ADR 0216), and mail's To/Cc completing.**
 
 - **Mail To/Cc** complete from a book the composer fetches once and searches itself. The service's

@@ -14,7 +14,18 @@ export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
 import { anythingCapturesOpen, capturesOpen } from "@/state/container-types";
 import { findContainer, loadAncestors, select } from "@/state/containers";
-import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
+import { leaves } from "@/lib/layout-tree";
+import {
+    activateTab,
+    activateViewGroup,
+    activeGroup,
+    ensureViewGroupsLoaded,
+    focusPane,
+    openGroups,
+    openInLayout
+} from "@/state/layout";
+import { tabViewKey } from "@/state/view-state";
+import type { LayoutNode, LayoutTab, ViewGroup } from "@note/protocol";
 import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
@@ -169,6 +180,80 @@ export async function openContainer(containerId: string, options: OpenOptions = 
         preview: options.preview === true,
         ...(options.replace ? { replace: options.replace } : {})
     });
+}
+
+/**
+ * Opening a container by going to a tab that can already show it, in **any** open workspace — what a
+ * notification does (`state/notifications.ts`). Falls back to {@link openContainer} when none can.
+ *
+ * {@link openContainer} only ever looks in the workspace in front, which is right for a gesture made
+ * inside that workspace: a sidebar row or a search hit belongs where the person is working. A
+ * notification is not made inside anything. It arrives from outside, about a room whose chat client
+ * is likely already open in the workspace kept for chat, and opening a second client in whatever
+ * workspace happened to be in front leaves the person with two copies and the wrong one showing.
+ *
+ * "Can show it" is the tab of the container itself, or of an ancestor that captures opens (ADR 0087):
+ * the RocketChat server's tab shows any room and any message under it. The workspace in front is asked
+ * first, then the others, most recently used first; within one, the container's own tab beats an
+ * application over it.
+ */
+export async function openWhereShown(containerId: string): Promise<void> {
+    await ensureViewGroupsLoaded();
+    const container = await findContainer(containerId);
+    const found = container && !container.linkTo ? await tabShowing(container) : undefined;
+    if (!container || !found) {
+        await openContainer(containerId);
+        return;
+    }
+    const { group, pane, tab, path } = found;
+    if (router.currentRoute.value.name !== "shell" && router.currentRoute.value.name !== "container") {
+        await router.push({ name: "shell" });
+    }
+    if (group.id !== activeGroup.value?.id) {
+        await activateViewGroup(group.id);
+    }
+    focusPane(pane.id);
+    activateTab(pane.id, tab.id);
+    select(container.id);
+    const application = tab.containerId;
+    if (application === null || application === container.id) {
+        return;
+    }
+    const target: RevealTarget = { containerId: container.id, type: container.type, title: container.title, path };
+    // The tab's own view when it is already mounted; otherwise whichever instance of the application
+    // mounts first, which after a workspace switch is this tab's.
+    const key = tabViewKey(tab.id);
+    if (containerInstance(key)) {
+        await revealIn(key, target);
+    } else {
+        whenContainerShown(application, (instance) => {
+            void revealIn(instance.viewKey, target);
+        });
+    }
+}
+
+async function tabShowing(
+    container: Container
+): Promise<
+    { group: ViewGroup; pane: LayoutNode; tab: LayoutTab; path: NonNullable<RevealTarget["path"]> } | undefined
+> {
+    const ancestry = anythingCapturesOpen.value && container.type !== fileType ? await loadAncestors(container.id) : [];
+    const path = ancestry.map((entry) => ({ id: entry.id, title: entry.title, type: entry.type }));
+    const applications = new Set(ancestry.filter((entry) => capturesOpen(entry.type)).map((entry) => entry.id));
+    const active = activeGroup.value;
+    const others = openGroups.value
+        .filter((group) => group.id !== active?.id)
+        .sort((left, right) => Date.parse(right.lastActiveAt) - Date.parse(left.lastActiveAt));
+    for (const group of active ? [active, ...others] : others) {
+        const tabs = leaves(group.layout).flatMap((pane) => pane.tabs.map((tab) => ({ pane, tab })));
+        const hit =
+            tabs.find(({ tab }) => tab.containerId === container.id) ??
+            tabs.find(({ tab }) => tab.containerId !== null && applications.has(tab.containerId));
+        if (hit) {
+            return { group, ...hit, path };
+        }
+    }
+    return undefined;
 }
 
 /**

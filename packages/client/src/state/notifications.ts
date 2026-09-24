@@ -683,8 +683,8 @@ const store = createNotificationStore({
         // router, whose history object needs a `window` at module scope, and this module is unit
         // tested in a `node` environment. It also breaks what would otherwise be an import cycle
         // through `state/containers`.
-        const { openContainer } = await import("@/components/search/navigate");
-        await openContainer(containerId);
+        const { openWhereShown } = await import("@/components/search/navigate");
+        await openWhereShown(containerId);
     }
 });
 

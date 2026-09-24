@@ -1627,54 +1627,67 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                             data-testid="mail-row-menu"
                             @pointer-down-outside="noClickThrough"
                         >
-                            <ContextMenuItem @select="openThread(menuRow)">
-                                <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
-                                Open
-                            </ContextMenuItem>
-                            <ContextMenuItem @select="ctx.ui.open(menuRow.reference, { exact: true, permanent: true })">
-                                <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
-                                Open in a tab
-                            </ContextMenuItem>
-                            <template v-if="isMail(menuRow)">
-                                <ContextMenuSeparator />
-                                <ContextMenuItem :disabled="!canEdit || !menuRow.unread" @select="markRowRead(menuRow)">
-                                    <component :is="ctx.ui.icon('check-check')" class="size-4 text-muted-foreground" />
-                                    Mark as read
+                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                                <ContextMenuItem @select="openThread(menuRow)">
+                                    <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
+                                    Open
                                 </ContextMenuItem>
                                 <ContextMenuItem
-                                    v-for="action in movesFor(folderRole)"
-                                    :key="action"
-                                    :disabled="!canEdit"
-                                    :variant="action === 'trash' ? 'destructive' : 'default'"
-                                    @select="moveRow(menuRow, action)"
+                                    @select="ctx.ui.open(menuRow.reference, { exact: true, permanent: true })"
                                 >
                                     <component
-                                        :is="
-                                            ctx.ui.icon(
-                                                action === 'trash'
-                                                    ? 'trash-2'
-                                                    : action === 'junk'
-                                                      ? 'shield-alert'
-                                                      : 'inbox'
-                                            )
-                                        "
-                                        class="size-4"
-                                        :class="action !== 'trash' && 'text-muted-foreground'"
+                                        :is="ctx.ui.icon('external-link')"
+                                        class="size-4 text-muted-foreground"
                                     />
-                                    {{ moveLabel(action, folderRole) }}
+                                    Open in a tab
                                 </ContextMenuItem>
-                            </template>
-                            <template v-else-if="menuRow.container.type === 'mail-draft'">
-                                <ContextMenuSeparator />
-                                <ContextMenuItem
-                                    :disabled="!canEdit"
-                                    variant="destructive"
-                                    @select="discardDraft(menuRow)"
-                                >
-                                    <component :is="ctx.ui.icon('trash-2')" class="size-4" />
-                                    Discard draft
-                                </ContextMenuItem>
-                            </template>
+                                <template v-if="isMail(menuRow)">
+                                    <ContextMenuSeparator />
+                                    <ContextMenuItem
+                                        :disabled="!canEdit || !menuRow.unread"
+                                        @select="markRowRead(menuRow)"
+                                    >
+                                        <component
+                                            :is="ctx.ui.icon('check-check')"
+                                            class="size-4 text-muted-foreground"
+                                        />
+                                        Mark as read
+                                    </ContextMenuItem>
+                                    <ContextMenuItem
+                                        v-for="action in movesFor(folderRole)"
+                                        :key="action"
+                                        :disabled="!canEdit"
+                                        :variant="action === 'trash' ? 'destructive' : 'default'"
+                                        @select="moveRow(menuRow, action)"
+                                    >
+                                        <component
+                                            :is="
+                                                ctx.ui.icon(
+                                                    action === 'trash'
+                                                        ? 'trash-2'
+                                                        : action === 'junk'
+                                                          ? 'shield-alert'
+                                                          : 'inbox'
+                                                )
+                                            "
+                                            class="size-4"
+                                            :class="action !== 'trash' && 'text-muted-foreground'"
+                                        />
+                                        {{ moveLabel(action, folderRole) }}
+                                    </ContextMenuItem>
+                                </template>
+                                <template v-else-if="menuRow.container.type === 'mail-draft'">
+                                    <ContextMenuSeparator />
+                                    <ContextMenuItem
+                                        :disabled="!canEdit"
+                                        variant="destructive"
+                                        @select="discardDraft(menuRow)"
+                                    >
+                                        <component :is="ctx.ui.icon('trash-2')" class="size-4" />
+                                        Discard draft
+                                    </ContextMenuItem>
+                                </template>
+                            </ScrollArea>
                         </ContextMenuContent>
                     </ContextMenu>
 

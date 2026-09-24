@@ -963,33 +963,37 @@ async function onDrop(event: DragEvent): Promise<void> {
                         data-testid="chat-room-menu"
                         @pointer-down-outside="noClickThrough"
                     >
-                        <ContextMenuItem @select="openRoom(menuRoom.container)">
-                            <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
-                            Open
-                        </ContextMenuItem>
-                        <ContextMenuItem @select="ctx.ui.open(menuRoom.container.id, { exact: true, permanent: true })">
-                            <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
-                            Open in a tab
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                            :disabled="!canMarkRead || menuRoom.info.unread === 0"
-                            @select="markRoomRead(ctx, menuRoom.container)"
-                        >
-                            <component :is="ctx.ui.icon('check-check')" class="size-4 text-muted-foreground" />
-                            Mark as read
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                            v-for="action in roomActions"
-                            :key="action.id"
-                            :disabled="!mayRun(ctx, menuRoom.container, action)"
-                            :data-tip="action.description"
-                            data-tip-side="right"
-                            @select="runRoomAction(ctx, menuRoom.container, action)"
-                        >
-                            <component :is="ctx.ui.icon(action.icon)" class="size-4 text-muted-foreground" />
-                            {{ action.name }}
-                        </ContextMenuItem>
+                        <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                            <ContextMenuItem @select="openRoom(menuRoom.container)">
+                                <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
+                                Open
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                                @select="ctx.ui.open(menuRoom.container.id, { exact: true, permanent: true })"
+                            >
+                                <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
+                                Open in a tab
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                                :disabled="!canMarkRead || menuRoom.info.unread === 0"
+                                @select="markRoomRead(ctx, menuRoom.container)"
+                            >
+                                <component :is="ctx.ui.icon('check-check')" class="size-4 text-muted-foreground" />
+                                Mark as read
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                                v-for="action in roomActions"
+                                :key="action.id"
+                                :disabled="!mayRun(ctx, menuRoom.container, action)"
+                                :data-tip="action.description"
+                                data-tip-side="right"
+                                @select="runRoomAction(ctx, menuRoom.container, action)"
+                            >
+                                <component :is="ctx.ui.icon(action.icon)" class="size-4 text-muted-foreground" />
+                                {{ action.name }}
+                            </ContextMenuItem>
+                        </ScrollArea>
                     </ContextMenuContent>
                 </ContextMenu>
             </ScrollArea>

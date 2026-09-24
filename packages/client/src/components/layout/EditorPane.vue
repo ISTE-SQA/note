@@ -32,6 +32,7 @@ import {
     splitWithTab
 } from "@/state/layout";
 import { tabViewKey } from "@/state/view-state";
+import { compact } from "@/state/compact";
 import type { LayoutNode } from "@note/protocol";
 import { computed, ref, useTemplateRef, watch } from "vue";
 
@@ -598,8 +599,11 @@ function viewIdOf(kind: string): string | undefined {
                     Rendered only while it is open, unlike the shell's two panels: those live at the
                     edges of the window, where a divider is furniture, and this one would put a strip
                     down the side of every container that had never been searched.
+
+                    Not on a phone, where there is no room beside anything: `MobileSearchDialog` draws
+                    the same panel over the whole screen.
                 -->
-                <template v-if="tab.containerId !== null && searchOpen(tab.id)">
+                <template v-if="tab.containerId !== null && searchOpen(tab.id) && !compact">
                     <PanelResizer
                         side="right"
                         :width="searchPanelWidth"

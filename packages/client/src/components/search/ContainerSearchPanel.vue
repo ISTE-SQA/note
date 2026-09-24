@@ -28,7 +28,12 @@ import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance
  * with no heading and an infinite scroller — which is this panel exactly as it was before scopes
  * existed, and is still what a document, a folder and a drawing see.
  */
-const props = defineProps<{ viewKey: string; containerId: string }>();
+/**
+ * `screen` is the phone's (`MobileSearchDialog`): the panel fills a full-screen dialog instead of
+ * standing beside the container, and opening a hit closes it, because the dialog covers the place the
+ * hit is revealed in.
+ */
+const props = defineProps<{ viewKey: string; containerId: string; screen?: boolean }>();
 
 const panel = computed(() => containerSearchPanel(props.viewKey, props.containerId));
 
@@ -244,6 +249,9 @@ function activate(index = panel.value.cursor.value): void {
         // key mean the same thing — and what tells a type painting its own matches (`markHits`,
         // ADR 0113) which of them is now current.
         panel.value.cursor.value = hits.value[index] ? index : 0;
+        if (props.screen) {
+            closeContainerSearch(props.viewKey);
+        }
         void openSearchHit(hit, { viewKey: props.viewKey, query: term.value });
     }
 }
@@ -282,8 +290,12 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
     <div
         ref="root"
-        class="flex h-full min-h-0 flex-col border-l border-border bg-background"
-        :style="{ width: `${searchPanelWidth}px` }"
+        :class="
+            screen
+                ? 'flex h-full min-h-0 w-full flex-col bg-background'
+                : 'flex h-full min-h-0 flex-col border-l border-border bg-background'
+        "
+        :style="screen ? undefined : { width: `${searchPanelWidth}px` }"
         data-testid="container-search"
         :data-container-id="containerId"
         :data-source="panel.source.value"

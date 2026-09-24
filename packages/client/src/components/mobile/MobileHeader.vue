@@ -4,7 +4,10 @@ import WorkspaceTile from "@/components/mobile/WorkspaceTile.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
 import { activeGroup, closeEveryTab, closeOtherTabs, closeTab } from "@/state/layout";
 import { barsHidden, flatTabs, frontPane, frontTab, showScreen, stepTab } from "@/state/mobile";
+import { openContainerSearch } from "@/state/container-search";
+import { paletteOpen } from "@/state/search";
 import { openSharing } from "@/state/sharing";
+import { tabViewKey } from "@/state/view-state";
 import { openStartPage } from "@/state/start";
 import { loadTabContainers, tabTitle } from "@/state/tab-label";
 import { Button } from "@note/ui/button";
@@ -16,7 +19,7 @@ import {
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
 import { cn } from "@note/ui/lib/utils";
-import { CopyX, Ellipsis, ListX, Plus, Share2, X } from "@lucide/vue";
+import { CopyX, Ellipsis, ListX, Plus, Search, Share2, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -60,6 +63,19 @@ function closeOthers(): void {
                 closeTab(pane, entry.tab.id);
             }
         }
+    }
+}
+
+/**
+ * Inside what is open, as `Ctrl+F` is on the desktop, drawn full screen (`MobileSearchDialog`). With
+ * nothing open there is nothing to search inside, and the palette searches everything instead.
+ */
+function search(): void {
+    const tab = frontTab.value;
+    if (tab?.containerId) {
+        openContainerSearch(tabViewKey(tab.id), tab.containerId);
+    } else {
+        paletteOpen.value = true;
     }
 }
 
@@ -178,6 +194,10 @@ function onPointerCancel(): void {
                 <DropdownMenuItem @select="openStartPage()">
                     <Plus class="text-muted-foreground" />
                     New tab
+                </DropdownMenuItem>
+                <DropdownMenuItem data-testid="mobile-search" @select="search">
+                    <Search class="text-muted-foreground" />
+                    Search
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="frontTab?.containerId" @select="share">
                     <Share2 class="text-muted-foreground" />

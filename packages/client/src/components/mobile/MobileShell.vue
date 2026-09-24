@@ -4,6 +4,7 @@ import MobileBar from "@/components/mobile/MobileBar.vue";
 import MobileBrowse from "@/components/mobile/MobileBrowse.vue";
 import MobileHeader from "@/components/mobile/MobileHeader.vue";
 import MobilePage from "@/components/mobile/MobilePage.vue";
+import MobileSearchDialog from "@/components/mobile/MobileSearchDialog.vue";
 import MobileTabs from "@/components/mobile/MobileTabs.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
@@ -127,5 +128,6 @@ onBeforeUnmount(() => {
         </Transition>
 
         <MobileBar />
+        <MobileSearchDialog />
     </div>
 </template>

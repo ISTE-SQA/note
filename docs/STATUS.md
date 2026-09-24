@@ -2,6 +2,53 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-24 — cluster6 on `v1.0.21`, desktop 1.0.22 and Android 1.0.2.**
+
+- Deployed `image_tag = "v1.0.21"`: twelve images by digest, all thirteen Deployments rolled out,
+  the five `*-v1-0-21` jobs Completed, `/api/health` `ok`.
+- **The transport work is live and was proved on the instance, not just deployed.** `/api/plugins`
+  92,503 → 19,930 bytes and `/api/container-types` 20,752 → 4,107 under brotli; a weak `ETag` with
+  `cache-control: private, no-cache`; a four-entry `Vary` naming `accept-encoding`, `user-agent` and
+  `x-note-accept-encoding`; and an `If-None-Match` round trip that really answers `304`. The
+  exclusion holds too: an `Electron/` agent with no opt-in gets neither an ETag nor compression, and
+  the same agent sending `x-note-accept-encoding: 1` gets both.
+- **Desktop 1.0.22** and **Android 1.0.2**, both built from `6c026197` and published. The win-x64
+  feed says `sha512 U+2cg5…fcw/Q==`, `size 131219902`, and a download back through the public name
+  is byte-identical; the APK is `sha512 jZjrAWH1…lJVAoQ==`, `size 101173422`, equally identical.
+  Both declare `nativeContract` 5 against a shell that needs 3. The one-day token is revoked.
+- **The APK installs over 1.0.1**, checked rather than assumed: neither APK carries a v1 JAR
+  signature, so the v2 signing block was parsed out of both and the signer certificates compared —
+  `sha256 3fd7b2b1…b8a6` on each. So the devbox's `signing.properties` and
+  `infra/tofu/android-signing.jks` are the same key. Firebase is in it too (`note-5b0c0`, the same
+  project as the server's service account), which is the half a build on a machine without
+  `google-services.json` would have dropped silently.
+
+**Two things this session had to fix before it could do anything, both invisible until tried:**
+
+- **`kube_context` in `terraform.tfvars` was `cluster6`, which is the _cluster_ name.** The
+  kubeconfig on this box now calls the context `cluster6-context`, and the provider fails the whole
+  plan with `context "cluster6" does not exist` — after `data.external.image_digests` has already
+  succeeded, so the registry half looks healthy while nothing can be applied.
+- **The Termux `libc++` pin had been swept** (`29` → `30`, `d2487f40`). Termux keeps only current
+  versions, so an Android build that worked a week ago stops with a 404 in `prepare.mjs`. All seven
+  pins are worth checking together when one goes; the other six were still current.
+
+**Worth knowing, and not fixed here:**
+
+- **`packages/protocol/dist` on this workstation was three weeks stale**, which is how
+  `desktop:publish` came to reject `--platform android` as an unknown platform while the source has
+  listed it for weeks. `tsc -b packages/protocol` was enough. Anything run here that imports a
+  workspace package's `dist` rather than its source is reading whatever was last built on this box.
+- **`google-services.json` is gitignored and lives only in `packages/android/app/`.** It was not on
+  this machine and had to be fetched by hand; the signing key is kept in `infra/tofu/` precisely
+  because that directory is the backed-up one, and this file has the same "lose it and you cannot
+  rebuild what you shipped" property.
+- **The registry keeps two tags.** `v1.0.17`–`v1.0.19` were swept by the `v1.0.21` pipeline, so
+  `v1.0.20` is the only rollback target.
+- `npm run check` was not run — the tree changes this session are two version bumps and a pin, and
+  the gate does not run on this workstation anyway (CLAUDE.md §5). `PLAN.md` and `Note.md` live
+  outside this checkout and are not on this box, so neither was updated.
+
 **2026-09-24 — the phone's layout, round three, and where a notification opens.**
 
 - **Create and rename ask in a dialog on a phone** (`state/name-prompt.ts`, `NamePromptDialog`): the

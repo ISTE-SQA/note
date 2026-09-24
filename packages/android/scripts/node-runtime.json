@@ -29,9 +29,9 @@
             },
             {
                 "package": "libc++",
-                "version": "29",
-                "file": "pool/main/libc/libc++/libc++_29_aarch64.deb",
-                "sha256": "bb9f12113c137aa0e8513bb51cc49fe77a5ce3ca39ab9e92c57d228ecdf00222"
+                "version": "30",
+                "file": "pool/main/libc/libc++/libc++_30_aarch64.deb",
+                "sha256": "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca"
             },
             {
                 "package": "c-ares",
@@ -73,9 +73,9 @@
             },
             {
                 "package": "libc++",
-                "version": "29",
-                "file": "pool/main/libc/libc++/libc++_29_x86_64.deb",
-                "sha256": "a4325afa2ecde73742499766e2a46202003e5cb3dcd2b7773ae25f386f3fecfa"
+                "version": "30",
+                "file": "pool/main/libc/libc++/libc++_30_x86_64.deb",
+                "sha256": "c9bcd9a8067a19c9c0e4893a72d314a2e37d6b67ce8dd05c67b9bbacad044b4f"
             },
             {
                 "package": "c-ares",

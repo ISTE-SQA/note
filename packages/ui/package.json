@@ -34,6 +34,10 @@
             "types": "./src/components/schema-form/index.ts",
             "import": "./src/components/schema-form/index.ts"
         },
+        "./popover": {
+            "types": "./src/components/popover/index.ts",
+            "import": "./src/components/popover/index.ts"
+        },
         "./sheet": {
             "types": "./src/components/sheet/index.ts",
             "import": "./src/components/sheet/index.ts"

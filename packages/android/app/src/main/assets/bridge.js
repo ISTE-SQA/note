@@ -78,6 +78,26 @@
         }
     });
 
+    // Formatting from the system's selection toolbar (MainActivity.FormatActions). The editor says
+    // whether a formattable selection has the focus; a tap on Bold comes back as `__noteFormat`.
+    // Several of each, because every plugin bundles its own copy of the editor: the toolbar offers
+    // formatting while any of them says yes, and a tap goes to all of them — only the one whose
+    // editor has the focus acts on it.
+    const formats = new Set();
+    const formattable = new Set();
+    Object.defineProperty(window, "__noteFormat", {
+        value: (name) => {
+            for (const listener of formats) {
+                try {
+                    listener(String(name));
+                } catch (error) {
+                    // eslint-disable-next-line no-console
+                    console.error(error);
+                }
+            }
+        }
+    });
+
     const note = {
         desktop: true,
         // Raised with the desktop's in step: `packages/desktop/preload.cjs`.
@@ -105,6 +125,18 @@
                     back = undefined;
                 }
             };
+        },
+        selectionFormats: (value, owner) => {
+            if (value) {
+                formattable.add(owner);
+            } else {
+                formattable.delete(owner);
+            }
+            window.NoteAndroid?.setFormattable?.(formattable.size > 0);
+        },
+        onFormat: (listener) => {
+            formats.add(listener);
+            return () => formats.delete(listener);
         },
         // The status bar is drawn by the app and follows the shell's theme.
         setTheme: (dark) => window.NoteAndroid?.setTheme?.(Boolean(dark))

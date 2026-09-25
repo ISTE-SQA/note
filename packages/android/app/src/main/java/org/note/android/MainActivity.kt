@@ -12,7 +12,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.text.format.DateFormat
+import android.graphics.Rect
+import android.view.ActionMode
 import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -50,6 +54,18 @@ import org.json.JSONObject
  */
 class MainActivity : ComponentActivity() {
     companion object {
+        /** The first menu id of the formatting entries in the selection toolbar ([FormatActions]). */
+        private const val FORMAT_ITEM = 0x4e0100
+
+        /** What the editor's format bar offers, by the name `__noteFormat` takes (`format-bar.ts`). */
+        private val FORMATS = listOf(
+            "strong" to "Bold",
+            "emphasis" to "Italic",
+            "strikethrough" to "Strikethrough",
+            "code" to "Code",
+            "link" to "Link"
+        )
+
         /** The longest the launch screen is held. See [holdingSplash]. */
         private const val SPLASH_AT_MOST = 15_000L
 
@@ -96,7 +112,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val root = FrameLayout(this)
-        web = WebView(this).apply {
+        web = NoteWebView(this).apply {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.background))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -334,8 +350,82 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The selection toolbar Android draws over a selection in the page — Cut, Copy, Paste, Select all,
+     * Share — with the editor's formatting added while a document's selection has the focus. The
+     * editor draws no bar of its own for a finger's selection (`format-bar.ts`), so this is where Bold
+     * lives on a phone, next to Copy, where a person looks for it.
+     */
+    private inner class NoteWebView(context: android.content.Context) : WebView(context) {
+        override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? =
+            super.startActionMode(FormatActions(callback), type)
+    }
+
+    /** Whether the page's focused selection can be formatted, as the editor last said (`setFormattable`). */
+    @Volatile
+    private var formattable = false
+    private var selectionMode: ActionMode? = null
+
+    private inner class FormatActions(private val inner: ActionMode.Callback) : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            selectionMode = mode
+            return inner.onCreateActionMode(mode, menu)
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            inner.onPrepareActionMode(mode, menu)
+            FORMATS.forEachIndexed { index, _ -> menu.removeItem(FORMAT_ITEM + index) }
+            if (formattable) {
+                FORMATS.forEachIndexed { index, (_, label) ->
+                    // After the system's own entries: Cut and Copy stay where a thumb expects them.
+                    menu.add(Menu.NONE, FORMAT_ITEM + index, 100 + index, label)
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                }
+            }
+            return true
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val index = item.itemId - FORMAT_ITEM
+            if (index in FORMATS.indices) {
+                web.evaluateJavascript("window.__noteFormat && window.__noteFormat(${JSONObject.quote(FORMATS[index].first)})", null)
+                // A link moves the caret into the target, so the selection it was about is gone.
+                if (FORMATS[index].first == "link") {
+                    mode.finish()
+                }
+                return true
+            }
+            return inner.onActionItemClicked(mode, item)
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            if (selectionMode === mode) {
+                selectionMode = null
+            }
+            inner.onDestroyActionMode(mode)
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+            if (inner is ActionMode.Callback2) {
+                inner.onGetContentRect(mode, view, outRect)
+            } else {
+                super.onGetContentRect(mode, view, outRect)
+            }
+        }
+    }
+
     /** `note.setTheme`, which the shell calls whenever its theme changes: the bars follow it. */
     private inner class ThemeBridge {
+        /** `note.selectionFormats`: the toolbar gains or loses the formatting entries while it is up. */
+        @JavascriptInterface
+        fun setFormattable(value: Boolean) {
+            if (formattable == value) {
+                return
+            }
+            formattable = value
+            runOnUiThread { selectionMode?.invalidate() }
+        }
+
         @JavascriptInterface
         fun setTheme(dark: Boolean) {
             runOnUiThread {

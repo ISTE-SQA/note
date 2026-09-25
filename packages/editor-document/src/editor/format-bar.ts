@@ -4,6 +4,7 @@ import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { activeFormats, toggleFormat, type InlineFormat } from "@note/editor-model";
 import { selectedEmbed } from "./embed-select.js";
 import { showIcon, type IconName } from "./icons.js";
+import { touchTracker, touchedLast } from "./touch.js";
 
 /**
  * The bar that appears over a selection: bold, italic, strikethrough, code, link (§7.1).
@@ -16,6 +17,14 @@ import { showIcon, type IconName } from "./icons.js";
  * It is plain DOM inside the editor's own element rather than a CodeMirror tooltip, because a tooltip
  * is positioned against a *position* and this belongs over a *range* — and because the range is what
  * decides whether it should be there at all.
+ *
+ * **A finger's selection gets the system's toolbar instead** (2026-09-25). On a phone the bar sat on
+ * top of the toolbar Android draws for every selection, and was the less useful of the two — no copy,
+ * no paste, no share. So the bar stands aside for a touch (`touch.ts`), and the Android app puts the
+ * same actions *into* the system's toolbar: the editor tells it whether a formattable selection has
+ * the focus (`note.selectionFormats`), it adds Bold, Italic and the rest to the menu while one does, and
+ * a tap comes back through `note.onFormat`. A phone's browser has no such door, so there a selection
+ * is formatted by typing the markers, as it always could be.
  */
 
 interface Action {
@@ -50,6 +59,51 @@ function link(view: EditorView): void {
     view.focus();
 }
 
+/**
+ * The Android app's half of the system toolbar (see above). Absent in a browser and on the desktop,
+ * and in an app older than it — each of which simply has no formatting entries in its toolbar.
+ */
+interface NativeSelection {
+    /** `owner` is this copy of the module: every plugin bundles its own, and each reports for itself. */
+    selectionFormats?(formattable: boolean, owner: object): void;
+    onFormat?(listener: (format: string) => void): () => void;
+}
+
+const native = (globalThis as { note?: NativeSelection }).note;
+
+/** The editor that has the focus, which is the one a tap in the system toolbar is about. */
+let focused: EditorView | undefined;
+let reported = false;
+const owner = {};
+
+function report(formattable: boolean): void {
+    if (formattable !== reported) {
+        reported = formattable;
+        native?.selectionFormats?.(formattable, owner);
+    }
+}
+
+let listening = false;
+
+function listen(): void {
+    if (listening || !native?.onFormat) {
+        return;
+    }
+    listening = true;
+    native.onFormat((name) => {
+        const view = focused;
+        const action = ACTIONS.find((candidate) => (candidate.format ?? candidate.icon) === name);
+        if (!view || !action) {
+            return;
+        }
+        if (action.format) {
+            apply(view, action.format);
+        } else {
+            action.run?.(view);
+        }
+    });
+}
+
 function apply(view: EditorView, format: InlineFormat): void {
     const range = view.state.selection.main;
     const edit = toggleFormat(view.state.doc.toString(), range.from, range.to, format);
@@ -66,6 +120,7 @@ class FormatBar {
     private readonly buttons = new Map<Action, HTMLButtonElement>();
 
     constructor(private readonly view: EditorView) {
+        listen();
         this.bar = document.createElement("div");
         this.bar.className = "cm-note-format-bar";
         this.bar.setAttribute("role", "toolbar");
@@ -104,6 +159,10 @@ class FormatBar {
 
     destroy(): void {
         this.bar.remove();
+        if (focused === this.view) {
+            focused = undefined;
+            report(false);
+        }
     }
 
     private render(): void {
@@ -113,7 +172,15 @@ class FormatBar {
         // and every button on this bar would wrap `!embed[…]` in markers that stop it being an embed
         // at all — bolding a container is not a thing, and the source it would edit is not text
         // anybody typed. See `embed-select.ts`.
-        const wanted = !state.readOnly && !range.empty && this.view.hasFocus && !selectedEmbed(state);
+        const formattable = !state.readOnly && !range.empty && this.view.hasFocus && !selectedEmbed(state);
+        if (this.view.hasFocus) {
+            focused = this.view;
+            report(formattable);
+        } else if (focused === this.view) {
+            focused = undefined;
+            report(false);
+        }
+        const wanted = formattable && !touchedLast(this.view);
         this.bar.hidden = !wanted;
         if (!wanted) {
             return;
@@ -188,5 +255,5 @@ class FormatBar {
 }
 
 export function formatBar(): Extension {
-    return ViewPlugin.fromClass(FormatBar);
+    return [touchTracker, ViewPlugin.fromClass(FormatBar)];
 }

@@ -4,6 +4,7 @@ import { FRAGMENT_MIME, readFragment } from "@note/editor-model";
 import type { IconName } from "./icons.js";
 import { openMenu } from "./menu.js";
 import { readClipboardFlavours } from "@note/ui/lib/clipboard";
+import { touchTracker, touchedLast } from "./touch.js";
 
 /**
  * The editor's own right-click menu: cut, copy, paste (§7.1).
@@ -22,6 +23,10 @@ import { readClipboardFlavours } from "@note/ui/lib/clipboard";
  * - **paste** has to use the async API — nothing else can *read* the clipboard without a paste event
  *   — and reads `text/html` alongside `text/plain` so the inbound conversion is the same one a
  *   Ctrl-V goes through. For a copy made inside Note, `text/plain` is already the markdown source.
+ *
+ * **Not for a finger.** A long press is a `contextmenu` too, and taking it replaced the phone's own
+ * selection — its handles and its toolbar — with this three-line list. A press that came from a touch
+ * is left to the system (`touch.ts`).
  */
 
 interface Command {
@@ -71,27 +76,32 @@ async function paste(view: EditorView): Promise<void> {
 }
 
 export function contextMenu(): Extension {
-    return EditorView.domEventHandlers({
-        contextmenu(event, view) {
-            // Inside an embedded container the menu belongs to whatever is embedded there — a table's
-            // cell is not this document's text — and `ignoreEvent` has already kept the widget's own
-            // events away from the editor. This is the case of a right-click that reached us anyway.
-            if (event.target instanceof Element && event.target.closest(".cm-note-embed")) {
-                return false;
-            }
-            event.preventDefault();
-            openMenu(
-                view.dom,
-                event.clientX,
-                event.clientY,
-                COMMANDS.map((command) => ({
-                    label: command.label,
-                    icon: command.icon,
-                    disabled: !command.enabled(view),
-                    run: () => command.run(view)
-                }))
-            );
-            return true;
-        }
-    });
+    return [touchTracker, menuOnRightClick];
 }
+
+const menuOnRightClick = EditorView.domEventHandlers({
+    contextmenu(event, view) {
+        if ((event as PointerEvent).pointerType === "touch" || touchedLast(view)) {
+            return false;
+        }
+        // Inside an embedded container the menu belongs to whatever is embedded there — a table's
+        // cell is not this document's text — and `ignoreEvent` has already kept the widget's own
+        // events away from the editor. This is the case of a right-click that reached us anyway.
+        if (event.target instanceof Element && event.target.closest(".cm-note-embed")) {
+            return false;
+        }
+        event.preventDefault();
+        openMenu(
+            view.dom,
+            event.clientX,
+            event.clientY,
+            COMMANDS.map((command) => ({
+                label: command.label,
+                icon: command.icon,
+                disabled: !command.enabled(view),
+                run: () => command.run(view)
+            }))
+        );
+        return true;
+    }
+});

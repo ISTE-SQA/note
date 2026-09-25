@@ -3,6 +3,7 @@ import App from "@/App.vue";
 import { registerServiceWorker } from "@/lib/service-worker";
 import { applySystemClock } from "@/lib/system-clock";
 import { startWindowControls } from "@/lib/window-controls";
+import { installSheetDrag } from "@note/ui/lib/sheet-drag";
 import { router } from "@/router";
 import { createApp } from "vue";
 import "@/index.css";
@@ -32,6 +33,12 @@ startWindowControls();
  * (`lib/system-clock.ts`). Before the app mounts, so no frame is drawn in the wrong clock.
  */
 applySystemClock();
+
+/*
+ * The phone's bottom panels move with the finger — up to grow, down to settle or go — as Android's do.
+ * One listener on the document for every panel, the plugins' included (`@note/ui/lib/sheet-drag`).
+ */
+installSheetDrag();
 
 bootMark("script");
 createApp(App).use(router).mount("#app");

@@ -26,9 +26,10 @@ import type { HTMLAttributes } from "vue";
  *
  * ### The parts that are about a finger
  *
- * The grab handle at the top is not decoration and is not draggable: it is the one piece of the
- * shape that says "this came from the bottom edge and goes back there", which a panel that merely
- * appeared does not.
+ * The grab handle at the top is the one piece of the shape that says "this came from the bottom edge
+ * and goes back there", which a panel that merely appeared does not. The panel moves as Android's
+ * do — up to grow, down to settle or go — and that is `@note/ui/lib/sheet-drag`, installed once by the
+ * shell for this and for the menus that become panels on a phone.
  *
  * ### Which bottom edge
  *
@@ -50,6 +51,7 @@ import type { HTMLAttributes } from "vue";
  * `ScrollArea`'s **viewport** and not on this box: a `100%` height resolves against nothing inside an
  * ancestor that only has a `max-height`, so a `ScrollArea` under one silently takes its content's
  * height and neither scrolls nor draws a bar. That is the house pattern — see `ContainerQuickPick`.
+ * The cap is `--note-sheet-body` while the panel has been pulled taller than it opened.
  */
 defineProps<{
     open: boolean;
@@ -92,7 +94,7 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
                     {{ title }}
                 </DialogTitle>
                 <DialogDescription v-if="description" class="sr-only">{{ description }}</DialogDescription>
-                <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-[70vh]">
+                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[var(--note-sheet-body,70vh)]">
                     <slot />
                 </ScrollArea>
             </DialogContent>

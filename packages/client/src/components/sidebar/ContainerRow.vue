@@ -1572,7 +1572,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 @close-auto-focus="onCloseAutoFocus"
                 @pointer-down-outside="noClickThrough"
             >
-                <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))">
                     <ContextMenuSub>
                         <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
                         <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
@@ -1580,7 +1580,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                             New…
                         </ContextMenuSubTrigger>
                         <ContextMenuSubContent class="note-phone-sheet w-52">
-                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))">
                                 <!--
                             `text-muted-foreground` spelled out, on every one of these. The menu item
                             mutes its icons with `[&_svg:not([class*='text-'])]`, and lucide puts the

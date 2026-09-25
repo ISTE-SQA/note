@@ -963,7 +963,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                         data-testid="chat-room-menu"
                         @pointer-down-outside="noClickThrough"
                     >
-                        <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                        <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))">
                             <ContextMenuItem @select="openRoom(menuRoom.container)">
                                 <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
                                 Open

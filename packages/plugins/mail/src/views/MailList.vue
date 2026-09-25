@@ -1717,7 +1717,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                             data-testid="mail-row-menu"
                             @pointer-down-outside="noClickThrough"
                         >
-                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: calc(70vh - 3rem)">
+                            <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))">
                                 <ContextMenuItem @select="openThread(menuRow)">
                                     <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
                                     Open

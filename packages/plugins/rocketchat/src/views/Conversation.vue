@@ -568,6 +568,34 @@ const unshown = computed(
     () => transcript.value.length > 0 && transcript.value.every((entry) => settling.value.has(entry.container.id))
 );
 
+/**
+ * **One "Loading…", and only for a wait somebody would notice.**
+ *
+ * Opening a room is two waits back to back — the page being read (`loading`), then its rows drawn
+ * but hidden while they settle (`unshown`) — and each used to say so in its own way: a line of text
+ * in the transcript, then a pill over it. A room that opened in 300 ms flashed both, one after the
+ * other, in two different places. Now the two are one wait, said once, in the pill; and said only
+ * once it has lasted {@link WAIT_SHOWN_AFTER}, because a room read from this machine's copy is on
+ * screen before the word would be legible.
+ */
+const WAIT_SHOWN_AFTER = 300;
+const waiting = computed(() => loading.value || unshown.value);
+const waitShown = ref(false);
+let waitTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+    waiting,
+    (now) => {
+        clearTimeout(waitTimer);
+        if (!now) {
+            waitShown.value = false;
+            return;
+        }
+        waitTimer = setTimeout(() => (waitShown.value = true), WAIT_SHOWN_AFTER);
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => clearTimeout(waitTimer));
+
 watch(
     () => transcript.value.map((entry) => entry.container.id),
     (ids, previous) => {
@@ -2725,9 +2753,9 @@ defineExpose({
                          which does not change when an embed inside it finishes mounting. -->
                         <div ref="reel" class="px-4 pt-3 pb-4">
                             <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                            <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
-                                Loading…
-                            </p>
+                            <!-- Nothing here while the page is read: the pill over the transcript says it
+                             (`waitShown`), once, for this wait and the settling after it. -->
+                            <template v-else-if="loading" />
                             <!-- Said plainly, and before the empty state rather than instead of it: a room
                              being read for the first time has nothing on screen for as long as
                              RocketChat takes, and "nothing has been said in here" is a claim about the
@@ -2829,16 +2857,16 @@ defineExpose({
                      reader by its own height, twice per page. The same place says "Loading…" while a
                      room's first page is drawn but not yet shown (`settling`). -->
                     <div
-                        v-if="(paging && transcript.length > 0) || unshown"
+                        v-if="(paging && transcript.length > 0 && !waiting) || waitShown"
                         class="pointer-events-none absolute inset-x-0 flex justify-center"
-                        :class="paging && pagingEnd === 'newer' && !unshown ? 'bottom-11' : 'top-2'"
+                        :class="paging && pagingEnd === 'newer' && !waiting ? 'bottom-11' : 'top-2'"
                         data-testid="chat-paging"
                     >
                         <span
                             class="rounded-full border border-border bg-popover px-3 py-[0.2rem] text-[0.75rem] text-muted-foreground shadow-sm select-none"
                         >
                             {{
-                                unshown
+                                waiting
                                     ? "Loading…"
                                     : pagingEnd === "older"
                                       ? "Loading earlier messages…"

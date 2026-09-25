@@ -374,7 +374,13 @@ async function loadFiles(): Promise<void> {
 }
 
 async function readFiles(): Promise<void> {
-    const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
+    // Copy-first (ADR 0173), and read again if the platform lists something else. This listing holds
+    // the whole first page of a room back while it settles, so on the desktop it was a network round
+    // trip in front of messages that were already on disk.
+    const children = await props.ctx.containers.children(props.container.id, {
+        limit: 20,
+        onUpdate: () => void readFiles()
+    });
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
 

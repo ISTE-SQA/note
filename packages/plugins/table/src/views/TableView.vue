@@ -428,16 +428,16 @@ function run(action: (open: OpenMenu) => unknown): void {
     }
 }
 
-async function confirmRemove(kind: "row" | "column", id: string, index: number): Promise<void> {
-    const total = kind === "row" ? rows.value.length : columns.value.length;
-    // The last one is not worth a dialog — an empty table is not a destructive outcome — but any
-    // other delete takes content with it.
-    if (total <= 1 || (await props.ctx.ui.confirm(`Delete ${kind} ${index + 1}?`))) {
-        if (kind === "row") {
-            removeRow(doc(), id);
-        } else {
-            removeColumn(doc(), id);
-        }
+/**
+ * Only a row asks first. "Delete column" goes straight to `removeColumn` from its menu, without a
+ * dialog (2026-09-25).
+ *
+ * The last row is not worth a dialog — an empty table is not a destructive outcome — but any other
+ * delete takes content with it.
+ */
+async function confirmRemoveRow(id: string, index: number): Promise<void> {
+    if (rows.value.length <= 1 || (await props.ctx.ui.confirm(`Delete row ${index + 1}?`))) {
+        removeRow(doc(), id);
     }
 }
 
@@ -995,7 +995,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                             size="sm"
                             class="justify-start text-destructive"
                             type="button"
-                            @click="run((open) => confirmRemove('row', open.id, open.index))"
+                            @click="run((open) => confirmRemoveRow(open.id, open.index))"
                         >
                             Delete row
                         </Button>
@@ -1071,7 +1071,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                             size="sm"
                             class="justify-start text-destructive"
                             type="button"
-                            @click="run((open) => confirmRemove('column', open.id, open.index))"
+                            @click="run((open) => removeColumn(doc(), open.id))"
                         >
                             Delete column
                         </Button>

@@ -995,6 +995,25 @@ test.describe("the document editor", () => {
         await expect(page.getByText("Delete row 3?")).toBeVisible();
     });
 
+    test("deletes a column without asking", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Column delete ${Date.now()}`);
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const header = shown(page).locator(".note-table thead th .note-table-grip");
+        await expect(header).toHaveCount(3, { timeout: 20_000 });
+
+        await shown(page).locator("thead th").first().hover();
+        await header.first().click();
+        await shown(page).getByRole("button", { name: "Delete column" }).click();
+
+        await expect(header).toHaveCount(2);
+        await expect(page.getByText("Delete column 1?")).toHaveCount(0);
+    });
+
     /**
      * A container dropped **anywhere in a cell** goes into that cell, and the column makes room for it.
      *

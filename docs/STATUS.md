@@ -2,6 +2,22 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-25 — four phone items: composer Return, touch selection, draggable panels, share target.**
+
+- **Return in a composer** (RC, and the agent chat, which shares `sendOnEnter`) is a new line on the
+  phone shell; the send button sends. Unit-tested.
+- **A finger's selection in the editor** gets Android's own toolbar: the custom right-click menu and
+  the format bar stand aside for touch, and the app adds Bold/Italic/Strikethrough/Code/Link to the
+  system toolbar through `note.selectionFormats` / `__noteFormat`. **Not tried on a device.**
+- **Bottom panels drag like Android's** (`@note/ui/lib/sheet-drag`): grow before scrolling, follow a
+  drag down, spring back, dismiss past half the peek or on a fling. Driven with CDP touch events in
+  Chromium; not on a device.
+- **Share into Note** (ADR 0218): SEND/SEND_MULTIPLE intent filters, the Node holds and serves the
+  files, "Save to Note" panel in the shell; page, folder, mail account and room targets, verified in
+  a browser with a stubbed bridge. The Kotlin compiles (`npm run android:build`, debug APK only, not
+  published); **the intent path itself has not run on a phone.** Needs a new APK to reach anyone;
+  the shell and plugin half reach installed apps on their next launch.
+
 **2026-09-24 — cluster6 on `v1.0.21`, desktop 1.0.22 and Android 1.0.2.**
 
 - Deployed `image_tag = "v1.0.21"`: twelve images by digest, all thirteen Deployments rolled out,

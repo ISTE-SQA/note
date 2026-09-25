@@ -1,4 +1,4 @@
-import { copyFirst, forgetWhatTheServerAnswered } from "@/lib/copy-first";
+import { copyFirst, forgetWhatTheServerAnswered, letGoOfAnswersAbout } from "@/lib/copy-first";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -126,5 +126,83 @@ describe("a read drawn from the copy and corrected by the server", () => {
         asked = [];
         await read(() => {});
         expect(asked[0]).toBe(true);
+    });
+
+    /**
+     * Flicking back to a room or folder inside the window used to wait on the network: the server was
+     * asked *instead of* the copy. What the server said last is the answer now, and it is asked again
+     * behind it.
+     */
+    it("answers inside the window with what the server said last, without waiting for it", async () => {
+        await read(() => {});
+        await settle();
+
+        let release: (() => void) | undefined;
+        const onUpdate = vi.fn();
+        const slow = copyFirst<string>({
+            key: "a-level",
+            ask: async (copyFirstRead) => {
+                asked.push(copyFirstRead);
+                await new Promise<void>((resolve) => (release = resolve));
+                return { value: "what the platform holds now", fromCopy: false };
+            },
+            onUpdate,
+            same: (left, right) => left === right
+        });
+
+        // Answered while the server's half is still in flight.
+        expect(await slow).toBe("what the platform holds");
+        release?.();
+        await settle();
+        expect(onUpdate).toHaveBeenCalledWith("what the platform holds now");
+    });
+
+    it("holds an answer per question, so another page of the same level is not handed the first", async () => {
+        const ask = (question: string) =>
+            copyFirst<string>({
+                key: "a-level",
+                question,
+                ask: async (copyFirstRead) => {
+                    asked.push(copyFirstRead);
+                    return copyFirstRead
+                        ? { value: `copy of ${question}`, fromCopy: true }
+                        : { value: `server's ${question}`, fromCopy: false };
+                },
+                onUpdate: () => {},
+                same: (left, right) => left === right
+            });
+        await ask("page one");
+        await settle();
+        asked = [];
+
+        expect(await ask("page two")).toBe("server's page two");
+        expect(asked).toEqual([false]);
+        expect(await ask("page one")).toBe("server's page one");
+    });
+
+    it("hands each caller its own copy of what is held", async () => {
+        const list = () =>
+            copyFirst<string[]>({
+                key: "a-list",
+                ask: async () => ({ value: ["b", "a"], fromCopy: false }),
+                onUpdate: () => {},
+                same: (left, right) => left.join() === right.join()
+            });
+        await list();
+        (await list()).sort();
+
+        expect(await list()).toEqual(["b", "a"]);
+    });
+
+    it("lets go of a held answer once the platform announces a change it predates", async () => {
+        await read(() => {});
+        await settle();
+        answers.server = "what the platform holds since";
+        letGoOfAnswersAbout(["a-level"]);
+        asked = [];
+
+        // Nothing held any more: inside the window, so the server — and waited for, as before.
+        expect(await read(() => {})).toBe("what the platform holds since");
+        expect(asked).toEqual([false]);
     });
 });

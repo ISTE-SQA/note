@@ -2,7 +2,7 @@ import { bootMark } from "@/lib/boot-timeline";
 import { api, currentUser } from "@/state/auth";
 import { ApiRequestError, answeredFromCopy } from "@/lib/api";
 import { connection } from "@/lib/connection";
-import { copyFirst, forgetWhatTheServerAnswered } from "@/lib/copy-first";
+import { copyFirst, forgetWhatTheServerAnswered, letGoOfAnswersAbout, letGoOfHeldAnswers } from "@/lib/copy-first";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
@@ -539,6 +539,8 @@ export async function listChildrenPage(
          * follows an update is the server's from its first page.
          */
         key: `children:${parentId}:${limit}:${ask.query ?? ""}:${ask.sort ?? ""}:${ask.dir ?? ""}:${ask.type ?? ""}`,
+        // The page, which is what an answer is held under (`copy-first.ts`): the key is the level's.
+        question: `children:${parentId}:${limit}:${ask.query ?? ""}:${ask.sort ?? ""}:${ask.dir ?? ""}:${ask.type ?? ""}:${ask.after ?? ""}`,
         ask: async (copyFirstRead) => {
             const page = await api.listChildren(parentId, { ...ask, limit, copyFirst: copyFirstRead });
             return { value: keep(page), fromCopy: answeredFromCopy(page) };
@@ -1526,6 +1528,10 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
 connection.on((message) => {
     if (message.channel === "sync" && message.type === "containers") {
         applyPushed(message);
+        // An answer held from before this change is behind it now (`copy-first.ts`).
+        letGoOfAnswersAbout([...message.rows.flatMap((row) => [row.id, row.parentId ?? ""]), ...message.removed]);
+    } else if (message.channel === "system" && message.type === "containerChanged") {
+        letGoOfAnswersAbout([message.containerId, message.parentId ?? ""]);
     }
 });
 
@@ -1557,6 +1563,8 @@ watch(connection.state, (state, previous) => {
         return;
     }
     const reconnected = connectedOnce;
+    // Whatever changed while the socket was down was never announced, so nothing held can be trusted.
+    letGoOfHeldAnswers();
     connectedOnce = true;
     if (!reconnected || !rootsLoaded.value) {
         return;

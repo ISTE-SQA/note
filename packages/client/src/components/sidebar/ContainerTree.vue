@@ -483,7 +483,10 @@ async function onDrop(event: DragEvent): Promise<void> {
                         @close-auto-focus="onCloseAutoFocus"
                         @pointer-down-outside="noClickThrough"
                     >
-                        <ScrollArea class="scroll-area-bounded" style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))">
+                        <ScrollArea
+                            class="scroll-area-bounded"
+                            style="--scroll-area-bound: var(--note-sheet-body, calc(70vh - 3rem))"
+                        >
                             <ContextMenuSub>
                                 <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
                                 <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">

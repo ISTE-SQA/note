@@ -4,28 +4,30 @@
  * Both kinds of panel the phone has — `BottomSheet` and a menu marked `note-phone-sheet`
  * (`@note/ui/base.css`) — used to be fixed boxes: they opened at their size, a list longer than 70% of
  * the screen scrolled inside that box however hard it was pushed, and the only ways out were a tap on
- * the dim or Back. "It does not behave at all like the regular Android one" (2026-09-25). What Android
- * does (Material's modal `BottomSheetBehavior`), and what this now does:
+ * the dim or Back. "It does not behave at all like the regular Android one" (2026-09-25).
  *
- * - **It opens at its peek height** — its natural size, capped as before — and a sheet that has more
- *   in it than that **grows first and scrolls second**: pushing the handle or the list upwards lifts
- *   the panel towards the top of the screen, and only once it is as tall as it can be (or as tall as
- *   its content) does the list scroll.
- * - **It follows the finger down.** From a list scrolled to its top, or from the handle, a drag down
- *   moves the panel with the finger. Let go and it settles to the nearest resting height — full or
- *   peek — or goes away, if it was pulled below half its peek height or flung downwards. A small pull
- *   is therefore nothing: the panel springs back, which is the "moved down a bit before hiding" a
- *   fixed box never allowed.
- * - **A fling decides**: a quick flick up opens it fully, a quick flick down goes one step down —
- *   from full to peek, from peek to gone.
+ * **The panel is laid out at its full height from the moment it opens, and only ever moves.** The
+ * stylesheet gives it the height its content wants, up to nearly the whole screen, and pushes it down
+ * (`translate`) so that at most 70% of the screen shows — its *peek*. Once dragged, a menu is moved by
+ * `top` rather than translated, for the submenu's sake (`base.css` says why). Nothing about its layout changes
+ * after that: the list inside is as tall as it will ever be, so its scrollbar is the same bar at peek
+ * and at full height. The first version grew the box as it was pulled, which re-laid the list out on
+ * every frame and made its scrollbar change size under the finger ("the place should have always been
+ * there and just shown").
+ *
+ * **Moving the panel and scrolling its list are one gesture** — Android's nested scrolling. A finger
+ * going up first lifts the panel until it is fully open and then, in the same movement, scrolls the
+ * list; going down first scrolls the list back to its top and then carries the panel down. Letting go
+ * while the panel is between resting places settles it: fully open, at its peek, or gone — gone when
+ * it was pulled below half its peek or flung down. A small pull is therefore nothing: it springs back.
+ * Letting go while only the list was moving keeps the list moving and slows it down, as a scroll does.
  *
  * **One listener on the document**, rather than a component per panel, because half of these panels
  * are not ours to render: a `note-phone-sheet` is reka's menu content, restyled by a class, with items
  * declared wherever the menu is. Touch events are composed, so a panel inside a plugin's shadow root is
- * found through `composedPath()` from here as well. **Touch events rather than pointer events**, because
- * the choice between "move the panel" and "scroll the list" has to be made on the first few pixels of
- * the gesture and then *held*: a pointer stream is cancelled the moment the browser starts a scroll,
- * whereas a `touchmove` can still be refused (`preventDefault`) until then.
+ * found through `composedPath()` from here as well. **Touch events, and every vertical gesture on a
+ * panel is taken** (`preventDefault`): the browser's own scroll cannot hand a gesture over to the panel
+ * halfway through, and that hand-over is the whole behaviour.
  *
  * Going away is an Escape to the panel, which every one of them already answers — reka's dismissable
  * layer closes the menu or the dialog, and Back's bookkeeping sees the same close it sees for a tap on
@@ -40,38 +42,47 @@ const SLOP = 6;
 /** px/ms: faster than this on release is a fling, and decides the state on its own. */
 const FLING = 0.5;
 
-/** What a fully open panel leaves of the screen above it, so it still reads as a panel over a page. */
-const TOP_GAP = 16;
+/** The share of the screen a panel shows when it opens. Mirrors the `translate` in `base.css`. */
+const PEEK = 0.7;
+
+/** How quickly a list let go of slows down, per millisecond — a scroll's friction. */
+const FRICTION = 0.997;
 
 const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const DURATION = 240;
 
-/** The peek height each panel opened at, so a panel pulled to full knows where to come back to. */
-const peeks = new WeakMap<HTMLElement, number>();
-
 interface Drag {
     sheet: HTMLElement;
-    /** The scroller the finger is in, whose position decides between moving the panel and scrolling. */
+    /** The list the finger is in, which takes what the panel does not. */
     scroller?: HTMLElement;
     startX: number;
     startY: number;
+    lastY: number;
     mode: "pending" | "drag";
-    /** How much of the panel shows, at the start of the drag and now. */
-    base: number;
-    visible: number;
+    /** The panel's height, which does not change, and how far it is pushed down now. */
+    height: number;
+    offset: number;
+    /** The offset at which it shows its peek. */
     peek: number;
-    full: number;
-    /** The panel's height outside its bounded list: its handle, its title, its padding. */
-    chrome: number;
+    /** Whether this gesture has moved the panel at all, or only the list. */
+    moved: boolean;
+    /** Nothing moved, but a list that was coasting was stopped: the lift is not a tap on a row. */
+    stopped: boolean;
     samples: { y: number; t: number }[];
 }
 
 export function installSheetDrag(root: Document = document): () => void {
     let drag: Drag | undefined;
+    let coasting: { frame: number } | undefined;
 
     const start = (event: TouchEvent): void => {
         drag = undefined;
-        if (event.touches.length !== 1 || !root.documentElement.hasAttribute("data-phone")) {
+        const stopped = coasting !== undefined;
+        if (coasting) {
+            cancelAnimationFrame(coasting.frame);
+            coasting = undefined;
+        }
+        if (event.touches.length !== 1) {
             return;
         }
         let sheet: HTMLElement | undefined;
@@ -87,34 +98,27 @@ export function installSheetDrag(root: Document = document): () => void {
             }
             scroller ??= scrollable(node) ? node : undefined;
         }
-        if (!sheet) {
+        if (!sheet || (sheet.matches(".note-phone-sheet") && !root.documentElement.hasAttribute("data-phone"))) {
             return;
         }
         scroller ??= scrollable(sheet) ? sheet : undefined;
         const touch = event.touches[0]!;
-        const rect = sheet.getBoundingClientRect();
-        const expanded = sheet.hasAttribute("data-sheet-expanded");
-        const peek = expanded ? (peeks.get(sheet) ?? rect.height) : rect.height;
-        peeks.set(sheet, peek);
-        // The list that bounds the panel's height: the outermost scroll area in it, or the panel.
-        const body = sheet.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? sheet;
-        const overflow = Math.max(
-            body.scrollHeight - body.clientHeight,
-            scroller ? scroller.scrollHeight - scroller.clientHeight : 0
-        );
-        const full = Math.max(rect.height, Math.min(rect.height + overflow, rect.bottom - TOP_GAP));
+        const height = sheet.getBoundingClientRect().height;
+        const view = sheet.ownerDocument.defaultView;
+        const peek = Math.max(0, height - (view?.innerHeight ?? height) * PEEK);
         drag = {
             sheet,
             scroller,
             startX: touch.clientX,
             startY: touch.clientY,
+            lastY: touch.clientY,
             mode: "pending",
-            base: rect.height,
-            visible: rect.height,
-            peek: Math.min(peek, full),
-            full,
-            chrome: body === sheet ? 0 : rect.height - body.clientHeight,
-            samples: []
+            height,
+            offset: offsetOf(sheet, height, peek),
+            peek,
+            moved: false,
+            stopped,
+            samples: [{ y: touch.clientY, t: performance.now() }]
         };
     };
 
@@ -124,21 +128,20 @@ export function installSheetDrag(root: Document = document): () => void {
         if (!current || !touch) {
             return;
         }
-        const dy = touch.clientY - current.startY;
         if (current.mode === "pending") {
             const dx = touch.clientX - current.startX;
+            const dy = touch.clientY - current.startY;
             if (Math.abs(dy) < SLOP && Math.abs(dx) < SLOP) {
                 return;
             }
-            const atTop = !current.scroller || current.scroller.scrollTop <= 0;
-            const take = Math.abs(dy) > Math.abs(dx) && (dy > 0 ? atTop : current.base < current.full - 1);
-            if (!take || !event.cancelable) {
+            if (Math.abs(dx) > Math.abs(dy) || !event.cancelable) {
                 drag = undefined;
                 return;
             }
             current.mode = "drag";
-            // From here, so the panel does not jump by the slop.
-            current.startY = touch.clientY;
+            // From here, so nothing jumps by the slop.
+            current.lastY = touch.clientY;
+            current.sheet.style.transition = "none";
         }
         event.preventDefault();
         const now = performance.now();
@@ -146,34 +149,53 @@ export function installSheetDrag(root: Document = document): () => void {
         while (current.samples.length > 2 && now - current.samples[0]!.t > 100) {
             current.samples.shift();
         }
-        place(current, current.base - (touch.clientY - current.startY));
+        const delta = touch.clientY - current.lastY;
+        current.lastY = touch.clientY;
+        pan(current, delta);
     };
 
     const end = (): void => {
         const current = drag;
         drag = undefined;
-        if (!current || current.mode !== "drag") {
+        if (!current) {
+            return;
+        }
+        if (current.mode !== "drag") {
+            if (current.stopped) {
+                swallowNextClick();
+            }
             return;
         }
         swallowNextClick();
         const first = current.samples[0];
         const last = current.samples.at(-1);
         const velocity = first && last && last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0;
-        const { visible, peek, full } = current;
-        let target: "full" | "peek" | "gone";
-        if (velocity < -FLING) {
-            target = "full";
-        } else if (velocity > FLING) {
-            target = visible > peek + 1 ? "peek" : "gone";
-        } else {
-            const projected = visible - velocity * 150;
-            target =
-                projected < peek / 2 ? "gone" : Math.abs(projected - full) < Math.abs(projected - peek) ? "full" : "peek";
+        if (!current.moved) {
+            if (current.scroller && Math.abs(velocity) > 0.05) {
+                coast(current.scroller, -velocity);
+            }
+            return;
         }
-        if (target === "full" && full <= peek + 1) {
-            target = "peek";
-        }
-        settle(current, target);
+        settle(current, target(current, velocity));
+    };
+
+    /** A list keeps the speed the finger left it with, and slows down. */
+    const coast = (scroller: HTMLElement, speed: number): void => {
+        let velocity = speed;
+        let then = performance.now();
+        const step = (now: number): void => {
+            const elapsed = now - then;
+            then = now;
+            const before = scroller.scrollTop;
+            scroller.scrollTop = before + velocity * elapsed;
+            velocity *= FRICTION ** elapsed;
+            if (Math.abs(velocity) < 0.02 || scroller.scrollTop === before) {
+                coasting = undefined;
+                return;
+            }
+            coasting = { frame: requestAnimationFrame(step) };
+        };
+        coasting = { frame: requestAnimationFrame(step) };
     };
 
     root.addEventListener("touchstart", start, { capture: true, passive: true });
@@ -196,32 +218,93 @@ function scrollable(element: HTMLElement): boolean {
     return overflow === "auto" || overflow === "scroll";
 }
 
-/** Above the peek the panel grows; below it, it slides down whole. */
-function place(drag: Drag, visible: number): void {
-    drag.visible = Math.max(0, Math.min(visible, drag.full));
-    const height = Math.max(drag.visible, drag.peek);
-    const { sheet } = drag;
-    sheet.style.transition = "none";
-    size(sheet, height, drag.chrome);
-    sheet.style.transform = height > drag.visible ? `translateY(${height - drag.visible}px)` : "";
+/**
+ * How far down the panel is pushed: where a drag left it, or the stylesheet's peek. Worked out rather
+ * than read, because the stylesheet's is `max(0px, calc(100% - 70vh))` and a computed style hands that
+ * back unresolved. A menu with a submenu open in it has no peek (see `base.css`).
+ */
+function offsetOf(sheet: HTMLElement, height: number, peek: number): number {
+    const moved = Number.parseFloat(sheet.dataset.sheetOffset ?? "");
+    if (Number.isFinite(moved)) {
+        return moved;
+    }
+    return menu(sheet) && sheet.querySelector(".note-phone-sheet") ? 0 : Math.min(peek, height);
 }
 
-function size(sheet: HTMLElement, height: number, chrome: number): void {
-    sheet.style.setProperty("max-height", "none", "important");
-    sheet.style.setProperty("height", `${height}px`, "important");
-    // Read by the bounded lists inside (`--scroll-area-bound`, `BottomSheet`'s body), so they grow too.
-    sheet.style.setProperty("--note-sheet-body", `${height - chrome}px`);
+function menu(sheet: HTMLElement): boolean {
+    return sheet.matches(".note-phone-sheet");
 }
 
-function settle(drag: Drag, target: "full" | "peek" | "gone"): void {
+/**
+ * Puts the panel `offset` pixels below where it would sit. A dialog is translated; a menu is moved by
+ * `top`, because a translated menu would become the box its submenu is placed in (see `base.css`).
+ */
+function place(sheet: HTMLElement, offset: number): void {
+    sheet.dataset.sheetOffset = String(offset);
+    if (menu(sheet)) {
+        sheet.style.translate = "none";
+        sheet.style.top = `${offset}px`;
+    } else {
+        sheet.style.translate = `0 ${offset}px`;
+    }
+}
+
+/**
+ * One step of the finger, `delta` pixels down (negative is up), shared between the panel and its list:
+ * up lifts the panel until it is fully open and scrolls the list with the rest; down scrolls the list
+ * to its top and moves the panel with the rest.
+ */
+function pan(drag: Drag, delta: number): void {
+    const { scroller } = drag;
+    let rest = delta;
+    if (rest < 0) {
+        const lift = Math.min(-rest, drag.offset);
+        drag.offset -= lift;
+        rest += lift;
+        if (scroller && rest < 0) {
+            scroller.scrollTop -= rest;
+        }
+        drag.moved ||= lift > 0;
+    } else if (rest > 0) {
+        if (scroller) {
+            const scrolled = Math.min(rest, scroller.scrollTop);
+            scroller.scrollTop -= scrolled;
+            rest -= scrolled;
+        }
+        const drop = Math.min(rest, drag.height - drag.offset);
+        drag.offset += drop;
+        drag.moved ||= drop > 0;
+    }
+    place(drag.sheet, drag.offset);
+}
+
+/** Where a panel let go of comes to rest, from where it is and how fast it was going (down is +). */
+function target(drag: Drag, velocity: number): number | "gone" {
+    const { offset, peek, height } = drag;
+    const stops = peek > 1 ? [0, peek] : [0];
+    if (velocity < -FLING) {
+        return 0;
+    }
+    if (velocity > FLING) {
+        // One step down: from above the peek to the peek, from the peek (or a panel with none) to gone.
+        return peek > 1 && offset < peek - 1 ? peek : "gone";
+    }
+    const projected = offset + velocity * 150;
+    // Pulled below half of what it shows at its peek.
+    if (height - projected < (height - peek) / 2) {
+        return "gone";
+    }
+    return stops.reduce((best, stop) => (Math.abs(stop - projected) < Math.abs(best - projected) ? stop : best));
+}
+
+function settle(drag: Drag, to: number | "gone"): void {
     const { sheet } = drag;
     const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DURATION;
-    sheet.style.transition = `height ${duration}ms ${EASE}, transform ${duration}ms ${EASE}`;
+    sheet.style.transition = `${menu(sheet) ? "top" : "translate"} ${duration}ms ${EASE}`;
     const after = (then: () => void): void => void setTimeout(then, duration + 20);
 
-    if (target === "gone") {
-        const height = Math.max(drag.visible, drag.peek);
-        sheet.style.transform = `translateY(${height}px)`;
+    if (to === "gone") {
+        place(sheet, drag.height);
         after(() => {
             // Already off the screen: its exit animation would bring it back to slide it out again.
             sheet.style.setProperty("animation", "none", "important");
@@ -231,23 +314,8 @@ function settle(drag: Drag, target: "full" | "peek" | "gone"): void {
         });
         return;
     }
-    sheet.style.transform = "";
-    if (target === "full") {
-        size(sheet, drag.full, drag.chrome);
-        sheet.setAttribute("data-sheet-expanded", "");
-        return;
-    }
-    size(sheet, drag.peek, drag.chrome);
-    sheet.removeAttribute("data-sheet-expanded");
-    after(() => {
-        if (sheet.hasAttribute("data-sheet-expanded")) {
-            return;
-        }
-        // Back to its own size, so content that changes while it is open is measured as before.
-        for (const property of ["max-height", "height", "--note-sheet-body", "transition"]) {
-            sheet.style.removeProperty(property);
-        }
-    });
+    place(sheet, to);
+    after(() => sheet.style.removeProperty("transition"));
 }
 
 /** A drag that ends over a row is not a tap on the row. */

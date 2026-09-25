@@ -46,12 +46,14 @@ import type { HTMLAttributes } from "vue";
  * The padding then makes up only what the lift has not already cleared, so a phone with a home
  * indicator does not get the safe area twice.
  *
- * The body scrolls and is capped at 70vh, because a sheet that covers the screen is a page and the
- * point of one is that what it was opened from stays visible behind it. The cap is on the
+ * The body scrolls and the sheet shows at most 70% of the screen, because a sheet that covers the
+ * screen is a page and the point of one is that what it was opened from stays visible behind it. It
+ * is laid out taller than that, up to nearly the whole screen, and pushed down (`base.css`), so that
+ * pulling it up only moves it. The cap is on the
  * `ScrollArea`'s **viewport** and not on this box: a `100%` height resolves against nothing inside an
  * ancestor that only has a `max-height`, so a `ScrollArea` under one silently takes its content's
  * height and neither scrolls nor draws a bar. That is the house pattern — see `ContainerQuickPick`.
- * The cap is `--note-sheet-body` while the panel has been pulled taller than it opened.
+ * The cap is `--note-sheet-body`, from `base.css`.
  */
 defineProps<{
     open: boolean;
@@ -94,7 +96,7 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
                     {{ title }}
                 </DialogTitle>
                 <DialogDescription v-if="description" class="sr-only">{{ description }}</DialogDescription>
-                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[var(--note-sheet-body,70vh)]">
+                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[var(--note-sheet-body)]">
                     <slot />
                 </ScrollArea>
             </DialogContent>

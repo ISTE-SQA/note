@@ -749,11 +749,19 @@
     max-width: none !important;
     /*
      * A cap of its own, because the popper's `--reka-*-available-height` was measured for a box at a
-     * point and is meaningless once the box is at the bottom edge. 70vh for the reason the bottom
-     * sheet uses it: a panel that covers the screen is a page, and the point of one is that what it
-     * was opened from stays visible behind it.
+     * point and is meaningless once the box is at the bottom edge.
+     *
+     * **Laid out as tall as it can be, shown at 70%** (2026-09-25). The cap is nearly the whole
+     * screen, and `translate` pushes whatever is taller than 70% of it below the edge: a panel that
+     * covers the screen is a page, and the point of one is that what it was opened from stays
+     * visible behind it — until somebody pulls it up (`@note/ui/lib/sheet-drag`), which then only
+     * moves it. The list in it is its final height from the start, so its scrollbar never changes.
+     * `--note-sheet-body` is what a `ScrollArea` inside is bounded by: the cap less the padding and
+     * the handle.
      */
-    max-height: 70vh !important;
+    --note-sheet-max: calc(100dvh - var(--sheet-inset-bottom, 0px) - 1rem);
+    --note-sheet-body: calc(var(--note-sheet-max) - 3rem);
+    max-height: var(--note-sheet-max) !important;
     overflow-y: auto;
     overscroll-behavior: contain;
     border-radius: calc(var(--radius) + 6px) calc(var(--radius) + 6px) 0 0;
@@ -866,4 +874,41 @@
 [data-phone] .note-phone-sheet [data-slot$="menu-shortcut"],
 :host([data-phone]) .note-phone-sheet [data-slot$="menu-shortcut"] {
     display: none;
+}
+
+/*
+ * `BottomSheet` (`components/sheet`) takes the same shape as the menus above: as tall as its content,
+ * up to nearly the whole screen, pushed down to show at most 70% of it until it is pulled up.
+ * `--note-sheet-body` bounds its `ScrollArea`: the cap less the handle, a title and the bottom padding.
+ */
+
+[data-slot="bottom-sheet"] {
+    --note-sheet-body: calc(100dvh - var(--sheet-inset-bottom, 0px) - 5rem);
+    translate: 0 max(0px, calc(100% - 70vh));
+}
+
+/*
+ * The menus' peek, on the same terms — **except on a panel with a submenu open in it.** A translate (or
+ * a transform) makes an element the box its `position: fixed` descendants are placed in, and reka
+ * renders a submenu *inside* its parent's content: with the parent translated, "New…" was laid out and
+ * clipped inside the parent panel, under the parent's dim, and could be neither seen whole nor dragged.
+ * The parent sits at its full height behind the submenu's dim while one is open, which nobody sees.
+ * A panel that has been dragged is moved by `top` instead (`sheet-drag`), for the same reason.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet:not(:has(.note-phone-sheet)),
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet:not(:has(.note-phone-sheet)) {
+    translate: 0 max(0px, calc(100% - 70vh));
+}
+
+/*
+ * And no held animation on a panel with a submenu open in it, for the same reason. The entrance is a
+ * `transform` keyframe with `fill-mode: both` (above), and a transform held by a finished animation
+ * makes the panel the submenu's containing block just as a static one would: "New…" came out clipped
+ * to its parent's box — the bottom few rows of a list that was meant to rise over it (2026-09-25).
+ */
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet:has(.note-phone-sheet),
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet:has(.note-phone-sheet) {
+    animation: none !important;
 }

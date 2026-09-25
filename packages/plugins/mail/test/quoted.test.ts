@@ -184,6 +184,50 @@ describe("foldQuotedHtml", () => {
  * quietly broken in two places (a trailing `<br>` after "wrote:", and German word order).
  */
 describe("foldQuotedHtml without any client's own markup", () => {
+    // Exchange's plain-text-to-HTML conversion: one `<div class="PlainText">`, a `<br>` and a source
+    // newline after every line, and the quote as `&gt; ` text — its attribution and headers inside it.
+    const plainText = (quote: string[]) =>
+        '<div class="BodyFragment"><div class="PlainText"><br>\n' +
+        "If you want I also have the hi-res version. <br>\n—<br>\nBen<br>\nGERMANY<br>\n<br>\n" +
+        quote.map((line) => `${line}<br>\n`).join("") +
+        "<br>\n</div></div>";
+
+    it("folds a quote converted from plain text, from its quoted attribution", () => {
+        const result = foldQuotedHtml(
+            plainText([
+                "&gt; On 24. Sep 2026, at 11:05, Krieger, Niklas &lt;niklas@note.test&gt; wrote:",
+                "&gt; <br>\n&gt; see the board",
+                "&gt; From: Krieger, Niklas",
+                "&gt; Sent: Wednesday, September 23, 2026 12:29:37 PM",
+                "&gt; To: Ben",
+                "&gt; Subject: Re: Retreat",
+                "&gt; &gt; A long line the converter wrapped in the\nsource, which is still one quoted line."
+            ])
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("If you want I also have the hi-res version. — Ben GERMANY");
+        expect(folded(result.html).startsWith("> On 24. Sep 2026")).toBe(true);
+    });
+
+    it("folds a quote converted from plain text that has no header block in it", () => {
+        const result = foldQuotedHtml(
+            plainText(["&gt; On 24. Sep 2026, at 11:05, Niklas wrote:", "&gt; see the board"])
+        );
+        expect(result.quoted).toBe(true);
+        expect(shown(result.html)).toBe("If you want I also have the hi-res version. — Ben GERMANY");
+    });
+
+    it("keeps an Outlook fold at its header block when the original under it quotes with >", () => {
+        const result = foldQuotedHtml(
+            "<div>Best, Anna</div>" +
+                '<div id="mail-editor-reference-message-container"><hr>' +
+                '<div id="divRplyFwdMsg"><b>From:</b> Ben<br><b>Sent:</b> Monday<br><b>To:</b> Anna<br><b>Subject:</b> Re: Retreat</div>' +
+                "Hallo Anna,<br>\nwir machen uns Gedanken.<br>\nBen<br>\n&gt; On 5. Aug 2026, at 10:21, Anna wrote:<br>\n&gt; Themen?<br>\n</div>"
+        );
+        expect(shown(result.html)).toBe("Best, Anna");
+        expect(folded(result.html)).toContain("wir machen uns Gedanken.");
+    });
+
     it("folds on an attribution that ends in a line break, as Gmail writes it", () => {
         const result = foldQuotedHtml(
             "<div>Thursday works for me.</div>" +
@@ -313,6 +357,60 @@ describe("foldQuotedHtml without any client's own markup", () => {
 });
 
 describe("splitQuoted", () => {
+    it("folds an Outlook reply from its separator, over the unquoted original under it", () => {
+        const { said, quoted } = splitQuoted(
+            [
+                "Dann lass uns das doch gemeinsam machen!",
+                "",
+                "MfG Anna",
+                "",
+                "Visit us online:",
+                "",
+                "\u00a0",
+                "",
+                "-----Ursprüngliche Nachricht-----",
+                "Von: Steffen Maier <steffen@example.test> ",
+                "Gesendet: Mittwoch, 23. September 2026 06:54",
+                "An: Weber, Anna <anna@example.test>",
+                "Betreff: Re: Kurzes Update",
+                "",
+                "Sollen wir den Weg gehen?",
+                "",
+                "Am 27.08.26 um 02:06 schrieb Weber, Anna:",
+                "> Hallo,",
+                "",
+                "--",
+                "Universität Stuttgart"
+            ].join("\n")
+        );
+        expect(said).toBe("Dann lass uns das doch gemeinsam machen!\n\nMfG Anna\n\nVisit us online:");
+        expect(quoted.startsWith("-----Ursprüngliche Nachricht-----")).toBe(true);
+        expect(quoted).toContain("Sollen wir den Weg gehen?");
+    });
+
+    it("folds an Outlook header block that has only a rule over it", () => {
+        const { said, quoted } = splitQuoted(
+            [
+                "Sounds good.",
+                "",
+                "________________________________",
+                "From: Bob <bob@note.test>",
+                "Sent: Tuesday",
+                "To: Alice",
+                "Subject: Lunch",
+                "",
+                "12:30?"
+            ].join("\n")
+        );
+        expect(said).toBe("Sounds good.");
+        expect(quoted.startsWith("________________________________\nFrom: Bob")).toBe(true);
+    });
+
+    it("does not take a lone From: line in the text for a header block", () => {
+        const body = "Kurz:\n\nVon: Anna kam nichts.\nAlles gut.";
+        expect(splitQuoted(body)).toEqual({ said: body, quoted: "" });
+    });
+
     it("folds a quote that has the writer's signature under it", () => {
         const { said, quoted } = splitQuoted(
             "Sollen wir den Weg gehen?\n\nViele Grüße\nSteffen\n\nAm 27.08.26 um 02:06 schrieb Weber, Anna:\n> Hallo,\n>\n> wie wäre es?\n>\n-- \nUniversität Stuttgart\nTel +49 711 000"

@@ -1098,7 +1098,6 @@ const readingRow = computed(
 );
 /** …falling back to what the row said when it was clicked, for a conversation that is not a row here. */
 const readingSubject = computed(() => readingRow.value?.subject ?? selectedSubject.value);
-const readingCount = computed(() => readingRow.value?.count ?? 0);
 
 /**
  * What is being read is not a row: read the row that holds it.
@@ -1863,12 +1862,6 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 <span class="min-w-0 flex-1 truncate font-semibold" :data-tip="readingSubject">{{
                     readingSubject
                 }}</span>
-                <span
-                    v-if="readingCount > 1"
-                    class="flex-none rounded-full bg-muted px-[0.4rem] py-[0.0625rem] text-[0.6875rem] whitespace-nowrap text-muted-foreground"
-                >
-                    {{ readingCount }} messages
-                </span>
                 <Button
                     :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
                     variant="ghost"

@@ -89,7 +89,10 @@ const WROTE =
 
 /** Whether one line is an attribution. See {@link SEPARATOR}. */
 function isAttribution(line: string): boolean {
-    const text = line.trim().replace(/^[>*_\s]+/, "").trimEnd();
+    const text = line
+        .trim()
+        .replace(/^[>*_\s]+/, "")
+        .trimEnd();
     return SEPARATOR.test(text) || (text.endsWith(":") && OPENER.test(text) && WROTE.test(text));
 }
 
@@ -149,10 +152,47 @@ function isHeaderBlock(element: Element): boolean {
     for (const row of lines(element).split("\n")) {
         const key = QUOTED_HEADER.exec(row)?.[0];
         if (key) {
-            keys.add(key.trim().replace(/[*>\s:]/g, "").toLowerCase());
+            keys.add(
+                key
+                    .trim()
+                    .replace(/[*>\s:]/g, "")
+                    .toLowerCase()
+            );
         }
     }
     return keys.size >= 3 && (keys.has("from") || keys.has("von"));
+}
+
+/** Whether some text is nothing but lines quoted with `>` (and blank ones), with at least one of them. */
+function isTextQuote(text: string): boolean {
+    const written = text.split("\n").filter((line) => line.trim().length > 0);
+    return written.length > 0 && written.every(isQuote);
+}
+
+/**
+ * A quote written as **text** inside the HTML: the `> ` lines a plain-text mail quotes with, closing
+ * an element that has something of its own above them.
+ *
+ * This is what a server's plain-text-to-HTML conversion sends (Exchange's `<div class="PlainText">`):
+ * no `blockquote`, no client marker, and the attribution — `> On 24. Sep 2026, at 11:05, Bob wrote:` —
+ * quoted itself, so it is neither the element's last line nor a line of its own. It is the same tail
+ * {@link splitQuoted} folds in a plain-text mail, and it is read the same way: from the end, so that
+ * answers written between quoted lines stay open.
+ */
+function textQuoteMarker(body: HTMLElement): Element | undefined {
+    return deepest(body, endsWithTextQuote);
+}
+
+function endsWithTextQuote(element: Element): boolean {
+    if (!(element.textContent ?? "").includes(">")) {
+        return false;
+    }
+    const rows = lines(element).split("\n");
+    let index = rows.length;
+    while (index > 0 && (rows[index - 1].trim() === "" || isQuote(rows[index - 1]))) {
+        index -= 1;
+    }
+    return index > 0 && index < rows.length && rows.slice(index).some(isQuote);
 }
 
 /**
@@ -172,13 +212,80 @@ function deepest(body: HTMLElement, matches: (element: Element) => boolean): Ele
     return undefined;
 }
 
-/** An element's text with its `<br>`s as newlines, so a line-anchored rule can be asked about it. */
+/** The elements a browser starts a new line for, which the source's own newlines are not. */
+const BLOCKS = new Set([
+    "ADDRESS",
+    "BLOCKQUOTE",
+    "DD",
+    "DIV",
+    "DL",
+    "DT",
+    "FIGURE",
+    "FOOTER",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "HEADER",
+    "HR",
+    "LI",
+    "OL",
+    "P",
+    "PRE",
+    "SECTION",
+    "TABLE",
+    "TR",
+    "UL"
+]);
+
+/**
+ * A node's text as it reads on screen, one line per line: a `<br>` and the edge of a block break it,
+ * and a newline in the source does not.
+ *
+ * It was `textContent` with the `<br>`s replaced, which kept the source's newlines as lines of their
+ * own. Exchange's plain-text-to-HTML conversion writes `<br>` and then a newline after every line, so
+ * each line read as a blank one followed by the text — "the line after this break" was always empty,
+ * and neither the attribution nor the header block was ever found at a break to cut at — and a long
+ * line the converter wrapped in the source came out as two, the second without its `>`.
+ */
+function screenText(node: Node): string {
+    let out = "";
+    const breakLine = () => {
+        if (out.length > 0 && !out.endsWith("\n")) {
+            out += "\n";
+        }
+    };
+    const walk = (current: Node, pre: boolean) => {
+        if (current.nodeType === Node.TEXT_NODE) {
+            const text = (current.nodeValue ?? "").replace(/\r/g, "");
+            out += pre ? text : text.replace(/\n+/g, " ");
+            return;
+        }
+        const element = current.nodeType === Node.ELEMENT_NODE ? (current as Element) : undefined;
+        if (element?.tagName === "BR") {
+            out += "\n";
+            return;
+        }
+        const block = element !== undefined && BLOCKS.has(element.tagName);
+        if (block) {
+            breakLine();
+        }
+        for (const child of Array.from(current.childNodes)) {
+            walk(child, pre || element?.tagName === "PRE");
+        }
+        if (block) {
+            breakLine();
+        }
+    };
+    walk(node, false);
+    return out;
+}
+
+/** An element's text line by line, so a line-anchored rule can be asked about it. See {@link screenText}. */
 function lines(element: Element): string {
-    const clone = element.cloneNode(true) as Element;
-    for (const br of clone.querySelectorAll("br")) {
-        br.replaceWith(clone.ownerDocument.createTextNode("\n"));
-    }
-    return (clone.textContent ?? "").replace(/\r/g, "");
+    return screenText(element);
 }
 
 /**
@@ -250,11 +357,15 @@ function quoteMarker(body: HTMLElement): Element | undefined {
     const attribution = attributionMarker(body);
     const headers = headerBlockMarker(body);
     const general = earlier(earlier(attribution, headers), trailingQuote(body));
-    const found = earlier(client, general);
+    // Text quoting is the last resort, not a rule asked with the others: the element it lands on is
+    // any whose text *ends* in `>` lines, which is also the container around an Outlook header block
+    // whose original quotes that way — and as an ancestor it is "earlier" than the block it holds.
+    const text = earlier(client, general) ? undefined : textQuoteMarker(body);
+    const found = earlier(client, general) ?? text;
     // The two rules that read an element's *lines* can land on an element that is the message as
     // well as the trail. A client marker cannot: it is a wrapper the sender's client put round the
     // trail and nothing else, so it is taken as it stands.
-    return found && (found === attribution || found === headers) ? splitOffQuote(found) : found;
+    return found && (found === attribution || found === headers || found === text) ? splitOffQuote(found) : found;
 }
 
 /**
@@ -303,6 +414,9 @@ function quoteBreak(marker: Element): ChildNode | undefined {
     if (breaks.length === 0) {
         return undefined;
     }
+    // Where a closing run of `>` lines starts, which in a plain-text conversion is where the quote does:
+    // its attribution and its header block are quoted too, so they are inside the run, not above it.
+    const quoted = breaks.findIndex((br) => isTextQuote(textAfter(marker, br)));
     if (isHeaderBlock(marker)) {
         // A header block runs from its first key to the end of the element — and that key may be the
         // third line of a `<div>` whose first two are a signature. When it is the *first* line there
@@ -311,7 +425,12 @@ function quoteBreak(marker: Element): ChildNode | undefined {
         if (QUOTED_HEADER.test(lines(marker).split("\n")[0] ?? "")) {
             return undefined;
         }
-        return breaks.find((br) => QUOTED_HEADER.test(firstLineAfter(marker, br)));
+        const header = breaks.findIndex((br) => QUOTED_HEADER.test(firstLineAfter(marker, br)));
+        const first = [quoted, header].filter((index) => index >= 0);
+        return first.length > 0 ? breaks[Math.min(...first)] : undefined;
+    }
+    if (quoted >= 0) {
+        return breaks[quoted];
     }
     // An attribution is the element's last line with words in it; the breaks below it are the blank
     // ones clients leave under it.
@@ -325,7 +444,7 @@ function quoteBreak(marker: Element): ChildNode | undefined {
     return undefined;
 }
 
-/** Everything after `node` and inside `within`, with `<br>`s as newlines. See {@link lines}. */
+/** Everything after `node` and inside `within`, line by line. See {@link screenText}. */
 function textAfter(within: Element, node: ChildNode): string {
     const last = within.lastChild;
     if (!last) {
@@ -334,11 +453,7 @@ function textAfter(within: Element, node: ChildNode): string {
     const range = within.ownerDocument.createRange();
     range.setStartAfter(node);
     range.setEndAfter(last);
-    const fragment = range.cloneContents();
-    for (const br of fragment.querySelectorAll("br")) {
-        br.replaceWith(within.ownerDocument.createTextNode("\n"));
-    }
-    return (fragment.textContent ?? "").replace(/\r/g, "");
+    return screenText(range.cloneContents());
 }
 
 /** The one line that starts directly after `node`. */
@@ -627,6 +742,57 @@ function signedBelowQuote(all: string[], end: number): number | undefined {
     return next < end && SIGNATURE.test(all[next]) ? last + 1 : undefined;
 }
 
+/** The first line of an unquoted header block: who the original was from. */
+const HEADER_FROM = /^(?:\*\*)?(?:from|von|de|van)(?:\*\*)?\s*:/i;
+/** The lines a header block must also have within a few lines of its `From:` to be one. */
+const HEADER_SENT = /^(?:\*\*)?(?:sent|date|gesendet|datum|envoyé|enviado|verzonden)(?:\*\*)?\s*:/i;
+const HEADER_SUBJECT = /^(?:\*\*)?(?:subject|betreff|objet|asunto|onderwerp)(?:\*\*)?\s*:/i;
+
+/** Whether the unquoted header block of an original starts at `index`: `From:`, then a date and a subject. */
+function headerBlockAt(all: string[], index: number): boolean {
+    if (!HEADER_FROM.test(all[index].trim())) {
+        return false;
+    }
+    const block = all.slice(index + 1, index + 6).map((line) => line.trim());
+    return block.some((line) => HEADER_SENT.test(line)) && block.some((line) => HEADER_SUBJECT.test(line));
+}
+
+/**
+ * Where an original sent **unquoted** under the reply starts, or `undefined`.
+ *
+ * Outlook and the corporate clients that copy it do not quote with `>`: under the reply they write
+ * `-----Original Message-----` (or only a rule), a `From:`/`Sent:`/`To:`/`Subject:` block, and the
+ * original as it was. The trailing-run search in {@link splitQuoted} cannot see that — it found the
+ * `>` quote the *original* carried further down and folded from there, leaving the whole previous
+ * mail open above the button. Everything under such a boundary is the conversation, whatever it
+ * holds, so the first one is where the fold starts. Taken only below something written, since a mail
+ * that is nothing but its original is a forward, and is shown as one.
+ */
+function originalBelow(all: string[]): { said: number; quoted: number } | undefined {
+    for (let index = 0; index < all.length; index += 1) {
+        const line = all[index];
+        if (isQuote(line) || !(SEPARATOR.test(line.trim()) || headerBlockAt(all, index))) {
+            continue;
+        }
+        // The rule a client draws over the header block goes with it; the blank lines above go to neither.
+        let quoted = index;
+        let said = index;
+        const blankAbove = () => {
+            while (said > 0 && all[said - 1].trim() === "") {
+                said -= 1;
+            }
+        };
+        blankAbove();
+        if (said > 0 && RULE.test(all[said - 1])) {
+            quoted = said - 1;
+            said = quoted;
+            blankAbove();
+        }
+        return said > 0 ? { said, quoted } : undefined;
+    }
+    return undefined;
+}
+
 /**
  * What a plain-text mail says, and what it quotes.
  *
@@ -643,6 +809,10 @@ function signedBelowQuote(all: string[], end: number): number | undefined {
  */
 export function splitQuoted(markdown: string): SplitBody {
     const all = markdown.split("\n");
+    const original = originalBelow(all);
+    if (original !== undefined) {
+        return { said: all.slice(0, original.said).join("\n"), quoted: all.slice(original.quoted).join("\n") };
+    }
     let start = all.length;
     // Trailing blank lines belong to whichever side ends up above them; they are not the trail.
     while (start > 0 && all[start - 1].trim() === "") {

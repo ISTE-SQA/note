@@ -7,6 +7,8 @@ import { embedNavigation } from "./embed-nav.js";
 import { embedResize } from "./embed-resize.js";
 import { embedSelection } from "./embed-select.js";
 import { formatBar } from "./format-bar.js";
+import { linkBar } from "./link-bar.js";
+import { listHang } from "./list-hang.js";
 import { livePreview } from "./live-preview.js";
 import { marginClick } from "./margin-click.js";
 import { scrollAnchor } from "./scroll-anchor.js";
@@ -132,6 +134,8 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         markdown({ extensions: noteMarkdownExtensions, codeLanguages: languages }),
         syntaxHighlighting(markdownHighlight),
         livePreview(options.embed ? { embed: options.embed } : {}),
+        listHang(),
+        linkBar(),
         embedSelection(),
         embedResize(),
         embedNavigation(),

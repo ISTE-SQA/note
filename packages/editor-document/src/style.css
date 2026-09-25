@@ -529,6 +529,25 @@
     border-color: var(--primary, currentColor);
 }
 
+/*
+ * A wrapped list item continues under its text (`list-hang.ts`): padded by the measured width of its
+ * prefix, and the first row pulled back by the same. Inside a quote, on top of the quote's padding.
+ * `text-indent` is inherited, so every inline-block inside the line — a widget, a badge — is reset,
+ * or its own first row would be pulled back too.
+ */
+.cm-note-host .cm-line.cm-note-list-hang {
+    padding-left: var(--cm-note-hang);
+    text-indent: calc(-1 * var(--cm-note-hang));
+}
+
+.cm-note-host .cm-line.cm-note-quote.cm-note-list-hang:not(.cm-note-quote-source) {
+    padding-left: calc(0.75rem + var(--cm-note-hang));
+}
+
+.cm-note-host .cm-line.cm-note-list-hang * {
+    text-indent: 0;
+}
+
 .cm-note-bullet {
     color: var(--muted-foreground, inherit);
     padding-right: 0.15em;
@@ -930,6 +949,29 @@ button.note-mention:hover {
 .cm-note-format-button.cm-note-format-on {
     background: var(--accent, rgb(0 0 0 / 6%));
     color: var(--foreground, inherit);
+}
+
+/*
+ * The link bar (`link-bar.ts`) wears the format bar's box; what it adds is the target, as text that
+ * is itself the link — cut short with an ellipsis, since a URL can be any length and the bar cannot.
+ */
+.cm-note-link-bar-url {
+    max-width: min(24rem, 60vw);
+    padding: 0 0.4rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--primary, inherit);
+    font-size: 0.8125rem;
+    text-decoration: none;
+}
+
+.cm-note-link-bar-url:hover {
+    text-decoration: underline;
+}
+
+a.cm-note-format-button {
+    color: var(--muted-foreground, inherit);
 }
 
 .cm-note-menu {

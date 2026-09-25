@@ -274,11 +274,11 @@ async function openFullSearch(): Promise<void> {
                 </ScrollArea>
 
                 <div
-                    class="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground select-none"
+                    class="note-key-hints flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground select-none"
                     aria-hidden="true"
                 >
-                    <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> open</span>
-                    <span>↑↓ move</span>
+                    <span class="note-key-hint flex items-center gap-1"><CornerDownLeft class="size-3" /> open</span>
+                    <span class="note-key-hint">↑↓ move</span>
                     <!--
                         Said where the results are, not in a banner somewhere else: an offline search
                         is over what this machine happens to hold (ADR 0044), so "nothing found" means

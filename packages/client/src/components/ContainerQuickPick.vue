@@ -625,7 +625,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
                         <span class="min-w-0 flex-1 truncate">
                             Use <span class="font-medium">“{{ currentName }}”</span>
                         </span>
-                        <CornerDownLeft v-if="chosen === 'use'" class="size-3.5 shrink-0 opacity-50" />
+                        <CornerDownLeft v-if="chosen === 'use'" class="note-key-hint size-3.5 shrink-0 opacity-50" />
                     </button>
                 </li>
 
@@ -716,7 +716,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
         </ScrollArea>
 
         <div
-            class="flex shrink-0 select-none items-center gap-3 border-t px-3 py-1.5 text-[0.6875rem] text-muted-foreground"
+            class="note-key-hint flex shrink-0 select-none items-center gap-3 border-t px-3 py-1.5 text-[0.6875rem] text-muted-foreground"
             aria-hidden="true"
         >
             <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> choose</span>

@@ -1139,7 +1139,7 @@ const outbound = computed(() => ({
                         stroke-linejoin="round"
                     />
                 </svg>
-                <span class="select-none">Correcting · Esc to cancel</span>
+                <span class="select-none">Correcting<span class="note-key-hint"> · Esc to cancel</span></span>
             </p>
 
             <div class="flex items-end gap-2">

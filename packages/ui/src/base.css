@@ -912,3 +912,22 @@
 :host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet:has(.note-phone-sheet) {
     animation: none !important;
 }
+
+/*
+ * **A keyboard hint is not shown on the phone** (2026-09-25). "⏎ choose · ↑↓ move · → open" under a
+ * list, "Esc to cancel" beside a box: on a phone there are no such keys, and the line is a row of
+ * instructions for a device nobody is holding. Put `note-key-hint` on the hint; the phone layout marks
+ * `<html>` and each plugin's host with `data-phone`, so one rule reaches the shell and every plugin.
+ */
+
+[data-phone] .note-key-hint,
+:host([data-phone]) .note-key-hint {
+    display: none !important;
+}
+
+/* A bar of hints (`note-key-hints`) goes with them when nothing else is in it, rather than staying as an empty strip. */
+
+[data-phone] .note-key-hints:not(:has(> :not(.note-key-hint))),
+:host([data-phone]) .note-key-hints:not(:has(> :not(.note-key-hint))) {
+    display: none !important;
+}

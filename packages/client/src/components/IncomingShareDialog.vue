@@ -20,9 +20,8 @@ import { toast } from "vue-sonner";
  * The app hands the shell what was shared (`lib/native-share.ts`); this shows it and asks one
  * question, *where*, with the picker the rest of the shell uses to choose a container — narrowed to
  * the types that declare they take a share (the manifest's `share`) and loaded an `acceptShare` to do
- * it. What happens then is the chosen type's business and is said above the list, in its own words:
- * a page adds it at the end, a folder saves the files and makes a page of the text, a room and a mail
- * account start a **draft** — nothing here sends anything. The result opens, so the person sees
+ * it. What happens then is the chosen type's business: a page adds it at the end, a folder saves
+ * the files and makes a page of the text, a room and a mail account start a **draft** — nothing here sends anything. The result opens, so the person sees
  * where it went and can carry on there.
  *
  * Closing the panel without choosing drops the share, and the app deletes its copy of the files.
@@ -135,11 +134,6 @@ onBeforeUnmount(() => stop?.());
                 have loaded.
             </p>
             <template v-else>
-                <ul class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <li v-for="target in targets" :key="target.type">
-                        <span class="font-medium text-foreground">{{ target.name }}</span> — {{ target.label }}
-                    </li>
-                </ul>
                 <div v-if="placing" class="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                     <LoaderCircle class="size-4 animate-spin" />
                     Saving…

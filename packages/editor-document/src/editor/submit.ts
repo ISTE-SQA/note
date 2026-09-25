@@ -1,7 +1,7 @@
 import { completionStatus } from "@codemirror/autocomplete";
 import { insertNewlineAndIndent } from "@codemirror/commands";
 import { Prec, type Extension } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 
 /**
  * Enter sends; Shift-Enter starts a line.
@@ -45,15 +45,24 @@ import { keymap } from "@codemirror/view";
  * and Return: nothing sent at 0ms, sent at 100ms. It is exactly the sort of failure that looks like a
  * flaky server. `view.state` is the authority at the instant the key is pressed, so that is what is
  * handed over.
+ *
+ * **Not on the phone** (2026-09-25). A phone's keyboard has one key where a desk has two: there is no
+ * Shift-Return to reach for, so a composer that sent on Return was a composer in which nobody could
+ * start a second line — and a thumb that meant "new line" posted half a message. On the phone shell
+ * Return is a line break like on a page, the keyboard is asked to label it as one (`enterkeyhint`),
+ * and the send button is the only way out, which is what every chat app on a phone does. Asked at
+ * the keystroke rather than when the editor is built: the shell becomes the phone's and stops being
+ * it as a browser window is resized, and the composer outlives that.
  */
 export function sendOnEnter(send: (text: string) => void): Extension {
     return [
+        EditorView.contentAttributes.of(() => ({ enterkeyhint: phoneShell() ? "enter" : "send" })),
         Prec.highest(
             keymap.of([
                 {
                     key: "Enter",
                     run: (view) => {
-                        if (completionStatus(view.state) === "active") {
+                        if (completionStatus(view.state) === "active" || phoneShell()) {
                             return false;
                         }
                         send(view.state.doc.toString());
@@ -64,6 +73,14 @@ export function sendOnEnter(send: (text: string) => void): Extension {
         ),
         Prec.high(keymap.of([{ key: "Shift-Enter", run: insertNewlineAndIndent }]))
     ];
+}
+
+/**
+ * Whether the shell is the phone's (ADR 0210). The shell marks `<html>` with `data-phone` while it is;
+ * a composer is in a plugin's shadow root, but the document it is in is the shell's.
+ */
+function phoneShell(): boolean {
+    return typeof document !== "undefined" && document.documentElement.hasAttribute("data-phone");
 }
 
 /**

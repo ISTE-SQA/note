@@ -71,6 +71,8 @@ import type {
     PluginContext,
     PluginLogger,
     SettingsApi,
+    SharedContent,
+    ShareResult,
     UiApi
 } from "@note/plugin-api";
 import { DEFAULT_EXPORT_MIME_TYPE, defaultExportOffers } from "@note/protocol";
@@ -2047,6 +2049,49 @@ const openContainerContext: ContainerContextFactory = async ({ pluginId, contain
  * Because the shell is not a rendered container instance, a capability invoked through this one must
  * carry its target as `containerId` in the arguments — that is the only thing `invoke` routes on.
  */
+/** A type something shared from another app can be placed in, and how the share dialog offers it. */
+export interface ShareTargetType {
+    type: string;
+    /** The type's own name, "Document". */
+    name: string;
+    label: string;
+    accepts: ("text" | "files")[];
+}
+
+/**
+ * The types that take a share (the manifest's `share`) **and** whose plugin loaded with an
+ * `acceptShare` to do it — a declaration with nothing behind it would be a row that fails when tapped.
+ */
+export function shareTargetTypes(): ShareTargetType[] {
+    return [...byContainerType.values()].flatMap((entry) =>
+        entry.manifest?.share && entry.impl.acceptShare
+            ? [
+                  {
+                      type: entry.type,
+                      name: entry.manifest.name,
+                      label: entry.manifest.share.label,
+                      accepts: entry.manifest.share.accepts
+                  }
+              ]
+            : []
+    );
+}
+
+/** Places a share in a container, through its type's `acceptShare`, on a context nothing mounts. */
+export async function placeShare(containerId: string, content: SharedContent): Promise<ShareResult> {
+    const container = await ensureContainer(containerId);
+    const entry = containerTypeFor(container.type);
+    if (!entry?.impl.acceptShare) {
+        throw new Error("That cannot take what was shared.");
+    }
+    const { ctx, dispose } = await openContainerContext({ pluginId: entry.pluginId, containerId });
+    try {
+        return (await entry.impl.acceptShare(content, ctx)) ?? { open: containerId };
+    } finally {
+        dispose();
+    }
+}
+
 export const shellCapabilities: CapabilityRegistry = createCapabilityRegistry(
     { pluginId: "shell" },
     openContainerContext,

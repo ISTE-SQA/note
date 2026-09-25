@@ -146,6 +146,19 @@ export const containerExportDeclarationSchema = z.discriminatedUnion("from", [
 
 export type ContainerExportDeclaration = z.infer<typeof containerExportDeclarationSchema>;
 
+/**
+ * What a type does with something **shared into Note** from another app (the Android share sheet) —
+ * see `containerTypeManifestSchema.share`.
+ */
+export const containerShareDeclarationSchema = z.object({
+    /** What it takes: text (and links, which arrive as text), files, or both. */
+    accepts: z.array(z.enum(["text", "files"])).min(1),
+    /** What choosing it does, as the share dialog says it: "Add to the document", "New message". */
+    label: z.string().min(1).max(80)
+});
+
+export type ContainerShareDeclaration = z.infer<typeof containerShareDeclarationSchema>;
+
 export const containerTypeManifestSchema = z.object({
     type: z
         .string()
@@ -404,7 +417,16 @@ export const containerTypeManifestSchema = z.object({
      * Everything not declared here goes to the render service as it always did — a picture or a print
      * of `toExportable`, or a format only a browser can lay out.
      */
-    exports: z.array(containerExportDeclarationSchema).default([])
+    exports: z.array(containerExportDeclarationSchema).default([]),
+    /**
+     * Whether a container of this type can be where a share lands (2026-09-25), and with what.
+     *
+     * Declared so the share dialog can offer exactly the containers that take what was shared without
+     * loading every plugin to ask; the placing itself is the type's `acceptShare`, in its plugin. It
+     * never sends anything: a share into a room or a mail account is a **draft**, which the person
+     * then sends — the same line the agent is held to (CLAUDE.md §4.5), for the same reason.
+     */
+    share: containerShareDeclarationSchema.optional()
 });
 
 export type ContainerTypeManifest = z.infer<typeof containerTypeManifestSchema>;

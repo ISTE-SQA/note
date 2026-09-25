@@ -92,6 +92,7 @@ export {
 export { inLiteral } from "./editor/emoji-complete.js";
 export { matchMentions, mentionCompletions, mentions, type Mentionable } from "./editor/mention-complete.js";
 export { CONTENT, documentText } from "./editor/collab.js";
+export { writeShared } from "./share.js";
 export { peerColorClass, presenceCarets } from "./editor/presence.js";
 /**
  * The origin for a write that is setting a document up rather than changing it — making the text

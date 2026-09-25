@@ -85,6 +85,10 @@ adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
 6. **Notifications.** Need Firebase (below). With it, a workflow's notify step reaches the phone with
    the app closed; reading it on the desktop takes it off the phone.
 
+7. **Sharing into Note.** Share a link, a picture or a few files from another app and pick Note:
+   the "Save to Note" panel asks where it goes (ADR 0218). A share can also be sent from adb:
+   `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "hello" org.note.android/.MainActivity`.
+
 The Node's own log is inside the app's data:
 
 ```

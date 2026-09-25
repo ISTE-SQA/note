@@ -8,4 +8,5 @@
     <string name="confirm_server_title">Connect to a different server?</string>
     <string name="confirm_server_connect">Connect</string>
     <string name="cancel">Cancel</string>
+    <string name="share_label">Note</string>
 </resources>

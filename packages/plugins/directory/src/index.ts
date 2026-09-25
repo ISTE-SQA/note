@@ -1,4 +1,5 @@
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { DOCUMENT_CONTENT, type ContainerTypeImpl, type NotePlugin, type SharedContent } from "@note/plugin-api";
+import type { ContainerContext, ShareResult } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
 import DirectoryView from "./views/DirectoryView.vue";
@@ -37,6 +38,8 @@ const directory: ContainerTypeImpl = {
         return children.map((child) => child.title.trim() || "Untitled").join("\n");
     },
 
+    acceptShare: saveShared,
+
     actions: [
         {
             id: "directory.newDirectory",
@@ -52,6 +55,45 @@ const directory: ContainerTypeImpl = {
         }
     ]
 };
+
+/**
+ * Something shared from another app, saved in this directory: each file as a file container, and the
+ * text — a link, a quote, a note to self — as a new page titled by the sharing app's subject or by its
+ * own first line. Opens the page if one was made, and the directory otherwise.
+ */
+async function saveShared(content: SharedContent, ctx: ContainerContext): Promise<ShareResult> {
+    const into = ctx.containerId;
+    if (content.files.length > 0) {
+        const capability = await ctx.capabilities.get("file.create");
+        if (!capability) {
+            throw new Error("No installed plugin can store a file.");
+        }
+        for (const file of content.files) {
+            await capability.invoke({
+                containerId: into,
+                parentId: into,
+                name: file.name,
+                type: file.type,
+                bytes: file
+            });
+        }
+    }
+    const text = content.text.trim();
+    if (!text) {
+        return { open: into };
+    }
+    const firstLine = text
+        .split("\n", 1)[0]!
+        .replace(/^#+\s*/, "")
+        .trim();
+    const title = (content.subject?.trim() || firstLine || "Shared").slice(0, 80);
+    const page = await ctx.containers.create({ type: "document", parentId: into, title });
+    const handle = await ctx.document(page.id);
+    await handle.ready;
+    handle.doc.getText(DOCUMENT_CONTENT).insert(0, `${text}\n`);
+    handle.doc.commit();
+    return { open: page.id };
+}
 
 const plugin: NotePlugin = {
     // Taken from the manifest rather than repeated: the loader refuses a plugin whose module id and

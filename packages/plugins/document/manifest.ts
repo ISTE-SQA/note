@@ -56,6 +56,8 @@ export const manifest = {
              * document, it is a part of this one.
              */
             openCapture: true,
+            // Shared from another app: text as a paragraph at the end, files as embeds under it.
+            share: { accepts: ["text", "files"], label: "Add to the end" },
             capabilities: [],
             crdt: { schema: "document@1" },
             agentSchema: {

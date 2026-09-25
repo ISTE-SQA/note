@@ -2,7 +2,7 @@ import DocumentExport from "./views/DocumentExport.vue";
 import DocumentView from "./views/DocumentView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
-import { documentText } from "@note/editor-document";
+import { documentText, writeShared } from "@note/editor-document";
 import { editorFor, selectWhenReady } from "./lib/editors";
 import { findInSource, isSourceRange, searchDocument } from "./lib/find";
 import { locateInSource } from "./lib/locate";
@@ -152,6 +152,12 @@ const document: ContainerTypeImpl = {
      * alone and offer a split from the border only.
      */
     acceptsEmbeds: true,
+
+    /** Something shared from another app goes at the end of the page, files as embeds (`writeShared`). */
+    async acceptShare(content, ctx) {
+        await writeShared(ctx, ctx.containerId, content);
+        return { open: ctx.containerId };
+    },
 
     /**
      * The text projection (§5) — for the search index, the agent, and export.

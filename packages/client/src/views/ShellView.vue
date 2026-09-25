@@ -8,6 +8,7 @@ import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import ShareDialog from "@/components/ShareDialog.vue";
+import IncomingShareDialog from "@/components/IncomingShareDialog.vue";
 import { connection } from "@/lib/connection";
 import { openContainer } from "@/components/search/navigate";
 import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
@@ -283,4 +284,6 @@ watch(
          row, a tab) and a dialog owned by a row would be unmounted the moment the virtual list
          scrolled that row out of the window. -->
     <ShareDialog />
+    <!-- What another app shared into this one (the Android share sheet): where it should go. -->
+    <IncomingShareDialog />
 </template>

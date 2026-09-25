@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
         })
 
         pendingActivation = intent?.getStringExtra(Notifier.EXTRA_ID)
+        intent?.let { receiveShare(it) }
         unlisten = NodeHost.listen(::fromNode)
         NodeHost.start(this)
         lifecycleScope.launch {
@@ -188,6 +189,84 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(Notifier.EXTRA_ID)?.let { activate(it) }
+        receiveShare(intent)
+    }
+
+    /**
+     * Something another app shared with this one — text, a link, pictures, files.
+     *
+     * A `content://` stream is readable by this activity for as long as it has the intent and by
+     * nothing else, so each one is copied into the cache now, one directory per share, and the Node is
+     * told what was copied. It holds the share until the shell has placed it, serves the files to the
+     * page, and deletes the directory after (`packages/desktop/src/android/share.ts`). The copying is
+     * off the main thread; a share of a few large videos is the case that would otherwise freeze the
+     * window it is arriving in.
+     */
+    private fun receiveShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) {
+            return
+        }
+        // Consumed: a configuration change re-delivers the same intent to `onCreate`.
+        setIntent(Intent(intent).setAction(Intent.ACTION_MAIN))
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+        val uris = mutableListOf<Uri>()
+        intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(uris::add) }
+        if (uris.isEmpty()) {
+            if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let(uris::addAll)
+            } else {
+                @Suppress("DEPRECATION")
+                (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)?.let(uris::add)
+            }
+        }
+        val id = java.util.UUID.randomUUID().toString()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val folder = java.io.File(cacheDir, "shared/$id").apply { mkdirs() }
+            val files = org.json.JSONArray()
+            uris.distinct().forEachIndexed { index, uri ->
+                runCatching {
+                    val (name, size) = describe(uri)
+                    val type = contentResolver.getType(uri) ?: "application/octet-stream"
+                    val target = java.io.File(folder, "$index-${name.replace(Regex("[/\\\u0000]"), "_")}")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: return@runCatching
+                    files.put(
+                        JSONObject()
+                            .put("path", target.absolutePath)
+                            .put("name", name)
+                            .put("type", type)
+                            .put("size", if (size >= 0) size else target.length())
+                    )
+                }
+            }
+            val share = JSONObject().put("id", id).put("files", files)
+            text?.let { share.put("text", it) }
+            subject?.let { share.put("subject", it) }
+            // A share is often what started the app, and `send` before the Node is up goes nowhere.
+            NodeHost.awaitReady(120_000) ?: return@launch
+            NodeHost.send(JSONObject().put("type", "share").put("share", share))
+        }
+    }
+
+    /** The name and size a content provider gives a stream, where it gives them. */
+    private fun describe(uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment?.substringAfterLast('/') ?: "shared file"
+        var size = -1L
+        runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getString(0)?.let { name = it }
+                        if (!cursor.isNull(1)) {
+                            size = cursor.getLong(1)
+                        }
+                    }
+                }
+        }
+        return name to size
     }
 
     override fun onStart() {

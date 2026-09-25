@@ -4,7 +4,7 @@ import MailBodyOnly from "./views/MailMessage.vue";
 import MailDraftView from "./views/MailDraftView.vue";
 import MailList from "./views/MailList.vue";
 import MailThread from "./views/MailThread.vue";
-import { readDraft } from "./lib/draft";
+import { draftConfig, readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
 import { roleOf } from "./lib/folders";
 import { searchContacts, sendInvitation } from "./lib/contacts";
@@ -19,7 +19,8 @@ import type {
     NotePlugin,
     SearchScope
 } from "@note/plugin-api";
-import { CONTENT } from "@note/editor-document";
+import { CONTENT, writeShared } from "@note/editor-document";
+import { everyChild } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -87,6 +88,39 @@ const account: ContainerTypeImpl = {
     type: "mail-account",
     render(): Component {
         return MailAccount;
+    },
+
+    /**
+     * Something shared from another app becomes a **new message** in this account's drafts: the
+     * sharing app's subject as the subject, the text as the body, each file embedded — which a send
+     * exports as an attachment. Nobody is addressed and nothing is sent; the draft opens for that.
+     */
+    async acceptShare(content, ctx) {
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        const drafts = children.find((child) => child.type === "mail-folder" && roleOf(child) === "drafts");
+        if (!drafts) {
+            throw new Error("This account has no drafts folder to put a new message in.");
+        }
+        const subject = content.subject?.trim() ?? "";
+        const draft = await ctx.containers.create({
+            type: "mail-draft",
+            parentId: drafts.id,
+            title: subject || "New message",
+            config: draftConfig({
+                mode: "new",
+                to: [],
+                cc: [],
+                subject,
+                inReplyTo: "",
+                references: [],
+                answering: null,
+                attachmentIds: []
+            })
+        });
+        // The subject is the subject here, so it is not also the body's first line.
+        const text = subject && content.text.startsWith(subject) ? content.text.slice(subject.length) : content.text;
+        await writeShared(ctx, draft.id, { ...content, text });
+        return { open: draft.id };
     },
     /**
      * The folder list, each marked with what the server declares it is for.

@@ -177,6 +177,20 @@ export interface EmbedShape {
     keepsAspect?: boolean;
 }
 
+/** Something shared into Note from another app, as a type's `acceptShare` receives it. */
+export interface SharedContent {
+    /** The text, with the sharing app's subject above it where it gave one. May be empty. */
+    text: string;
+    /** The sharing app's subject on its own — a page's title, a mail's subject. */
+    subject?: string;
+    files: File[];
+}
+
+/** Where the share can be seen now, which the shell opens. */
+export interface ShareResult {
+    open?: string;
+}
+
 export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNavigation {
     type: string;
     /**
@@ -288,6 +302,12 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * two people's work.
      */
     acceptsEmbeds?: boolean;
+    /**
+     * Places something shared into Note from another app in this container — the half of the
+     * manifest's `share` declaration that does the work. Called headless, with a context on the chosen
+     * container; answers the container to open, which may be one it made (a draft, a new page).
+     */
+    acceptShare?(content: SharedContent, ctx: ContainerContext): Promise<ShareResult | void>;
     /**
      * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
      * account must not block on fetching every folder. Omitted when SQL children are the whole story,

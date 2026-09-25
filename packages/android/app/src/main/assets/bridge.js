@@ -116,6 +116,11 @@
         info: () => invoke("info"),
         server: () => invoke("server"),
         onServerChanged: (listener) => on("note:server-changed", (online) => listener(Boolean(online))),
+        // What another app shared into this one: what is waiting, that it has been placed, and a
+        // share arriving while the shell is open (`packages/desktop/src/android/share.ts`).
+        shares: () => invoke("shares"),
+        shareDone: (id) => invoke("share-done", String(id)),
+        onShare: (listener) => on("note:share", () => listener()),
         // Whether this phone is registered for pushed notifications, for Settings (ADR 0211).
         push: () => invoke("push"),
         onBack: (listener) => {

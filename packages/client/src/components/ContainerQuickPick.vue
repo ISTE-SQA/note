@@ -84,6 +84,13 @@ onMounted(() => {
 
 onBeforeUnmount(() => controller.dispose());
 
+// And kept so: a caller whose list is the loaded plugins' (the share dialog's) grows it as each plugin
+// arrives, and a filter copied once at mount searched only the types that had loaded by then.
+watch(
+    () => (props.types ?? []).join(","),
+    () => (controller.filters.types = [...(props.types ?? [])])
+);
+
 // The index is asked about the words only. Whether a hit is *here* is decided below, from the path it
 // comes back with, so that one query answers both halves of the list.
 watch(query, (value) => (controller.term.value = value));

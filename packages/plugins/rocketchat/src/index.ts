@@ -10,9 +10,11 @@ import { readMessage, readRoom, speakerName } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
 import { startPresence } from "./lib/presence";
 import { manifest } from "../manifest.js";
-import { CONTENT } from "@note/editor-document";
+import { CONTENT, writeShared } from "@note/editor-document";
+import { createDraft, listDrafts, readSending } from "./lib/draft";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -152,6 +154,33 @@ const channel: ContainerTypeImpl = {
     type: "rocketchat-channel",
     render(): Component {
         return Conversation;
+    },
+
+    /**
+     * Something shared from another app becomes a **draft** in this room — the text, and each file
+     * embedded, uploaded with the message when it goes — and the room opens with it in the box. The
+     * send button is the person's.
+     *
+     * An empty draft the room already has is used rather than a second one made: the composer makes
+     * one the moment it is tapped, and it is the draft the box is showing, so the share lands where
+     * the person will look. The room is what opens, not the draft on its own, which has no
+     * conversation around it.
+     */
+    async acceptShare(content, ctx) {
+        const room = ctx.containerId;
+        const unsent = (await listDrafts(ctx, room, "")).filter((candidate) => !readSending(candidate));
+        let draft: Container | undefined;
+        for (const candidate of unsent) {
+            const handle = await ctx.document(candidate.id);
+            await handle.ready;
+            if (handle.doc.getText(CONTENT).toString().trim() === "") {
+                draft = candidate;
+                break;
+            }
+        }
+        draft ??= await createDraft(ctx, room, "");
+        await writeShared(ctx, draft.id, content);
+        return { open: room };
     },
     /**
      * The same, one level in: a message found by searching **this room** scrolls the transcript

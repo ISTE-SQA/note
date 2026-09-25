@@ -293,6 +293,9 @@ export const manifest = {
         },
         {
             type: "rocketchat-channel",
+            // Shared from another app: a draft in the room, with the text and the files in it, which the
+            // person reads over and sends. Never sent from here (CLAUDE.md §4.5).
+            share: { accepts: ["text", "files"], label: "Write a message" },
             // The server names the room. The mirror writes **the title and the icon** back whenever either
             // differs from upstream, so both halves of the appearance dialog were undone by the next sync.
             derived: true,

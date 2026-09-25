@@ -25,6 +25,7 @@ import type { SecretBox } from "../session.js";
 import { nativeContract } from "../shell-source.js";
 import { verifiedConnector } from "../tls/verify.js";
 import { HeadlessWindow } from "./headless.js";
+import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
 
 /**
  * The Android app's Node (ADR 0211).
@@ -65,6 +66,7 @@ type Command =
     | { type: "foreground"; value: boolean }
     | { type: "pass"; id: string; budgetMs: number }
     | { type: "notification-activated"; id: string }
+    | { type: "share"; share: unknown }
     | { type: "answer"; id: string; value: unknown }
     | { type: "resume" }
     | { type: "vpn-idle" }
@@ -223,6 +225,12 @@ async function main(): Promise<void> {
             }
             case "push":
                 return push.status();
+            // What another app shared into this one (`share.ts`), and the shell saying it is placed.
+            case "shares":
+                return listShares();
+            case "share-done":
+                await finishShare(payload);
+                return null;
             default:
                 return { ok: false, message: "This app cannot do that." };
         }
@@ -244,6 +252,9 @@ async function main(): Promise<void> {
                 listeners.delete(response);
             });
             return true;
+        }
+        if (url.pathname.startsWith("/__native/share/") && request.method === "GET") {
+            return serveShare(url.pathname, response);
         }
         if (url.pathname === "/__native/invoke" && request.method === "POST") {
             const chunks: Buffer[] = [];
@@ -381,6 +392,11 @@ async function main(): Promise<void> {
                 break;
             case "notification-activated":
                 broadcast("note:notification-activated", command.id);
+                break;
+            case "share":
+                if (receiveShare(command.share)) {
+                    broadcast("note:share");
+                }
                 break;
             case "answer":
                 asked.get(command.id)?.(command.value);

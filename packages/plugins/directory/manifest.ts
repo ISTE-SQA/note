@@ -34,6 +34,8 @@ export const manifest = {
             // asked for. It is a claim about the gesture, not about whether there is anything to
             // see — double-clicking one opens the listing, which is what `render` draws.
             structural: true,
+            // Shared from another app: each file as a file here, and text as a new page.
+            share: { accepts: ["text", "files"], label: "Save here" },
             capabilities: [],
             // A directory has no state beyond its row, so there is no `crdt` section: the children
             // are real containers and the tree is the platform's, not this plugin's.

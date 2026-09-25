@@ -215,6 +215,9 @@ run: there is no such operation, in a graph or anywhere else.`
     containerTypes: [
         {
             type: "mail-account",
+            // Shared from another app: a new message in this account's drafts, the files attached,
+            // which the person addresses and sends. Never sent from here (CLAUDE.md §4.5).
+            share: { accepts: ["text", "files"], label: "New message" },
             // Its text is the folder list — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,

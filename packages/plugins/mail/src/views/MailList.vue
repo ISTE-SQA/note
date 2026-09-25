@@ -647,11 +647,19 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
             }
             collected.push(...got.rows);
             cursor = got.after;
-            rows.value = [...collected];
+            /*
+             * A quiet reload swaps the rows in once, when it has as many pages as the list had. Put up
+             * page by page, the list was one page long for the moment in between: the browser clamped
+             * the offset of anybody further down to the end of that page, and every mail arriving in
+             * the folder threw the reader a few thousand pixels up.
+             */
+            if (!options.quiet || !cursor || page === wanted - 1) {
+                rows.value = [...collected];
+            }
             if (page === 0) {
                 loading.value = false;
-                void follow();
                 if (!options.quiet) {
+                    void follow();
                     // A reveal is a scroll of its own, and the two must not both run: putting the list
                     // back where it was and then jumping somewhere else is one jump too many, in that
                     // order.
@@ -664,6 +672,9 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         }
         after = cursor;
         taken = Math.max(1, wanted);
+        if (options.quiet) {
+            void follow();
+        }
         await fillViewport();
     } catch (error) {
         if (mine === listing) {
@@ -693,8 +704,42 @@ async function fetchPage(cursor: string | undefined): Promise<{ rows: Row[]; aft
         // again — quietly, keeping the scroll — if the platform's folder differs.
         onUpdate: relistSoon
     });
+    await readAhead(page.items);
     const described = await Promise.all(page.items.map((child) => describe(child)));
     return { rows: described.filter((row): row is Row => row !== undefined), after: page.nextCursor ?? undefined };
+}
+
+/**
+ * Every container a page's rows will read besides their own, in one request.
+ *
+ * Since every mail is filed into its folder through a link (`FILED_VERSION`), nearly every row is a
+ * {@link describeLink}, and each of those asked for its mail and its conversation on its own: opening
+ * a folder of three hundred mails was **103 requests and 147 KB** before the first row was drawn, six
+ * seconds of it in a browser. `many` answers from the tab's memory for what it has already seen, so
+ * asking for the page's worth up front turns every per-row read after it into a lookup.
+ *
+ * A failure here is not the page's: the rows ask again one at a time, which is what they did before.
+ */
+async function readAhead(items: readonly Container[]): Promise<void> {
+    const ids = new Set<string>();
+    for (const child of items) {
+        if (child.type === "link" && child.linkTo) {
+            ids.add(child.linkTo);
+            const conversation = text(child, "conversation");
+            if (conversation) {
+                ids.add(conversation);
+            }
+        } else if (child.type === "mail-thread" && namesRecipient.value) {
+            // What `answering` reads for a summary written before it named the recipients.
+            const latest = readSummary(child)?.latest;
+            if (latest && latest.to.length === 0) {
+                ids.add(latest.id);
+            }
+        }
+    }
+    if (ids.size > 0) {
+        await props.ctx.containers.many([...ids]).catch(() => undefined);
+    }
 }
 
 /** The next page, appended. Nothing when the folder has ended or a page is already in flight. */
@@ -794,6 +839,40 @@ async function refreshRow(containerId: string): Promise<void> {
     } catch {
         // Gone, or no longer readable. The row stays as it was until the folder is listed again,
         // which is better than a hole in the list and much better than an error over one line of it.
+    }
+}
+
+/**
+ * A conversation filed in this folder changed, and it is not a row here: its mail is, through links.
+ *
+ * Which is what reading a mail does — the message is marked seen, and the mirror rewrites the summary
+ * on its conversation, whose parent is the folder. That used to count as "something else in the
+ * folder" and list the folder again: a 14 KB page, and every row described again, for each mail
+ * opened. The platform has already pushed the conversation's new row into this tab by the time the
+ * change is announced, so the `get` is a lookup, and what the rows draw from it — the count and the
+ * draft mark — is redrawn in place.
+ *
+ * Only when the conversation would now be a row of its own (it lost its last mail, or was never
+ * filed) does *which* rows there are change, and only then is the folder listed again.
+ */
+async function conversationChanged(id: string): Promise<void> {
+    try {
+        const thread = await props.ctx.containers.get(id);
+        if (thread.type !== "mail-thread" || (await describe(thread)) !== undefined) {
+            relistSoon();
+            return;
+        }
+        const summary = readSummary(thread);
+        if (!summary) {
+            return;
+        }
+        rows.value = rows.value.map((row) =>
+            row.linked && row.reference === id && row.container.type === "mail-message"
+                ? { ...row, count: summary.count, draft: summary.drafts > 0 }
+                : row
+        );
+    } catch {
+        relistSoon();
     }
 }
 
@@ -1351,6 +1430,8 @@ onMounted(() => {
      * revisions, and the list wants to be redrawn once when they have all landed.
      */
     const dirty = new Set<string>();
+    /** Conversations in the folder that changed without being rows of it — see {@link conversationChanged}. */
+    const conversations = new Set<string>();
     let pending: ReturnType<typeof setTimeout> | undefined;
     let reloading = false;
 
@@ -1359,10 +1440,15 @@ onMounted(() => {
         pending = setTimeout(() => {
             const ids = [...dirty];
             dirty.clear();
+            const touched = [...conversations];
+            conversations.clear();
             if (reloading) {
                 reloading = false;
                 void load({ quiet: true });
                 return;
+            }
+            for (const id of touched) {
+                void conversationChanged(id);
             }
             for (const id of ids) {
                 void refreshRow(id);
@@ -1397,7 +1483,11 @@ onMounted(() => {
             return;
         }
         if (event.parentId === folderId.value) {
-            reloading = true;
+            if (event.change === "updated") {
+                conversations.add(event.containerId);
+            } else {
+                reloading = true;
+            }
             later();
         }
     });
@@ -2071,6 +2161,16 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
         line-clamp: 2;
+        /*
+         * **Always two lines tall, even with one line to say.** The list is a window over rows of one
+         * height (`measureRow`), and a clamp alone made a short preview's row 85 px against a long
+         * one's 104. On a phone — where this layout is the only one — the window measured whichever
+         * two rows it happened to draw, flipped between the heights as it moved, and re-scaled the
+         * offset each time: the list jumped thousands of pixels back and then looped between two
+         * places under a finger that was only scrolling down.
+         */
+        line-height: 1.25rem;
+        height: 2.5rem;
     }
 }
 </style>

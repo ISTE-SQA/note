@@ -227,7 +227,15 @@ async function load(): Promise<void> {
     try {
         const [handle, page] = await Promise.all([
             props.ctx.document(props.container.id),
-            props.ctx.containers.children(props.container.id, { limit: 50 })
+            // Copy-first (ADR 0173): the files are listed from this machine where they can be, and
+            // redrawn if the platform lists different ones. Without it the body — already on disk —
+            // waited on the network for a listing that is nearly always "no files".
+            props.ctx.containers.children(props.container.id, {
+                limit: 50,
+                onUpdate: (page) => {
+                    children.value = page.items.filter((child) => child.type === "file");
+                }
+            })
         ]);
         await handle.ready;
         if (unmounted) {

@@ -178,7 +178,12 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     try {
-        const children = await everyChild(props.ctx.containers, props.ctx.containerId);
+        // From this machine's copy where there is one, and listed again — quietly — if the platform's
+        // answer differs (ADR 0173): a conversation already read opens at the speed of the disk rather
+        // than of the network, which was the one wait left between a click and a mail on screen.
+        const children = await everyChild(props.ctx.containers, props.ctx.containerId, {
+            onUpdate: () => void load({ quiet: true })
+        });
         const rows = children
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
@@ -271,6 +276,18 @@ function toggle(entry: Entry): void {
     entries.value = [...entries.value];
 }
 
+/** One message, redrawn in place from its container — see the change listener below. */
+async function redrawEntry(containerId: string): Promise<void> {
+    try {
+        const container = await props.ctx.containers.get(containerId);
+        entries.value = entries.value.map((entry) =>
+            entry.container.id === containerId ? { ...entry, container, info: readMessage(container) } : entry
+        );
+    } catch {
+        void load({ quiet: true });
+    }
+}
+
 onMounted(() => {
     void load();
     // Reachable by the container it is drawing rather than by its context: in a folder's reading pane
@@ -287,6 +304,13 @@ onMounted(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
         if (event.parentId !== props.ctx.containerId) {
+            return;
+        }
+        // A mail already on screen, changed — marked seen, as opening this conversation does to it.
+        // The platform pushed its new row before saying so, so it is redrawn from what this tab holds
+        // rather than by listing the conversation again: the same answer, less the request.
+        if (event.change === "updated" && entries.value.some((entry) => entry.container.id === event.containerId)) {
+            void redrawEntry(event.containerId);
             return;
         }
         clearTimeout(pending);

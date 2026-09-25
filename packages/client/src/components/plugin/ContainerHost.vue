@@ -443,6 +443,13 @@ watch(theme, () => {
             by the shell, on top of everything, ending up underneath the plugin it was drawn over.
             One line here answers it for every plugin rather than one z-index at a time.
 
+            **A pane only, never an embed.** The shell's overlays are drawn over panes, so the pane's
+            host is the one boundary that question needs. An embed that isolated itself as well
+            trapped its own popups inside its card: a table's row menu in a document, reaching past the
+            bottom of the table, went *under* the next embed on the page — its grips and cells took the
+            clicks meant for "Delete row", because the later card paints on top of the earlier one.
+            Styles do not leak either way; that is the shadow root's job, not this class's.
+
             It cuts both ways, and `--sheet-inset-bottom` is the other half. A plugin's own modal
             surface cannot paint over the shell either — so on a phone, where the bottom bar is the
             last 3.5rem of the window, a bottom sheet opened in here is cut off by it however high its
@@ -459,7 +466,8 @@ watch(theme, () => {
         <div
             v-show="!failure && registration && !noView"
             ref="host"
-            class="isolate h-full [--sheet-inset-bottom:var(--mobile-bar,0px)]"
+            class="h-full [--sheet-inset-bottom:var(--mobile-bar,0px)]"
+            :class="mode === 'full' && 'isolate'"
             :data-phone="compact || undefined"
         />
 

@@ -952,6 +952,50 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * A table's menu is drawn over the card below it, not under it.
+     *
+     * Every embed used to be `isolate` on its own, so the menu's `z-index` counted only inside its
+     * own card — and the next card on the page, painting later, painted on top. A last-row menu hangs
+     * past the bottom of its table, so its lower items sat under the next table's grips and cells,
+     * which took the clicks. A mouse click at the item's centre rather than `locator.click()`: the
+     * point is what is *on top* there, and a locator aims at the button whatever covers it.
+     */
+    test("opens a row menu over the table below it", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Stacked tables ${Date.now()}`);
+
+        const insertTable = async () => {
+            await page.keyboard.type("/table");
+            const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+            await expect(command).toBeVisible({ timeout: 10_000 });
+            await command.click();
+        };
+        await type(page, "Intro\n");
+        await insertTable();
+        await expect(shown(page).locator(".note-table")).toHaveCount(1, { timeout: 20_000 });
+        // Back onto the paragraph above and a new line under it, so the second table lands directly
+        // against the first — whichever of the two ends up above, they are neighbours.
+        await content(page).locator("> .cm-line").first().click();
+        await page.keyboard.press("End");
+        await page.keyboard.press("Enter");
+        await insertTable();
+        await expect(shown(page).locator(".note-table")).toHaveCount(2, { timeout: 20_000 });
+
+        const upper = shown(page).locator(".note-table").first();
+        await upper.locator("tbody tr").last().hover();
+        await upper.locator(".note-table-rowgrip .note-table-grip").last().click();
+
+        const remove = upper.getByRole("button", { name: "Delete row" });
+        await expect(remove).toBeVisible();
+        const box = (await remove.boundingBox())!;
+        const below = (await shown(page).locator(".note-table").last().boundingBox())!;
+        expect(box.y + box.height, "the item reaches over the next table").toBeGreaterThan(below.y);
+
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect(page.getByText("Delete row 3?")).toBeVisible();
+    });
+
+    /**
      * A container dropped **anywhere in a cell** goes into that cell, and the column makes room for it.
      *
      * Two failures, both found by hand on 2026-08-26 and neither visible to a test of the DOM alone:

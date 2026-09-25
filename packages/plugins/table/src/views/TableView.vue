@@ -386,9 +386,25 @@ function openMenu(kind: "row" | "column", id: string, index: number, event: Mous
     menu.value = { kind, id, index, x: rect.left, y: rect.bottom + 2 };
 }
 
-/** Any click outside closes it, which is what every other menu on the page does. */
+const menuElement = ref<HTMLElement>();
+
+/**
+ * Any click outside closes it, which is what every other menu on the page does.
+ *
+ * **Asked of `composedPath()`, never of `event.target`.** The listener is on the document and the
+ * table is in a shadow root, so the target it sees has been retargeted to the outermost shadow host —
+ * a `closest()` from there finds neither the menu nor a grip, whatever was pressed. Every mousedown
+ * closed the menu, including one on its own items: it was gone before the `click`, and the click
+ * landed on the grip or cell that had been underneath.
+ */
 function onPointerDown(event: MouseEvent): void {
-    if (!(event.target as HTMLElement | null)?.closest?.(".note-table-menu, .note-table-grip")) {
+    const inside = event
+        .composedPath()
+        .some(
+            (entry) =>
+                entry === menuElement.value || (entry instanceof Element && entry.classList.contains("note-table-grip"))
+        );
+    if (!inside) {
         menu.value = null;
     }
 }
@@ -932,6 +948,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                 <!-- One menu for both axes; the labels are the only difference. -->
                 <div
                     v-if="menu"
+                    ref="menuElement"
                     class="fixed z-40 flex min-w-36 flex-col rounded-lg border border-border bg-popover p-1 text-left text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
                     :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
                 >

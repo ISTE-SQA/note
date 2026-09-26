@@ -6,7 +6,7 @@ import { agentApprovals, agentGrants, agentOwned, type AgentApprovalRow } from "
 import type { Logger } from "../logger.js";
 
 /**
- * Stopping on a person, and waiting for them (ADR 0035; durable since ADR 0049).
+ * Stopping on a person, and waiting for them (ADR 0035; durable since ADR 0009).
  *
  * A turn used to be a pure function of the conversation: it started, it ran, it settled. This is what
  * breaks that, on purpose — a `confirm` operation stops until somebody answers — and the shape of the
@@ -56,7 +56,7 @@ export interface AskOptions {
     risk: Risk;
     question: string;
     args: Record<string, unknown>;
-    /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+    /** Whether yes also covers what goes inside what this call makes (ADR 0035). */
     grantsContents?: boolean;
 }
 
@@ -111,7 +111,7 @@ export class ApprovalService {
     }
 
     /**
-     * What the assistant has made in this conversation, and may therefore go on filling (ADR 0094).
+     * What the assistant has made in this conversation, and may therefore go on filling (ADR 0035).
      *
      * Beside {@link granted} because they are the same kind of fact from two directions: that one is
      * "you said stop asking about this **operation** here", this one is "you said yes to this

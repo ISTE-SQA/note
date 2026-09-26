@@ -19,7 +19,7 @@ import type { Logger } from "../logger.js";
  * `notify` channel.
  *
  * **A workflow's `notify` step is the only thing that emits one, and it does so in-process** (ADR 0053,
- * ADR 0167). There used to be a `POST /api/notifications` any plugin service or user token could call,
+ * ADR 0053). There used to be a `POST /api/notifications` any plugin service or user token could call,
  * and since nothing did, all it still did was make every notification look as though it came from
  * `shell` — which is what left the per-plugin mute switches matching nothing. Now the source is the
  * workflow, so a mute is per workflow and means what it says.

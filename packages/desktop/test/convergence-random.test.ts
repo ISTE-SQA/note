@@ -297,7 +297,7 @@ describe("a random walk over everything that can interrupt a sync", () => {
  *
  * A document has one writer at a time in practice; a containment tree has as many writers as there
  * are machines, and none of them is asking a server for permission while it is disconnected. ADR
- * 0046 writes a move and a trashing into the tree document and queues **neither**, on the reasoning
+ * 0042 writes a move and a trashing into the tree document and queues **neither**, on the reasoning
  * that the document is what converges — so this is the test of that reasoning, with both machines
  * taken away and brought back at random.
  *
@@ -412,7 +412,7 @@ async function structuralWalk(seed: number, steps: number): Promise<void> {
                 await app.containers.update(pick(nodes), { title: `t${step}` });
             } else if (roll < 0.62) {
                 // A container made with no server: a node in the tree document **and** a queued call
-                // (ADR 0046). Both halves have to survive whatever happens next.
+                // (ADR 0042). Both halves have to survive whatever happens next.
                 const made = await app.containers.create({
                     type: "document",
                     parentId: next() < 0.5 ? rootId : pick(nodes),
@@ -507,7 +507,7 @@ async function structuralWalk(seed: number, steps: number): Promise<void> {
         expect(shape(machines[1]!.documents.open(rootId, "tree"), created), `seed ${seed}: machine B`).toBe(there);
 
         /*
-         * **And the queue empties, exactly once per item** (ADR 0043).
+         * **And the queue empties, exactly once per item** (ADR 0042).
          *
          * A create made with no server is a call written down with an `Idempotency-Key` generated
          * once, so however many times a crash replayed it, the platform saw each one once. Drained by

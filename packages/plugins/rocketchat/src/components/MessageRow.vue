@@ -64,7 +64,7 @@ const props = defineProps<{
      */
     canEdit?: boolean;
     /**
-     * Sent from here and not a message yet (ADR 0190): the container is the draft and the body what was
+     * Sent from here and not a message yet (ADR 0025): the container is the draft and the body what was
      * written. Nothing can be done to it upstream — there is no upstream message to react to or thread
      * under — so the actions give way to where it is, and to Retry and Edit when it did not go.
      * `sent` is RocketChat having it while Note is still filing it: said no more, and no longer dimmed.

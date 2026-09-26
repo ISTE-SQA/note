@@ -17,7 +17,7 @@ import { idSchema } from "./ids.js";
  *
  * Both go through one job, one permission check and one blob, because the reason D13 made this a job
  * rather than a response is unchanged: an export must work with nobody watching. **Where** the type's
- * answer is computed is the type's manifest's to say (ADR 0171): the stored blob itself, the plugin's
+ * answer is computed is the type's manifest's to say (ADR 0006): the stored blob itself, the plugin's
  * own service (`container.export`), or — for what only a browser can lay out, and as the fallback for
  * a service that does not answer — the export page in the render service (`toExportBytes`). Never the
  * tab that asked, so a workflow and a person pressing a button reach the same door.
@@ -111,7 +111,7 @@ export type ExportOffer = z.infer<typeof exportOfferSchema>;
 
 /**
  * The action a plugin's service answers to write an export it declared (`{ from: "service" }` in its
- * manifest, ADR 0171). Called by the platform as the person who asked, with `permission: "view"`.
+ * manifest, ADR 0006). Called by the platform as the person who asked, with `permission: "view"`.
  */
 export const exportAction = "container.export";
 

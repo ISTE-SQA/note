@@ -45,7 +45,7 @@ const props = withDefaults(
          * True on a **draft** — a chat tab with no container behind it yet. Its first message has to
          * create the chat over HTTP and then switch the tab to what came back, so there is an id the
          * caller reads and branches on, and an action whose result is read is not one that may wait
-         * (ADR 0043). The same reason `createChannel` and `createDiscussion` are not deferrable.
+         * (ADR 0042). The same reason `createChannel` and `createDiscussion` are not deferrable.
          */
         requiresServer?: boolean;
         /** How many containers the next turn will be told about. */
@@ -226,7 +226,7 @@ watch(
  * Whether focus is on this conversation or on nothing, as opposed to somewhere the person put it.
  *
  * Asked of the root this composer is rendered into, because the chat is one plugin instance in its own
- * shadow root (ADR 0026): the element with focus is found by descending through the shadow roots from
+ * shadow root (ADR 0004): the element with focus is found by descending through the shadow roots from
  * the document, and this conversation holds it exactly when that root contains it.
  */
 function focusIsWithUs(): boolean {
@@ -316,7 +316,7 @@ function focusIsWithUs(): boolean {
                 <!--
                     Enabled offline, deliberately, and this replaced a version that greyed it out. The
                     agent cannot answer with no server — but a prompt is worth writing down and doing
-                    late, which is the rule the outbox already applies to a mail (ADR 0043). The tip is
+                    late, which is the rule the outbox already applies to a mail (ADR 0042). The tip is
                     what makes pressing it an informed act rather than a surprise: the message waits in
                     the transcript, marked, and goes when the connection does.
                 -->

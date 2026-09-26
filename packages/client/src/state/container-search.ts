@@ -22,7 +22,7 @@ import { computed, reactive, ref, shallowReactive, shallowRef, watch, type Ref }
  * because a panel has a **disposer** — a watcher and a request or an iterator in flight — and a view
  * scope hands back plain refs it never has to clean up.
  *
- * ## A search is a list of questions (ADR 0113)
+ * ## A search is a list of questions (ADR 0059)
  *
  * The type mounted in the view says **which containers** to ask about, nearest first
  * (`ContainerTypeImpl.searchContext`), and each one is a {@link ContainerSearchSection}: its own
@@ -173,7 +173,7 @@ export interface ContainerSearchSection {
      */
     readonly upstreamSkipped: Ref<boolean>;
     /**
-     * Whether the upstream was not asked because **this instance does not do that** (ADR 0065).
+     * Whether the upstream was not asked because **this instance does not do that** (ADR 0062).
      *
      * A third reason distinct from the other two, and the only one that is nobody's fault: the server
      * is fine, the query travels perfectly well, and an administrator has decided that searches stay
@@ -275,7 +275,7 @@ export function fromIndex(hit: SearchHit): ContainerSearchHit {
 }
 
 /**
- * Which containers this view's search should ask about, and who answers each (ADR 0113).
+ * Which containers this view's search should ask about, and who answers each (ADR 0059).
  *
  * Asked of the mounted instance at the start of every run, and by the panel component for the one
  * question it needs the answer to before there is a run — whether the filters are worth drawing.
@@ -322,7 +322,7 @@ export function resolveScopes(viewKey: string, containerId: string): ResolvedSco
 }
 
 /**
- * What each section shows once the nearer ones have taken theirs (ADR 0113).
+ * What each section shows once the nearer ones have taken theirs (ADR 0059).
  *
  * Nested scopes overlap by construction — a hit inside the open mail is inside the folder and inside
  * the account — so the same container comes back in two or three answers, and the **nearer section
@@ -473,7 +473,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     }
 
     /**
-     * The scope's own provider, when it claimed the scope (ADR 0113).
+     * The scope's own provider, when it claimed the scope (ADR 0059).
      *
      * `false` when there is nothing to ask after all — the instance unmounted between the scopes being
      * resolved and this being reached — and the caller then falls back to the index, which is a
@@ -576,7 +576,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             return;
         }
         /**
-         * **This instance may not reach out at all** (ADR 0065).
+         * **This instance may not reach out at all** (ADR 0062).
          *
          * Checked before the type filter and before the date one because it is a different kind of
          * answer: those are about this query, this is about the deployment. The platform refuses the
@@ -737,7 +737,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     }
 
     /**
-     * Tells the view to paint what is listed, and to stop painting when there is nothing (ADR 0113).
+     * Tells the view to paint what is listed, and to stop painting when there is nothing (ADR 0059).
      *
      * Only the hits the **plugin** produced: the index's rows name other containers, which are not on
      * screen and have nothing to highlight. Wrapped, because a type that throws while marking must not

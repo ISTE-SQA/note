@@ -169,12 +169,12 @@ export class ContainerService {
     }
 
     /**
-     * The tree documents (ADR 0040). Attached rather than injected because the tree service needs the
+     * The tree documents (ADR 0003). Attached rather than injected because the tree service needs the
      * CRDT service and the sync hub, and both are built after this one — and because the unit suites
      * that exercise containment on its own have no CRDT service to give it.
      *
      * With one attached, the document decides where a container sits and the columns are written from
-     * it. Without one, the columns decide, which is what they did before ADR 0040 and is still correct
+     * it. Without one, the columns decide, which is what they did before ADR 0003 and is still correct
      * for a single writer; the app always attaches one, so a running server is never in that state.
      */
     private tree: TreeService | undefined;
@@ -509,7 +509,7 @@ export class ContainerService {
          * Nothing is given up by it. A collaborator with `edit` still creates, edits, moves and deletes
          * exactly as before — that is what the grant says — and the row they made is governed by the
          * grants that govern everything around it. What they do not get is authority over it, because
-         * authority follows the tree and never the keystroke (ADR 0116).
+         * authority follows the tree and never the keystroke (ADR 0112).
          *
          * It is also why a service creating a root is refused above rather than special-cased: a root
          * has no parent to take an owner from, and a root belongs to a person.
@@ -630,7 +630,7 @@ export class ContainerService {
     }
 
     /**
-     * **The configuration of a container that holds a credential is its owner's** (ADR 0117), and so
+     * **The configuration of a container that holds a credential is its owner's** (ADR 0112), and so
      * is the credential.
      *
      * A stored secret is used wherever the configuration beside it says: a mail account's password is
@@ -781,7 +781,7 @@ export class ContainerService {
      *
      * There used to be a second: a move that carried a container from under one set of grants to under
      * another was a sharing decision wearing a different hat, so it asked for `admin`. Nothing can
-     * reach that case any more. Inheritance does not break (ADR 0118) and an account has exactly one
+     * reach that case any more. Inheritance does not break (ADR 0112) and an account has exactly one
      * root, so every move that survives the check below is a move inside one tree, where the grants
      * that governed the container before are the ones that govern it after. Moving something between
      * two folders of a project shared as a whole tells nobody anything they could not already read.
@@ -790,7 +790,7 @@ export class ContainerService {
         const container = await this.row(containerId);
         const parent = await this.row(parentId);
         /*
-         * **Nothing ever crosses between two people's trees** (ADR 0116). A move that would put this
+         * **Nothing ever crosses between two people's trees** (ADR 0112). A move that would put this
          * container under somebody else's is refused outright — for the owner of either side, for an
          * administrator, for anyone — because ownership follows the tree and a container that moved
          * would have to change hands to keep that true. Ownership is the one thing sharing does not
@@ -899,7 +899,7 @@ export class ContainerService {
      * service's delete already is — `deleted_by` stays null, so the row is in nobody's trash listing
      * and the retention sweep still collects it on the same clock as everything else — said by a
      * caller that has a user to act *for* and no person to attribute it to. The projection collecting
-     * a part of a page whose text stopped holding it is the one such caller (ADR 0202).
+     * a part of a page whose text stopped holding it is the one such caller (ADR 0011).
      */
     async remove(actor: Actor, containerId: string, options: RemoveOptions = {}): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
@@ -1178,7 +1178,7 @@ export class ContainerService {
 
     /**
      * Destroys rows, with the links that point at them — **the only place a container row is
-     * destroyed**, which is what ADR 0125's promise rests on.
+     * destroyed**, which is what ADR 0103's promise rests on.
      *
      * Its callers decide *which* rows; the difference between them is entirely in that choice, and
      * none of it belongs here. {@link purgeSubtree} descends only through the trash and rescues what
@@ -1206,7 +1206,7 @@ export class ContainerService {
         await this.db.transaction(async (tx) => {
             await this.dereferenceBlobs?.(tx, ids);
             /*
-             * **The tombstones, in the same transaction as the delete** (ADR 0125).
+             * **The tombstones, in the same transaction as the delete** (ADR 0103).
              *
              * This is what makes one insert here equivalent to a promise: a copy that has read the
              * removals log up to `rev` has been told about every container that has ever gone, and
@@ -1230,7 +1230,7 @@ export class ContainerService {
 
     /**
      * Drops every child of `parentId` whose type a mirror named, with everything beneath it, without
-     * the trash (ADR 0178).
+     * the trash (ADR 0069).
      *
      * **Why a mirror may destroy rather than delete.** A soft delete is an offer to change your mind,
      * and nobody can change their mind about this: the rows are a copy of somebody else's system, the
@@ -1420,11 +1420,11 @@ export class ContainerService {
 
     /**
      * The sort key a row about to be inserted should carry, placing its node in the tree document on
-     * the way (ADR 0040).
+     * the way (ADR 0003).
      *
      * Public because one caller inserts its own rows: a chat message's document has an id derived
      * from the chat and the node, so that two servers reconciling one conversation cannot both make
-     * one and the insert itself is the claim (ADR 0051). It still has to be *placed* — a row nothing
+     * one and the insert itself is the claim (ADR 0009). It still has to be *placed* — a row nothing
      * placed is a container the tree document has never heard of, and the next create underneath it
      * pays for that as a whole-region rebuild.
      */
@@ -1474,7 +1474,7 @@ export class ContainerService {
 /**
  * Which of these parents have a live child — the `hasChildren` every DTO carries.
  *
- * A free function rather than a method because the change feed builds DTOs too (ADR 0134) and a
+ * A free function rather than a method because the change feed builds DTOs too (ADR 0103) and a
  * second implementation of this would drift from the sidebar's expander in a way nothing would catch:
  * a container that claims no children and has some draws no chevron, and the only symptom is a folder
  * nobody can open.

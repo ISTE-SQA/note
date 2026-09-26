@@ -38,7 +38,7 @@ export type ImportStep =
           kind: "create";
           title: string;
           fields: EventFields;
-          /** Set for a changed occurrence: the `UID` of the series to file it under (ADR 0119). */
+          /** Set for a changed occurrence: the `UID` of the series to file it under (ADR 0029). */
           seriesUid?: string;
       }
     | { kind: "update"; target: ExistingEvent; title: string; fields: EventFields };
@@ -151,7 +151,7 @@ function fromFile(current: EventFields, event: ParsedEvent): EventFields {
         end: file.end,
         allDay: file.allDay,
         location: file.location,
-        // Once the notes are a page (ADR 0024) the page is what people edit, and a file's description
+        // Once the notes are a page (ADR 0021) the page is what people edit, and a file's description
         // must not reappear beside it.
         notes: current.notesId ? current.notes : file.notes,
         recurrence: file.recurrence,
@@ -230,7 +230,7 @@ export async function runImport(
             }
             if (!parentId) {
                 // Filed like anything the views make — except a series, which lives loose in the
-                // calendar so every month can find it (ADR 0071).
+                // calendar so every month can find it (ADR 0029).
                 parentId = fields.recurrence
                     ? calendarId
                     : await fileFor(containers, calendarId, periodOf(fields), locale);

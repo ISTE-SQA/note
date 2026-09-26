@@ -147,7 +147,7 @@ test.describe("the agent", () => {
         await expect(tool).toHaveAttribute("data-tool", "search_containers");
         await expect(panel(page).getByTestId("chat-answer")).toBeVisible();
 
-        // What it said on the way, in the place it said it (ADR 0095). The mock narrates before its
+        // What it said on the way, in the place it said it (ADR 0074). The mock narrates before its
         // search precisely so that this path is reachable from here: a round that ends in a tool call
         // has not answered, so its text is a row above the call and not a paragraph under the reply.
         await expect(panel(page).getByTestId("agent-said")).toContainText("Let me look for that first");
@@ -375,7 +375,7 @@ test.describe("the agent", () => {
     /**
      * ADR 0035's whole point, from the outside: a call that would change something stops, a person is
      * asked, and what they answer is what happens. The question is drawn in the conversation now
-     * (ADR 0091), which changes where it is looked for and nothing about what it does.
+     * (ADR 0035), which changes where it is looked for and nothing about what it does.
      *
      * Both answers are exercised in one test rather than two, because the *second* half is the one
      * that is easy to get wrong — a surface that refuses correctly but leaves the turn hung, or one
@@ -394,7 +394,7 @@ test.describe("the agent", () => {
         await page.keyboard.press("Enter");
 
         // The question names the container, not the operation. "Run create_container" is not a
-        // question anybody can answer. Since ADR 0091 it is a row on the turn's own rail rather than
+        // question anybody can answer. Since ADR 0035 it is a row on the turn's own rail rather than
         // a dialog over the application — same test id, and it is found inside the plugin's shadow
         // root because Playwright's selectors pierce an open one.
         const dialog = panel(page).getByTestId("agent-approval");
@@ -463,7 +463,7 @@ test.describe("the agent", () => {
     });
 
     /**
-     * ADR 0051: a message is a **document**, so everything a document does works on one.
+     * ADR 0009: a message is a **document**, so everything a document does works on one.
      *
      * The three assertions are the three halves of the ask — both sides of the turn under the
      * conversation in the tree, something ordinary to open, and a drag that files it beside the work
@@ -515,7 +515,7 @@ test.describe("the agent", () => {
 
     /**
      * A markdown table in a message becomes a **table container**, because a message is a document and
-     * a table is a container in one (ADR 0001, ADR 0051).
+     * a table is a container in one (ADR 0001, ADR 0009).
      *
      * Driven through a *prompt* rather than an answer, which is the same code path and the only half a
      * test can dictate the exact text of: the mock provider echoes words, not layout. What is being

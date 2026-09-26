@@ -2,7 +2,7 @@ import type { ContainerContext } from "@note/plugin-api";
 
 /**
  * The nest view mounted for one container context — a fixture's copy of the seam the real capturing
- * types use (ADR 0060).
+ * types use (ADR 0028).
  *
  * `ProbeNest.vue` could have been written without this: its whole answer is one piece of view state,
  * and a container type can write `ctx.view.ref(…)` directly whether or not anything has mounted. That

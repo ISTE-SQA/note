@@ -3,7 +3,7 @@ import { FOREIGN_ORIGIN, type UndoStep } from "./undo-scope.js";
 
 /**
  * Taking back a write **somebody else's peer made into a document you have open** — in practice, the
- * assistant's (ADR 0204).
+ * assistant's (ADR 0084).
  *
  * ## Why Loro cannot do this one
  *

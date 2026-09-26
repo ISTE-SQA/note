@@ -14,7 +14,7 @@ import {
 
 /**
  * A plugin rebuilt while everything is running reaches every open window and the desktop app's offline
- * copy, with nobody pressing anything (ADR 0102, 0152).
+ * copy, with nobody pressing anything (ADR 0102).
  *
  * There is no refresh button and no refresh route, so this chain is the entire upgrade path, and it
  * has five links that belong to five different pieces of code: the platform's clock adopting the new

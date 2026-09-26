@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 /**
  * Which words have to match exactly, and which are still being typed.
  *
- * Shared with the desktop's index (ADR 0061), so the cases below are the contract both databases
+ * Shared with the desktop's index (ADR 0041), so the cases below are the contract both databases
  * answer: a disagreement here is two searches that return different things for the same box, with
  * nothing to see in either.
  */

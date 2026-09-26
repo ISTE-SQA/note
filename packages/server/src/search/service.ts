@@ -77,7 +77,7 @@ const maxScanBatch = 512;
  *
  * The rule itself lives in `@note/search-sql`, along with the headline options and the text search
  * configuration below: the desktop app's PGlite index has to spell all three identically, or a
- * snippet means something different depending on whether the network was up (ADR 0061).
+ * snippet means something different depending on whether the network was up (ADR 0041).
  */
 
 /** The text search configuration, cast because `websearch_to_tsquery(text, text)` does not exist. */
@@ -305,7 +305,7 @@ export class SearchService {
         const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
 
         /**
-         * One pass over the index: either the text query, or the spelling correction (ADR 0067).
+         * One pass over the index: either the text query, or the spelling correction (ADR 0066).
          *
          * They differ in what they match on and what they rank by and in nothing else — same filters,
          * same ACL rounds, same trash rule — so they are one scan with two `where`s rather than two

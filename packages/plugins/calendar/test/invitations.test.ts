@@ -142,7 +142,7 @@ describe("typing somebody who is not in any book", () => {
 });
 
 /**
- * **An export is not an invitation** (ADR 0114, §5.2).
+ * **An export is not an invitation** (ADR 0006, §5.2).
  *
  * The same writer produces both, over the same `UID` space, and the difference between them is the
  * whole of whether a recipient is being *told* about an appointment or *asked* to one. These pin the
@@ -218,7 +218,7 @@ describe("what an export writes, as opposed to an invitation", () => {
 
     it("re-publishes a forwarded meeting under the organizer and UID it already has", () => {
         // Exporting an appointment somebody else called must not make us its organiser: a reply to it
-        // has to reach Dana, and it is matched by her UID (ADR 0071).
+        // has to reach Dana, and it is matched by her UID (ADR 0029).
         const ics = writeIcs({
             uid: invited.uid,
             title: "Sprint planning",
@@ -245,7 +245,7 @@ describe("what an export writes, as opposed to an invitation", () => {
 });
 
 /**
- * An invitation to a **series** has to describe the series (ADR 0119).
+ * An invitation to a **series** has to describe the series (ADR 0029).
  *
  * The same failure as an export without its exceptions, on the other producer: a rule alone tells the
  * recipient's calendar the meeting is on the Thursday it was moved off, in a message that is

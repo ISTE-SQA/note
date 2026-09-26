@@ -35,7 +35,7 @@ const creating = ref(false);
 /** The redeem link of the invite just created. Shown once: the token is never stored in plaintext. */
 const issued = ref<{ email: string; link: string } | undefined>(undefined);
 
-/** The instance's own policies (ADR 0065). Loaded with everything else; saved one field at a time. */
+/** The instance's own policies (ADR 0062). Loaded with everything else; saved one field at a time. */
 const savingSetting = ref<string | undefined>(undefined);
 const upstreamSearch = computed(() => instanceSettings.value.upstreamSearch);
 
@@ -292,7 +292,7 @@ function status(invite: Invite): string {
         <section class="flex flex-col gap-2">
             <h3 class="text-sm font-medium">This instance</h3>
             <!--
-                What the deployment permits, as opposed to what a person prefers (ADR 0065). It sits
+                What the deployment permits, as opposed to what a person prefers (ADR 0062). It sits
                 under Admin rather than General for that reason: everybody on the instance lives with
                 it, and only an administrator may move it.
             -->

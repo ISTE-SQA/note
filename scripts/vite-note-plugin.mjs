@@ -31,7 +31,7 @@ async function walk(root, prefix = "") {
 }
 
 /**
- * A plugin's version: a digest of what the build emitted (ADR 0152).
+ * A plugin's version: a digest of what the build emitted (ADR 0102).
  *
  * Over the **bytes** of every file the manifest lists, and the manifest itself. Not a number anybody
  * writes — every first-party plugin said `1.0.0` for its whole life, which told a cache nothing — and
@@ -64,7 +64,7 @@ async function versionOf(root, names, manifest) {
  *    runtimes in one page do not interoperate — a component compiled against one produces VNodes the
  *    other cannot patch — so the shell publishes its instance on `globalThis.__noteRuntime` before it
  *    imports any plugin, and `import ... from "vue"` inside a plugin is rewritten to read from there.
- *    See docs/adr/0004-plugin-runtime-and-mounting.md.
+ *    See docs/adr/0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md.
  *
  * Bare specifiers cannot be resolved by the browser at all (there is no import map: a strict CSP and
  * an inline `<script type="importmap">` do not mix), which is why this is a build-time rewrite rather
@@ -77,7 +77,7 @@ const require = createRequire(import.meta.url);
 const shared = {
     vue: "vue",
     "loro-crdt": "loro",
-    // The primitives behind `@note/ui` (ADR 0026). Shared for correctness, not only for size: reka-ui
+    // The primitives behind `@note/ui` (ADR 0004). Shared for correctness, not only for size: reka-ui
     // tracks its open dismissable layers in a module-level Set, and two copies would disagree about
     // which layer is on top. `@note/ui` itself is *not* here — it ships Vue SFCs, which this file
     // cannot introspect with `await import()`, so plugins bundle its (small) wrappers around this.

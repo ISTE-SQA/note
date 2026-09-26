@@ -11,7 +11,7 @@ export interface ChangeNudge {
  * The nudges a **catch-up** never sent, rebuilt from its rows.
  *
  * A change that happens while a socket is up arrives twice: the row, pushed with `watermark: 0`, and
- * a `containerChanged` nudge after it (ADR 0148). A catch-up — the desktop app asking for everything
+ * a `containerChanged` nudge after it (ADR 0103). A catch-up — the desktop app asking for everything
  * since its watermark after a reconnect, which is what waking from sleep is — sends only the rows,
  * under the watermark it reached. The shell's own tree is filled from rows and was right; every
  * plugin view listens for nudges, so a room, a mailbox or a list left open over a sleep stayed as it
@@ -39,7 +39,7 @@ export function catchUpNudges(frame: Pick<SyncContainers, "rows" | "removed" | "
 }
 
 /**
- * One nudge per content document a frame names, as `change: "content"` (ADR 0219).
+ * One nudge per content document a frame names, as `change: "content"` (ADR 0135).
  *
  * The one change the platform had no nudge for: a service writing a mail body or a chat message, or
  * somebody typing in a page another view shows the text of. It arrives live once the document

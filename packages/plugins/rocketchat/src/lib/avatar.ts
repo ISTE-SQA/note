@@ -3,7 +3,7 @@
  *
  * The real one, when there is one: the mirror fetches each participant's picture from RocketChat and
  * stores it as a blob (`service/mirror.ts`), so it is served from the platform's own origin and
- * `img-src 'self'` holds with nothing named in it (D4, ADR 0007). A chat is the one place where
+ * `img-src 'self'` holds with nothing named in it (D4, ADR 0005). A chat is the one place where
  * people are recognised by their picture rather than read by their name, and drawing our own would
  * make the same person look like somebody else in every other client.
  *

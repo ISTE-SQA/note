@@ -69,7 +69,7 @@ export const serverWelcomeSchema = z.object({
      * client's own answer to a question it otherwise has to infer from which route it booted on:
      * **this socket will not be given a copy** — `containersSince` is refused outright for a scoped
      * principal rather than narrowed (`ws/gateway.ts`) — so a shell that reads containers out of a
-     * copy (ADR 0141) knows to read this one over HTTP instead, before asking and being refused.
+     * copy (ADR 0135) knows to read this one over HTTP instead, before asking and being refused.
      */
     scope: idSchema.optional()
 });

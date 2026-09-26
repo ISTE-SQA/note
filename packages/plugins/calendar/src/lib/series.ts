@@ -15,7 +15,7 @@ import { expand, parseRule, writeRule } from "./recurrence.js";
 
 /**
  * One occurrence of a series, changed — iCalendar's `RECURRENCE-ID` — and the two shapes that gesture
- * comes in (ADR 0119).
+ * comes in (ADR 0029).
  *
  * No imports beyond `model.ts` and `recurrence.ts`, and nothing about containers: everything here is
  * fields in and fields out, so the arithmetic that decides what a split does to a `COUNT` is pinned
@@ -159,7 +159,7 @@ export function splitPlan(input: {
             recurrence: writeRule(masterRule),
             exdates: series.exdates.filter(keeps),
             // The series now ends earlier than the people holding it believe, which is a change to the
-            // appointment and not to a message about it (ADR 0080).
+            // appointment and not to a message about it (ADR 0029).
             changedAt: input.now.toISOString()
         },
         tail: {

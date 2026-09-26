@@ -47,7 +47,7 @@ const settling = ref(true);
 
 /**
  * Where the view was looking. Kept in the *view's* state rather than in a ref of this component
- * (ADR 0013), so that splitting a pane or coming back to a tab returns to the part of the canvas
+ * (ADR 0008), so that splitting a pane or coming back to a tab returns to the part of the canvas
  * somebody was working on — and in the *view's* rather than the document's, because where I am looking
  * is not part of the drawing.
  */

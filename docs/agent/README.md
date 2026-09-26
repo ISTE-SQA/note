@@ -17,8 +17,8 @@ Where the code is:
 
 The decisions behind it:
 
-- [ADR 0009](../adr/0009-the-agent-chat-is-a-container.md) — the chat is a container; the agent acts as the user
-- [ADR 0035](../adr/0035-what-the-agent-may-do.md) — risk classes, the two modes, and approval
+- [ADR 0009](../adr/0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md) — the chat is a container; the agent acts as the user
+- [ADR 0035](../adr/0035-what-the-agent-may-do-and-where-it-is-asked.md) — risk classes, the two modes, and approval
 - [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md) — how the server reads a container's text
-- [ADR 0037](../adr/0037-a-workflow-is-a-graph-over-the-same-operations.md) — workflows, proposed
-- [ADR 0093](../adr/0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md) — skills: how, from whoever owns the thing
+- [ADR 0037](../adr/0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md) — workflows, proposed
+- [ADR 0057](../adr/0057-the-assistant-writes-workflows-and-learns-how-from-skills.md) — skills: how, from whoever owns the thing

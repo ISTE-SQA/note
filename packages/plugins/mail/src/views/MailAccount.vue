@@ -75,7 +75,7 @@ const draftsFolder = computed(() => entries.value.find((entry) => entry.role ===
 /**
  * The first listing, as something to wait for.
  *
- * A capture reveals a hit the moment the tab is up (ADR 0060), which is while this view is still
+ * A capture reveals a hit the moment the tab is up (ADR 0028), which is while this view is still
  * asking the server what folders it has. Without this the rail is empty, `reveal` finds nothing to
  * select and answers "I cannot show that" — and the mail opens in a tab of its own beside the client
  * that was opened to hold it, which is the failure this whole phase exists to remove.
@@ -179,7 +179,7 @@ async function compose(): Promise<void> {
 }
 
 /**
- * Showing a mail somebody found somewhere else (ADR 0060).
+ * Showing a mail somebody found somewhere else (ADR 0028).
  *
  * The manifest declares `openCapture` on this type, so a hit anywhere beneath an account opens the
  * **client** and is then handed here. Which folder, which row and which mail inside it all come out
@@ -230,7 +230,7 @@ async function reveal(target: MailTarget): Promise<boolean> {
 }
 
 /**
- * The mail on screen, then its folder, then the account (ADR 0113).
+ * The mail on screen, then its folder, then the account (ADR 0059).
  *
  * The order is the reader's own: what is open in the reading pane is what "search here as well" means,
  * and the account — four thousand mails deep — is what everything else means. Both the folder and the
@@ -266,7 +266,7 @@ onMounted(() => {
     // happens *inside* a folder is the list's business, and reloading the rail for it would redraw
     // the whole view every time a mail arrives.
     const stop = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
             return;
         }

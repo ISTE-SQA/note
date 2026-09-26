@@ -384,7 +384,7 @@ export async function registerWebSocketGateway(
                         pluginRegistryVersion: await app.pluginRegistry.registryVersion(),
                         // Said rather than left to be discovered: `refuseIfScoped` turns a copy
                         // request from this connection into an error frame, and a shell that reads
-                        // from a copy (ADR 0141) should know not to ask rather than be told no.
+                        // from a copy (ADR 0135) should know not to ask rather than be told no.
                         ...(principal.scope && { scope: principal.scope.containerId })
                     });
                     return;

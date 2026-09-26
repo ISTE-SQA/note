@@ -44,7 +44,7 @@ import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
  *
  * ### Why this exists, and why it is not `e2e-desktop`
  *
- * Everything under ADR 0041–0046 — the local copy, the outbox, offline search, making a container
+ * Everything under ADRs 0041, 0042 and 0045 — the local copy, the outbox, offline search, making a container
  * with no server — hangs off a `LocalStore`, and a `LocalStore` needs a key from the OS keyring. On a
  * headless Linux box `safeStorage.isEncryptionAvailable()` is false, so the real application
  * constructs `LocalOrigin` with **none of it** and behaves like a browser tab with a proxy. The
@@ -137,7 +137,7 @@ export const bridgeScript = `
         vpn: async () => ({ ok: true }),
         onVpnChanged: () => () => {},
         info: async () => ({ contract: 4, version: window.__noteAppVersion ?? "9.9.9" }),
-        // The operating system's notifications (ADR 0151). There is no main process here to draw
+        // The operating system's notifications (ADR 0053). There is no main process here to draw
         // one, and "this machine cannot" is the answer the shell is built to accept — it logs a line
         // and leaves the row in the centre, which is what this suite is about.
         notify: async () => ({ shown: false, reason: "unsupported" }),
@@ -174,7 +174,7 @@ export interface Harness {
     containers: OfflineContainers;
     /**
      * Drops one container from the copy, exactly as the socket's `containerChanged deleted` and the
-     * walk's end-of-pass sweep do (ADR 0124, `store/forget.ts`).
+     * walk's end-of-pass sweep do (ADR 0103, `store/forget.ts`).
      *
      * Both of those are wired or wirable, and neither is dependable *here*: a spec deletes its
      * fixture in a `finally`, a moment after asking for the network back, and the gateway's socket
@@ -186,7 +186,7 @@ export interface Harness {
     courier: Courier;
     /** The peer that terminates the window's socket and holds the one to the server (ADR 0042). */
     gateway: SyncGateway;
-    /** The plugins' code in the copy (ADR 0105), started by the gateway when the registry moves. */
+    /** The plugins' code in the copy (ADR 0102), started by the gateway when the registry moves. */
     pluginCopy: PluginAssets;
     /**
      * Runs the "Everything" walk (ADR 0041) to completion against the real server, and answers what it
@@ -564,7 +564,7 @@ export async function startHarness(): Promise<Harness> {
      * `main.ts` builds these four together, inside the block that builds the copy at all, and a
      * `LocalOrigin` with a store and no database is a wiring the product does not ship. It went
      * unnoticed while the database only fed offline search — which this suite does not exercise —
-     * and stopped being invisible the moment container reads moved onto rows (ADR 0061): a listing
+     * and stopped being invisible the moment container reads moved onto rows (ADR 0041): a listing
      * asked for with a `limit` the copy was not written under is a miss, and the workaround that
      * used to hide that (stripping `limit` from the cache key) went with the change.
      *
@@ -580,7 +580,7 @@ export async function startHarness(): Promise<Harness> {
 
     // `bundled` is the installer's copy of the shell, and in a checkout that is the build `npm run
     // dev` is already serving. Nothing is fetched from the server for it, so the window is the real
-    // application whether or not there is a network — which is the point of ADR 0039.
+    // application whether or not there is a network — which is the point of ADR 0002.
     const shell = new ShellSource({ bundled: clientDist, cacheRoot: join(dir, "shell-cache"), session, log });
 
     /*
@@ -621,7 +621,7 @@ export async function startHarness(): Promise<Harness> {
         documents,
         log,
         /*
-         * **Told when the plugins move, the way `main.ts` is** (ADR 0106, 0152). A plugin the platform
+         * **Told when the plugins move, the way `main.ts` is** (ADR 0102). A plugin the platform
          * adopted while this app is connected reaches the copy through this and nothing else: the
          * socket announces a new registry version, the gateway writes it down, and the write starts a
          * pass. Without it the harness would only ever copy plugins on the way offline, and could not
@@ -638,7 +638,7 @@ export async function startHarness(): Promise<Harness> {
             }
         },
         /*
-         * **The live half of ADR 0124, which this harness did not have and `main.ts` has never been
+         * **The live half of ADR 0103, which this harness did not have and `main.ts` has never been
          * without.** A container deleted while the app is running leaves the copy when the frame
          * says so; the walk's sweep is the other half, for what went while nobody was listening, and
          * this suite runs neither on a timer.
@@ -652,11 +652,11 @@ export async function startHarness(): Promise<Harness> {
          * be answered by the instance, which of course knew the earlier fixtures were gone.
          */
         onContainerGone: (containerId) => forgetContainer(containerId, store, projection),
-        // The launch reads, kept level the way `core.ts` keeps them (ADR 0220). Called only once the
+        // The launch reads, kept level the way `core.ts` keeps them (ADR 0135). Called only once the
         // socket is welcomed, which is after `local` below exists.
         launchReads: { refresh: (read): Promise<boolean> => local.refreshLaunchRead(read) },
         /*
-         * **The container read path, wired the way `main.ts` wires it** (ADR 0137, 0141).
+         * **The container read path, wired the way `main.ts` wires it** (ADR 0103, 0135).
          *
          * Left out, and it made this suite a different product twice over. The push is what fills
          * the copy with rows now — the shell no longer fetches a level, so nothing else does — so
@@ -677,9 +677,9 @@ export async function startHarness(): Promise<Harness> {
                 }
                 /*
                  * **A live frame says nothing about where the copy stands**, exactly as `core.ts` has it
-                 * (ADR 0195). Taking its `complete: true` at face value marked every level listed on
+                 * (ADR 0103). Taking its `complete: true` at face value marked every level listed on
                  * the strength of one pushed row — which cost nothing while the copy answered only
-                 * offline, and since ADR 0219, when it answers whole levels connected too, made it
+                 * offline, and since ADR 0135, when it answers whole levels connected too, made it
                  * answer for levels it had never been sent.
                  */
                 const position = pushedPosition(batch);
@@ -751,7 +751,7 @@ export async function startHarness(): Promise<Harness> {
             return { status: 200, body };
         }
         /*
-         * And the second frontier the walk has since ADR 0116: what other people have shared.
+         * And the second frontier the walk has since ADR 0112: what other people have shared.
          *
          * Scoped away for the same reason the roots are. The walk seeds itself from both, so a
          * pass that asked the real server here would copy whatever happens to be shared with
@@ -768,7 +768,7 @@ export async function startHarness(): Promise<Harness> {
     };
 
     /**
-     * And the third frontier, which is the whole of one since ADR 0136.
+     * And the third frontier, which is the whole of one since ADR 0103.
      *
      * A first copy no longer descends from the roots — it asks `/api/containers/all` for everything
      * this account can read — so pretending the roots no longer scopes it, and a spec that used to
@@ -834,7 +834,7 @@ export async function startHarness(): Promise<Harness> {
         held: (path) => local.held(path),
         keep: (path, contentType, body) => local.keep(path, contentType, body),
         // As `main.ts` wires it: a first copy that holds the whole readable set says so, and without
-        // this every folder in a fresh copy refuses its listing offline (ADR 0135, 0136).
+        // this every folder in a fresh copy refuses its listing offline (ADR 0135, 0103).
         levelsKnown: (containerIds) => projection.markManyListed(containerIds),
         store,
         documents,
@@ -843,7 +843,7 @@ export async function startHarness(): Promise<Harness> {
     });
 
     /*
-     * The plugins' own code (ADR 0105), which `main.ts` runs on every setting that keeps anything and
+     * The plugins' own code (ADR 0102), which `main.ts` runs on every setting that keeps anything and
      * this harness runs on the way offline — see {@link Harness.goOffline}.
      *
      * Leaving it out makes the copy a different product in the way that matters most here: a document
@@ -858,7 +858,7 @@ export async function startHarness(): Promise<Harness> {
         forget: (path) => store.forget(path),
         version: () => gateway.registryVersion,
         // Every file, every pass: this harness is a checkout, and a suite that trusted a fingerprint
-        // it wrote a moment ago would not be exercising the copy at all (ADR 0131).
+        // it wrote a moment ago would not be exercising the copy at all (ADR 0102).
         verify: () => true,
         watermark: {
             read: () => store.meta("plugin-assets"),
@@ -913,7 +913,7 @@ export async function startHarness(): Promise<Harness> {
              * **A plugin copy pass first, because the real application has always had one.**
              *
              * `main.ts` runs `PluginAssets` on its own timer for every setting that keeps anything
-             * (ADR 0105): the machine holds every enabled plugin's code long before anybody goes
+             * (ADR 0102): the machine holds every enabled plugin's code long before anybody goes
              * anywhere, independently of which bundles a window happened to import. This harness
              * built one and never ran it, so the only plugin code in the copy was whatever the shell
              * had finished fetching — and the shell imports all fifteen bundles at startup, taking
@@ -928,7 +928,7 @@ export async function startHarness(): Promise<Harness> {
              *
              * So this is the fidelity fix rather than a wait: a machine that is about to be offline
              * has copied the plugins, and asserting on a console that is racing startup is not a test
-             * of anything. Cheap after the first pass — the fingerprints have not moved (ADR 0131).
+             * of anything. Cheap after the first pass — the fingerprints have not moved (ADR 0102).
              */
             await plugins.run();
             if (proxy) {
@@ -940,7 +940,7 @@ export async function startHarness(): Promise<Harness> {
             /*
              * **The pretend roots end with the offline part of the spec that made them.** They stand in
              * for the roots so the tree offline draws the copied fixture, and they used to outlive it:
-             * connected, the server's answer followed behind and replaced them. Since ADR 0219 the copy's
+             * connected, the server's answer followed behind and replaced them. Since ADR 0135 the copy's
              * answer is the answer, so a spec that came after one that copied drew *that* spec's
              * fixture as its whole top level.
              */
@@ -963,7 +963,7 @@ export async function startHarness(): Promise<Harness> {
             /*
              * **A first copy, every time**, which is what this method has always meant.
              *
-             * Since ADR 0125 a pass holding a watermark reads the change feed and never walks — so
+             * Since ADR 0103 a pass holding a watermark reads the change feed and never walks — so
              * without this, the *second* spec in a file inherits the first one's watermark, reads a
              * feed scoped to nothing in particular, and reports zero containers for a fixture it was
              * asked to copy. The store outlives a spec; the copy this method describes does not.
@@ -1001,7 +1001,7 @@ export async function startHarness(): Promise<Harness> {
         },
         /**
          * A pass that keeps where it stands: the change feed, which is what every launch after the
-         * first one does (ADR 0125).
+         * first one does (ADR 0103).
          *
          * Scoped the same way — a share list of nothing — but the feed itself is instance-wide and
          * ACL-filtered, so its counts are about the instance and not about the fixture. What a spec

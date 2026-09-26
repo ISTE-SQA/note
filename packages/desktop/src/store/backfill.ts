@@ -160,7 +160,7 @@ export interface BackfillProgress {
      * Which kind of work this is, which the numbers cannot say.
      *
      * A pass over a copy that already exists reads the change feed and usually finishes in a second
-     * (ADR 0125); the first pass on a machine walks the whole tree and takes as long as it takes.
+     * (ADR 0103); the first pass on a machine walks the whole tree and takes as long as it takes.
      * Both report `running` with containers ticking up, and from outside they were the same thing —
      * so "it is still going after ten minutes" had no answer, when the answer is that this is the
      * first pass and it is walking an instance.
@@ -219,9 +219,9 @@ export interface BackfillOptions {
         has(containerId: string, kind: "content" | "tree"): boolean;
     };
     /**
-     * Removes a container from the copy — the response cache and the offline index both (ADR 0124).
+     * Removes a container from the copy — the response cache and the offline index both (ADR 0103).
      *
-     * Fed by the change feed's `removed` since ADR 0125. It used to be fed by a diff at the end of a
+     * Fed by the change feed's `removed` since ADR 0103. It used to be fed by a diff at the end of a
      * full pass, for the reason that diff existed: a feed over a table cannot report a row that has
      * been deleted out of it. The server now writes a tombstone when it destroys one, so a removal is
      * something this copy is *told* rather than something it has to enumerate the instance to notice.
@@ -256,7 +256,7 @@ export const completedAtKey = "backfill.completedAt";
 export const walkKey = "backfill.walk";
 
 /**
- * Where this copy stands on the instance's clock (ADR 0124): the `watermark` of the last change feed
+ * Where this copy stands on the instance's clock (ADR 0103): the `watermark` of the last change feed
  * this walk read to the end. Absent means "this copy has never been told", and the answer to *that* is
  * the one walk of the tree that remains.
  */
@@ -268,7 +268,7 @@ export const watermarkKey = "backfill.watermark";
  * A share is the one thing that changes what this copy may hold without changing any row: granted, a
  * subtree appears out of somebody else's tree; withdrawn, it stops being readable while every row of
  * it still exists, so no tombstone is written and nothing on the feed will ever mention it. One
- * request per pass, compared against this, is the whole mechanism (ADR 0125).
+ * request per pass, compared against this, is the whole mechanism (ADR 0103).
  */
 export const sharesKey = "backfill.shares";
 
@@ -320,7 +320,7 @@ const concurrency = 12;
  * The same number the shell's sidebar asks with, and that is the whole point: the copy is keyed by
  * `pathname + search` (ADR 0041), so a walk that pages by 200 and a shell that asks for 500 fill and
  * read two different rows. Both now go through `url("containerChildren", …)`, which is the one place
- * the string is assembled — see ADR 0108.
+ * the string is assembled — see ADR 0107.
  */
 const pageSize = 200;
 
@@ -358,7 +358,7 @@ const changeBatch = 500;
 const maxFeedPages = 100;
 
 /**
- * How many containers a first copy asks for at a time (ADR 0136) — the route's cap, deliberately.
+ * How many containers a first copy asks for at a time (ADR 0103) — the route's cap, deliberately.
  *
  * The ACL scan behind that route costs about the same whatever the page size (245 ms for 500 rows on
  * the development instance, 226 ms for 2,000), so asking for half as much means paying the fixed cost
@@ -495,7 +495,7 @@ export class Backfill {
     }
 
     /**
-     * The share reconcile on its own, for a reconnect (ADR 0195) — in every mode that keeps rows, not
+     * The share reconcile on its own, for a reconnect (ADR 0103) — in every mode that keeps rows, not
      * only the "Everything" the walk runs in.
      *
      * Withdrawn shares are forgotten with their subtrees, exactly as a pass forgets them. A share that
@@ -612,14 +612,14 @@ export class Backfill {
     // --- the walk ---------------------------------------------------------------------------------
 
     /**
-     * One pass (ADR 0124, ADR 0125).
+     * One pass (ADR 0103).
      *
      * **The instance is walked exactly once, ever** — on the launch where this copy has no watermark
      * and therefore holds nothing to be brought up to date. After that every pass reads the change
      * feed: what changed, and what was destroyed. A launch on a day when nothing happened costs three
      * requests, and a launch after a month away costs one page per five hundred changes.
      *
-     * That is the whole of the redesign in ADR 0125. Before it there was a second, unconditional walk
+     * That is the whole of the redesign in ADR 0103. Before it there was a second, unconditional walk
      * every twenty-four hours, and a rule that fell back to one whenever more than five hundred things
      * had changed — both there to find deletions the feed could not report. The server now reports
      * them, so both are gone, and with them the assumption that a copy of an instance costs a pass
@@ -673,7 +673,7 @@ export class Backfill {
         // The **runtime** view of it, which every signed-in person may read. It used to be
         // `GET /api/plugins`, the administrative list, which answers 403 to a member — so on their
         // machine the copy held no registry at all and no plugin action could ever be deferred
-        // (ADR 0131). It is also the smaller answer, and the one the shell itself asks for, so this
+        // (ADR 0102). It is also the smaller answer, and the one the shell itself asks for, so this
         // warms the row the shell will read rather than a second one beside it.
         this.report({ ...this.progressState, phase: "registry" });
         await this.fetch(url("pluginRuntime"));
@@ -692,7 +692,7 @@ export class Backfill {
      * Every pass after the first: what has changed since the watermark, and what has gone.
      *
      * Pages until the server says it is complete, rather than giving up and walking. That giving-up
-     * rule is what ADR 0125 removed: it turned "a lot has changed" into "re-list the whole instance",
+     * rule is what ADR 0103 removed: it turned "a lot has changed" into "re-list the whole instance",
      * which on a tree of tens of thousands of rarely-touched containers is the most expensive possible
      * answer to a cheap question.
      */
@@ -787,7 +787,7 @@ export class Backfill {
         }
 
         /*
-         * **The rows themselves, straight into the copy** (ADR 0134).
+         * **The rows themselves, straight into the copy** (ADR 0103).
          *
          * The feed carries whole containers now, so this is the platform's own answer for each one,
          * delivered without asking — the same trick {@link rows} has always played with the rows a
@@ -800,7 +800,7 @@ export class Backfill {
          * **Destroyed, and merely in the trash, are both forgotten here — and they are not the same.**
          *
          * `removed` is a tombstone: the row is gone from the instance and is never coming back, which
-         * is what this copy could not be told before ADR 0125. A row with `deletedAt` set is in the
+         * is what this copy could not be told before ADR 0103. A row with `deletedAt` set is in the
          * trash and could be restored, and is dropped from the copy anyway because the copy is what
          * this account can *open* — a restore bumps `rev`, so it arrives on a later feed as an
          * ordinary change and is copied back.
@@ -811,7 +811,7 @@ export class Backfill {
         for (const row of gone) {
             this.options.forget?.(row.container.id);
         }
-        // Batched exactly as the walk is (ADR 0133). A quiet instance makes this one request instead
+        // Batched exactly as the walk is (ADR 0132). A quiet instance makes this one request instead
         // of one; a busy one — or a first catch-up after a long time away — is where it tells.
         for (const chunk of inChunks([...parents])) {
             if (this.cancelled) {
@@ -885,7 +885,7 @@ export class Backfill {
         const gained = withMe.filter((container) => !before.has(container.id));
         if (!walkGained) {
             /*
-             * A reconnect's sweep in a mode that does not walk (ADR 0195). What it records is what it
+             * A reconnect's sweep in a mode that does not walk (ADR 0103). What it records is what it
              * *checked*: the shares that are still there. A share that appeared is left unrecorded, so a
              * later "Everything" pass still sees it as gained and walks it — recording it here would
              * be claiming a subtree nothing copied.
@@ -915,7 +915,7 @@ export class Backfill {
     }
 
     /**
-     * The first copy, and the only walk of the tree that remains (ADR 0125).
+     * The first copy, and the only walk of the tree that remains (ADR 0103).
      *
      * A feed says what *changed*; a machine holding nothing needs what there *is*, and no watermark
      * can express that. So this runs exactly once per copy — on the launch where `meta` has no
@@ -928,7 +928,7 @@ export class Backfill {
          *
          * `/api/containers/all` returns the shared containers themselves; what it does not say is
          * *which* of them were the grants, and that is what the next pass diffs against to notice a
-         * share that has been withdrawn (ADR 0125). Fetched first, because a copy that recorded a
+         * share that has been withdrawn (ADR 0103). Fetched first, because a copy that recorded a
          * watermark without it would treat every share it just copied as newly granted.
          */
         const shares = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
@@ -945,7 +945,7 @@ export class Backfill {
         }
 
         /*
-         * **The clock, read before the walk rather than after it** (ADR 0124).
+         * **The clock, read before the walk rather than after it** (ADR 0103).
          *
          * What this pass is about to copy is the instance as it stands now, so the watermark it earns
          * is now — and taking it afterwards would silently claim everything that changed *during* the
@@ -960,14 +960,14 @@ export class Backfill {
         const own = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
 
         /*
-         * **And what other people have shared** (ADR 0116), which is the one part of the sidebar the
+         * **And what other people have shared** (ADR 0112), which is the one part of the sidebar the
          * walk cannot reach by descending.
          *
          * A shared folder lives in the *sharer's* tree, six levels inside a root this account has
          * never been able to list, so every walk that started at `containerRoots` copied everything
          * except the section the app draws at the bottom of the sidebar. Offline, that reads as
          * nothing having been shared — which is indistinguishable from a share that was withdrawn,
-         * and is the failure ADR 0108 exists to stop being invisible.
+         * and is the failure ADR 0107 exists to stop being invisible.
          *
          * A listing, not a body: it is the frontier of a second tree, and the reasoning in
          * {@link listing} applies to it exactly. The answer is also what the shell reads back for its
@@ -1000,7 +1000,7 @@ export class Backfill {
     }
 
     /**
-     * **The first copy, asked of the ACL rather than discovered by descending** (ADR 0136).
+     * **The first copy, asked of the ACL rather than discovered by descending** (ADR 0103).
      *
      * `GET /api/containers/all` is every container this account can read, keyset-paged. So the
      * discovery half of a first pass — a listing per level, which is what a walk *is* — stops
@@ -1070,7 +1070,7 @@ export class Backfill {
                  * Every page carries the clock as it stood when that page was read. Keeping the last
                  * one would claim everything that changed while the copy was running; keeping the
                  * first means those changes arrive on the next feed instead, which costs a
-                 * re-application of rows that are already upserts. See ADR 0136.
+                 * re-application of rows that are already upserts. See ADR 0103.
                  */
                 watermark ??= answer.now;
                 this.rows(answer.rows);
@@ -1237,7 +1237,7 @@ export class Backfill {
     }
 
     /**
-     * A **chunk** of containers, and the children they named (ADR 0133).
+     * A **chunk** of containers, and the children they named (ADR 0132).
      *
      * Four requests for up to a hundred containers, where this was four requests *each*. The four go
      * out together — they are independent, and the pacing gate is what decides how fast they actually
@@ -1261,7 +1261,7 @@ export class Backfill {
         }
         const [children] = await Promise.all([
             this.children(chunk.map((container) => container.id)),
-            // The §5 projection, which is also what the offline index reads (ADR 0044). It is the one
+            // The §5 projection, which is also what the offline index reads (ADR 0041). It is the one
             // request here a plugin service answers, and `toText` is defined not to fetch upstream.
             this.texts(chunk.map((container) => container.id)),
             this.blobs(chunk.map((container) => container.id)),
@@ -1294,7 +1294,7 @@ export class Backfill {
     /**
      * The blobs a chunk of containers reference, and then their bytes.
      *
-     * **The fallback rather than the path, since ADR 0140.** Files ride the socket now, pushed with
+     * **The fallback rather than the path, since ADR 0103.** Files ride the socket now, pushed with
      * the rows they belong to and fetched a few at a time; this is what fills a copy against a server
      * too old to push them, and against a machine that has not had a socket up long enough. It costs
      * nothing when the socket did the work — {@link fetch} skips what the copy already holds and is
@@ -1400,7 +1400,7 @@ export class Backfill {
      * single listing — a pass that loses the network half way keeps walking.
      *
      * `limit` is the shell's page size, so the pages this writes are the rows the sidebar reads
-     * (ADR 0041, 0108). A parent with more children than fit is paged individually afterwards: that
+     * (ADR 0041, 0107). A parent with more children than fit is paged individually afterwards: that
      * is the long tail, and it is short.
      */
     private async children(parents: string[]): Promise<WalkedContainer[]> {
@@ -1475,7 +1475,7 @@ export class Backfill {
      * Both kinds: `content` is what a type's own view renders and `tree` is the hierarchy a directory
      * holds. A container the server says is a leaf has no tree document, so it is not asked for.
      *
-     * **A document this peer already holds is not asked for again** (ADR 0124), and that one filter is
+     * **A document this peer already holds is not asked for again** (ADR 0103), and that one filter is
      * most of what a pass used to cost. Measured on the development instance: 54,812 live containers,
      * of which **563** have a document at all. Every pass asked for a snapshot of every one of them —
      * about eighty thousand requests, each answered by the server loading a Loro document out of

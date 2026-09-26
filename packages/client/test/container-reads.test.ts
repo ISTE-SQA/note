@@ -12,7 +12,7 @@ import type { Container, ContainerPage } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * **One read per question** (ADR 0219).
+ * **One read per question** (ADR 0135).
  *
  * A container read is answered by whoever holds the data — a desktop window's copy when it has the
  * answer in full, the server otherwise — and what changes afterwards is pushed. So the shell asks
@@ -192,7 +192,7 @@ describe("the API client", () => {
         await client.getContainers([id]);
         await client.readContent(id);
         await client.readContents([id]);
-        // The launch reads as well, since ADR 0220: pushed like everything else, and asked once.
+        // The launch reads as well, since ADR 0135: pushed like everything else, and asked once.
         await client.listPluginRuntimes();
         await client.listContainerTypes();
         await client.listViewGroups();

@@ -17,7 +17,7 @@ import { effectScope, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The tree, loaded on demand (Note.md §6.2, ADR 0170).
+ * The tree, loaded on demand (Note.md §6.2, ADR 0135).
  *
  * What these pin is the shape of the requests: the roots and the one level under this account's own
  * root on mount, a level when it is opened and not before, a lookup through the batch route so that
@@ -263,7 +263,7 @@ describe("an embed's presence", () => {
 
     /**
      * A container in the reader's own trash is not a container the reader may not see, and an embed
-     * of one that is on its way back out — which is what an undo does (ADR 0202) — must not be told
+     * of one that is on its way back out — which is what an undo does (ADR 0011) — must not be told
      * the vaguest of the three answers. Safe to distinguish because the row only arrives here at all
      * if this reader may read it.
      */

@@ -238,7 +238,7 @@ export interface WikiSource {
 }
 
 /**
- * How a site signs in (ADR 0033). Four, because these are the four things a MediaWiki will accept
+ * How a site signs in (ADR 0010). Four, because these are the four things a MediaWiki will accept
  * from something that is not a browser:
  *
  * - `none` — anonymous. The default, and right for any wiki whose readers do not log in.

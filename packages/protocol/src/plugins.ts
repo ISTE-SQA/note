@@ -123,7 +123,7 @@ export const containerActionSchema = z.object({
 export type ContainerAction = z.infer<typeof containerActionSchema>;
 
 /**
- * One export a type makes **without a browser** (ADR 0171) — see `containerTypeManifestSchema.exports`.
+ * One export a type makes **without a browser** (ADR 0006) — see `containerTypeManifestSchema.exports`.
  *
  * Declared, not answered by `exportFormats`, because the server has to route the job and has never
  * loaded a plugin's bundle: what a type *offers* stays a question the page answers per container;
@@ -337,7 +337,7 @@ export const containerTypeManifestSchema = z.object({
      */
     hiddenBy: z.string().min(1).max(120).optional(),
     /**
-     * This type is **an application over everything beneath it** (ADR 0087).
+     * This type is **an application over everything beneath it** (ADR 0028).
      *
      * A RocketChat message opened from anywhere opens the RocketChat client with that room and that
      * message showing, rather than opening one mirrored message on its own with no room around it,
@@ -348,7 +348,7 @@ export const containerTypeManifestSchema = z.object({
      * It applies to every **programmatic** open — a search hit, an embedded container, a followed
      * reference, a notification, `ui.open`, a pasted link — and not to the two gestures where a
      * person pointed at one container and said "that one": the sidebar, and a drag into a pane. It
-     * was `searchCapture` until ADR 0087 and applied to the first of those alone.
+     * was `searchCapture` until ADR 0028 and applied to the first of those alone.
      *
      * Two things it deliberately does not mean.
      *
@@ -401,7 +401,7 @@ export const containerTypeManifestSchema = z.object({
     /** Context-menu items for containers of this type; see {@link containerActionSchema}. */
     actions: z.array(containerActionSchema).default([]),
     /**
-     * The exports of this type that are made **without a browser** (ADR 0171), in the order to try.
+     * The exports of this type that are made **without a browser** (ADR 0006), in the order to try.
      *
      * An export used to be a job for the render service in every case, including the ones whose
      * bytes were never a picture: an event's iCalendar was written by a function on a page loaded in
@@ -465,7 +465,7 @@ export const pluginBackendSchema = z.object({
     /** Platform events the service wants pushed to it over its authenticated WebSocket. */
     events: z.array(z.string().min(1).max(120)).default([]),
     /**
-     * Actions that may be **queued and run late** — the desktop app's outbox (ADR 0043).
+     * Actions that may be **queued and run late** — the desktop app's outbox (ADR 0042).
      *
      * A person writes a reply on a train and presses Send. There is no network, so nothing can be
      * sent; the question is whether the answer is "that failed" or "it will go when you are back".
@@ -507,7 +507,7 @@ export const pluginTriggerSchema = z.object({
 });
 
 /**
- * A page of instructions for the agent: **how** to do one thing here (ADR 0093).
+ * A page of instructions for the agent: **how** to do one thing here (ADR 0057).
  *
  * Everything else in this manifest tells the platform what exists — a type, a trigger, a verb. This
  * tells the *assistant* how the parts go together, and it is the only field here addressed to a
@@ -571,7 +571,7 @@ export const pluginManifestSchema = z.object({
         .max(200)
         .regex(/^[a-z][a-z0-9]*(\.[a-z0-9-]+)+$/, "Plugin ids are reverse-DNS, e.g. dev.note.document"),
     /**
-     * **Written by the build, never by an author** (ADR 0152): a digest of the files the build emitted
+     * **Written by the build, never by an author** (ADR 0102): a digest of the files the build emitted
      * and of the manifest itself, so it moves exactly when something a client would load has moved.
      *
      * Optional because a manifest source does not carry one and a plugin built by somebody else may
@@ -785,12 +785,12 @@ export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
 /**
  * What one plugin's bundle is made of, for a cache that has to decide whether to look.
  *
- * The desktop app keeps every file of every plugin (ADR 0105), and the expensive part was never
+ * The desktop app keeps every file of every plugin (ADR 0102), and the expensive part was never
  * fetching them — it was finding out whether it had to. Asking for the whole registry and testing a
  * thousand paths is the same question a thousand times, and its answer is almost always no.
  *
  * So the platform answers "what is each bundle now" and the app compares that with what it wrote down
- * (ADR 0131). `fingerprint` is the whole of it: it changes when — and only when — the list of files
+ * (ADR 0102). `fingerprint` is the whole of it: it changes when — and only when — the list of files
  * changes, which for a content-hashed bundle is whenever a byte of it does. `files` is what to do
  * about a fingerprint that moved, and comes back only for the plugins asked about by name, because a
  * list of a thousand paths is exactly what asking for versions exists to avoid sending.
@@ -926,7 +926,7 @@ export const pluginRpcRequestSchema = z.object({
      *
      * **It used to default to `edit`**, and that default silently outranked every declaration in every
      * manifest, because no plugin frontend in the repo passes this field. The symptom was a mirror
-     * shared read-only (ADR 0116): the wiki page view calls its service to fetch the page somebody has
+     * shared read-only (ADR 0112): the wiki page view calls its service to fetch the page somebody has
      * just opened, that call arrived asking for `edit`, and the reader — who may read the page, and
      * whose fetch only ever copies the wiki into it — was refused. `refresh` on a shared chat channel
      * was the same bug waiting to be found.

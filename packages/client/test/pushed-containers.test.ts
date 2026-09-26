@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Container } from "@note/protocol";
 
 /**
- * Containers the server pushed, applied (ADR 0137).
+ * Containers the server pushed, applied (ADR 0103).
  *
  * **This file used to be `reconcile-coalesce.test.ts`**, and what it measured is why the push exists.
  * A `containerChanged` frame said only that something about a container had changed, so a client
@@ -210,10 +210,10 @@ describe("a burst of pushed rows", () => {
 });
 
 /**
- * A container this account may no longer read (M7 and the 11 September review's L6; ADR 0195).
+ * A container this account may no longer read (M7 and the 11 September review's L6; ADR 0103).
  *
  * A revoke destroys nothing, so no `removed` id and no later row ever mentions it — and since
- * ADR 0141 the window answers its reads from what it holds, so the revoked subtree stayed navigable
+ * ADR 0135 the window answers its reads from what it holds, so the revoked subtree stayed navigable
  * in open panes until somebody reloaded.
  */
 describe("a container the server says is no longer readable", () => {

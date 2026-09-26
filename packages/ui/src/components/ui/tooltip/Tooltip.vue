@@ -14,7 +14,7 @@ import { tooltipMayOpen } from "@note/ui/lib/gesture"
  * no `pointerleave` is coming, and the focus stays put, so no `blur` is either. Closing the settings
  * dialog left "Settings and account" drawn over the sidebar until the next click.
  *
- * `lib/gesture` is the one place that knows whether the user asked (ADR 0109), and the shell's own `data-tip`
+ * `lib/gesture` is the one place that knows whether the user asked (ADR 0018), and the shell's own `data-tip`
  * tooltip reads the same answer. Controlled rather than passive is what makes the refusal possible:
  * reka's root writes through this handler, and an open we do not want is simply one we do not
  * forward. A tooltip driven by its consumer — `v-model:open` — is that consumer's business and is

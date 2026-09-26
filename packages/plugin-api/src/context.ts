@@ -184,7 +184,7 @@ export interface ContainerApi {
     /**
      * Fires for any container the user can see, not only this plugin's types.
      *
-     * **The change is already in this window when the listener runs** (ADR 0148). A nudge says only
+     * **The change is already in this window when the listener runs** (ADR 0103). A nudge says only
      * that *something* about a container changed, so the only thing to do with one is to look — and
      * looking means {@link ContainerApi.get}, {@link ContainerApi.children} or `ctx.container`, all
      * of which read the copy the server pushes. So the row lands first and this fires behind it, and
@@ -193,7 +193,7 @@ export interface ContainerApi {
      * milliseconds, and the chat rail went on showing an unread badge for a room the reader had just
      * opened until the page was reloaded.
      *
-     * **Every read here is answered once, by whoever holds the data** (ADR 0219) — the desktop app's
+     * **Every read here is answered once, by whoever holds the data** (ADR 0135) — the desktop app's
      * copy when it has the answer in full, the server otherwise — and this is how a plugin hears that
      * the answer has moved. Besides the row changes (`created`, `updated`, `moved`, `deleted`, …) it
      * fires with `change: "content"` when a container's **text** changed: a service wrote a mail body
@@ -226,7 +226,7 @@ export interface BlobUploadOptions {
  *
  * There is deliberately no way to obtain an S3 credential or a bucket URL from here, because there is
  * no such thing to obtain: every byte enters and leaves through the platform, so `connect-src 'self'`
- * and `img-src 'self'` hold with nothing named in them (ADR 0007).
+ * and `img-src 'self'` hold with nothing named in them (ADR 0005).
  */
 export interface BlobApi {
     /**
@@ -239,7 +239,7 @@ export interface BlobApi {
     list(containerId: string): Promise<BlobRecord[]>;
     get(blobId: string, containerId: string): Promise<BlobRecord>;
     /**
-     * The URL the bytes are served from — on the platform's own origin, always (ADR 0007).
+     * The URL the bytes are served from — on the platform's own origin, always (ADR 0005).
      *
      * Usable directly as an `<img src>`, an `<a href download>` or a `<video src>`: a browser sends
      * the media cookie with those, and the platform streams the object through after the same ACL
@@ -447,7 +447,7 @@ export interface UiApi {
      * Ignored where there is no view to replace — an embed, an export, a screenshot — which open as
      * they always did.
      *
-     * **An ancestor may capture this** (ADR 0087). A type that declares `openCapture` is an
+     * **An ancestor may capture this** (ADR 0028). A type that declares `openCapture` is an
      * application over everything beneath it, so asking for a chat message opens the chat client with
      * that room and that message showing, rather than one mirrored message on its own. That is what a
      * plugin almost always wants: an embed, a chip, a citation, a "go to the event this came from" are
@@ -458,7 +458,7 @@ export interface UiApi {
      * to be reopened at that room, it is asking for the room. Pass it when the target is inside the
      * container this plugin is already drawing.
      *
-     * **The tab is a temporary one** (ADR 0209) — the italic tab a single click in the sidebar opens,
+     * **The tab is a temporary one** (ADR 0028) — the italic tab a single click in the sidebar opens,
      * which the next such open replaces — because a click on something inside a page is a glance at
      * it. `permanent` is for the opens that are not: an "Open in a tab" button, and a container the
      * plugin has just created for the reader to work in.
@@ -556,7 +556,7 @@ export interface UiApi {
              * The container whose **text** this embed is written in, when that is not the container
              * the view is drawing.
              *
-             * It answers ADR 0200's question — is the embedded thing filed where it is shown? — for a
+             * It answers ADR 0011's question — is the embedded thing filed where it is shown? — for a
              * view that draws other containers' content inline. A room draws its messages, a mail
              * thread its mails and the draft under them; a picture pasted into one of those is filed
              * under the *message*, while the nearest container the page knows about is the room, so
@@ -894,7 +894,7 @@ export interface CoreApi {
      *
      * What this does **not** decide is whether an action may be *queued*. That is the manifest's
      * `deferrable` list, and {@link CoreApi.rpc} already applies it — a deferred send resolves rather
-     * than rejecting, and says so (ADR 0043). So a composer stays usable offline while a refresh
+     * than rejecting, and says so (ADR 0042). So a composer stays usable offline while a refresh
      * button does not, and neither plugin has to know why.
      */
     readonly reachability: Readonly<Ref<Reachability>>;

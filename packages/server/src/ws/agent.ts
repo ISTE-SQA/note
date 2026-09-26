@@ -22,7 +22,7 @@ import type { Connection, ConnectionRegistry } from "./gateway.js";
  * like every other read. So this hub has no persistence and no replay: a reconnecting client re-reads
  * the transcript rather than resuming a stream it was in the middle of.
  *
- * What it no longer has is the turn itself. Since ADR 0049 a turn is a **job** with a row behind it
+ * What it no longer has is the turn itself. Since ADR 0009 a turn is a **job** with a row behind it
  * (`agent/turns.ts`), so this is a doorway on both sides: frames in become calls on that service, and
  * its events come back out — from this process or, over the bus, from whichever instance is actually
  * carrying the work.
@@ -31,7 +31,7 @@ import type { Connection, ConnectionRegistry } from "./gateway.js";
  * same chat is a normal thing to have open, and the second one showing a frozen conversation until
  * the next reload would be a bug people would report as "the agent stopped".
  *
- * One turn per **chat** (ADR 0049), which is where the reason for the rule always was: two turns in
+ * One turn per **chat** (ADR 0009), which is where the reason for the rule always was: two turns in
  * one conversation would arrive into a shape neither was built from. Two chats are two conversations,
  * and a long research turn in one no longer stops a quick question in another.
  */
@@ -178,7 +178,7 @@ export class AgentHub {
      * A socket closing no longer stops anything.
      *
      * It used to abort the turn and refuse every question the person had outstanding, because both
-     * were held in this process and a promise nobody would resolve was a leak. Since ADR 0049 the
+     * were held in this process and a promise nobody would resolve was a leak. Since ADR 0009 the
      * turn is a job and the question is a row: closing the last window of a conversation that is
      * halfway through an answer should leave the answer to finish, and the question to be there when
      * somebody comes back. A ten-minute expiry is what ends an unanswered one now.

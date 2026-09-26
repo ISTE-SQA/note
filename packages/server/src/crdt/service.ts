@@ -18,7 +18,7 @@ export type DocKind = "content" | "tree";
  * `export({ mode: "snapshot" })`, which carries the whole oplog, and compaction folds the rows into it
  * rather than dropping what they said.
  *
- * **That is deliberate (ADR 0111), and it is the opposite of what this comment used to claim.** The
+ * **That is deliberate (ADR 0110), and it is the opposite of what this comment used to claim.** The
  * shallow variant would truncate history at a frontier, and the desktop is a real Loro peer holding
  * durable offline edits (ADR 0042) — so the ancestor a returning replica merges against is one we do
  * not know we can spare unless we record where every replica is. Worse, the failure is quiet:

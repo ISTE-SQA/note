@@ -31,7 +31,7 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
 
     // --- view groups --------------------------------------------------------------------------------
     //
-    // Every write says `readChanged` to this person's other windows and devices (ADR 0220): the
+    // Every write says `readChanged` to this person's other windows and devices (ADR 0135): the
     // listing is a launch read the desktop copy answers without asking, and this is how it hears.
 
     routes.get(
@@ -141,7 +141,7 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         async (request) => app.notifications.list(request.principal!.userId, request.query)
     );
 
-    // No `POST` here (ADR 0167): a workflow's `notify` step is the only emitter and it calls the
+    // No `POST` here (ADR 0053): a workflow's `notify` step is the only emitter and it calls the
     // service in-process, so there is nothing for a plugin or a browser to reach.
 
     routes.post(
@@ -171,7 +171,7 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         async (request) => app.notifications.mutes(request.principal!.userId)
     );
 
-    /** The workflows this person can read, which are everything that could notify them (ADR 0167). */
+    /** The workflows this person can read, which are everything that could notify them (ADR 0053). */
     routes.get(
         "/api/notifications/sources",
         {

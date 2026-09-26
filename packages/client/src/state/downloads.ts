@@ -94,7 +94,7 @@ function pickSource(): DownloadsSource | undefined {
 /**
  * The entries an answer holds, dropping whatever is not one.
  *
- * The main process is older than the shell as often as not (ADR 0039), so every field is checked
+ * The main process is older than the shell as often as not (ADR 0002), so every field is checked
  * rather than trusted: a missing size is "unknown", never `NaN` bytes.
  */
 export function readEntries(value: unknown): DownloadEntry[] {

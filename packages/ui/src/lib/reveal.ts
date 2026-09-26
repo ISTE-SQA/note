@@ -78,7 +78,7 @@ export interface RevealOptions {
  *
  * An element, all but always. A mail's original is drawn in a frame of its own (`MailHtmlView.vue`),
  * and a node in there reports a box relative to *that* document — so what mail hands over is a box
- * rather than an element (ADR 0113), which is the whole of what this ever asked for.
+ * rather than an element (ADR 0059), which is the whole of what this ever asked for.
  */
 export interface RevealBox {
     getBoundingClientRect(): DOMRect;
@@ -385,7 +385,7 @@ export function flash(element: Element, options: FlashOptions = {}): void {
 /**
  * Polls `read` until it answers, for state that arrives after the call that needs it.
  *
- * **A reveal arrives with the view, not after it** (ADR 0087). Capture opens the application and
+ * **A reveal arrives with the view, not after it** (ADR 0028). Capture opens the application and
  * hands it the thing that was clicked on the moment its instance registers — which is before the
  * pane has been laid out, before the room list has loaded, and before the row the reader is being
  * sent to exists. Every value a `reveal` reads on its first line is therefore a value that may not

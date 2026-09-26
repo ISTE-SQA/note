@@ -4,7 +4,7 @@ import { placementAllowed, type Placement } from "../src/containment.js";
 /**
  * Where a container may live (Note.md §2.3), as the one function three callers ask.
  *
- * The rule was written out three times before ADR 0056 — in the server's registry, in the shell's
+ * The rule was written out three times before ADR 0037 — in the server's registry, in the shell's
  * type cache, and nowhere at all in the workflow planner, which is why a workflow could only discover
  * a bad placement by failing. What is asserted here is the rule itself; the three callers are tested
  * where they live, against the behaviour they add on top (a `loaded` guard, an HTTP refusal, a red

@@ -12,7 +12,7 @@ import { Session } from "../src/session.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * Reading a listing out of rows, the way the server reads one out of its own (ADR 0061).
+ * Reading a listing out of rows, the way the server reads one out of its own (ADR 0041).
  *
  * The point of the whole change is that a level held here answers **any** paging of itself, in any
  * order, under any filter — which the response cache could not do, because a page was only ever
@@ -282,7 +282,7 @@ describe("the container model", () => {
         expect((await model.children(parent, { limit: 200, includeDeleted: false }))?.items.map((c) => c.id)).toEqual([
             id(1)
         ]);
-        // The copy forgets what is deleted, so it cannot say what the trash holds (ADR 0158).
+        // The copy forgets what is deleted, so it cannot say what the trash holds (ADR 0103).
         expect(await model.children(parent, { limit: 200, includeDeleted: true })).toBeUndefined();
     });
 
@@ -402,7 +402,7 @@ describe("the container model", () => {
     });
 });
 
-describe("where the model agrees with the server, and where it declines (ADR 0158)", () => {
+describe("where the model agrees with the server, and where it declines (ADR 0103)", () => {
     it("declines a cursor that is not a child of the level, rather than starting again from the top", async () => {
         const elsewhere = "01a00000-0000-7000-8000-00000000dddd";
         await level([container({ id: id(1), sortKey: "a1" }), container({ id: id(2), sortKey: "a2" })]);
@@ -475,7 +475,7 @@ describe("where the model agrees with the server, and where it declines (ADR 015
     });
 });
 
-describe("a container's files, offline (ADR 0158)", () => {
+describe("a container's files, offline (ADR 0103)", () => {
     const blobId = "01a00000-0000-7000-8000-00000000b10b";
     const blob = (safety: "safe" | "unsafe") => ({
         id: blobId,

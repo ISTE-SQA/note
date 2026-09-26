@@ -3,7 +3,7 @@ import { fromEjson } from "../service/ddp.js";
 import { messageFromFrame } from "../service/rocketchat.js";
 
 /**
- * A message off the realtime socket is the same document a REST read returns (ADR 0207), and is read
+ * A message off the realtime socket is the same document a REST read returns (ADR 0069), and is read
  * by the same code. These two are one message as RocketChat 8.8.1 sent it on 2026-09-21 — edited,
  * reacted to and replied to — once as `stream-room-messages` carried it and once as
  * `chat.syncMessages` answered for it a moment later.

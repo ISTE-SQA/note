@@ -161,7 +161,7 @@ export interface ContainerTypeDescriptor {
      */
     deletion: "trash" | "immediate";
     /**
-     * This type is an application over everything beneath it (ADR 0087): opening anything in its
+     * This type is an application over everything beneath it (ADR 0028): opening anything in its
      * subtree opens **it**, and hands it what was asked for to reveal. Where two nest, the
      * outermost wins.
      */
@@ -215,7 +215,7 @@ interface RequestOptions {
      * the last thing the user did before leaving is the one thing that does not survive the reload.
      */
     keepalive?: boolean;
-    /** Asks the desktop app for the session it remembers, ahead of the server (ADR 0175). */
+    /** Asks the desktop app for the session it remembers, ahead of the server (ADR 0002). */
     copyFirst?: boolean;
 }
 
@@ -570,7 +570,7 @@ export class ApiClient {
         });
     }
 
-    // --- the instance's own settings (ADR 0065) -----------------------------------------------------
+    // --- the instance's own settings (ADR 0062) -----------------------------------------------------
 
     /** Readable by anyone signed in: the shell has to know what this deployment permits. */
     async getInstanceSettings(): Promise<InstanceSettings> {
@@ -609,7 +609,7 @@ export class ApiClient {
      *
      * A plain URL rather than a fetch: the download is a navigation, so the browser streams it to
      * disk with a progress bar of its own instead of this process holding 200 MB in a Blob. It is
-     * same-origin, so the media cookie authenticates it exactly as it does an `<img>` (ADR 0007).
+     * same-origin, so the media cookie authenticates it exactly as it does an `<img>` (ADR 0005).
      */
     desktopDownloadUrl(platform: string, fileName: string): string {
         return `/api/desktop/updates/${platform}/${encodeURIComponent(fileName)}`;
@@ -626,7 +626,7 @@ export class ApiClient {
      */
     /**
      * `copyFirst` asks the desktop app to answer with the session it remembers rather than going to
-     * the server for one (ADR 0175). A browser ignores it and a server never sees it.
+     * the server for one (ADR 0002). A browser ignores it and a server never sees it.
      */
     async refresh(read: { copyFirst?: boolean } = {}): Promise<AuthResult | undefined> {
         this.refreshInFlight ??= this.doRefresh(read).finally(() => {
@@ -878,7 +878,7 @@ export class ApiClient {
         return this.request<PurgeResult>(url("containerTrashEmpty"), { method: "POST" });
     }
 
-    // --- sharing (ADR 0116) -------------------------------------------------------------------
+    // --- sharing (ADR 0112) -------------------------------------------------------------------
 
     /**
      * What this account has shared and what has been shared with it.
@@ -1025,7 +1025,7 @@ export class ApiClient {
     /**
      * Patches name, icon, pinned/open state or the whole layout.
      *
-     * The layout goes through here only when somebody asks for the workspace to be saved (ADR 0019);
+     * The layout goes through here only when somebody asks for the workspace to be saved (ADR 0008);
      * the arrangement as it changes is kept in this browser. `keepalive` is still offered — it is what
      * lets a request outlive the page that started it — but nothing sets it any more, because the
      * write on the way out is now a synchronous one to local storage.
@@ -1085,7 +1085,7 @@ export class ApiClient {
         return this.request<{ unreadCount: number }>("/api/notifications", { method: "DELETE" });
     }
 
-    /** The workflows this account can read — everything that could notify it (ADR 0167). */
+    /** The workflows this account can read — everything that could notify it (ADR 0053). */
     async notificationSources(): Promise<NotificationSource[]> {
         return this.request<NotificationSource[]>("/api/notifications/sources");
     }

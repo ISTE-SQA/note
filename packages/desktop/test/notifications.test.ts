@@ -17,7 +17,7 @@ vi.mock("electron", () => ({
 const { activationId, appUserModelId, NativeNotifications, toastXml } = await import("../src/notifications.js");
 
 /**
- * The operating system's notifications (ADR 0151).
+ * The operating system's notifications (ADR 0053).
  *
  * What is worth testing is not that Electron can draw a toast — it can, and nothing in this process
  * could prove it on a machine with no notification service — but the four decisions this module makes
@@ -278,7 +278,7 @@ describe("a click", () => {
     });
 });
 
-/** ADR 0214: a click on Windows is reported twice, and one read elsewhere takes the toast back. */
+/** ADR 0210: a click on Windows is reported twice, and one read elsewhere takes the toast back. */
 describe("a click reported twice", () => {
     it("is one click", () => {
         notifications.show({ id: "a", title: "Invoice is late" });

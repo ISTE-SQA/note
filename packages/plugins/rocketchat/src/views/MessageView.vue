@@ -79,7 +79,7 @@ const colours = computed(() => avatarColours(info.value.username, info.value.aut
  *
  * It was read once on mount, so a quote of a message somebody then corrected went on saying what they
  * had corrected. The container row is reactive and the mirror stamps `editedAt` on it; the rewrite of
- * the text itself comes a moment later, and is announced when its document settles (ADR 0219), which
+ * the text itself comes a moment later, and is announced when its document settles (ADR 0135), which
  * is when {@link bodyChanged} reads it again (`lib/bodies.ts`, the same rules the transcript uses).
  */
 let cache = new Map<string, BodyEntry>();
@@ -110,7 +110,7 @@ async function readBody(): Promise<void> {
     bodyRead.value = true;
     failures = failed ? failures + 1 : 0;
     // Only a failed read is asked again on a timer: a write that has not landed yet is announced when
-    // it does (ADR 0219), below.
+    // it does (ADR 0135), below.
     if (failed && failures <= 5) {
         retry = setTimeout(() => void readBody(), Math.min(30_000, 1000 * 2 ** failures));
     }
@@ -162,7 +162,7 @@ onMounted(async () => {
     let current: Container | undefined = props.ctx.container.value;
     try {
         for (let step = 0; step < 4 && current?.parentId; step += 1) {
-            // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0116), and
+            // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0112), and
             // then the room above it is not this reader's — an answer, not an error, and `get` made it
             // a 404 in the console under a view that had drawn the message perfectly well.
             current = await maybeContainer(props.ctx.containers, current.parentId);

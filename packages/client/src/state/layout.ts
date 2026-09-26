@@ -164,7 +164,7 @@ async function load(): Promise<void> {
     }
     try {
         /*
-         * **Asked once** (ADR 0220). Until this answers the pane area is a skeleton — `LayoutRoot`
+         * **Asked once** (ADR 0135). Until this answers the pane area is a skeleton — `LayoutRoot`
          * draws one while `layoutReady` is false — and a desktop app answers it from its copy with no
          * round trip. A write anywhere else says `readChanged`, and {@link rereadViewGroups} adopts.
          */
@@ -190,7 +190,7 @@ async function load(): Promise<void> {
 }
 
 /**
- * The saved workspaces again, because a write somewhere else moved them (ADR 0220) or because the
+ * The saved workspaces again, because a write somewhere else moved them (ADR 0135) or because the
  * socket was down and nobody could say.
  *
  * `adopt` is how a group arrives from anywhere and keeps this window's own arrangement, so a group
@@ -1108,7 +1108,7 @@ function cancelSave(id: string): void {
  * Writes an arrangement back — to this browser, and only to this browser.
  *
  * Nothing here goes to the server: a saved workspace's panes cross the wire when somebody asks
- * (`saveWorkspace`) and at no other time (ADR 0019). It is synchronous for the same reason, which is
+ * (`saveWorkspace`) and at no other time (ADR 0008). It is synchronous for the same reason, which is
  * what makes the flush on the way out of the page a plain call rather than a request racing the
  * document that started it.
  */

@@ -2,7 +2,7 @@ import { capturesOpen } from "@/state/container-types";
 import type { HitLocation } from "@note/plugin-api";
 
 /**
- * Where a hit is, said only as far as the reader does not already know it (ADR 0064).
+ * Where a hit is, said only as far as the reader does not already know it (ADR 0059).
  *
  * The first of a result row's two lines, computed here for all three lists — a container's panel, the
  * palette and the start page — because the shell is the only party that knows both what is being
@@ -42,7 +42,7 @@ export function hitLocation(
     hit: { containerId: string; path?: readonly { id: string; title: string; type: string }[] },
     scope?: string,
     /**
-     * Whether the **type itself** answered this scope (`answeredHere`, ADR 0113).
+     * Whether the **type itself** answered this scope (`answeredHere`, ADR 0059).
      *
      * Such a section is places inside what the reader is looking at, whatever container each place
      * names: a conversation's matches are matches in its *messages*, so the hits carry the message's
@@ -67,7 +67,7 @@ export function hitLocation(
     const below = scope ? entries.findIndex((entry) => entry.id === scope) + 1 : 0;
 
     /**
-     * And from the application inwards (ADR 0087).
+     * And from the application inwards (ADR 0028).
      *
      * A capturing type is what a click actually opens, so where the *mirror* is filed — "Integrations",
      * "Accounts" — is not where the message was said, and naming it spends the row's one muted line on

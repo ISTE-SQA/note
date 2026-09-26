@@ -166,7 +166,7 @@ onMounted(() => {
         watchBox.observe(host.value);
     }
     stopChanges = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
             return;
         }
@@ -610,7 +610,7 @@ async function load(): Promise<void> {
     try {
         const listed = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
         // A draft that has been sent is a message on its way, not something this box can hold: the
-        // conversation draws it (ADR 0190).
+        // conversation draws it (ADR 0025).
         const found = listed.filter((candidate) => !readSending(candidate));
         await adoptOutgoing(listed.filter((candidate) => readSending(candidate)));
         drafts.value = found;
@@ -994,7 +994,7 @@ async function send(typed?: string): Promise<void> {
     stopTyping();
     failure.value = "";
     /*
-     * **The draft is the message from here** (ADR 0190). It leaves the box at once and the
+     * **The draft is the message from here** (ADR 0025). It leaves the box at once and the
      * conversation draws it, as written, with "Sending…" beside it; rendering its embeds, uploading
      * them and posting happen behind that row. The box is empty for the next thing before any of it
      * has started, which is what a chat is supposed to feel like and what it did not feel like while
@@ -1103,7 +1103,7 @@ const outbound = computed(() => ({
 <template>
     <!-- The shell keeps its floating chrome off this box (ADR 0016): the Send button is in the corner
          the agent's button wants, and used to be underneath it. The reservation is the *row* and not
-         the bar around it (ADR 0017): the bar's padding is not a control, and clearing it as though it
+         the bar around it (ADR 0016): the bar's padding is not a control, and clearing it as though it
          were put this composer's button ten pixels further from its content than every other one. -->
     <!-- Escape is caught on the way *down*, so it reaches this before the editor inside decides what
          Escape means to it. Only while a correction is open; otherwise the key is nobody's business
@@ -1118,9 +1118,9 @@ const outbound = computed(() => ({
 
         <!-- **Inside the reservation**, which is why this wrapper exists at all.
              The shell's floating button clears the box this points at and sits just above it (ADR
-             0016/0017), so a line drawn *outside* it is a line the button lands on top of — and this
+             0016), so a line drawn *outside* it is a line the button lands on top of — and this
              one is right-aligned, in the corner the button wants. The reserved thing is therefore the
-             island the composer draws, both rows of it, which is what ADR 0017 asks for anyway. The
+             island the composer draws, both rows of it, which is what ADR 0016 asks for anyway. The
              `ResizeObserver` on it catches the line appearing and disappearing for free. -->
         <div ref="box" class="chat-composer-row">
             <!-- What the box is doing, when it is doing something other than the obvious. The box

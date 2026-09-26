@@ -1,7 +1,7 @@
 import type { WorkflowWaypoint } from "@note/protocol";
 
 /**
- * The arithmetic of bending a wire (ADR 0054).
+ * The arithmetic of bending a wire (ADR 0037).
  *
  * Separate from `WorkflowEdgeWire.vue` because it is arithmetic: "a right angle stays a right angle",
  * "dragging a segment back where it came from leaves no trace" and "the ends never move" are claims

@@ -20,7 +20,7 @@ import {
  * periodic update check. `titles=` with `rvslots=main` then fetches the wikitext of the few pages
  * somebody asked for, fifty at a time, which is the API's own batch limit for anonymous callers.
  *
- * **Anonymous by default, and signed in four ways** (ADR 0033). `auth: "none"` is the common case for
+ * **Anonymous by default, and signed in four ways** (ADR 0010). `auth: "none"` is the common case for
  * an internal wiki that lets its readers read, and it sends no cookie at all. The other three are
  * described on {@link WikiAuthMethod}; what they have in common is that the credential grants
  * *reading*, because there is nothing in this file that writes.
@@ -451,7 +451,7 @@ export class MediaWikiSource implements WikiSource {
     }
 
     /**
-     * Signs in, by whichever of the four ways this site was told to use (ADR 0033).
+     * Signs in, by whichever of the four ways this site was told to use (ADR 0010).
      *
      * Called at the top of every public method rather than once in the constructor, because a
      * constructor cannot fail usefully and because the session can go away underneath us — see the

@@ -626,9 +626,9 @@ variable "max_upload_bytes" {
 variable "blob_compaction_enabled" {
   description = <<-EOT
     BLOB_COMPACTION_ENABLED — whether this instance stores a file compressed when that is at least
-    1% smaller (ADR 0181), both the background sweep and the platform's own writes.
+    1% smaller (ADR 0005), both the background sweep and the platform's own writes.
 
-    **Off by default, and the reason is a rolling deploy.** A server built before ADR 0181 reads
+    **Off by default, and the reason is a rolling deploy.** A server built before ADR 0005 reads
     `storage_key` and has never heard of the `encoding` column, so handed a compacted row it answers
     a zstd frame as though it were the PDF — a corrupt download with a 200 on it. A deploy runs both
     versions at once, and `server_replicas = 1` does not avoid it: the new pod starts before the old

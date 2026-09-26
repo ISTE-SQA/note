@@ -233,7 +233,7 @@ export class PluginServiceClient {
     }
 
     /**
-     * Destroys every child of `parentId` of one of `types`, with its subtree — no trash (ADR 0178).
+     * Destroys every child of `parentId` of one of `types`, with its subtree — no trash (ADR 0069).
      *
      * For a mirror about to write the same children again. `deleteContainer` is the wrong instrument
      * for that: it is an offer to change your mind, and it would leave a second copy of the room in
@@ -378,7 +378,7 @@ export class PluginServiceClient {
     /**
      * Stores bytes against a container: a mail attachment, a mirrored file.
      *
-     * Two steps, the same two a browser takes (ADR 0005/0007): claim the upload with the digest, then
+     * Two steps, the same two a browser takes (ADR 0005): claim the upload with the digest, then
      * send the bytes. A service must pass `safety: "unsafe"` for anything a person did not choose,
      * which is everything a mirror produces (§3.4).
      *
@@ -469,7 +469,7 @@ export class PluginServiceClient {
 
     // --- workflow triggers (§8.2, ADR 0037) -------------------------------------------------------
     //
-    // There is no `notify` here (ADR 0167). A plugin that has something worth telling somebody fires a
+    // There is no `notify` here (ADR 0053). A plugin that has something worth telling somebody fires a
     // trigger, and the person decides with a workflow whether that is a notification.
 
     /**
@@ -627,7 +627,7 @@ export class PluginServiceClient {
  * container that nothing will ever clean up; one honest failure the caller can act on is the better
  * trade.
  *
- * The platform *does* dedupe on `Idempotency-Key` since ADR 0043, but only on the plugin RPC route,
+ * The platform *does* dedupe on `Idempotency-Key` since ADR 0042, but only on the plugin RPC route,
  * which is the one a queued send is replayed against. Container creation is not covered, so nothing
  * here changes yet: a `POST` that could carry a key is still one this client does not retry. The other verbs are
  * naturally idempotent here: `PATCH` sets fields to given values, `DELETE` is a soft delete, and a

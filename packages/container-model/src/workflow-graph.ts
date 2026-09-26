@@ -162,7 +162,7 @@ export function configuredInstead(node: WorkflowNode, portId: string): boolean {
 // --- what the canvas can know before it runs ------------------------------------------------------
 
 /**
- * Placements a graph is wrong about **before anything runs** (ADR 0056).
+ * Placements a graph is wrong about **before anything runs** (ADR 0037).
  *
  * The tree has rules about what may live inside what (Note.md §2.3), the server checks them on every
  * create and every move, and until now a workflow could only discover them by failing: the run got as

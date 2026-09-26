@@ -125,7 +125,7 @@ describe("local view groups", () => {
 });
 
 /**
- * The working arrangements of the *saved* workspaces (ADR 0019). Same storage, same hostility: this
+ * The working arrangements of the *saved* workspaces (ADR 0008). Same storage, same hostility: this
  * is JSON a user can edit, and a layout that is not a tree would send the pure tree functions round a
  * cycle before anything noticed.
  */

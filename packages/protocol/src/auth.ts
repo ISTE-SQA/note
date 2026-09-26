@@ -14,9 +14,9 @@ import { idSchema } from "./ids.js";
  * The name of the cookie the refresh token travels in.
  *
  * Here rather than in the server because the desktop app is a second consumer of it, and one that
- * cannot use a browser's cookie jar: the main process owns the session (ADR 0039), so it reads the
+ * cannot use a browser's cookie jar: the main process owns the session (ADR 0002), so it reads the
  * `Set-Cookie` headers off the responses it proxies and keeps this one itself. It has to be able to
- * tell it apart from the others — a session response also carries the media cookie (ADR 0007) and
+ * tell it apart from the others — a session response also carries the media cookie (ADR 0005) and
  * the download cookie (ADR 0101), both of them short-lived access tokens with no business outliving
  * the process.
  *
@@ -395,8 +395,8 @@ export type PasskeySupport = z.infer<typeof passkeySupportSchema>;
  * The prefix on an access token the **desktop app minted for itself**, with no server involved.
  *
  * It authenticates nothing. The local origin hands one over when it is answering for a session it
- * remembers — with no server at all (ADR 0043), or ahead of one while the real refresh is still on
- * its way (ADR 0175) — and the shell carries it as an ordinary bearer, because the shell's belief
+ * remembers — with no server at all (ADR 0042), or ahead of one while the real refresh is still on
+ * its way (ADR 0002) — and the shell carries it as an ordinary bearer, because the shell's belief
  * that it is a page on a server is what the rest of the product is built on.
  *
  * It lives here, in the wire contract, because **both ends have to recognise it**: the app so that it

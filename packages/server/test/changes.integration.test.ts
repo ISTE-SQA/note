@@ -11,7 +11,7 @@ import { containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * The instance's clock and the feed over it (ADR 0124).
+ * The instance's clock and the feed over it (ADR 0103).
  *
  * Against a real Postgres because the clock **is** a database object: a sequence two tables draw from
  * and a trigger that cannot be forgotten by application code. A mock would be testing the mock.
@@ -135,7 +135,7 @@ describe("the clock", () => {
          * edited a document in a while — and every reader was told it stood that far back.
          *
          * Harmless while the only consumer polled a feed and simply re-read a range it already had.
-         * Not harmless once the server pushes (ADR 0137): a client reconnecting with such a watermark
+         * Not harmless once the server pushes (ADR 0103): a client reconnecting with such a watermark
          * was sent its entire workspace again, every time. Caught exactly that way.
          */
         const root = await service.ensureUserRoot(owner.id);
@@ -176,7 +176,7 @@ describe("the feed", () => {
     });
 
     /**
-     * **What used to be the limit of the whole mechanism** (ADR 0125).
+     * **What used to be the limit of the whole mechanism** (ADR 0103).
      *
      * A row deleted outright is not there to carry a `rev`, so no query over the table can mention
      * it — and for one release the reader compensated by walking the whole instance once a day, which
@@ -248,7 +248,7 @@ describe("the feed", () => {
     });
 
     /**
-     * **The settle window** (ADR 0125), which is what makes losing the full pass safe.
+     * **The settle window** (ADR 0103), which is what makes losing the full pass safe.
      *
      * A transaction can take a lower number than one that commits before it, so a watermark that ran
      * to the newest committed row could step over a change — or a removal — that had not landed yet.
@@ -307,7 +307,7 @@ describe("the feed", () => {
 
     /*
      * ---------------------------------------------------------------------------------------------
-     * The feed carries rows (ADR 0134).
+     * The feed carries rows (ADR 0103).
      *
      * It used to carry `{id, parentId, deletedAt, rev}`, and that is the whole reason a *walk*
      * existed: a reader was told which containers had moved and had to fetch each one back, four
@@ -445,7 +445,7 @@ describe("the feed", () => {
 });
 
 /**
- * The first copy (ADR 0136), which is the half the feed is not.
+ * The first copy (ADR 0103), which is the half the feed is not.
  *
  * The thing worth testing is not that it returns rows — it is that the set it returns is **the set
  * the guard would say yes to**. It reaches that set by descending from the containers this account
@@ -663,7 +663,7 @@ describe("the first copy", () => {
  * 2026-09-08 protocol review).
  *
  * A first copy's readable set is derived once and held between its pages, which is what makes the
- * copy proportional to what somebody can read (ADR 0139). It is therefore a set that can go stale
+ * copy proportional to what somebody can read (ADR 0103). It is therefore a set that can go stale
  * mid-copy, and one way of going stale matters: a grant revoked between two pages. The permission
  * lookup runs per page and already knew — the row was sent anyway, with `permission` defaulted to
  * `"view"`, so somebody removing a person from a share was told it was done while that person's copy

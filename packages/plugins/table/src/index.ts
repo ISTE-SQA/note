@@ -129,7 +129,7 @@ const table: ContainerTypeImpl = {
 
     /**
      * In a mail, a table is a `<table>` where it was embedded — never a PDF of one at the bottom
-     * (ADR 0165). The grid is plain data, so this needs no view and no render service.
+     * (ADR 0050). The grid is plain data, so this needs no view and no render service.
      */
     async toMessage(ctx) {
         const handle = await ctx.document(ctx.containerId);

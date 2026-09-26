@@ -1,5 +1,5 @@
 /*
- * The stylesheet adopted into every plugin shadow root (ADR 0026).
+ * The stylesheet adopted into every plugin shadow root (ADR 0004).
  *
  * The shell imports this file as `@note/ui/styles.css?inline`, so the client's own Tailwind compiles
  * it and hands back the finished CSS as a string, which becomes one constructed `CSSStyleSheet`.

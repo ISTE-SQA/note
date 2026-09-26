@@ -15,7 +15,7 @@ const language = markdown({ extensions: noteMarkdownExtensions });
 const id = "019ff718-3a5e-7524-b39a-4ff21aeeb9d8";
 
 /**
- * A markdown link to a container draws as a badge and not as underlined text (ADR 0177).
+ * A markdown link to a container draws as a badge and not as underlined text (ADR 0176).
  *
  * The reported defect is one sentence — "I have links (underlined text) that go to some container in
  * the system, I do not want that, I want these badges instead" — and its whole surface is which of
@@ -90,7 +90,7 @@ describe("a link to a container in the editor", () => {
      */
     /**
      * A bare URL is its own text, and hiding it left a gap where every bare URL in every document
-     * stood — container or not. Found while fixing the badge rule above; see ADR 0177.
+     * stood — container or not. Found while fixing the badge rule above; see ADR 0176.
      */
     it("keeps a bare URL to anywhere else on screen, as a link", () => {
         const doc = "Bare https://example.com/x here.";

@@ -4,7 +4,7 @@ import { createLogger } from "../src/logger.js";
 import { PermissionRefresh } from "../src/store/permission-refresh.js";
 
 /**
- * A share changed above rows the copy holds (ADR 0158).
+ * A share changed above rows the copy holds (ADR 0103).
  *
  * The server re-sends only the container the grant is on. These are about the two halves the copy
  * owns: noticing that a pushed row's level moved, and reading again — through the guarded batch read —
@@ -105,7 +105,7 @@ describe("reading a shared subtree again", () => {
 });
 
 /**
- * A container this account may no longer read at all (M7, the 2026-09-17 review; ADR 0195).
+ * A container this account may no longer read at all (M7, the 2026-09-17 review; ADR 0103).
  *
  * The server names it — a move, or a share withdrawn — because nothing else ever will: the row is
  * still there, in somebody else's tree, so no removal and no feed page mentions it.
@@ -138,7 +138,7 @@ describe("a container the server says is no longer readable", () => {
     });
 
     it("costs no request for an id this copy never held", async () => {
-        // The server cannot know who held it, so it tells every reader who cannot read it (ADR 0125).
+        // The server cannot know who held it, so it tells every reader who cannot read it (ADR 0103).
         const { refresh, asked, forgotten } = harness({ beneath: [] });
         await refresh.withdraw([id(9)]);
         expect(asked).toEqual([]);
@@ -147,7 +147,7 @@ describe("a container the server says is no longer readable", () => {
 });
 
 /**
- * The reconnect sweep's half (ADR 0195): held rows this account does not own, asked about in batches.
+ * The reconnect sweep's half (ADR 0103): held rows this account does not own, asked about in batches.
  */
 describe("verifying rows this account does not own", () => {
     it("keeps what the answer carries, forgets what it leaves out, and says it was answered", async () => {

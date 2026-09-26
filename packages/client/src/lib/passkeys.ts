@@ -15,7 +15,7 @@ import type { AuthResult, Passkey, PasskeySupport } from "@note/protocol";
  * none of the browser UI or the platform bridge that drives it — `navigator.credentials.create` is
  * still unimplemented there (electron/electron#24573, open since 2020 and still being argued about in
  * August 2026), so there is nothing for a prompt to appear from. Even if that lands, the desktop app
- * serves its shell from loopback (ADR 0039), so its RP ID would be `127.0.0.1` and its credentials
+ * serves its shell from loopback (ADR 0002), so its RP ID would be `127.0.0.1` and its credentials
  * would be a second, separate set that the browser could never see. Both halves are why the app says
  * so plainly instead of offering a button that fails.
  */

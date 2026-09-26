@@ -25,7 +25,7 @@ export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Con
 }
 
 /**
- * Where a mail is, out of the location the shell worked out for the row (ADR 0064).
+ * Where a mail is, out of the location the shell worked out for the row (ADR 0059).
  *
  * **The account and the mailbox, and not the thread between them.** A message hangs off a thread whose
  * title is its subject, so a faithful breadcrumb would print the subject in the muted line and then

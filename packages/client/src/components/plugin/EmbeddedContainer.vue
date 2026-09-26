@@ -68,7 +68,7 @@ const presence = containerPresence(() => props.containerId);
 /**
  * **A container in the trash is drawn as nothing for a moment, rather than as a refusal.**
  *
- * Taking a picture out of a page puts it in the trash (ADR 0202), so the undo that puts the text back
+ * Taking a picture out of a page puts it in the trash (ADR 0011), so the undo that puts the text back
  * mounts this while the container is still in there — and the restore is a settle away, four hundred
  * milliseconds that the reader spent looking at *"This is not shared with you"* about their own
  * picture. It is the wrong sentence twice over: it is not a refusal, and it is about to stop being

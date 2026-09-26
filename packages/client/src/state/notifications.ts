@@ -69,7 +69,7 @@ export interface NotificationStoreOptions {
     /**
      * Told about every notification that *arrives* — a new row, or one the server re-raised — so that
      * something outside the centre can say it out loud. The desktop app's native notifications are
-     * the one implementation (ADR 0151); the shell passes `announceNotification`.
+     * the one implementation (ADR 0053); the shell passes `announceNotification`.
      *
      * Only the pushed path calls it. A refetch after a reconnect replaces the list without coming
      * through here, which is what keeps a socket that has been down for an hour from announcing every
@@ -116,7 +116,7 @@ export interface NotificationStore {
     openNotification(notification: Notification): Promise<void>;
     /**
      * The same, by id, for something outside the shell that holds one — a click on the desktop app's
-     * native notification (ADR 0151). An id this tab cannot place opens the centre instead.
+     * native notification (ADR 0053). An id this tab cannot place opens the centre instead.
      */
     activate(id: string): Promise<void>;
     runAction(notification: Notification, action: NotificationAction): Promise<void>;
@@ -394,7 +394,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
     }
 
     /**
-     * A notification clicked somewhere that is not this list — the desktop app's toast (ADR 0151).
+     * A notification clicked somewhere that is not this list — the desktop app's toast (ADR 0053).
      *
      * The row is almost always held: the toast exists because the frame that created it arrived here
      * a moment earlier. Almost, and not always — a reload, or a reconnect that trimmed the list past
@@ -735,7 +735,7 @@ export function openNotification(notification: Notification): Promise<void> {
 }
 
 /**
- * Opens the notification with this id, for the desktop app's native toast (ADR 0151).
+ * Opens the notification with this id, for the desktop app's native toast (ADR 0053).
  *
  * `watchNativeNotifications` in `ShellView` is the one caller. An id this tab cannot place — a
  * reload, or the app's collapsed "several arrived at once" toast, which carries none — opens the

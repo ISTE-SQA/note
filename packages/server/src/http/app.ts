@@ -88,7 +88,7 @@ export interface BuildOptions {
     /** Injected by tests so they can run against a transaction-scoped database. */
     db?: Database;
     /**
-     * Told about each route as it is registered, for the catalogue check (ADR 0108).
+     * Told about each route as it is registered, for the catalogue check (ADR 0107).
      *
      * `onRoute` is a Fastify hook that only fires for routes registered *after* it is added, so there
      * is exactly one moment it can be attached and it is before the first `register` below. A test
@@ -198,7 +198,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         containers: containerService,
         plugins: pluginRegistry,
         // The instance's own switch, read on every call rather than at construction: an administrator
-        // turning it off means "stop", not "stop after the next restart" (ADR 0065).
+        // turning it off means "stop", not "stop after the next restart" (ADR 0062).
         allowed: () => instanceSettingsService.read().then((settings) => settings.upstreamSearch),
         log: server.log
     });
@@ -381,7 +381,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const connections = new ConnectionRegistry();
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
     const sync = new SyncHub(connections, crdt, acl, containerTypes, bus, server.log);
-    // The containment tree, as a CRDT (ADR 0040). Built here because it needs the sync hub to publish
+    // The containment tree, as a CRDT (ADR 0003). Built here because it needs the sync hub to publish
     // what the server itself changes, and attached to the container service, which from now on writes
     // the document before it writes `parent_id` and `sort_key`.
     const treeService = new TreeService({
@@ -404,7 +404,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     containerService.attachBlobDereference((tx, ids) => blobService.dereferenceContainers(tx, ids));
     /*
      * And the other direction: a file attached to or removed from a container is a change to that
-     * container (ADR 0140), announced through the same fan-out a rename uses. Nothing said it before —
+     * container (ADR 0103), announced through the same fan-out a rename uses. Nothing said it before —
      * `blob_reference` carries no revision and the container row was not written — so every other
      * client kept the listing it had until something unrelated happened to that container.
      */
@@ -426,13 +426,13 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const changes = new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS);
     server.decorate("changes", changes);
     /*
-     * Containers, pushed rather than asked for (ADR 0137).
+     * Containers, pushed rather than asked for (ADR 0103).
      *
      * Built beside the feed because it is the feed's other end: the same rows, delivered without
      * being requested. It needs the connection registry and the container service, both of which
      * exist by here.
      */
-    // Files ride the same socket as the rows (ADR 0140), for the peers that asked for them.
+    // Files ride the same socket as the rows (ADR 0103), for the peers that asked for them.
     const blobPush = new BlobPush(blobService, server.log);
     const containerPush = new ContainerPush(connections, changes, containerService, acl, server.log, blobPush);
     server.decorate("containerPush", containerPush);
@@ -440,7 +440,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
     const notify = new NotifyHub(connections, bus);
-    // For the routes that move a launch read nothing else announces (ADR 0220).
+    // For the routes that move a launch read nothing else announces (ADR 0135).
     server.decorate("notify", notify);
     // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
     // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built
@@ -453,7 +453,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             sync.publishServerUpdate(containerId, "content", payload, assistantFor)
     });
     server.decorate("contentWriter", contentWriter);
-    // What was said in a chat, written into documents (ADR 0051). Attached rather than injected
+    // What was said in a chat, written into documents (ADR 0009). Attached rather than injected
     // because the writer above needs the sync hub and is therefore built long after the chat service.
     chatService.attachContent(contentWriter);
     // A container created with its text has it written before the event goes out.
@@ -524,7 +524,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     /*
-     * The durable half of a turn (ADR 0049). The runtime has the conversation; this owns the row, the
+     * The durable half of a turn (ADR 0009). The runtime has the conversation; this owns the row, the
      * job and the park, so a restart costs the round that was in flight rather than the answer.
      */
     const agentTurns = new AgentTurns({
@@ -543,7 +543,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         server.log.error({ err: error }, "could not pick up the turns a restart interrupted");
     });
     // An answer may land on an instance that never asked the question, so the way back into a parked
-    // turn is the approval row rather than a promise somebody is holding (ADR 0049).
+    // turn is the approval row rather than a promise somebody is holding (ADR 0009).
     approvalService.onSettled(async (approval) => {
         await agentTurns.onApprovalAnswered(approval.id);
     });
@@ -620,7 +620,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         }
     });
     /**
-     * A content document went quiet: everyone who may read it is told, live (ADR 0219).
+     * A content document went quiet: everyone who may read it is told, live (ADR 0135).
      *
      * After the text projection is forgotten above, so a reader that re-reads `/text` on hearing this
      * is composed a fresh one. Content only — a tree document's settle is mirrored into the columns
@@ -676,12 +676,12 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
     const stopAnnouncing = containerService.onChange((event) => {
-        // **The row, and then the nudge** (ADR 0148).
+        // **The row, and then the nudge** (ADR 0103).
         //
-        // Both, for the reason ADR 0137 gives: the nudge is the plugin API's published contract and
+        // Both, for the reason ADR 0103 gives: the nudge is the plugin API's published contract and
         // carries the word for *what* changed — created, moved, restored — which a row does not. But
         // in this order, and never concurrently. A plugin answers `onChanged` by re-reading the
-        // window's copy (ADR 0141), so a nudge that overtakes the row it is about hands every plugin
+        // window's copy (ADR 0135), so a nudge that overtakes the row it is about hands every plugin
         // the state from before the change. It did overtake it: sent side by side these two race one
         // ACL resolve against a row read, the nudge won by two to four milliseconds every time, and
         // the chat rail went on showing an unread badge for a room the reader had just opened until
@@ -719,9 +719,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // `containerService.onChange` below; the bus never delivers to its own publisher, so these two
     // are exactly the two halves and neither doubles the other.
     // The promise is handed back rather than dropped: the hub awaits it and sends its nudge behind
-    // the row (ADR 0148), and it owns the failure.
+    // the row (ADR 0103), and it owns the failure.
     sync.onContainerChanged = (event) => containerPush.announce(event);
-    // And a document that settled on another instance (ADR 0219).
+    // And a document that settled on another instance (ADR 0135).
     sync.onDocumentSettled = (containerId, kind) => containerPush.announceDocument(containerId, kind);
 
     server.get(

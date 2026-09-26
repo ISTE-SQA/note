@@ -14,7 +14,7 @@ import type { ContainerSearchProvider } from "./search.js";
  */
 /**
  * A container **written into the body** of a message that is leaving the product, rather than attached
- * to it (ADR 0165).
+ * to it (ADR 0050).
  *
  * `html` is a fragment for a mail client, so it carries its own inline `style` and nothing else — no
  * class, no stylesheet, no script, no URL into this instance. `text` stands in the same place in the
@@ -292,7 +292,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
     /**
      * Whether a container of this type takes a **container dropped into its body**: dragging a
      * sidebar row onto an open document puts the container in the text where it landed, and onto a
-     * workflow canvas puts a node there (ADR 0056).
+     * workflow canvas puts a node there (ADR 0037).
      *
      * Named for the first of those, and the question is the general one — *does the view underneath
      * want its own middle?* The shell reads it to decide what its pane does with such a drop. A type
@@ -378,7 +378,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     toExportBytes?(ctx: ContainerContext, mimeType: string, view: ExportView): Promise<Blob>;
     /**
-     * **This container as part of a message body**, where the destination can carry one (ADR 0165).
+     * **This container as part of a message body**, where the destination can carry one (ADR 0050).
      *
      * A mail is HTML, and some containers already are something HTML has: a table is a `<table>`, a
      * picture is an `<img>`. Exporting those meant a render job in the render service's browser and a

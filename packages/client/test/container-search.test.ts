@@ -34,7 +34,7 @@ const releases: (() => void)[] = [];
 
 /**
  * The instance's policy is module state, so it is set before every test rather than by whichever one
- * ran last. The refusing default is the honest starting point (ADR 0065), and saying it out loud also
+ * ran last. The refusing default is the honest starting point (ADR 0062), and saying it out loud also
  * means `ensureInstanceSettings` never reaches for a network that is not there.
  */
 beforeEach(() => {
@@ -123,7 +123,7 @@ describe("a panel belongs to a view", () => {
 describe("narrowing a panel's search", () => {
     function upstreamInstance(hits: ContainerSearchHit[]): void {
         /**
-         * Upstream search is off on an instance nobody has configured (ADR 0065), and the panel
+         * Upstream search is off on an instance nobody has configured (ADR 0062), and the panel
          * believes the refusing default until it has been told otherwise — so a test about *what the
          * upstream answered* has to say that this instance permits asking. It also sidesteps the
          * fetch, which is the other half of why it is here rather than in a mock.
@@ -424,7 +424,7 @@ describe("retaining", () => {
 });
 
 /**
- * A search is a list of questions (ADR 0113).
+ * A search is a list of questions (ADR 0059).
  *
  * What is worth asserting here is everything the shell does *around* the scopes a type names: that a
  * type which names none is asked exactly what it was asked before, that each scope becomes its own

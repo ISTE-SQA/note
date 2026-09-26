@@ -220,7 +220,7 @@ describe("one page, two documents", () => {
 });
 
 /**
- * **The order belongs to the page, not to the element drawing it** (ADR 0205).
+ * **The order belongs to the page, not to the element drawing it** (ADR 0084).
  *
  * Anything that rebuilds a view starts a new element, and the scope used to be keyed by the element
  * alone — so opening the assistant beside a document, which puts the document in a column, left

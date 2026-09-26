@@ -13,11 +13,11 @@ import { ShieldAlert } from "@lucide/vue";
 import { computed } from "vue";
 
 /**
- * A question with **no conversation to ask it in** (ADR 0035, narrowed by ADR 0091).
+ * A question with **no conversation to ask it in** (ADR 0035).
  *
  * This used to draw every approval, over everything, and the argument was that one is addressed to a
  * person rather than to a chat. What has changed is not that argument but the population: a graph's
- * operate steps no longer ask (ADR 0091), and a tool call in a chat is now drawn on that turn's own
+ * operate steps no longer ask (ADR 0035), and a tool call in a chat is now drawn on that turn's own
  * rail, over the transcript that explains why it is being made. What is left here is the `ask` node —
  * somebody drew "put this to me" into a workflow that runs on a schedule — and for that there is
  * genuinely nowhere else: no tab, no transcript, nothing on screen the question belongs beside.

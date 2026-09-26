@@ -9,7 +9,7 @@
  *
  * So the form is handed the two questions rather than importing an answer to them. That is what lets
  * one component draw a schema in the shell's settings dialog and inside a plugin's shadow root, which
- * is the whole reason it lives here (ADR 0026).
+ * is the whole reason it lives here (ADR 0004).
  */
 export interface ContainerPicking {
     /** Opens the shell's picker. Resolves to the chosen id, or `null` if it was cancelled. */

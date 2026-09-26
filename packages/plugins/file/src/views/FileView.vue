@@ -131,7 +131,7 @@ const frame = computed(() => {
 });
 
 /**
- * Downloading is an ordinary link again (ADR 0007): the bytes come from the platform's own origin, and
+ * Downloading is an ordinary link again (ADR 0005): the bytes come from the platform's own origin, and
  * a browser sends the media cookie with a navigation, so the file streams to disk without this
  * component ever holding it.
  */

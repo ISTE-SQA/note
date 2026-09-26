@@ -15,7 +15,7 @@ export interface PagedChildren {
      */
     items: ComputedRef<Container[]>;
     /**
-     * Applies rows the server pushed, and returns the ones this listing could not place (ADR 0137).
+     * Applies rows the server pushed, and returns the ones this listing could not place (ADR 0103).
      *
      * A row already on screen is corrected in place; one that is deleted, removed, or no longer
      * `belongs` leaves. A row that is new to the level is **returned rather than inserted**, because
@@ -280,7 +280,7 @@ export function usePagedChildren(
     void load(1);
 
     /**
-     * Applies rows that arrived on their own, and says what it could not place (ADR 0137).
+     * Applies rows that arrived on their own, and says what it could not place (ADR 0103).
      *
      * A listing used to be kept current by re-fetching it whenever the server said something in it
      * had changed — the whole page in hand thrown away to learn one new title. The server sends the

@@ -11,7 +11,7 @@ import { buildApp, type App } from "../src/http/app.js";
 
 /**
  * A plugin rebuilt while the platform is running reaches everybody connected, with nobody asking
- * (ADR 0102, 0152).
+ * (ADR 0102).
  *
  * There is no refresh button and no refresh route any more, so this is the whole upgrade path and it
  * is tested as one: a real origin whose build changes underneath a real server with its **clock on**,

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp } from "@lucide/vue";
 import { computed, ref, type HTMLAttributes } from "vue";
 
 /**
- * The one number box in the product (ADR 0026), over reka's `NumberField`.
+ * The one number box in the product (ADR 0004), over reka's `NumberField`.
  *
  * It replaced `<Input type="number">`, which looked right and had three faults that only a form full
  * of settings shows:

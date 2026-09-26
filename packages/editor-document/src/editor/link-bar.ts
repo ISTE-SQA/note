@@ -17,7 +17,7 @@ import { showIcon } from "./icons.js";
  * Ctrl-click opens one without the stop in between (`followLink`).
  *
  * A link to a container here is not one of these: live preview draws it as a badge, and the badge is
- * already the way in (ADR 0177).
+ * already the way in (ADR 0176).
  */
 
 /** Between the bar and the line it is about. */

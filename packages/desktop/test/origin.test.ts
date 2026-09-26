@@ -128,7 +128,7 @@ const withSecret = (path: string, init: RequestInit = {}): Promise<Response> =>
  * not an implementation detail a browser is indifferent to, it is the identity everything client-side
  * is keyed by. `listen(0)` gave a fresh one every launch, which meant a fresh `localStorage` every
  * launch, which meant the shell forgot the arrangement it was in, which workspaces the rail had open
- * and which plugin updates had been seen (ADR 0019). The web version at a fixed address kept all of
+ * and which plugin updates had been seen (ADR 0008). The web version at a fixed address kept all of
  * it; the app came back a stranger every time.
  */
 describe("the origin's address", () => {
@@ -353,7 +353,7 @@ describe("the API proxy", () => {
     });
 
     /**
-     * **The probe goes out even when the window has nothing real to say hello with** (ADR 0175).
+     * **The probe goes out even when the window has nothing real to say hello with** (ADR 0002).
      *
      * A window the app signed in itself holds a placeholder token, and anything carrying one is
      * answered from the copy rather than forwarded — forwarding an invented credential is how a fast
@@ -379,7 +379,7 @@ describe("the API proxy", () => {
     });
 
     /**
-     * The credential a navigation cannot carry (ADR 0007, ADR 0101).
+     * The credential a navigation cannot carry (ADR 0005, ADR 0101).
      *
      * An `<img src>` and an `<a download>` send cookies and nothing else, and every `Set-Cookie` is
      * taken here and never passed on — so in the desktop app the media and download cookies do not

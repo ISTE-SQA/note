@@ -214,7 +214,7 @@ async function placeEmbed(
     // start of the line it was drawn above, or at the end of the document when it was drawn under the
     // last one. It used to land at the exact character under the pointer and open a `\n` in front of
     // itself, so a drop aimed at the middle of a sentence cut the sentence in half — and the caret on
-    // offer at the time said so, which is why both were wrong together (ADR 0081).
+    // offer at the time said so, which is why both were wrong together (ADR 0012).
     //
     // `insertLine` is absent for a caller with no pointer (the slash menu, `appendEmbedToEditor`) and
     // for a **reference**, which is a word and belongs exactly where it was aimed.
@@ -318,9 +318,9 @@ export async function appendEmbedToEditor(
 }
 
 /**
- * A block that has been taken by another editor, so the editor it came from can let it go (ADR 0082).
+ * A block that has been taken by another editor, so the editor it came from can let it go (ADR 0012).
  *
- * The event travels on `document`, for the reason ADR 0079 gives about `note-text-taken`: the two
+ * The event travels on `document`, for the reason ADR 0012 gives about `note-text-taken`: the two
  * editors may be in different plugin bundles with different copies of this module, so a shared
  * registry would be two objects and a direct call impossible. A DOM event needs neither.
  *
@@ -364,7 +364,7 @@ function surfaceOf(node: Node): ShadowRoot | null {
 
 /**
  * Whether these two editors are on the same page, which is the whole of what makes a block **move**
- * rather than be embedded a second time (ADR 0082).
+ * rather than be embedded a second time (ADR 0012).
  *
  * The surface is the question, and it took two goes to ask it. `Node.contains` stops at a shadow
  * boundary, so the plain test answers no for a table cell that is visibly in the middle of the page;
@@ -527,9 +527,9 @@ function blockMoveSource(documentId: string): Extension {
 
 /**
  * The three calls a **host that draws a box bigger than the editor in it** needs, so that the space
- * around the text says where a block would land (ADR 0082).
+ * around the text says where a block would land (ADR 0012).
  *
- * This is `offerTextDrag`/`takeTextDrag`/`endTextDrag` from ADR 0079, for a container instead of a
+ * This is `offerTextDrag`/`takeTextDrag`/`endTextDrag` from ADR 0012, for a container instead of a
  * word, and it exists for the same reason: a row is as tall as its tallest cell, so a cell with one
  * word in it can be thirty pixels of editor in two hundred and fifty pixels of `<td>`. The cell has
  * always *taken* a container dropped in that space — it just appended it to the end of the cell and
@@ -672,7 +672,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
      * Whether this drag is one we would take, and therefore one the pointer should offer.
      *
      * It also draws the promise. An **embed** is a block, so the promise is a rule between two blocks
-     * (ADR 0081); a **reference** is a word, so the promise stays CodeMirror's caret and this takes the
+     * (ADR 0012); a **reference** is a word, so the promise stays CodeMirror's caret and this takes the
      * rule away — which is what makes shift visibly change the answer while the pointer is still
      * moving, exactly as it already changes the badge.
      */
@@ -736,7 +736,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         showBlockDropLine(view, null);
 
         // **Inserted first, and only then announced.** The source is told to let go of the block by
-        // an event on `document` (ADR 0082), and it obeys synchronously — while this insert is still
+        // an event on `document` (ADR 0012), and it obeys synchronously — while this insert is still
         // waiting on the platform to say whether the container may be embedded here. Announcing first
         // meant the source deleted its line, the page it was on re-rendered, and a table on that page
         // rebuilt its cells: the very view this was about to write into was destroyed, so the

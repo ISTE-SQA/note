@@ -1,5 +1,5 @@
 /**
- * Finding words in text that has been **drawn** — and painting them where they are (ADR 0113).
+ * Finding words in text that has been **drawn** — and painting them where they are (ADR 0059).
  *
  * The half of `Ctrl+F` that neither the index nor `findInSource` can answer. The index holds one
  * `search_document` row per container, so the most it can say about a wiki page or a mail is that it

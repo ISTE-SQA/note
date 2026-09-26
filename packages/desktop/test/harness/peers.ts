@@ -171,7 +171,7 @@ export class FakeServer {
                     body: raw ? (JSON.parse(raw) as unknown) : null
                 });
                 if (key && this.answered.has(key)) {
-                    // The memo ADR 0043 asked the platform for: answered from the record, and the
+                    // The memo ADR 0042 asked the platform for: answered from the record, and the
                     // service never hears about it a second time.
                     response.writeHead(200, { "content-type": "application/json" });
                     response.end(JSON.stringify(this.answered.get(key)));
@@ -400,7 +400,7 @@ export class App {
             documents,
             log,
             /*
-             * The container read path, wired the way `main.ts` wires it (ADR 0137) — but only when a
+             * The container read path, wired the way `main.ts` wires it (ADR 0103) — but only when a
              * test asks for it, because most of them are about the socket rather than the copy.
              *
              * The half that matters here is the last line: a document the server names is one this

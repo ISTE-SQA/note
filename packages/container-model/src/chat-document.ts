@@ -13,7 +13,7 @@ import {
 } from "@note/protocol";
 
 /**
- * The `chat@1` CRDT layout (Note.md §3.2, §8.1, ADR 0009, ADR 0051).
+ * The `chat@1` CRDT layout (Note.md §3.2, §8.1, ADR 0009).
  *
  * ### Why this exists
  *
@@ -21,7 +21,7 @@ import {
  * than a Loro document — and ADR 0009 gave two reasons that were both true when it was written:
  * streaming would have been a write per token, and the shapes the transcript needs (a node tree with
  * an active-child pointer per level) would have been modelled inside a CRDT with no opinion about
- * them. Neither survived. ADR 0049 moved the write cadence to the **round boundary**, so a turn
+ * them. Neither survived. ADR 0009 moved the write cadence to the **round boundary**, so a turn
  * already writes at exactly the rate this document does; and `workflow@1` has since demonstrated the
  * layout for a server-authored pointer graph, which is what a transcript is.
  *
@@ -49,7 +49,7 @@ import {
  * characters, so this is not a tail case. The cost lands in three places — the rows written, the
  * bytes broadcast to every open window on the path a person is waiting on, and the snapshot, which
  * `crdt/service.ts` writes with full history and therefore keeps — deliberately, and permanently
- * (ADR 0111).
+ * (ADR 0110).
  *
  * `content` is deliberately *not* given the same treatment: `runtime.ts` only ever assigns
  * `state.answer` in its terminal branches, so a node's content is written empty at each round and

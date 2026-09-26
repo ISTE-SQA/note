@@ -75,7 +75,7 @@ function toHit(
          * The room it is in **upstream**, drawn as a breadcrumb.
          *
          * The `id` is only ever compared, never opened — the shell trims a hit's ancestry against
-         * what is being searched to work out how much of it still needs saying (ADR 0064). Which is
+         * what is being searched to work out how much of it still needs saying (ADR 0059). Which is
          * why a search **in the room itself** puts the searched container's own id here: it is the
          * same room, and a row that named it would repeat the panel's title on every line while the
          * mirrored rows beside it said nothing. A synthetic id everywhere else, because the room is
@@ -146,7 +146,7 @@ export async function searchUpstream(
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
     /**
-     * **The scope, not the view's container** (ADR 0113).
+     * **The scope, not the view's container** (ADR 0059).
      *
      * The panel asks about the open room before it asks about the server, and the door takes a
      * container id already — so this is one `chat.search` in one room, which is both the contextual
@@ -185,7 +185,7 @@ export async function searchUpstream(
  *
  * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id,
  * and opening that in a tab would put one line of chat on screen with no room around it and nothing
- * above it — the exact failure `openCapture` exists to prevent (ADR 0060), arrived at from inside
+ * above it — the exact failure `openCapture` exists to prevent (ADR 0028), arrived at from inside
  * the client rather than from the palette. So the room it landed in is read back and handed to the
  * same navigator a local hit uses.
  *

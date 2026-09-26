@@ -116,7 +116,7 @@ function answersOf(node: WorkflowNode, shape: { inputs: WorkflowPort[] }, wired:
 
 /**
  * The inputs answered by the node's own configuration and by no wire — the ones the card draws
- * without a dot (ADR 0054's "one answer per port", enforced by the shape of the box rather than by a
+ * without a dot (ADR 0037's "one answer per port", enforced by the shape of the box rather than by a
  * rule that fires afterwards).
  */
 function fixedOn(node: WorkflowNode, shape: { inputs: WorkflowPort[] }, wired: Set<string> | undefined): Set<string> {

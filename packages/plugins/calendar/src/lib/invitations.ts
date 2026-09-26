@@ -153,13 +153,13 @@ export function invitationFor(input: {
      */
     containerId?: string;
     /**
-     * `REQUEST` unless this is calling the meeting off (ADR 0071). A `CANCEL` carries the same event
+     * `REQUEST` unless this is calling the meeting off (ADR 0029). A `CANCEL` carries the same event
      * to the same people, so it is the same builder with one word changed rather than a second one
      * that will drift.
      */
     method?: "REQUEST" | "CANCEL";
     /**
-     * The series' changed occurrences (ADR 0119), for a `REQUEST` about a series that has any.
+     * The series' changed occurrences (ADR 0029), for a `REQUEST` about a series that has any.
      *
      * **An invitation to a series has to describe the series**, and a rule alone does not once one of
      * its occurrences has moved: the recipient's calendar draws the meeting on the Thursday it was
@@ -212,7 +212,7 @@ export function invitationFor(input: {
 }
 
 /**
- * Answering somebody else's invitation: `METHOD:REPLY`, one attendee, ours (ADR 0071).
+ * Answering somebody else's invitation: `METHOD:REPLY`, one attendee, ours (ADR 0029).
  *
  * **The `UID` is theirs.** An invitation keeps its identity for its whole life, and a reply that
  * minted a new one would be a message no client on earth could match to the meeting it is about —
@@ -424,13 +424,13 @@ export function sendOutcome(sent: number, failed: number): { message: string; ki
     return { message: `${failed} invitation${failed === 1 ? "" : "s"} did not go`, kind: "error" };
 }
 
-/** Everybody holding an invitation that no longer says what the appointment says (ADR 0080). */
+/** Everybody holding an invitation that no longer says what the appointment says (ADR 0029). */
 export function staleInvitees(fields: EventFields): Invitee[] {
     return invitedAlready(fields).filter((invitee) => needsResending(invitee, fields.changedAt));
 }
 
 /**
- * Tells the people who already have an invitation what has become of it (ADR 0080).
+ * Tells the people who already have an invitation what has become of it (ADR 0029).
  *
  * One function for both halves of RFC 5546's back half, because they are one message with one word
  * different: an **update** is `METHOD:REQUEST` at a higher `SEQUENCE` — the same `UID`, so every

@@ -2,7 +2,7 @@
  * The minimum desktop app this build of the shell needs.
  *
  * The desktop app fetches the shell from whichever server it is pointed at and caches it, so
- * upgrading a server upgrades every desktop client without anybody reinstalling anything (ADR 0039).
+ * upgrading a server upgrades every desktop client without anybody reinstalling anything (ADR 0002).
  * That only works while the shell asks for no more of the native side than the installed app has: a
  * build that used a bridge method added last month would, on a client from last year, be a window
  * that fails at load with no way to recover from inside itself.
@@ -24,7 +24,7 @@
  * is refused in favour of the build it shipped with, with a line in settings saying so. Lowering the
  * number instead would have done the opposite — the comparison is "needs more than I have".
  *
- * **The app is on 4, and this is still 3, deliberately** (ADR 0151). 4 added the operating system's
+ * **The app is on 4, and this is still 3, deliberately** (ADR 0053). 4 added the operating system's
  * notifications to the bridge, and the shell reaches for them with `typeof note.notify === "function"`
  * rather than by asking for the number. Raising it would refuse *this whole shell* to every 1.0.x app
  * installed today — they would keep their bundled build and stop receiving every other change from

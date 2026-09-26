@@ -5,7 +5,7 @@
  * in, the parent names the child types it takes, and a placement needs both. What was in doubt is
  * where it lives. It was written three times — the registry checks it on create and on move, the
  * shell asks it to decide whether a drag may be dropped, and now the workflow planner asks it about a
- * placement that has not happened yet (ADR 0056) — and three copies of a rule that decides what the
+ * placement that has not happened yet (ADR 0037) — and three copies of a rule that decides what the
  * tree may look like is two copies too many.
  *
  * So it is here, in the package with no I/O and no framework that all three already depend on. Each

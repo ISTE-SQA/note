@@ -307,7 +307,7 @@ async function openTheContainer(): Promise<void> {
     cameFrom = undefined;
     closePreview();
     /**
-     * `exact` (ADR 0087). This control's whole promise is the **file's own view** — its size, its
+     * `exact` (ADR 0028). This control's whole promise is the **file's own view** — its size, its
      * type, its download — and a picture is nearly always embedded in something that captures: a
      * page, a mail, a chat room. Capturing here would answer "show me this file" with the page it
      * happens to be on, which is the place the reader just came from.

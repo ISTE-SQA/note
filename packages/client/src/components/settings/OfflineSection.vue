@@ -127,7 +127,7 @@ const backfill = computed(() => offlineState.value?.backfill ?? undefined);
  * **Either queue is a reason to draw this section.**
  *
  * This used to require `backfill`, which is the *walk's* progress — so on a machine whose rows came
- * over the container push (ADR 0137) rather than over a walk, the whole block was hidden, and the
+ * over the container push (ADR 0103) rather than over a walk, the whole block was hidden, and the
  * file bar inside it could not render however many files were in flight. The rows and the bytes are
  * two queues and only one of them was allowed to open the section.
  */
@@ -196,7 +196,7 @@ const copyStatus = computed(() =>
 );
 
 /**
- * The files, which are the other half of the copy and finish later (ADR 0140).
+ * The files, which are the other half of the copy and finish later (ADR 0103).
  *
  * **Handed to `describeCopy` rather than drawn beside it**, which is the correction. This was a line
  * of its own under the rows' own sentence, and the two were independently true and jointly
@@ -243,7 +243,7 @@ watch(
 );
 
 /**
- * Where the window's own code came from, which nothing has ever said out loud (ADR 0039).
+ * Where the window's own code came from, which nothing has ever said out loud (ADR 0002).
  *
  * The app prefers the shell the server is serving and keeps a copy; a launch either confirms that
  * copy is the build the server has — one request, and then every file off the disk — or fetches the
@@ -315,7 +315,7 @@ const shellNote = computed(() => {
 });
 
 /**
- * The plugins' own code (ADR 0105), which is a different question from the walk's.
+ * The plugins' own code (ADR 0102), which is a different question from the walk's.
  *
  * The walk says how much of the *content* is here. This says whether that content can be **opened**
  * with no server: a plugin's bundle arrives in pieces as the browser needs them, so a chunk nobody
@@ -323,7 +323,7 @@ const shellNote = computed(() => {
  * that needed it failed to load at exactly the moment nothing could fetch it.
  *
  * **Every case draws something.** This shell runs against whatever main process the person happens
- * to have installed (ADR 0039), so "the app did not say" is a real and common answer — and the first
+ * to have installed (ADR 0002), so "the app did not say" is a real and common answer — and the first
  * version of this treated it the way it treated "nothing to report" and drew nothing at all. What
  * that looks like from the outside is a feature that was announced and is not there, which is the
  * bug report this line exists to prevent. An app that cannot answer is *named* as one.
@@ -357,7 +357,7 @@ const pluginCopy = computed(() => {
  *
  * `state` is about this machine — has it got everything — and stands still for minutes at a time.
  * This is the work: asking, comparing fifteen fingerprints, fetching one named plugin. A copy that
- * is complete and checking anyway is the ordinary case (ADR 0131) and used to be indistinguishable
+ * is complete and checking anyway is the ordinary case (ADR 0102) and used to be indistinguishable
  * from one that had stopped.
  */
 const pluginActivity = computed(() => {
@@ -380,7 +380,7 @@ const pluginActivity = computed(() => {
 /**
  * The pass's own arithmetic, said in a sentence: how many bundles it asked about and how many moved.
  *
- * This is ADR 0131 made visible. "Checked 15 plugins; none had changed" is the cheap path working,
+ * This is ADR 0102 made visible. "Checked 15 plugins; none had changed" is the cheap path working,
  * and it is the difference between a copy that is idle and one that is idle *because there is
  * nothing to do* — which, before this line, nothing on screen distinguished.
  */
@@ -440,7 +440,7 @@ const pluginCopyNote = computed(() => {
 const now = ref(Date.now());
 
 /**
- * The other direction (ADR 0043): what this machine still owes the server.
+ * The other direction (ADR 0042): what this machine still owes the server.
  *
  * The total is the high-water mark of the current batch rather than a number the outbox keeps,
  * because "how much is left of what I queued" is a question about *this* run of sending and the
@@ -524,7 +524,7 @@ async function survival(action: string): Promise<void> {
             // **`homeContainer`, not the first root.** `roots()` happens to answer the private root
             // first and a list order is not a contract — `state/containers.ts` says so where it makes
             // the same distinction for the sidebar. Here the cost of being wrong is a whole snapshot
-            // pushed into a folder somebody else shared, where ownership follows the tree (ADR 0116)
+            // pushed into a folder somebody else shared, where ownership follows the tree (ADR 0112)
             // and every restored container would belong to them.
             ...(action === "restore" && { rootId: homeContainer.value?.id })
         });
@@ -886,8 +886,8 @@ const options = [
             is true or false while nothing is moving at all.
 
             Two rows, because they fail separately and for different reasons: the shell is one build
-            fetched from the server (ADR 0039), and the plugins are fifteen bundles of lazily loaded
-            chunks (ADR 0105). A window that opens with every plugin broken and one that does not open
+            fetched from the server (ADR 0002), and the plugins are fifteen bundles of lazily loaded
+            chunks (ADR 0102). A window that opens with every plugin broken and one that does not open
             at all are different reports, and until this block existed the panel could only speak to
             the first.
         -->
@@ -980,7 +980,7 @@ const options = [
         <p v-if="failure" class="select-text text-sm text-destructive">{{ failure }}</p>
 
         <!--
-            The outbox (ADR 0043). Shown here rather than hidden behind a badge because the promise
+            The outbox (ADR 0042). Shown here rather than hidden behind a badge because the promise
             made when somebody pressed Send with no network was that it would go — and a promise with
             nowhere to check on it is how a message is lost for a week.
         -->

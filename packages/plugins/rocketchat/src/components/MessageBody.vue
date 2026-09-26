@@ -374,7 +374,7 @@ async function loadFiles(): Promise<void> {
 }
 
 async function readFiles(): Promise<void> {
-    // Answered by this machine's copy where it holds the listing (ADR 0219). This listing holds the
+    // Answered by this machine's copy where it holds the listing (ADR 0135). This listing holds the
     // whole first page of a room back while it settles, so on the desktop it was a network round trip
     // in front of messages that were already on disk. A file arriving later is a change, below.
     const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
@@ -424,7 +424,7 @@ onMounted(() => {
     // The mirror writes the message first and its file after the download, so a message drawn in
     // between listed no children and showed no attachment until it was drawn again.
     unsubscribe = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
             return;
         }

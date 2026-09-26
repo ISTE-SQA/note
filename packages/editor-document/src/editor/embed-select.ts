@@ -250,7 +250,7 @@ export function blockEmbedLine(doc: Text, pos: number): Line | null {
 /**
  * The card a **revealed range** names, when the range is one card's line and nothing else.
  *
- * A search hit or a captured open (ADR 0087) arrives here as a range of the markdown, and for a block
+ * A search hit or a captured open (ADR 0028) arrives here as a range of the markdown, and for a block
  * of the page that is a container — a table, an embedded document — the range it resolves to is the
  * `!embed[…]` line. Selecting that as *text* is the one thing this file exists to say cannot be done:
  * the line is an atomic widget, so the range is drawn for a frame as a ring round the card with a

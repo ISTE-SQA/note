@@ -11,7 +11,7 @@ import type { ContentWriter } from "../containers/content.js";
 import type { App } from "../http/app.js";
 
 /**
- * Test data for sharing (ADR 0116): a second person, who shares two folders with you, has one of
+ * Test data for sharing (ADR 0112): a second person, who shares two folders with you, has one of
  * yours shared with them, and mirrors the same wiki you do.
  *
  * Sharing is the one feature nobody can try alone. Every other thing in the product can be looked at
@@ -31,7 +31,7 @@ import type { App } from "../http/app.js";
  * in a comment: a shared subtree that a **plugin service** keeps filling in. See {@link ensureSameWiki}.
  *
  * It goes through `ContainerService` and `SharingService` rather than writing rows, deliberately: the
- * containment tree is a CRDT with SQL mirrored from it (ADR 0040), so an `insert` here would make
+ * containment tree is a CRDT with SQL mirrored from it (ADR 0003), so an `insert` here would make
  * data the reconciler disagrees with — and the point of test data is to be indistinguishable from the
  * real thing.
  */
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
         //
         // A folder with something in it, at `edit`, because the interesting half of a share is what
         // you can do inside it: creating here makes a container owned by *them*, which is the rule
-        // ADR 0116 is mostly about and the one that is invisible until you try it.
+        // ADR 0112 is mostly about and the one that is invisible until you try it.
         const theirs = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's plans");
         await ensureDocument(
             containers,
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
             you.id,
             yours.id,
             "Agenda",
-            "# Agenda\n\nRobin can edit this, and anything either of us makes in this folder belongs to you — ownership follows the tree (ADR 0116).\n"
+            "# Agenda\n\nRobin can edit this, and anything either of us makes in this folder belongs to you — ownership follows the tree (ADR 0112).\n"
         );
         await addGrant(sharing, you.id, yours.id, partner.id, "edit");
 
@@ -128,7 +128,7 @@ async function main(): Promise<void> {
 /**
  * The wiki this account already mirrors, mirrored under the other account too and shared back.
  *
- * A shared *folder* is the easy half of ADR 0116 and the seeded pair above covers it. This is the
+ * A shared *folder* is the easy half of ADR 0112 and the seeded pair above covers it. This is the
  * other half, and the one that is only ever wrong in production: a subtree that a **plugin service**
  * fills in, inside somebody else's tree. The mediawiki service reaches containers by their declared
  * type and not by who owns them (`AclService.resolveService`), so it mirrors Robin's site exactly as

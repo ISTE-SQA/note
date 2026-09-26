@@ -4,7 +4,7 @@ import type { InstanceSettings } from "@note/protocol";
 import { readonly, ref, type DeepReadonly, type Ref } from "vue";
 
 /**
- * What this deployment permits, as the shell needs to know it (ADR 0065).
+ * What this deployment permits, as the shell needs to know it (ADR 0062).
  *
  * Cached for the lifetime of the tab, like the container-type catalogue in `state/search.ts` and for
  * the same reason: it is instance-wide, it changes only when an administrator changes it, and every

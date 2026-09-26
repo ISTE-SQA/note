@@ -15,7 +15,7 @@ import { toast } from "vue-sonner";
  * One installed plugin. Everything an administrator can do to a plugin short of installing it, which
  * needs a URL and therefore lives one level up.
  *
- * Nothing here is about which build is installed (ADR 0152). The platform adopts a rebuilt plugin on
+ * Nothing here is about which build is installed (ADR 0102). The platform adopts a rebuilt plugin on
  * its own and its version is a digest, so a badge would be a hash nobody can read and a refresh button
  * would be a way to ask for something that has already happened.
  */

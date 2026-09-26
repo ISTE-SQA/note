@@ -63,7 +63,7 @@
         return () => listeners.get(channel)?.delete(listener);
     };
 
-    // The back button (ADR 0214). MainActivity asks `__noteBack()` on every press and goes to the
+    // The back button (ADR 0210). MainActivity asks `__noteBack()` on every press and goes to the
     // background only on `false`; the shell answers through the one listener it registers.
     let back;
     Object.defineProperty(window, "__noteBack", {

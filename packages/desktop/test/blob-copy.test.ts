@@ -5,7 +5,7 @@ import { BlobCopy } from "../src/store/blob-copy.js";
 import type { Logger } from "../src/logger.js";
 
 /**
- * The receiving end of the file push (ADR 0140).
+ * The receiving end of the file push (ADR 0103).
  *
  * What is being tested is the arithmetic of a queue and the rule that nothing partial is ever
  * written, because those are what decide whether the copy is *complete* — and "complete" is exactly
@@ -263,7 +263,7 @@ describe("the files a copy is told about", () => {
 });
 
 /**
- * Turning the copy off and on again (ADR 0041's setting, ADR 0140's queue).
+ * Turning the copy off and on again (ADR 0041's setting, ADR 0103's queue).
  *
  * "Nothing" runs `LocalStore.clear()`, which drops every response **and every `meta` row** — so both
  * watermarks go with the contents, and switching back to "Everything" calls `gateway.askAgain()`,

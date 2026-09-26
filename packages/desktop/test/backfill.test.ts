@@ -33,7 +33,7 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as 
 function server(): Map<string, unknown> {
     return new Map<string, unknown>([
         ["/api/plugins/runtime", []],
-        // The clock (ADR 0124). A full pass reads it once, before walking, to learn the watermark it
+        // The clock (ADR 0103). A full pass reads it once, before walking, to learn the watermark it
         // will store afterwards.
         [
             "/api/containers/changes?limit=1&since=0",
@@ -81,7 +81,7 @@ interface Harness {
     kept: Map<string, { body: Buffer; fetchedAt: number }>;
     meta: Map<string, string>;
     applied: { id: string; kind: string }[];
-    /** What the local peer already holds, as `"<id>|<kind>"`. See ADR 0124: the walk skips these. */
+    /** What the local peer already holds, as `"<id>|<kind>"`. See ADR 0103: the walk skips these. */
     peerHolds: Set<string>;
     /** What the copy holds a row for, and what the walk's removal sweep dropped. */
     /** What the copy believes it holds. Ids of the form `parent/child` make a subtree. */
@@ -206,7 +206,7 @@ function harness(): Harness {
         /**
          * Forgets where this copy stood, so the next pass walks the tree again.
          *
-         * Since ADR 0125 the instance is walked **once per copy** — a pass that holds a watermark reads
+         * Since ADR 0103 the instance is walked **once per copy** — a pass that holds a watermark reads
          * the change feed and nothing else. The tests below are about the walk itself: that it reads
          * its listings from the server rather than from its own copy, that it resumes, that it takes a
          * refusal at its word. The only real situation in which that code runs twice is an interrupted
@@ -229,7 +229,7 @@ function harness(): Harness {
                     return { status, body: Buffer.from("{}") };
                 }
                 /*
-                 * The batched reads (ADR 0133), **composed from the per-container rows above** rather
+                 * The batched reads (ADR 0132), **composed from the per-container rows above** rather
                  * than listed as fixtures of their own.
                  *
                  * That is the point: the fixture describes an instance, once, and this fake serves it
@@ -315,7 +315,7 @@ describe("the local copy's walk", () => {
         expect(it_.asked).toContain("/api/containers/roots");
         /*
          * **The projection is held under the URL the shell asks with, and was never asked for under
-         * it** (ADR 0133). That pair is the whole of what batching had to preserve: the walk now asks
+         * it** (ADR 0132). That pair is the whole of what batching had to preserve: the walk now asks
          * `/api/containers/texts?ids=…` for a hundred at a time and files each answer where the single
          * route would have put it, so the copy is indistinguishable from one filled the slow way.
          */
@@ -579,7 +579,7 @@ describe("the local copy's walk", () => {
     });
 
     /**
-     * The arithmetic this was all for (ADR 0133).
+     * The arithmetic this was all for (ADR 0132).
      *
      * A hundred and twenty containers under one root. Per-container the walk cost four requests each
      * — a listing, a projection, a blob listing and a snapshot — so a real instance of 58,595 of them
@@ -867,7 +867,7 @@ describe("the local copy's walk", () => {
 });
 
 /**
- * The clock, and the two things it is for (ADR 0124).
+ * The clock, and the two things it is for (ADR 0103).
  *
  * The walk used to ask the server for a snapshot of **every** container's document on every pass —
  * measured on the development instance, about eighty thousand requests to reach the 563 containers
@@ -925,7 +925,7 @@ describe("the local copy's clock", () => {
         /*
          * A quiet day: the registry, the five answers the shell asks for on every launch, the feed,
          * and the one question no feed can answer — what is shared with me now, against what was
-         * shared last time (ADR 0125).
+         * shared last time (ADR 0103).
          *
          * The five are conditional and this store is empty, which is the state that matters: a
          * relaunch after the copy was emptied takes *this* path, not the first-copy one, so a walk
@@ -952,7 +952,7 @@ describe("the local copy's clock", () => {
         it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
-            // The feed carries the whole container now (ADR 0134), which is what lets the walk file
+            // The feed carries the whole container now (ADR 0103), which is what lets the walk file
             // the row without asking for it back.
             rows: [
                 {
@@ -983,7 +983,7 @@ describe("the local copy's clock", () => {
     });
 
     /**
-     * **A row that no listing covers** (ADR 0134).
+     * **A row that no listing covers** (ADR 0103).
      *
      * The rest of a catch-up's rows arrive twice over: the feed carries them, and re-listing the
      * parent they hang under carries them again, so it is hard to tell whether the feed's copy was
@@ -1120,7 +1120,7 @@ describe("the local copy's clock", () => {
     });
 
     /**
-     * **Pages, rather than falling back to a walk** (ADR 0125).
+     * **Pages, rather than falling back to a walk** (ADR 0103).
      *
      * This test used to assert the opposite, and asserting the opposite is what made the copy O(n): a
      * machine that had been off long enough for five hundred things to change re-listed the entire
@@ -1189,7 +1189,7 @@ describe("the local copy's clock", () => {
     });
 
     /**
-     * **The thing a feed could not do, and now can** (ADR 0125).
+     * **The thing a feed could not do, and now can** (ADR 0103).
      *
      * A container deleted outright is not there to carry a `rev`, so for one release the only way to
      * find it was to notice that the copy held a row the server no longer listed — a diff against a
@@ -1219,7 +1219,7 @@ describe("the local copy's clock", () => {
     });
 
     /**
-     * **A share that was withdrawn**, which is the one disappearance no feed can report (ADR 0125).
+     * **A share that was withdrawn**, which is the one disappearance no feed can report (ADR 0103).
      *
      * Nothing was destroyed: every row is still in the sharer's tree, exactly as it was, so there is
      * no tombstone and no `rev` that moved. All that changed is that this account may no longer read
@@ -1254,7 +1254,7 @@ describe("the local copy's clock", () => {
     });
 
     /**
-     * The same diff, off a reconnect rather than off a pass (ADR 0195).
+     * The same diff, off a reconnect rather than off a pass (ADR 0103).
      *
      * The pass runs in "Everything" and at most every six hours; a revoke made while this machine was
      * closed should not wait that long on a copy that keeps rows in any mode. So a welcome runs the
@@ -1430,7 +1430,7 @@ describe("the local copy's clock", () => {
  *
  * The numbers were always there and they answer "how much"; nothing answered "of what" or "which
  * kind of pass is this". A first copy walks an instance and takes as long as that takes, and every
- * pass after it reads a feed and is over in a second (ADR 0125) — both reported `running` with
+ * pass after it reads a feed and is over in a second (ADR 0103) — both reported `running` with
  * containers ticking up, so "it has been going for ten minutes" had no answer on screen.
  */
 describe("what a pass says while it runs", () => {
@@ -1478,7 +1478,7 @@ describe("what a pass says while it runs", () => {
 });
 
 /**
- * A first copy asked of the ACL rather than discovered by descending (ADR 0136).
+ * A first copy asked of the ACL rather than discovered by descending (ADR 0103).
  *
  * The fake server above answers `{}` for anything it does not know, which is what an instance
  * without this route does with a 404 body — so every other test in this file exercises the fallback,
@@ -1693,7 +1693,7 @@ describe("the first copy", () => {
         // children listing is fetched at all.
         expect(asked.filter((path) => path.includes("/children"))).toEqual([]);
         expect(asked).toContain("/api/containers/all?limit=1000");
-        // The bodies are still fetched, in the batches ADR 0133 introduced.
+        // The bodies are still fetched, in the batches ADR 0132 introduced.
         expect(asked.some((path) => path.startsWith("/api/containers/texts?"))).toBe(true);
         // And every level is declared known, which is what lets the model answer a listing offline
         // for rows that arrived from no listing (ADR 0135).

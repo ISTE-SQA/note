@@ -65,7 +65,7 @@ function tab(page: Page, title: string) {
  * sweep rather than by the write that created the entry.
  *
  * So these tests name the row they are about instead of counting: the one with a **date block** on
- * it, which is the row the calendar plugin draws (`renderHit` is declared on the event, ADR 0064) and
+ * it, which is the row the calendar plugin draws (`renderHit` is declared on the event, ADR 0059) and
  * the shell's own row for the calendar never has.
  */
 function entryHit(page: Page, entry: string) {
@@ -154,7 +154,7 @@ test.beforeAll(async () => {
     admin = { ...context, userId: ((await me.json()) as { id: string }).id };
     fixtureParent = await testsRootId(admin);
     /**
-     * Asking a mirror what it has not fetched is off on an instance nobody has configured (ADR 0065),
+     * Asking a mirror what it has not fetched is off on an instance nobody has configured (ADR 0062),
      * and this file has two tests about it. Turned on here and put back below, because it is instance
      * state rather than this worker's — see the helper.
      */
@@ -1118,7 +1118,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * **A typo still finds the thing** (ADR 0067): trigram similarity against the title, and only
+     * **A typo still finds the thing** (ADR 0066): trigram similarity against the title, and only
      * where the text query answered nothing at all.
      *
      * Worth a browser rather than only a database, because the whole claim is about what the box does
@@ -1176,9 +1176,9 @@ test.describe("the shell", () => {
         const headers = { authorization: `Bearer ${token}` };
         await resetLayout(admin);
 
-        // A workflow's notify step is the only thing that can notify (ADR 0167), so that is what this
+        // A workflow's notify step is the only thing that can notify (ADR 0053), so that is what this
         // drives: a manual trigger into one notify step carrying the emitter's own appearance
-        // (ADR 0099) — a name and a palette colour, both resolved in this browser, which is the only
+        // (ADR 0053) — a name and a palette colour, both resolved in this browser, which is the only
         // place either of them means anything.
         const title = `Workflow notice ${Date.now()}`;
         const workflowTitle = `Notifies ${Date.now()}`;
@@ -1210,7 +1210,7 @@ test.describe("the shell", () => {
         /*
          * What the row is drawn with, and what it no longer says.
          *
-         * The glyph is the *asked-for* one rather than the fallback, which is the whole of ADR 0099's
+         * The glyph is the *asked-for* one rather than the fallback, which is the whole of ADR 0053's
          * client half: a name arrives over the socket and the shell resolves it against a lucide chunk
          * loaded on demand. The colour is asserted as a resolved value and not as a class — a token
          * that failed to resolve still leaves the class on the element.
@@ -1236,7 +1236,7 @@ test.describe("the shell", () => {
         await page.keyboard.press("Escape");
 
         /*
-         * Switching it off, by name, from the settings dialog (ADR 0167) — the switch that used to exist
+         * Switching it off, by name, from the settings dialog (ADR 0053) — the switch that used to exist
          * per plugin and match nothing. On means "this workflow may notify me", so a workflow nobody has
          * touched is on. The row is found by the workflow's id rather than by its title: this account
          * keeps its workflows between runs, and several of them are called "Notifies …".
@@ -1302,7 +1302,7 @@ test.describe("the shell", () => {
         expect((await api.delete("/api/notifications", { headers })).status()).toBe(200);
 
         // Two pages' worth, and a bit: one workflow with that many notify steps, run once. A notify
-        // step is the only thing that can make a notification (ADR 0167), so this is also the cheapest.
+        // step is the only thing that can make a notification (ADR 0053), so this is also the cheapest.
         const run = Date.now();
         const total = 45;
         const steps = Array.from({ length: total }, (_, index) => ({
@@ -1459,7 +1459,7 @@ test.describe("the shell", () => {
         await expect(hits).toHaveCount(3);
         await expect(panel.getByTestId("container-search-summary")).toHaveText("3 results");
 
-        // And **no row is headed** (ADR 0064). These used to be numbered "Match 1", "Match 2" — a
+        // And **no row is headed** (ADR 0059). These used to be numbered "Match 1", "Match 2" — a
         // heading whose content is that a list is a list, above the only thing on the row worth
         // reading, in the one container whose name and path the reader can already see. Every one of
         // them is in the document on screen, so the quoted line is the whole row.
@@ -1557,7 +1557,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * Capture (ADR 0060): a hit inside a container that claims its subtree opens **that** container,
+     * Capture (ADR 0028): a hit inside a container that claims its subtree opens **that** container,
      * and is then shown inside it.
      *
      * The two types that make this claim in earnest — a RocketChat server and a mail account — both
@@ -1620,14 +1620,14 @@ test.describe("the shell", () => {
     });
 
     /**
-     * **Capture is what *opening* means, not what a search hit means** (ADR 0087).
+     * **Capture is what *opening* means, not what a search hit means** (ADR 0028).
      *
      * The previous test goes through the palette, which is the one door capture ever had. This one
      * goes through the two that mattered and did not: a plugin asking for a container, and the tree.
      *
      * The nest lists its children with two buttons, and the difference between them is invisible to
      * everything except a browser. `open` is `ctx.ui.open(child)`, which is what an embedded event's
-     * caption, a reference badge and a notification's action all reduce to — before ADR 0087 it put
+     * caption, a reference badge and a notification's action all reduce to — before ADR 0028 it put
      * the probe in a **second tab**, beside the nest that knows how to show it. `open exactly` is the
      * escape hatch, for a plugin that is the application and wants one of its own insides out.
      *
@@ -1690,7 +1690,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * **A row says where a hit is, and only as far as the reader cannot already see it** (ADR 0064).
+     * **A row says where a hit is, and only as far as the reader cannot already see it** (ADR 0059).
      *
      * The same hit, in two lists, saying two different things — which is the whole claim, and which no
      * screenshot of one list can distinguish from a breadcrumb that happens to be short. `probe-nest`
@@ -1802,9 +1802,9 @@ test.describe("the shell", () => {
      * matches better than the plugin could. What it cannot do is the going — an appointment opened in
      * a tab is a date with no week around it — so this asserts the *reveal*, which is the whole of
      * what the calendar contributes, and the `openCapture` that is what lets a hit from anywhere
-     * else reach it (ADR 0060).
+     * else reach it (ADR 0028).
      *
-     * The row is the third claim (ADR 0064): an appointment's whole point is **when** it is, which is
+     * The row is the third claim (ADR 0059): an appointment's whole point is **when** it is, which is
      * a field the index never sees, and the year and month it is filed under are this plugin's own
      * shelving rather than a place anybody would name.
      *
@@ -1867,7 +1867,7 @@ test.describe("the shell", () => {
         await expect(hits).toHaveCount(1, { timeout: 15_000 });
 
         // Inside the calendar the same row stops naming it — the searched container is the one place
-        // on the screen the reader is certain of (ADR 0064) — and still says when.
+        // on the screen the reader is certain of (ADR 0059) — and still says when.
         await expect(hits.getByTestId("calendar-hit-where")).toHaveCount(0);
         await expect(hits.getByTestId("calendar-hit-when")).toContainText(String(day.getDate()));
 
@@ -2121,7 +2121,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * **An instance that does not reach out** (ADR 0065), from the panel's side.
+     * **An instance that does not reach out** (ADR 0062), from the panel's side.
      *
      * The switch is enforced on the server and the server's refusal is proved without a browser
      * (`instance-settings.test.ts`). What needs one is the half that only exists here: a 403 arriving

@@ -105,7 +105,7 @@ describe("a container reference field", () => {
 });
 
 /**
- * A form that asks *how* to sign in and then asks for what that method needs (ADR 0033).
+ * A form that asks *how* to sign in and then asks for what that method needs (ADR 0010).
  *
  * The two annotations exist for this one shape. Without them an account dialog shows every
  * credential every method could want, all at once, and can mark none of them required honestly.

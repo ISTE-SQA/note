@@ -2,7 +2,7 @@
  * The box a plugin's popups have to stay inside: the plugin root of the pane they were opened in.
  *
  * Every full-mode plugin host is `isolate` (`ContainerHost`), so whatever the plugin draws — its
- * popovers included, which reka portals into the plugin's own root (ADR 0026) — is layered *inside*
+ * popovers included, which reka portals into the plugin's own root (ADR 0004) — is layered *inside*
  * that pane and nowhere else. floating-ui only knows the window, though, and with a second pane open
  * to the right it happily shifted a card past the pane's edge, where it was painted **under** the
  * neighbouring pane's content: half an event card showing through a document (reported 2026-09-26).

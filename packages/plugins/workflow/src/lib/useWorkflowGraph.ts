@@ -75,7 +75,7 @@ export interface WorkflowGraphBinding {
     problemsByNode: Ref<Map<string, string[]>>;
     addFromTemplate(template: WorkflowNodeTemplate, at: { x: number; y: number }): string;
     /**
-     * A container, dropped onto the canvas (ADR 0056).
+     * A container, dropped onto the canvas (ADR 0037).
      *
      * Not `addFromTemplate` with a config, because there is no template: the picker offers no
      * "Container" row, since a container node with no container in it is not a step anybody would

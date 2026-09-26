@@ -805,7 +805,7 @@ describe("normalize", () => {
      * Sizes are rescaled to add up to a hundred and rounded to a thousandth, so six panes land on
      * 100.001 and the *next* pass took a thousandth off the largest one, and the one after that took
      * another. Nothing moved on screen, but the arrangement was never equal to itself twice, so a
-     * saved workspace was permanently marked as having something to save (ADR 0019).
+     * saved workspace was permanently marked as having something to save (ADR 0008).
      */
     it("settles on sizes that do not divide evenly", () => {
         const nodes: Layout["nodes"] = [
@@ -829,7 +829,7 @@ describe("normalize", () => {
 });
 
 /**
- * What counts as having changed a workspace (ADR 0019). The mark on a saved workspace's tile is this
+ * What counts as having changed a workspace (ADR 0008). The mark on a saved workspace's tile is this
  * predicate, so everything it calls a change is something a person has to press "save" over.
  */
 describe("sameArrangement", () => {

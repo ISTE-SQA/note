@@ -36,14 +36,14 @@ const props = withDefaults(
         turn: ChatTurn;
         busy: boolean;
         /**
-         * The questions this turn has stopped on (ADR 0091). Drawn at the end of the rail, where the
+         * The questions this turn has stopped on (ADR 0035). Drawn at the end of the rail, where the
          * call that raised them would have been — see `ApprovalRow`. Empty for every turn but the one
          * that is parked, which the view decides because "which turn is waiting" is a fact about the
          * conversation and not about a message.
          */
         approvals?: ApprovalRequest[];
         /**
-         * Written with no server, and still waiting for one (ADR 0043's rule, applied to a prompt).
+         * Written with no server, and still waiting for one (ADR 0042's rule, applied to a prompt).
          *
          * Said on the message rather than anywhere else, because that is what the person is uncertain
          * about: not whether the machine is online — the rail's dot says that — but whether *this
@@ -66,7 +66,7 @@ const node = computed(() => props.turn.node);
 const isUser = computed(() => node.value.role === "user");
 
 /**
- * What this message says — **the document it was written into**, where there is one (ADR 0051).
+ * What this message says — **the document it was written into**, where there is one (ADR 0009).
  *
  * The two start identical and come apart the moment anything happens to the page: a markdown table
  * imported into a real table container, most of all, which is the difference between a reply that
@@ -93,7 +93,7 @@ const answer = computed(() => (props.turn.streaming ? asFarAsItIsWritten(body.va
 /**
  * The timeline rows.
  *
- * Every step the node has. This used to filter `settled` out (ADR 0091 withdraws ADR 0074), because
+ * Every step the node has. This used to filter `settled` out (ADR 0035 withdraws ADR 0074), because
  * the kind stayed in the protocol union so that chats written while it existed still parsed and an
  * old row would otherwise have fallen through to the tool branch below and been drawn as a call that
  * never happened. The kind is gone from the union as of 2026-09-05 and `chatStepsSchema` drops a row
@@ -200,7 +200,7 @@ function step(delta: number): void {
  * mounted imperatively, because that is the contract the markdown renderer offers: it hands out an
  * element and expects a disposer back.
  *
- * An **embed** is the container itself, drawn by the shell. A message is a document (ADR 0051) and a
+ * An **embed** is the container itself, drawn by the shell. A message is a document (ADR 0009) and a
  * document holds containers: the table a model wrote as pipe syntax is a `table` container by the time
  * this renders, and it should look like one.
  */
@@ -209,7 +209,7 @@ const shellEmbed = platform().ui.embed;
 const embed: EmbedRenderer = async (containerId, element, options) => {
     if (options?.mode !== "reference") {
         // A real embed, mounted by the shell: this is how a table imported out of the model's pipe
-        // syntax appears in the conversation as the container it became (ADR 0051). It is the same
+        // syntax appears in the conversation as the container it became (ADR 0009). It is the same
         // mounting an embedded container gets anywhere else, `readonly` included — a transcript is a
         // reading surface, and what is quoted in it is being read too.
         return shellEmbed(containerId, element, { ...options, readonly: true });
@@ -376,7 +376,7 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                 :first="thinkingSteps.length === 0"
                 :last="approvals.length === 0"
             />
-            <!-- The question, on the rail rather than over the whole application (ADR 0091). -->
+            <!-- The question, on the rail rather than over the whole application (ADR 0035). -->
             <ApprovalRow v-for="request in approvals" :key="request.id" :request="request" />
         </div>
 
@@ -391,7 +391,7 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             {{ node.error || "The agent could not finish this turn." }}
         </p>
         <p v-else-if="node.status === 'aborted'" class="select-none text-xs text-muted-foreground italic">Stopped.</p>
-        <!-- Parked on a question this window has not got hold of yet (ADR 0049): the request is
+        <!-- Parked on a question this window has not got hold of yet (ADR 0009): the request is
              fetched over its own route and pushed over the socket, and neither has necessarily
              arrived by the time the node says it is waiting. With the question on screen the row
              above says all of this, so the sentence would be saying it twice. -->

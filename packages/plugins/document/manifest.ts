@@ -26,7 +26,7 @@ export const manifest = {
              *
              * The gate is the other half of the rule (`registry.ts`): a parent's `contains` still has
              * to name `document`, so this widens nothing on its own. It is what lets a calendar event
-             * hold its notes and a literature source hold its comment (ADR 0024) without either type
+             * hold its notes and a literature source hold its comment (ADR 0021) without either type
              * being named here.
              */
             creatableIn: ["*"],
@@ -38,7 +38,7 @@ export const manifest = {
             // A document is a thing, not a place: it holds text of its own and renders it.
             structural: false,
             /**
-             * **A document is the application over its own blocks** (ADR 0087, ADR 0084).
+             * **A document is the application over its own blocks** (ADR 0028, ADR 0084).
              *
              * A section, a code fence, a table and an embedded page are containers in their own right
              * — they have ids, ACLs and backlinks, and that is what lets a heading be pointed at —

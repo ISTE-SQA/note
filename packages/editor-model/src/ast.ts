@@ -89,7 +89,7 @@ export function toAst(source: string): DocumentAst {
  *
  * The tail is this dialect's and nobody else's (`options.ts`). Rendered by a chat server or a mail
  * client it is four characters of punctuation and a number printed under a photograph — the same kind
- * of noise a link into this instance was, and removed for the same reason (ADR 0030). What the
+ * of noise a link into this instance was, and removed for the same reason (ADR 0025). What the
  * recipient gets is a picture at whatever width their client draws pictures.
  *
  * Parsed rather than scanned, so that `![a](b){width=1}` written *inside a code fence* is left alone:

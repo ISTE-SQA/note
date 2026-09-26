@@ -90,7 +90,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * What this account has shared and what has been shared with it (ADR 0116).
+     * What this account has shared and what has been shared with it (ADR 0112).
      *
      * Beside the roots deliberately: together they are everything the sidebar draws that it cannot
      * reach by descending from somewhere. A shared *root* is in `roots` because it is one; a shared
@@ -106,7 +106,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * What has changed since a watermark (ADR 0124).
+     * What has changed since a watermark (ADR 0103).
      *
      * Beside `roots`, `shares` and `trash` because it is a static path under `/api/containers/` and
      * has to be declared where fastify will not read `changes` as an `:id`.
@@ -131,7 +131,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * Everything this account can read, for a copy that is starting from nothing (ADR 0136).
+     * Everything this account can read, for a copy that is starting from nothing (ADR 0103).
      *
      * The other half of the feed above, and the reason `since=0` is documented as not being a first
      * copy: that scan is over the instance's clock, so a reader holding nothing pages through
@@ -545,7 +545,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * Drops what a mirror put under a container, so it can put it there again (ADR 0178).
+     * Drops what a mirror put under a container, so it can put it there again (ADR 0069).
      *
      * **Its own route, for the reason the purge below has its own route.** The offline map answers per
      * route name, `containerDelete` is `outbox`, and a destroy that replays off a queue is
@@ -744,7 +744,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
 
     /*
      * ---------------------------------------------------------------------------------------------
-     * The batched reads a copy is made of (ADR 0133).
+     * The batched reads a copy is made of (ADR 0132).
      *
      * The three below and `containerBlobsBatch` next door exist for the desktop walk, and the
      * arithmetic is the argument: four requests per container over 58,595 of them is ~235,000
@@ -1063,7 +1063,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         },
         async (request) => {
             await acl.requireActor(actorOf(request), request.params.id, "edit");
-            // The owner's or the service's, never a grantee's (ADR 0117) — see
+            // The owner's or the service's, never a grantee's (ADR 0112) — see
             // `ContainerService.assertMayConfigure` for what a grantee could otherwise do with it.
             await containers.requireMayConfigure(actorOf(request), request.params.id);
             const row = await containers.row(request.params.id);
@@ -1114,7 +1114,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * Changes who a container is shared with — **the owner, and nobody else** (ADR 0116).
+     * Changes who a container is shared with — **the owner, and nobody else** (ADR 0112).
      *
      * It used to ask for `admin`, which a grantee can hold, so a share could be passed on by whoever
      * received it and the person who made it would never know. `SharingService.share` is where that

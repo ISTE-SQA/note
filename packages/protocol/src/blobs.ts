@@ -3,7 +3,7 @@ import { idSchema } from "./ids.js";
 
 /**
  * Blobs (Note.md §3.4, §7.2). Bytes live in object storage; this is everything the browser is allowed
- * to know about them — which does not include that object storage exists (ADR 0007).
+ * to know about them — which does not include that object storage exists (ADR 0005).
  *
  * Every byte travels through the platform, in both directions. The browser hashes a file, asks
  * whether the instance already has it, and if not `PUT`s it to a route on this origin; the platform

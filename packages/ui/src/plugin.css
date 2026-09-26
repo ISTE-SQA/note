@@ -1,5 +1,5 @@
 /*
- * The Tailwind entry every plugin's stylesheet imports (ADR 0026, last consequence).
+ * The Tailwind entry every plugin's stylesheet imports (ADR 0004, last consequence).
  *
  * A plugin's own sheet is adopted into its shadow root *after* the shared `@note/ui` sheet, and that
  * one is a full Tailwind build: preflight, the `@property` registrations and the theme, emitted to
@@ -34,7 +34,7 @@
  * scans every package in the tree to compile one small plugin.
  *
  * mdeo-cloud scopes the equivalent output with `important: ".editor-model"`. That stays unnecessary
- * here for the reason ADR 0026 gives: the shadow boundary is already the scope.
+ * here for the reason ADR 0004 gives: the shadow boundary is already the scope.
  */
 @import "tailwindcss/theme.css" theme(reference);
 @import "@note/ui/theme.css" theme(reference);

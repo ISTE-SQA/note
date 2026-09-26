@@ -3,7 +3,7 @@ import { readSettings } from "../service/source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * RocketChat's rate limiter (ADR 0154).
+ * RocketChat's rate limiter (ADR 0069).
  *
  * Ten calls a minute per endpoint is the default, and a mirror pass over an account with a dozen open
  * rooms is more `chat.syncMessages` than that. These hold that a 429 is waited out rather than thrown,

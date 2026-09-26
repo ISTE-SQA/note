@@ -62,7 +62,7 @@ const readinessPollMs = 50;
  *
  * The shared `@note/ui` sheet is adopted next to it, exactly as a tab does. That is not a nicety: a
  * plugin's own stylesheet is now Tailwind utilities compiled against the assumption that preflight,
- * the `@property` block and the theme are already in the root (ADR 0026). Without it an export gets
+ * the `@property` block and the theme are already in the root (ADR 0004). Without it an export gets
  * UA defaults underneath our utilities — bullets on lists, margins on paragraphs — in the one place
  * nobody is looking at the screen.
  */

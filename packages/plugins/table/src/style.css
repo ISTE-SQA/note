@@ -69,7 +69,7 @@
  * percentage against a box with no definite width of its own resolves to `auto`, and `auto` on a table
  * is shrink-to-fit — the content-sized behaviour above, unchanged, for a table embedded in a card that
  * is sizing itself to the table (`embedSize: "natural"`). The moment the box *does* have a width —
- * somebody dragged the card's edge (ADR 0031), or the table is a pane — the same declaration means
+ * somebody dragged the card's edge (ADR 0001), or the table is a pane — the same declaration means
  * "fill it", so the grid follows the edge being dragged instead of the card growing away from it.
  */
 .note-table table {

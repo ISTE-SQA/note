@@ -20,7 +20,7 @@ const configSchema = z.object({
      * Where the static shell is served on the network this process is on — in a cluster,
      * `http://note-client.<namespace>.svc.cluster.local`. When set, the export page is loaded from a
      * loopback origin inside this process that sends `/api` to `API_ORIGIN` and everything else here,
-     * instead of from the `PUBLIC_ORIGIN` address the job names (ADR 0161): a pod may be unable to
+     * instead of from the `PUBLIC_ORIGIN` address the job names (ADR 0006): a pod may be unable to
      * resolve that name or to trust the certificate behind it. Unset, the job's own URL is loaded,
      * which is right for a checkout, where that address is `localhost`.
      */

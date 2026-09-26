@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminApi, adminEmail, adminPassword, createContainer, testsRootId, type Admin } from "./fixtures.js";
 
 /**
- * A room bigger than the window, in a real browser (ADR 0178, ADR 0179).
+ * A room bigger than the window, in a real browser (ADR 0069, ADR 0179).
  *
  * **Why this can exist without a RocketChat.** The transcript reads the platform's own copy and
  * nothing else — "nothing here talks to RocketChat" is the first line of `load()` — so a room is a
@@ -34,7 +34,7 @@ async function signIn(page: Page): Promise<void> {
 }
 
 /**
- * A channel with {@link MESSAGES} messages in it, oldest first — which is the order ADR 0178 makes
+ * A channel with {@link MESSAGES} messages in it, oldest first — which is the order ADR 0069 makes
  * the mirror write them in, and therefore the order the tree is in.
  *
  * Created in series on purpose. The platform caps writes at 600 a minute and a burst of 260 parallel
@@ -271,7 +271,7 @@ test.describe("a room bigger than the window", () => {
         await page.keyboard.press("Enter");
         await page.waitForTimeout(1500);
 
-        // Sent, so the box is empty: since ADR 0190 the draft becomes a pending row the moment Return
+        // Sent, so the box is empty: since ADR 0025 the draft becomes a pending row the moment Return
         // is a send, whether or not the fixture's `chat.invalid` server then takes it. With the keymaps
         // the other way round this is `before + "\n"`, and the message never goes.
         expect(before).toContain("before");

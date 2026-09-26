@@ -12,7 +12,7 @@ import { revealIn } from "@note/ui/lib/reveal";
 import { snippetAround } from "@note/ui/lib/snippet";
 
 /**
- * `Ctrl+F` **in the page**, answered by the page that is drawn (ADR 0113).
+ * `Ctrl+F` **in the page**, answered by the page that is drawn (ADR 0059).
  *
  * The panel used to ask the platform's index about a wiki page and get back one row saying *this page
  * matched*, because there is one `search_document` row per container — while the words the reader is
@@ -27,7 +27,7 @@ import { snippetAround } from "@note/ui/lib/snippet";
  * scroll to and to light up.
  *
  * The view registers itself here, exactly as the mail client and the chat client register a navigator
- * (ADR 0060): only the mounted instance has the element, and the container type has to reach it.
+ * (ADR 0028): only the mounted instance has the element, and the container type has to reach it.
  */
 
 /** The page as it is on screen, for the one instance that is drawing it. */
@@ -84,7 +84,7 @@ export function findInPage(ctx: ContainerContext, query: string): ContainerSearc
         containerId: ctx.containerId,
         type: container.type,
         /**
-         * **Nothing** (ADR 0064).
+         * **Nothing** (ADR 0059).
          *
          * A row's first line is where the hit is, and these are all in the page the reader is looking
          * at — whose name is in the tab strip and at the top of the pane. The quoted text is the whole
@@ -98,7 +98,7 @@ export function findInPage(ctx: ContainerContext, query: string): ContainerSearc
 }
 
 /**
- * Paints what the panel is listing, and stops when it lists nothing (ADR 0113).
+ * Paints what the panel is listing, and stops when it lists nothing (ADR 0059).
  *
  * The flow is read again rather than remembered: the page is live — the mirror rewrites the document
  * when the wiki changes, and pictures and embedded media land after the first render — so a map kept

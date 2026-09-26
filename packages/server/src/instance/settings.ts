@@ -9,7 +9,7 @@ const defaults: Omit<InstanceSettings, "updatedAt"> = {
 };
 
 /**
- * What this instance has decided for everybody on it (ADR 0065).
+ * What this instance has decided for everybody on it (ADR 0062).
  *
  * One row, read by the platform and never handed to a plugin: a plugin learns what it may do by
  * being called or not called. The service exists so that the *reading* of a policy is in one place —

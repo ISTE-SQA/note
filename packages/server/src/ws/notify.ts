@@ -20,7 +20,7 @@ const topics = {
 } as const;
 
 /**
- * How long a launch read may keep moving before its readers are told (ADR 0220).
+ * How long a launch read may keep moving before its readers are told (ADR 0135).
  *
  * A saved workspace is written on a debounce while somebody drags a splitter — the route allows 600 a
  * minute for exactly that — and every one of those writes would otherwise be a frame to every window
@@ -76,7 +76,7 @@ export class NotifyHub {
     }
 
     /**
-     * One of this person's launch reads has a new answer (ADR 0220): every window they have open,
+     * One of this person's launch reads has a new answer (ADR 0135): every window they have open,
      * on every instance, is told to ask it again — once, after the burst that moved it.
      *
      * Coalesced on the instance that took the write, which is the instance that sees every write of

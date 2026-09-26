@@ -1,4 +1,4 @@
--- Storing a blob smaller than it arrived (ADR 0181).
+-- Storing a blob smaller than it arrived (ADR 0005).
 --
 -- Four columns and two partial indexes on `blob`. Nothing here rewrites a row or reads an object:
 -- every existing blob comes out `identity` with `compacted_at` null, which is exactly what the

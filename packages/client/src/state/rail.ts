@@ -149,7 +149,7 @@ export function endGroupDrag(): void {
  * **The two halves of the rail do not mix.** A saved workspace can be reordered and filed among the
  * saved ones, an unsaved one among the unsaved ones, and no drag crosses between them.
  *
- * Whether a workspace is saved is decided by "Save workspace" and by nothing else (ADR 0019), so the
+ * Whether a workspace is saved is decided by "Save workspace" and by nothing else (ADR 0008), so the
  * split is a *reading* of what the tiles are rather than two bins to sort them into. Crossing used to
  * pin or unpin, which meant the ordinary way out of a folder — drag it downwards into open space —
  * silently threw away the layout the account was holding.

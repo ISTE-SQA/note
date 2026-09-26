@@ -28,13 +28,13 @@ export interface EventFields {
      * The notes, as characters, from before they were a page.
      *
      * Still read — an event mirrored from an invitation arrives with its description here, and every
-     * event written before ADR 0024 has its notes here — and no longer written by the editor. The
+     * event written before ADR 0021 has its notes here — and no longer written by the editor. The
      * first time such an event is opened, this is carried into {@link notesId}'s document and
      * cleared; until then it is what {@link eventToText} shows the agent.
      */
     notes: string;
     /**
-     * The `document` container holding this event's notes, once somebody has written any (ADR 0024).
+     * The `document` container holding this event's notes, once somebody has written any (ADR 0021).
      *
      * A pointer rather than "the first document under here", because an event may end up holding
      * more than one page and picking one at random is not a behaviour worth having.
@@ -46,7 +46,7 @@ export interface EventFields {
     invitees: Invitee[];
     /**
      * The `RRULE` value, verbatim — `FREQ=WEEKLY;BYDAY=TH` — or empty when this happens once
-     * (ADR 0071).
+     * (ADR 0029).
      *
      * Stored as the rule rather than as expanded occurrences, which is the whole difference between
      * a calendar and a list of dates: a weekly meeting moved to Wednesdays is one edit, and an
@@ -71,7 +71,7 @@ export interface EventFields {
      * ended up would lose the question it answers the second time somebody moves it.
      *
      * An event carrying one is a child of the series it belongs to, which is what makes a grant on
-     * the series reach it (ADR 0118), and it never carries a rule of its own.
+     * the series reach it (ADR 0112), and it never carries a rule of its own.
      */
     recurrenceId: string;
     /**
@@ -79,7 +79,7 @@ export interface EventFields {
      *
      * Empty for an event made here, whose `UID` is its container id (`ics.ts`). It matters for
      * exactly one thing and matters completely for it: a reply, an update or a cancellation is
-     * matched by `UID`, so answering an invitation has to quote **theirs** (ADR 0071).
+     * matched by `UID`, so answering an invitation has to quote **theirs** (ADR 0029).
      */
     uid: string;
     /** Who called the meeting, when that was not us. Read from `ORGANIZER`, never guessed. */
@@ -109,7 +109,7 @@ export interface EventFields {
      * Not "when was this container last written": notes, a guest added, an answer coming back and the
      * send itself all write the event without changing the appointment, and each of them would
      * otherwise raise the "these people have the old time" prompt over a change nobody made. Compared
-     * against each invitee's `sentAt` by `needsResending` (ADR 0080).
+     * against each invitee's `sentAt` by `needsResending` (ADR 0029).
      */
     changedAt: string;
     /**
@@ -182,7 +182,7 @@ export interface Invitee {
     /** What the channel said when it did not go. Cleared by a send that works. */
     error?: string;
     /**
-     * What they answered, once they have (ADR 0071).
+     * What they answered, once they have (ADR 0029).
      *
      * Written by a `METHOD:REPLY` coming back through the mirror, never by us: an invitee whose
      * client has said nothing is `NEEDS-ACTION`, and inventing anything else here would be a guest
@@ -327,7 +327,7 @@ function readInvitees(value: unknown): Invitee[] {
             // Read back, because `calendar.applyResponse` writes them: an answer that arrived through
             // the mirror was being dropped on the very next read of the event, so the list said "no
             // answer" for everybody however many people had replied — and a re-send then carried that
-            // emptiness out to all of them, which is the one thing ADR 0071 added `PARTSTAT` to avoid.
+            // emptiness out to all of them, which is the one thing ADR 0029 added `PARTSTAT` to avoid.
             ...(readPartstat(raw.partstat) ? { partstat: readPartstat(raw.partstat) as Partstat } : {}),
             ...(typeof raw.answeredAt === "string" && raw.answeredAt ? { answeredAt: raw.answeredAt } : {})
         });
@@ -517,7 +517,7 @@ export function monthGrid(anchor: Date, weekStartsOn: number): Date[][] {
 
 /**
  * The occurrences of an event that **begin** inside `[from, to)` — one entry for an event that does
- * not repeat, and one per occurrence for one that does (ADR 0071).
+ * not repeat, and one per occurrence for one that does (ADR 0029).
  *
  * Each occurrence is a whole `EventFields` with its own `start` and `end`, so everything downstream —
  * the grids, the placement, the ordering, the text — works on an occurrence exactly as it worked on
@@ -532,7 +532,7 @@ export function monthGrid(anchor: Date, weekStartsOn: number): Date[][] {
  * It is a parameter rather than an `EXDATE` because the two are different things to every other
  * client: an `EXDATE` says the meeting does not happen that day, and an override says it happens
  * differently. Writing one as the other is what makes an exception disappear in Outlook instead of
- * moving (ADR 0119).
+ * moving (ADR 0029).
  */
 export function occurrencesIn(
     fields: EventFields,
@@ -931,7 +931,7 @@ export function eventToText(title: string, fields: EventFields, locale: string):
     const lines = [title || "Untitled event", `When: ${formatWhen(fields, locale)}`];
     if (fields.recurrenceId) {
         /*
-         * Which occurrence this is, and that it is one at all (ADR 0119).
+         * Which occurrence this is, and that it is one at all (ADR 0029).
          *
          * Without it the projection of a changed occurrence is word for word the projection of an
          * ordinary appointment with the same title, so the index holds two identical-looking rows for

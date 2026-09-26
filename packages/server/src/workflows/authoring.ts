@@ -138,7 +138,7 @@ export class WorkflowAuthoring implements WorkflowAuthor {
     }
 
     /**
-     * The graph, as it is stored (ADR 0180).
+     * The graph, as it is stored (ADR 0057).
      *
      * The other half of "read it first if you are changing one", which ADR 0057 asked of every caller
      * of {@link write} and gave none of them a way to do: the text projection is prose written for a

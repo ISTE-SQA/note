@@ -4,7 +4,7 @@ import plugin from "../src/index";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * Capture, for mail (ADR 0060).
+ * Capture, for mail (ADR 0028).
  *
  * A mirrored mail is a container of its own and is findable by it, which is right — and opening one
  * from a global search put a message on screen with no folder around it, no conversation above it and

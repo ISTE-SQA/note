@@ -35,11 +35,11 @@ const container = computed(() => containersById.get(props.containerId));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
 /*
- * A page at a time from the server, with its own filter, order and keyset (ADR 0170). A search is a
+ * A page at a time from the server, with its own filter, order and keyset (ADR 0135). A search is a
  * reload rather than a filter over what happens to be on screen, and a generation guards against a slow
  * answer for "bar" landing on top of the rows for "barn".
  *
- * One read, answered by whoever holds the level (ADR 0219): a desktop window's copy when it has it in
+ * One read, answered by whoever holds the level (ADR 0135): a desktop window's copy when it has it in
  * full, so a folder of five hundred rows this machine is holding is drawn without the network. What
  * changes afterwards arrives on the socket, below.
  */
@@ -57,7 +57,7 @@ const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, 
 );
 
 /**
- * Kept live from the socket, from the rows themselves (ADR 0137).
+ * Kept live from the socket, from the rows themselves (ADR 0103).
  *
  * This listens directly rather than reading the tree store, because the store holds what the
  * *sidebar* has expanded. A pane showing a level nobody has opened in the tree — which is the normal
@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
 /**
  * Opening a child means whatever the shell says it means everywhere else — a tab for a document, this
  * same listing for another place. `openContainer` is the one door. A **temporary** tab, as a click on
- * anything inside a view is (ADR 0209), and as the directory plugin's own listing opens one.
+ * anything inside a view is (ADR 0028), and as the directory plugin's own listing opens one.
  */
 function open(child: Container): void {
     void openContainer(child.id, { exact: true, preview: true });

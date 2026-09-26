@@ -246,7 +246,7 @@ beforeAll(async () => {
     expect(installed.statusCode).toBe(201);
 
     /**
-     * The upstream doors below are off on a fresh instance (ADR 0065), so this suite has to turn them
+     * The upstream doors below are off on a fresh instance (ADR 0062), so this suite has to turn them
      * on to have anything to test — which is itself worth knowing about the feature.
      *
      * **Written back in `afterAll`, and this is the only suite that writes it.** `instance_settings`
@@ -602,7 +602,7 @@ describe("content written by a service", () => {
 
     /*
      * ---------------------------------------------------------------------------------------------
-     * The batched reads a **copy** is made of (ADR 0133).
+     * The batched reads a **copy** is made of (ADR 0132).
      *
      * The two above serve a screen; these four serve the desktop walk, which asked four requests per
      * container and so cost ~235,000 of them for one pass over this instance's 58,595. What is being
@@ -1039,7 +1039,7 @@ describe("calling a plugin service", () => {
     });
 
     /**
-     * The property the desktop app's outbox rests on (ADR 0043): a send that is retried because the
+     * The property the desktop app's outbox rests on (ADR 0042): a send that is retried because the
      * *answer* was lost — which is exactly what a flaky connection does — must not send twice.
      *
      * `plugin-sdk-server` has said in a comment since Milestone 4 that it cannot retry a `POST`

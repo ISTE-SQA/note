@@ -13,7 +13,7 @@ import { Courier } from "../src/sync/courier.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * The outbox (ADR 0043): pressing Send with no network.
+ * The outbox (ADR 0042): pressing Send with no network.
  *
  * The behaviour being pinned is the whole of what a person is promised — that the message is written
  * down, that it goes out on its own when there is a network, that it goes out **once**, and that a

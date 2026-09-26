@@ -1183,7 +1183,7 @@ describe("re-parenting", () => {
         expect(moved.parentId).toBe(archive.id);
 
         // Out of it is a different matter, and not a matter of level: the note would land in somebody
-        // else's tree, where ownership would have to change hands to stay true (ADR 0116). Refused for
+        // else's tree, where ownership would have to change hands to stay true (ADR 0112). Refused for
         // the collaborator…
         const strangerRoot = await service.ensureUserRoot(stranger.id);
         await expect(service.move(stranger.id, note.id, { parentId: strangerRoot.id })).rejects.toMatchObject({

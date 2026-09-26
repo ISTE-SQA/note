@@ -54,7 +54,7 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
  * takes it back and opens what was dragged.
  */
 /**
- * Finding the words **in a mail that is on screen**, which four of the five types can do (ADR 0113).
+ * Finding the words **in a mail that is on screen**, which four of the five types can do (ADR 0059).
  *
  * Shared because it is the same answer wherever the reading pane is drawn — inside the account, inside
  * a folder opened on its own, inside a conversation in a tab, inside one mail. What differs is which
@@ -137,7 +137,7 @@ const account: ContainerTypeImpl = {
         return [ctx.container.value.title, ...folders].join("\n");
     },
     /**
-     * Showing a mail somebody found somewhere else (ADR 0060).
+     * Showing a mail somebody found somewhere else (ADR 0028).
      *
      * The manifest declares `openCapture` on this type, so a hit anywhere beneath an account — a
      * mail, a conversation, a folder, an attachment — opens the **client** rather than the container
@@ -157,7 +157,7 @@ const account: ContainerTypeImpl = {
         if (!navigator) {
             return false;
         }
-        // A place inside a mail this view has drawn (ADR 0113): scroll to the words rather than
+        // A place inside a mail this view has drawn (ADR 0059): scroll to the words rather than
         // opening the mail that is already open. `false` falls through to the rest of this, which
         // expands the message and lands on it — the right answer for a mail collapsed since the search.
         if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
@@ -181,7 +181,7 @@ const account: ContainerTypeImpl = {
      */
     searchUpstream,
     /**
-     * **The mail on screen first** (ADR 0113).
+     * **The mail on screen first** (ADR 0059).
      *
      * An account is one container holding every folder, so `Ctrl+F` here used to rank the mail in the
      * reading pane exactly as it ranked one from four thousand in a folder nobody has opened — and the

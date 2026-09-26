@@ -66,7 +66,7 @@ open" — true of the image and not only of its environment: the mail image has 
 in it, and has no fastify, no drizzle-orm, no AWS SDK, no Postgres driver and none of the platform's
 compiled code.
 
-It also has no vue, no reka-ui and no `@note/ui`. ADR 0038 made every package whose output is a
+It also has no vue, no reka-ui and no `@note/ui`. ADR 0004 made every package whose output is a
 bundle declare no runtime dependencies, which took the mail service's install from 270 MB to 62 MB
 and the excalidraw service's from 237 MB to 39 MB. That is a property of the repository rather than
 of this deployment, and the images inherit it.
@@ -450,7 +450,7 @@ What any private CA costs, all of it on the client side:
 - **Node** (`desktop:publish`) needs `NODE_EXTRA_CA_CERTS` pointing at the CA.
 - **Exports need nothing from the CA.** They did not work: the renderer's Chromium loaded the shell
   through `public_origin`, which a pod could not resolve (a hosts-file name) and whose certificate it
-  did not trust (`net::ERR_CERT_AUTHORITY_INVALID`). Since ADR 0161 the renderer loads the export page
+  did not trust (`net::ERR_CERT_AUTHORITY_INVALID`). Since ADR 0006 the renderer loads the export page
   from a loopback origin of its own that joins `note-client` and `note-server` in-cluster
   (`RENDER_SHELL_ORIGIN`, set in `workloads.tf`), so neither the public name nor its certificate is
   on that path.
@@ -816,12 +816,12 @@ So the first step is not a command:
    `153.14` today). Restore it under an operand image carrying a different ICU and PostgreSQL says so
    once, as a `WARNING` at connection time, and then carries on serving **text indexes built to the
    old collation's ordering**. For this schema that is not cosmetic: `search_document`'s GIN indexes
-   and the `pg_trgm` indexes ADR 0067's typo tolerance rests on are exactly the objects affected, and
+   and the `pg_trgm` indexes ADR 0066's typo tolerance rests on are exactly the objects affected, and
    the symptom is a search that quietly misses rows rather than an error. After any restore:
 
    ```
    psql -c "select datcollversion from pg_database where datname='note'"
-   psql -c "\dx"                                    # pg_trgm must be there; ADR 0067 needs it
+   psql -c "\dx"                                    # pg_trgm must be there; ADR 0066 needs it
    psql -c "REINDEX DATABASE note"                   # if the version moved
    psql -c "ALTER DATABASE note REFRESH COLLATION VERSION"
    ```

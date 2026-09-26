@@ -43,7 +43,7 @@ export function refreshCookieOptions(config: { PUBLIC_ORIGIN: string; REFRESH_TO
 }
 
 /**
- * The cookie that lets the *browser itself* fetch bytes (ADR 0007).
+ * The cookie that lets the *browser itself* fetch bytes (ADR 0005).
  *
  * An `<img src>`, an `<a download>` and a `<video>` are navigations: they carry cookies and nothing
  * else, and the access token lives in memory precisely so that no script on the page can read it. So

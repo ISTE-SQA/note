@@ -5,10 +5,10 @@
  * container before any plugin implements a thing:
  *
  * ```
- * where   ContainerTypeImpl.searchContext  default: one scope — this container (ADR 0113)
+ * where   ContainerTypeImpl.searchContext  default: one scope — this container (ADR 0059)
  * find    ContainerTypeImpl.search         default: the platform index, scoped to that container
  * draw    ContainerTypeImpl.renderHit      default: the shell's own row — icon, title, path, snippet
- * go      ContainerTypeImpl.reveal         default: open the hit's container in a tab (ADR 0087)
+ * go      ContainerTypeImpl.reveal         default: open the hit's container in a tab (ADR 0028)
  * mark    ContainerTypeImpl.markHits       default: nothing is highlighted in the view itself
  * ```
  *
@@ -37,7 +37,7 @@ import type { RevealTarget } from "./navigation.js";
  *
  * It **is** a reveal target rather than merely resembling one, and that is the point — clicking a row
  * and clicking an embedded container are the same gesture reaching the same `reveal`, so a type that
- * learned to show a search hit already knows how to be opened into (ADR 0087).
+ * learned to show a search hit already knows how to be opened into (ADR 0028).
  */
 export interface ContainerSearchHit extends RevealTarget {
     /**
@@ -56,7 +56,7 @@ export interface ContainerSearchHit extends RevealTarget {
      * screen, already.
      *
      * An in-view provider with no useful name for a position leaves this **empty**, and the row then
-     * has no first line at all (ADR 0064). A document's find-in-view is exactly that case: it used to
+     * has no first line at all (ADR 0059). A document's find-in-view is exactly that case: it used to
      * number its hits "Match 1", "Match 2", which tells the reader only that a list is a list.
      */
     title: string;
@@ -72,7 +72,7 @@ export interface ContainerSearchHit extends RevealTarget {
 }
 
 /**
- * **Where a hit is, said only as far as the reader does not already know it** (ADR 0064).
+ * **Where a hit is, said only as far as the reader does not already know it** (ADR 0059).
  *
  * Every row in every result list is two lines: this one, which is where the thing is, and the
  * matching text underneath. The shell computes this — it is the only party that knows both what is
@@ -85,7 +85,7 @@ export interface ContainerSearchHit extends RevealTarget {
  *   every row, in the one place on the screen where it is already beyond doubt. So the ancestry is
  *   cut below the searched container, and a search inside the thing that was found leaves nothing at
  *   all — which is a line that is not drawn rather than a line that is blank.
- * - **Everything above the container a click would open** (ADR 0060). A chat message's location is
+ * - **Everything above the container a click would open** (ADR 0028). A chat message's location is
  *   the chat application and the room; that the application happens to be filed under "Integrations"
  *   is where the *mirror* lives, not where the message was said.
  *
@@ -125,7 +125,7 @@ export interface HitLocation {
 export type HitRowContext = ContainerContext | PluginContext;
 
 /**
- * One of the containers a panel should ask about, and who answers for it (ADR 0113).
+ * One of the containers a panel should ask about, and who answers for it (ADR 0059).
  *
  * `Ctrl+F` inside a mail account used to be one question about one container, ranked by relevance
  * alone: the mail open in the reading pane was one row among four thousand, and the five occurrences
@@ -175,7 +175,7 @@ export interface ContainerSearchRequest {
     /**
      * **Which container is being asked about** — one of the {@link SearchScope}s this type named.
      *
-     * A panel is a list of questions rather than one (ADR 0113), so a provider is called once per
+     * A panel is a list of questions rather than one (ADR 0059), so a provider is called once per
      * scope and has to know which: mail answers "the mail on screen" with the places inside its body
      * and answers "the account" not at all, leaving that one to the index.
      *
@@ -222,7 +222,7 @@ export interface ContainerSearchRequest {
  */
 export interface ContainerSearchProvider {
     /**
-     * **Which containers a search in this view should ask about, nearest first** (ADR 0113).
+     * **Which containers a search in this view should ask about, nearest first** (ADR 0059).
      *
      * The one thing the shell cannot work out for itself. A mail account is one container holding
      * every folder, and a chat server one holding every room, so the panel sees the same subtree
@@ -311,7 +311,7 @@ export interface ContainerSearchProvider {
      * stylesheets adopted, exactly as a container instance is.
      *
      * **`location` is where the hit is, already relative to where the reader is standing**
-     * ({@link HitLocation}, ADR 0064). Draw it as the row's first line and draw nothing when it is
+     * ({@link HitLocation}, ADR 0059). Draw it as the row's first line and draw nothing when it is
      * empty: that is what makes the same row read as "Rocket.Chat / #backlog" in the palette, as
      * "#backlog" inside the server, and as neither inside the room itself. A row that reads
      * `hit.path` instead is a row that repeats the panel's own title twenty times.
@@ -331,7 +331,7 @@ export interface ContainerSearchProvider {
     renderHit?: Component;
 
     /**
-     * **Paints the matches that are inside what this view has drawn** (ADR 0113).
+     * **Paints the matches that are inside what this view has drawn** (ADR 0059).
      *
      * Shaped after `reveal` (`navigation.ts`) deliberately, and dispatched the same way — to
      * the instance mounted in the view, through the `viewKey` registry. `reveal` means *take me there*

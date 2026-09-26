@@ -38,7 +38,7 @@ export interface MemoryDeps {
         settingsOf(userId: string): Promise<UserSettings>;
         updateSettings(userId: string, patch: UserSettingsUpdate): Promise<unknown>;
     };
-    /** Where new chats go (`ChatService.home`), which is where the memory is made (ADR 0165). */
+    /** Where new chats go (`ChatService.home`), which is where the memory is made (ADR 0050). */
     home(userId: string): Promise<{ id: string }>;
     /** Whether anybody besides the owner reaches this container, by a grant on it or above it. */
     shared(containerId: string): Promise<boolean>;
@@ -114,7 +114,7 @@ export class MemoryStore {
     }
 
     /**
-     * Where a new memory document goes: beside the conversations it came out of (ADR 0165).
+     * Where a new memory document goes: beside the conversations it came out of (ADR 0050).
      *
      * Only when nobody else reaches that folder. A chat folder can be any folder, including one shared
      * with a colleague, and a share travels down the tree — so a memory made there would be read by

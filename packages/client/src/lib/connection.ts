@@ -155,7 +155,7 @@ export class Connection {
      * The one container this connection may see, when it was opened with a render token (ADR 0006).
      *
      * `undefined` for every session a person holds. Set from `welcome`, so it is known before
-     * anything asks: a scoped socket is refused a container copy outright (ADR 0141), and the tree
+     * anything asks: a scoped socket is refused a container copy outright (ADR 0135), and the tree
      * reads over HTTP instead rather than asking and handling the refusal.
      */
     readonly scope: Ref<string | undefined> = ref(undefined);
@@ -193,7 +193,7 @@ export class Connection {
      * then refreshes over HTTP the moment the server is reachable — the copy is walking it happily by
      * this point — and the only channel that could hand that token to the gateway is a prompt from
      * the server the gateway is not connected to. It stays "reconnecting" until the app is restarted
-     * at a moment the server happens to be up; ADR 0142's own comment names the accident that used to
+     * at a moment the server happens to be up; ADR 0135's own comment names the accident that used to
      * hide this, which was the shell dropping and rebuilding its socket every six seconds.
      *
      * Unsolicited is safe: the server's `reauth` handler verifies the token and that it belongs to
@@ -214,7 +214,7 @@ export class Connection {
      * The token the other end last heard from this socket — in `hello`, or in a `reauth` since.
      *
      * Kept because the announcement above waits for `welcome`, and a token can change in between:
-     * the desktop window says hello with the session the machine remembers (ADR 0175) while the real
+     * the desktop window says hello with the session the machine remembers (ADR 0002) while the real
      * one is still being fetched, and on a launch the app answers slowly. Nothing said so, the app would
      * not dial with a placeholder, and it sat on "reconnecting" until the real token expired and was
      * refreshed a quarter of an hour later. `welcome` compares, and says it then.

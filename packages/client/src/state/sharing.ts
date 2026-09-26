@@ -7,7 +7,7 @@ import { toast } from "vue-sonner";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 
 /**
- * What is shared, in both directions (ADR 0116).
+ * What is shared, in both directions (ADR 0112).
  *
  * Three things read from here and they want three different shapes of the same answer:
  *
@@ -196,7 +196,7 @@ export async function refreshShares(): Promise<void> {
                 byMe.add(id);
             }
         };
-        // Asked once (ADR 0220): a desktop app answers it from its copy, and `aclChanged` below is
+        // Asked once (ADR 0135): a desktop app answers it from its copy, and `aclChanged` below is
         // what says it moved.
         keep(await api.listShares());
         loaded.value = true;

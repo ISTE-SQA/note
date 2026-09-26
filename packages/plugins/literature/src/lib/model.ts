@@ -23,7 +23,7 @@ export interface SourceFields {
     fields: Record<string, string>;
     /**
      * The `document` container holding what *we* think about this source, once anybody has written
-     * any of it (ADR 0024).
+     * any of it (ADR 0021).
      *
      * Deliberately not a BibTeX field. `note` is one, and it goes out in the `.bib` file to whoever
      * receives it; this is the reading notes, the argument with the paper, the figure worth stealing

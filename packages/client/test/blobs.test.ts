@@ -11,7 +11,7 @@ import type { Blob as BlobRecord, UploadTicket } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The client half of the upload protocol (ADR 0005, ADR 0007). What is worth testing here is the
+ * The client half of the upload protocol (ADR 0005). What is worth testing here is the
  * *order* — the digest is computed before anything is sent, the bytes go to a route on this origin
  * carrying the session's own credential, and the blob that comes back is the verified one — plus the
  * deduplication shortcut, which is the path where no bytes are sent at all.

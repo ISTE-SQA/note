@@ -6,7 +6,7 @@ import { BrowserWindow, nativeTheme } from "electron";
  * The window is created hidden and shown at `ready-to-show` (`window.ts`), which is right for the
  * window — nobody wants to watch an empty frame fill in — and wrong for the launch: until that paint
  * there was **nothing** on screen, so a click on the icon looked like a click that did nothing. On a
- * laptop just booted that was eight to nineteen seconds (ADR 0215), and a second click then.
+ * laptop just booted that was eight to nineteen seconds (ADR 0041), and a second click then.
  *
  * Its own small window rather than the real one shown early: the real one's first navigation is to
  * the loopback origin, which is not serving yet when this appears, and it carries a launch secret a

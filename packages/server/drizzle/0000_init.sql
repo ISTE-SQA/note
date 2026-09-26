@@ -5,7 +5,7 @@
 -- The extension is *trusted* from Postgres 13, which means the owner of the database can create it
 -- without being a superuser. An older Postgres, or a role that does not own the database, has to run
 -- this one statement as a superuser before migrating. It is not optional: the search that depends on
--- it (ADR 0067) is not optional either, and a search that is fuzzy on some deployments and not on
+-- it (ADR 0066) is not optional either, and a search that is fuzzy on some deployments and not on
 -- others is worse than one that never is.
 create extension if not exists pg_trgm;
 --> statement-breakpoint
@@ -557,7 +557,7 @@ CREATE INDEX "workflow_trigger_due_idx" ON "workflow_trigger" USING btree ("due_
 ALTER TABLE "container" ALTER COLUMN "sort_key" TYPE text COLLATE "C";--> statement-breakpoint
 ALTER TABLE "view_group" ALTER COLUMN "sort_key" TYPE text COLLATE "C";
 --> statement-breakpoint
--- --- The instance's clock (ADR 0124) -------------------------------------------------------------
+-- --- The instance's clock (ADR 0103) -------------------------------------------------------------
 --
 -- One sequence, drawn on by everything that changes what a copy of this instance would hold, so that
 -- "what has happened since I last looked" is one number rather than one per table. `crdt_update.seq`
@@ -574,7 +574,7 @@ CREATE SEQUENCE IF NOT EXISTS "note_change_seq";--> statement-breakpoint
 -- Postgres version.
 ALTER TABLE "crdt_update" ALTER COLUMN "seq" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
 ALTER TABLE "container" ALTER COLUMN "rev" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
--- The removals log draws from the same counter (ADR 0125), so a reader compares one number against
+-- The removals log draws from the same counter (ADR 0103), so a reader compares one number against
 -- three tables: a container that changed, a document that changed, and a container that is gone.
 ALTER TABLE "container_removal" ALTER COLUMN "rev" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
 -- **A trigger rather than thirty call sites.** `rev` is only worth reading if it moves on every write
@@ -585,7 +585,7 @@ ALTER TABLE "container_removal" ALTER COLUMN "rev" SET DEFAULT nextval('note_cha
 -- forgotten by the next person to add a thirty-first.
 -- **`updated_at` moves with it, in the same trigger.** They are two halves of one statement — this row
 -- changed, here is where in the order, here is when — and a reader that removed its periodic full pass
--- (ADR 0125) needs them to agree: the feed will not advance a watermark past changes younger than a
+-- (ADR 0103) needs them to agree: the feed will not advance a watermark past changes younger than a
 -- settle margin, and it reads that margin off `updated_at`. A writer that bumped `rev` while leaving
 -- `updated_at` at some older value would look settled the instant it was written, which is the one
 -- shape that reopens the gap the margin exists to close. Setting both here means no writer can.

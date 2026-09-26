@@ -2,7 +2,7 @@ import { logger } from "@/lib/logger";
 import type { Notification } from "@note/protocol";
 
 /**
- * A notification, said out loud by the operating system (ADR 0151).
+ * A notification, said out loud by the operating system (ADR 0053).
  *
  * The centre is a list you go and look at and a badge you can only see while the window is in front
  * of you, so a workflow's Notify step reached nobody who was doing something else — which is the only
@@ -14,7 +14,7 @@ import type { Notification } from "@note/protocol";
  * installed on purpose, and its toasts are the operating system's own switch to turn off. So the
  * gate is `note.desktop`, not the presence of `window.Notification` — which a browser has too.
  *
- * Two paths, because the shell is always the newer half of the desktop app (ADR 0039): `note.notify`
+ * Two paths, because the shell is always the newer half of the desktop app (ADR 0002): `note.notify`
  * is native contract 4 and gives a click that raises the window and an answer saying what happened,
  * and an app older than that falls back to the page's own `Notification`, which Electron also draws
  * with the platform's notification service. Neither is reached in a browser.

@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
  * Two steps that have to happen in this order and are easy to get wrong separately:
  *
  * 1. **Copy the client's build in.** The installer carries a shell so that a fresh installation has
- *    something to draw before it has ever reached a server (ADR 0039). It is copied rather than
+ *    something to draw before it has ever reached a server (ADR 0002). It is copied rather than
  *    referenced because `electron-builder` packs a directory, and a symlink into a sibling workspace
  *    is not one.
  * 2. **Build the VPN helper** for whatever platforms are being packaged (ADR 0048). It is a separate

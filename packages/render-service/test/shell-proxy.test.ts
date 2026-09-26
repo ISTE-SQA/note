@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { pageUrl, ShellProxy } from "../src/shell-proxy.js";
 
 /**
- * The loopback origin the export page is loaded from (ADR 0161), against two fake upstreams that
+ * The loopback origin the export page is loaded from (ADR 0006), against two fake upstreams that
  * record what reached them. The upgrade half is exercised with a raw socket rather than a WebSocket
  * library: what is under test is that bytes cross in both directions once the upstream says 101.
  */

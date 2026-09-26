@@ -4,7 +4,7 @@ import plugin from "../src/index";
 import { describe, expect, it } from "vitest";
 
 /**
- * What a search result for an appointment says, and where clicking it goes (ADR 0060, ADR 0064).
+ * What a search result for an appointment says, and where clicking it goes (ADR 0028, ADR 0059).
  *
  * Both halves were missing and both were the same omission: the platform's index finds an event
  * perfectly well, and everything downstream of the finding treated it as a container with a name

@@ -10,7 +10,7 @@ import { aclGrants, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * Sharing (ADR 0116), end to end against a real Postgres.
+ * Sharing (ADR 0112), end to end against a real Postgres.
  *
  * What is tested here is not "does a grant let somebody read a container" — `containers.integration`
  * owns that and has since Milestone 1. It is the **rules around** a grant, which are the ones a
@@ -446,11 +446,11 @@ describe("the directory", () => {
 });
 
 /**
- * The two doors a grant could still walk through after ADR 0116, closed by ADR 0117. Both were found
+ * The two doors a grant could still walk through after the rule that only the owner shares, both now closed (ADR 0112). Both were found
  * by a security audit on 2026-09-05 and both have the shape ADR 0112 describes: a credential meant as
  * access carrying the owner's authority.
  */
-describe("a link is read with the reader's eyes (ADR 0117)", () => {
+describe("a link is read with the reader's eyes (ADR 0112)", () => {
     it("does not hand a folder's readers the text of a target only the link-maker was granted", async () => {
         // Sam has a private page, shared with Fred alone.
         const samRoot = (await service.roots(stranger.id))[0]!.id;
@@ -509,7 +509,7 @@ describe("a link is read with the reader's eyes (ADR 0117)", () => {
     });
 });
 
-describe("an account's configuration is its owner's (ADR 0117)", () => {
+describe("an account's configuration is its owner's (ADR 0112)", () => {
     /** A wiki site: a type with a `url` beside a `password`, which is the shape the rule is about. */
     async function wiki(): Promise<string> {
         const oliveRoot = (await service.roots(owner.id))[0]!.id;
@@ -644,7 +644,7 @@ describe("an account's configuration is its owner's (ADR 0117)", () => {
 });
 
 /**
- * `resolveMany`, which is `resolve` for a whole page at once (ADR 0139).
+ * `resolveMany`, which is `resolve` for a whole page at once (ADR 0103).
  *
  * It is the ACL's hottest read — every row the change feed and the container push carry has this
  * reader's own `permission` on it, so a page of a thousand rows is a thousand permission walks unless
@@ -653,7 +653,7 @@ describe("an account's configuration is its owner's (ADR 0117)", () => {
  * `resolve` because it was the same recursion; a loop that climbs a level at a time, dedupes the
  * ancestors and stops early has to be *shown* to agree with it.
  */
-describe("one walk for a whole page (ADR 0139)", () => {
+describe("one walk for a whole page (ADR 0103)", () => {
     /** top → middle → bottom → leaf, all made by the owner, so ownership is a constant here. */
     async function chain(): Promise<{ top: string; middle: string; bottom: string; leaf: string }> {
         const root = await service.ensureUserRoot(owner.id);
@@ -687,7 +687,7 @@ describe("one walk for a whole page (ADR 0139)", () => {
          *
          * The grant is written straight into the table because {@link setAclRequestSchema} refuses to
          * record one: `admin` is what the platform computes for an *owner*, so a share may not confer
-         * it (ADR 0116). The column's enum still has the value and the dialog still displays it, which
+         * it (ADR 0112). The column's enum still has the value and the dialog still displays it, which
          * means the resolver still has to answer for a row like this — and a resolver that skips the
          * rest of a chain on seeing one had better be right about it.
          */
@@ -794,7 +794,7 @@ describe("one walk for a whole page (ADR 0139)", () => {
     });
 });
 
-describe("a grant change is on the clock (ADR 0158)", () => {
+describe("a grant change is on the clock (ADR 0103)", () => {
     const rev = async (containerId: string): Promise<bigint> => {
         const [row] = await db.execute<{ rev: string }>(sql`select rev from container where id = ${containerId}`);
         return BigInt(row!.rev);

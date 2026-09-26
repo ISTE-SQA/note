@@ -530,7 +530,7 @@ export type ContainerAcl = z.infer<typeof containerAclSchema>;
  * The two it excludes are excluded for different reasons, both in {@link shareableLevels}: `comment`
  * means nothing while no part of the product reads or writes a comment, and `admin` is the rung the
  * platform computes for an **owner** (`acl.ts`, `row.owns ? "admin" : undefined`), so a grant naming
- * it would confer what ownership does — the one thing ADR 0116 settled a share may never do.
+ * it would confer what ownership does — the one thing ADR 0112 settled a share may never do.
  */
 export const setAclRequestSchema = z.object({
     /** The complete list, which is what a save is: whoever is not in it stops reaching the container. */
@@ -845,7 +845,7 @@ export type ReadContainersResponse = z.infer<typeof readContainersResponseSchema
 
 /*
  * ---------------------------------------------------------------------------------------------------
- * The batched reads a copy is made of (ADR 0133).
+ * The batched reads a copy is made of (ADR 0132).
  *
  * The three above exist because a *screen* needs many containers at once. These exist because a
  * **copy** does, and the arithmetic is the whole argument: the desktop walk asked four requests per
@@ -1044,7 +1044,7 @@ export const purgeResultSchema = z.object({
 export type PurgeResult = z.infer<typeof purgeResultSchema>;
 
 /**
- * What a mirror drops when it is about to import a container's children again (ADR 0178).
+ * What a mirror drops when it is about to import a container's children again (ADR 0069).
  *
  * **The types, not the ids.** A mirror asking this has no list to give: the whole reason it is
  * re-importing is that what is stored is not what it wants stored, and enumerating eight thousand
@@ -1067,7 +1067,7 @@ export const discardResultSchema = z.object({
 
 export type DiscardResult = z.infer<typeof discardResultSchema>;
 
-// --- the change feed (ADR 0124) -----------------------------------------------------------------------
+// --- the change feed (ADR 0103) -----------------------------------------------------------------------
 
 /**
  * One container that has changed since a watermark — **the whole row**, as this reader may see it.
@@ -1123,7 +1123,7 @@ export const changesQuerySchema = z.object({
      * instance, 58,595 containers and a clock past 620,000, that is over a thousand pages of other
      * people's churn to reach three of your own, with a recursive ACL walk over 500 ids per page.
      *
-     * A first copy is therefore still a walk scoped to what the reader can read (ADR 0125), and this
+     * A first copy is therefore still a walk scoped to what the reader can read (ADR 0103), and this
      * is what keeps it current afterwards. What carrying the row *did* change is that keeping current
      * no longer costs four requests per changed container — see {@link containerChangeSchema}.
      */
@@ -1132,8 +1132,8 @@ export const changesQuerySchema = z.object({
 });
 
 /**
- * What has changed on this instance since a watermark, as far as this account may see it (ADR 0124,
- * ADR 0125).
+ * What has changed on this instance since a watermark, as far as this account may see it (ADR 0103,
+ * ADR 0103).
  *
  * **Changes and removals both.** A row deleted outright is not there to carry a `rev`, so the first
  * version of this could not mention one and the reader compensated by walking the whole instance once
@@ -1147,7 +1147,7 @@ export const changesSchema = z.object({
     /**
      * Containers that no longer exist. Ids only — there is nothing left to describe — and **not
      * filtered by permission**, because there is no row left to check one against. A reader acts on
-     * the ones it holds and ignores the rest; ADR 0125 §"What this discloses" is the reasoning.
+     * the ones it holds and ignores the rest; ADR 0103 §"What this discloses" is the reasoning.
      */
     removed: z.array(idSchema),
     /** Pass this back as `since`. It never moves past what this answer actually covers. */
@@ -1173,7 +1173,7 @@ export const changesSchema = z.object({
 
 export type Changes = z.infer<typeof changesSchema>;
 
-// --- the first copy (ADR 0136) ------------------------------------------------------------------------
+// --- the first copy (ADR 0103) ------------------------------------------------------------------------
 
 /**
  * **Everything this account can read, paged over its own containers rather than over the clock.**
@@ -1204,7 +1204,7 @@ export const firstCopyQuerySchema = z.object({
 export const firstCopySchema = z.object({
     rows: z.array(containerSchema),
     /**
-     * Which of these containers embed which others (ADR 0142) — **always empty since ADR 0170**, which
+     * Which of these containers embed which others — **always empty** since ADR 0135
      * took away the only reader. Kept because installed desktop apps validate this response with a
      * schema that requires it.
      */

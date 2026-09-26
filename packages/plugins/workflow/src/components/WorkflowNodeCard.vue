@@ -107,7 +107,7 @@ const outcomeRing = computed(() => {
 /**
  * A node says what class it runs at.
  *
- * `confirm` no longer means "stops the run to ask" (ADR 0091): a step somebody picked, wired and
+ * `confirm` no longer means "stops the run to ask" (ADR 0035): a step somebody picked, wired and
  * switched on is approved by having been drawn, so it runs unattended like the rest. The badge stays
  * — in the heavier colour — because that is exactly when a reader wants to know: this is the class
  * the chat always stops for, and here it will not.

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 /**
- * Builds the APK in a container, so a machine with only Docker can produce one (ADR 0212).
+ * Builds the APK in a container, so a machine with only Docker can produce one (ADR 0101).
  *
  * The same arrangement `scripts/build-desktop.mjs` has for the Windows installer, and for the same
  * reason: the toolchain — an Android SDK, a JDK, Gradle, `patchelf` — is several gigabytes of things

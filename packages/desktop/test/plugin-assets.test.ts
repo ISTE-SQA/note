@@ -13,7 +13,7 @@ import { PluginAssets, type PluginCopyProgress } from "../src/store/plugin-asset
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * The plugins' own code, copied before anything needs it (ADR 0105).
+ * The plugins' own code, copied before anything needs it (ADR 0102).
  *
  * The claim under test is the one the offline copy silently did not make: a chunk **nobody has
  * triggered** — a language mode, a dialog behind a menu — is on the machine anyway, because a bundle
@@ -294,7 +294,7 @@ describe("copying the plugins' code", () => {
     });
 
     /**
-     * **A plugin rebuilt while a pass is copying another one** (ADR 0152).
+     * **A plugin rebuilt while a pass is copying another one** (ADR 0102).
      *
      * The platform adopts rebuilds on its own now, and a shared package re-hashes every plugin, so a
      * second announcement landing while the first one's pass is still fetching is the ordinary case.
@@ -443,7 +443,7 @@ describe("copying the plugins' code", () => {
     });
 
     /**
-     * **What the version-first protocol is for** (ADR 0131). One plugin was rebuilt; the other was
+     * **What the version-first protocol is for** (ADR 0102). One plugin was rebuilt; the other was
      * not. The pass asks what the bundles are, sees one fingerprint move, and asks for that one
      * plugin's paths — the probe's file list is never sent, its files are never looked up, and
      * nothing of its is fetched.
@@ -602,7 +602,7 @@ describe("copying the plugins' code", () => {
     it("is not evicted to make room for content", async () => {
         await plugins.run();
         // Something far over the limit, so the sort has to drop everything it is allowed to.
-        // Random, because the store compresses what it can (ADR 0181) and 64 KiB of one repeated
+        // Random, because the store compresses what it can (ADR 0005) and 64 KiB of one repeated
         // byte is a row too small to put any pressure on the limit at all.
         store.put("/api/containers/big", {
             status: 200,
@@ -646,7 +646,7 @@ describe("what a pass reports", () => {
         await second.run();
 
         // The second: the same two asked about, and neither has changed — which is the whole of ADR
-        // 0131 and was, until this field, indistinguishable from a pass that did nothing.
+        // 0102 and was, until this field, indistinguishable from a pass that did nothing.
         expect(second.progress().checked).toEqual({ plugins: 2, moved: 0 });
     });
 

@@ -20,7 +20,7 @@ import type { Blob } from "@note/protocol";
 import type { Actor } from "../auth/principal.js";
 
 /**
- * Upload, download and safety-flag routes (ADR 0005, ADR 0007). An upload is two steps — ask, then
+ * Upload, download and safety-flag routes (ADR 0005). An upload is two steps — ask, then
  * `PUT` the bytes here — and a download is this process reading the object and writing it to the
  * response. **Nothing outside the server ever addresses object storage**, which is what keeps
  * `connect-src 'self'` intact and leaves exactly one place where a permission is checked.
@@ -224,7 +224,7 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
     );
 
     /**
-     * Which blobs each of many containers references (ADR 0133).
+     * Which blobs each of many containers references (ADR 0132).
      *
      * Almost always the empty list, which is exactly why one container at a time was waste: the
      * desktop walk spent a request per container to be told "none" for all but a few hundred of them.
@@ -245,7 +245,7 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             const actor = actorOf(request);
             const ids = [...new Set(request.query.ids.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
             /*
-             * **One walk and one query for the hundred** (ADR 0146).
+             * **One walk and one query for the hundred** (ADR 0132).
              *
              * This was sixteen concurrent `listForContainer` calls at a time, each of which is a
              * permission walk to the root and a join — a hundred of both for a question that is one

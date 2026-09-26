@@ -56,20 +56,20 @@ in `.env` installs them on boot; otherwise install one from the settings dialog.
 
 A manifest names content-hashed bundles, so a rebuild would otherwise leave every installation
 pointing at files the origin has deleted. The platform keeps them in step by itself
-([ADR 0102](docs/adr/0102-a-registration-follows-the-build.md)): it re-reads each origin on a timer
+([ADR 0102](docs/adr/0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)): it re-reads each origin on a timer
 (`PLUGIN_AUTO_REFRESH_MS`, ten seconds by default) and again the moment the asset proxy is asked for a
 file its own manifest named and the origin no longer has. `npm run plugins:sync` is still how a
 first-party plugin gets **installed** the first time; it is no longer something to run after a build.
 
 Plugins never bundle Vue or `loro-crdt` — the shell shares both with them
-([ADR 0004](docs/adr/0004-plugin-runtime-and-mounting.md)), which is also why every plugin builds
+([ADR 0004](docs/adr/0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md)), which is also why every plugin builds
 through `scripts/vite-note-plugin.mjs` rather than its own Vite config.
 
 ## Documents
 
 A document's CRDT holds one Loro text container, `content`, and what is in it is markdown source —
 not a projection of a richer model, the thing itself
-([ADR 0001](docs/adr/0001-document-editor-core.md)). That is what makes the line under the cursor able
+([ADR 0001](docs/adr/0001-a-document-is-markdown-source-in-one-dialect.md)). That is what makes the line under the cursor able
 to show raw markdown while every other line renders: the editor hides markup with CodeMirror
 decorations rather than converting between two representations. It is also why the server can derive
 a title, a text projection and the embed graph without a browser, and why copy-paste round-trips.

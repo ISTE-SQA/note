@@ -10,7 +10,7 @@ import { computed, nextTick, ref, watchEffect } from "vue";
  * `data-export-ready` is what the render service waits for before it takes the picture
  * (`ExportView.whenProjectionReady`); without it an export of a source spent the readiness timeout
  * and failed. This view never set it, and now has something to wait for as well: the comment is a
- * document under the record (ADR 0024) and is fetched.
+ * document under the record (ADR 0021) and is fetched.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 

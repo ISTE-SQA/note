@@ -22,7 +22,7 @@ import { UndoManager } from "loro-crdt";
  * ## Why these live on `globalThis`
  *
  * A page and a table on it are drawn by two plugin bundles, each with its own copy of this module —
- * the fact that ADR 0077, ADR 0079 and ADR 0082 all had to work around. Those three settled it with
+ * the fact that the cells (ADR 0072) and the drags (ADR 0012) had to work around. They settled it with
  * an event on `document`, and that instrument is wrong here.
  *
  * It is wrong because a stack is **state with a history**, and a broadcast only carries the present.
@@ -62,7 +62,7 @@ export const SETUP_ORIGIN = "note-setup";
 
 /**
  * The origin on the commit a step makes when it takes back a write **this peer did not make** — an
- * edit the assistant wrote into a document you have open (ADR 0204).
+ * edit the assistant wrote into a document you have open (ADR 0084).
  *
  * Such a step is an ordinary local edit as far as Loro is concerned: it deletes the assistant's
  * sentence and puts back what stood there, as operations of this peer. So without this prefix the
@@ -104,7 +104,7 @@ const REGISTRY = "__noteUndoRegistry__";
  * The registries, filled in one field at a time.
  *
  * Not `??= { … }` as a whole, because **the bundles sharing this object are not always the same
- * build**: a plugin's assets are cached by content hash and the shell caches itself (ADR 0039), so a
+ * build**: a plugin's assets are cached by content hash and the shell caches itself (ADR 0002), so a
  * window can hold one copy of this module from before an upgrade and one from after. Whichever runs
  * first makes the object, and a field the other one added would then be missing rather than empty —
  * which is a `TypeError` inside a keystroke, in the half of the product nobody would think to look at.
@@ -301,7 +301,7 @@ export class UndoHub implements UndoStep {
  * operations and leaving a colleague's alone, with the caret carried on Loro cursors. All the scope
  * knows is that the last thing that happened on this page happened over there.
  *
- * The interface rather than the hub, since ADR 0204: an edit the assistant wrote into a document you
+ * The interface rather than the hub, since ADR 0084: an edit the assistant wrote into a document you
  * have open is a step on this page too, and it is not a Loro undo manager — it is one replacement in
  * the text, anchored where it landed. The order is the point, and it is one order.
  */
@@ -385,7 +385,7 @@ export function pageRootOf(node: Node): Element | undefined {
  * How many pages keep their order after their view has gone. See {@link scopeFor}.
  *
  * A bound rather than a tuning knob: an entry is a few references and the cost is trivial, but a map
- * keyed by a string cannot collect itself, and a window that is open for a working week (ADR 0039)
+ * keyed by a string cannot collect itself, and a window that is open for a working week (ADR 0002)
  * would otherwise accumulate one per page anybody ever opened in it.
  */
 const remembered = 16;
@@ -397,7 +397,7 @@ const remembered = 16;
  * that rebuilds a view starts one: opening the assistant beside a document puts the document in a
  * column, which re-mounts it, and everything typed before that became unreachable by Ctrl-Z while the
  * document's own manager still held every step of it. Measured in a browser on 2026-09-21, while
- * writing the test for ADR 0204 — which had to be arranged around it to pass.
+ * writing the test for ADR 0084 — which had to be arranged around it to pass.
  *
  * So the container is the key where there is one, and the element is only the fast path. Two views of
  * the same page then share an order, which is what they should do and very nearly what they did

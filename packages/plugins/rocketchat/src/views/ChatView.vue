@@ -91,7 +91,7 @@ const STEP = 24;
 const MEASURED_WITHIN = 2000;
 
 /**
- * Showing a message the reader found somewhere else (ADR 0060).
+ * Showing a message the reader found somewhere else (ADR 0028).
  *
  * This is what `openCapture` on `rocketchat-server` buys: a hit on a mirrored message opens the
  * **client**, with the room selected and the message scrolled to and lit, rather than one message on
@@ -101,7 +101,7 @@ const MEASURED_WITHIN = 2000;
  * different `Conversation` — hence the `nextTick` and the `key` on that component. Its own registrar
  * stands down while it is mounted underneath us, so there is exactly one answer per context.
  *
- * **And it is asked before it has been laid out** (ADR 0087). Capture opens this client and hands it
+ * **And it is asked before it has been laid out** (ADR 0028). Capture opens this client and hands it
  * the message the moment the instance registers, which is a frame or two before the pane has a width
  * — so `canSplit` was `false`, there was no conversation column to ask, and this answered "I cannot
  * show that" about a room it was about to be perfectly able to show. The shell believed it and opened
@@ -137,7 +137,7 @@ props.ctx.onDispose(
             return (await conversation.value?.revealMessage(messageId)) ?? false;
         },
         /**
-         * The room on screen, then the whole server (ADR 0113).
+         * The room on screen, then the whole server (ADR 0059).
          *
          * A chat server is one container holding every room, so the panel sees the same subtree
          * whether `#backlog` is open beside it or nothing at all. This is the only place that knows
@@ -504,7 +504,7 @@ function selectRoom(containerId: string): void {
         return;
     }
     // Not in this rail: a discussion under a room in a section this view does not show, or one the
-    // listing has not caught up with. The shell's door, and the server captures it back (ADR 0087).
+    // listing has not caught up with. The shell's door, and the server captures it back (ADR 0028).
     props.ctx.ui.open(containerId);
 }
 
@@ -593,7 +593,7 @@ onMounted(() => {
     void load();
     void loadPeople();
     const stop = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
             return;
         }

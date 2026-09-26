@@ -10,7 +10,7 @@ const fileName = "native-contract.json";
 /**
  * The name of this build, so that a copy of the shell can be trusted without being re-checked.
  *
- * The desktop app caches the shell it is served (ADR 0039) and has, until now, had no way to ask
+ * The desktop app caches the shell it is served (ADR 0002) and has, until now, had no way to ask
  * whether the cache is still the shell — so it re-fetched every file that Vite did not content-hash,
  * on every request, for ever. That is the wrong question asked repeatedly. The right one is asked
  * once: *is this the same build?* This is what makes it answerable.

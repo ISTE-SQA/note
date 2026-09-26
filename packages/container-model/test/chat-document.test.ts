@@ -106,7 +106,7 @@ describe("the chat@1 layout", () => {
     });
 
     it("keeps a node's active child when the node itself is rewritten", () => {
-        // A running turn upserts its node at every round (ADR 0049). A round that cleared the pointer
+        // A running turn upserts its node at every round (ADR 0009). A round that cleared the pointer
         // its predecessor set would detach the rest of the conversation.
         const doc = new LoroDoc();
         writeChatNode(doc, node(nodeA));

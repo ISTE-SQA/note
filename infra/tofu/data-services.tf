@@ -254,7 +254,7 @@ resource "kubernetes_service" "redis" {
 
 # ---------------------------------------------------------------------------------------------
 # rustfs — S3-compatible object storage (D). The platform is its only client; no browser ever holds
-# these credentials, it gets presigned URLs issued after an ACL check (ADR 0007).
+# these credentials, it gets presigned URLs issued after an ACL check (ADR 0005).
 # ---------------------------------------------------------------------------------------------
 
 resource "kubernetes_stateful_set" "rustfs" {

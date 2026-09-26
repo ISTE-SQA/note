@@ -60,7 +60,7 @@ export interface BackfillProgress {
      * Which kind of work a running pass is doing. Absent from an app older than this field.
      *
      * The first pass on a machine walks the whole instance; every pass after it reads a change feed
-     * and is usually over in a second (ADR 0125). Both say `running` with the same numbers ticking,
+     * and is usually over in a second (ADR 0103). Both say `running` with the same numbers ticking,
      * and only this tells them apart — which is the difference between "this is taking a long time"
      * and "this is the one that takes a long time".
      */
@@ -70,7 +70,7 @@ export interface BackfillProgress {
 }
 
 /**
- * How much of the plugins' own code is on this machine (ADR 0105).
+ * How much of the plugins' own code is on this machine (ADR 0102).
  *
  * A separate number from the walk's, because it answers a different question. The walk says how much
  * of the *content* is here; this says whether what is here can be **opened** — a plugin's bundle is
@@ -89,7 +89,7 @@ export interface PluginCopyProgress {
     message?: string;
     /** What the pass is doing, as against how this machine stands. Absent from an older app. */
     phase?: "asking" | "comparing" | "fetching" | "pruning";
-    /** How many bundles the pass asked about, and how many of them had moved (ADR 0131). */
+    /** How many bundles the pass asked about, and how many of them had moved (ADR 0102). */
     checked?: { plugins: number; moved: number };
     /** The plugin being fetched at this moment. */
     current?: { id: string; name: string; done: number; total: number };
@@ -107,9 +107,9 @@ export interface PluginCopyBundle {
 }
 
 /**
- * Where the shell itself comes from, which is the other half of the code check (ADR 0039).
+ * Where the shell itself comes from, which is the other half of the code check (ADR 0002).
  *
- * The plugin copy has said how much of the plugins' code is here since ADR 0105. This says the same
+ * The plugin copy has said how much of the plugins' code is here since ADR 0102. This says the same
  * about the code that draws the window — a launch either confirmed that the cache is the build the
  * server is serving, or fetched it, or could not ask and is running what it had.
  *
@@ -154,7 +154,7 @@ export interface OfflineState {
     /** How many other accounts keep a copy on this machine. Those are kept, and closed. */
     others: number;
     /**
-     * A restore in flight, or null when there is none (ADR 0120).
+     * A restore in flight, or null when there is none (ADR 0045).
      *
      * The push is one IPC call that may run for an hour, so what it has done so far is read off this
      * answer — the one the panel already polls — rather than pushed over a bridge method nobody's
@@ -162,7 +162,7 @@ export interface OfflineState {
      */
     restore: RestoreProgress | null;
     /**
-     * The files this connection has brought down, or absent in an app older than the field (ADR 0140).
+     * The files this connection has brought down, or absent in an app older than the field (ADR 0103).
      *
      * A separate number from `backfill`'s on purpose. That one counts containers; this counts the
      * bytes inside them, which arrive on the socket, from a different queue, and finish later. A copy
@@ -205,7 +205,7 @@ export interface LocalStorageReport {
     measuredAt: string;
 }
 
-/** One thing waiting to be sent (ADR 0043). */
+/** One thing waiting to be sent (ADR 0042). */
 export interface OutboxItem {
     id: string;
     /**
@@ -259,7 +259,7 @@ export interface SurvivalAnswer {
 }
 
 /**
- * A restore, as it goes (ADR 0120). The same shape the main process declares in `sync/restore.ts`,
+ * A restore, as it goes (ADR 0045). The same shape the main process declares in `sync/restore.ts`,
  * field for field.
  */
 export interface RestoreProgress {
@@ -267,7 +267,7 @@ export interface RestoreProgress {
     skipped: number;
     /** Files uploaded — the ones the copy held bytes for. */
     files: number;
-    /** How many of the containers pushed were somebody else's on the old server (ADR 0116). */
+    /** How many of the containers pushed were somebody else's on the old server (ADR 0112). */
     inherited: number;
     failed: { id: string; reason: string }[];
     total: number;
@@ -335,7 +335,7 @@ async function apply(policy: OfflinePolicy | { meteredSync: boolean } | undefine
             // literal, reached the panel as `undefined` and drew the older-app sentence on an app
             // that had just sent it.
             //
-            // **And then it happened again, to `files`.** ADR 0140 added it to the IPC answer and to
+            // **And then it happened again, to `files`.** ADR 0103 added it to the IPC answer and to
             // both types, and not to this literal, so every app reported its file queue and every
             // panel dropped it on the floor here — the "Files: N still to come" line never rendered
             // once, and neither did the bar that replaced it. The warning above was written about
@@ -379,7 +379,7 @@ export async function loadOutbox(command?: { action: string; id?: string }): Pro
 }
 
 /**
- * Follows the local copy from **outside** the settings dialog (ADR 0124).
+ * Follows the local copy from **outside** the settings dialog (ADR 0103).
  *
  * The copy's progress existed only inside Settings → Offline, which meant a walk making a hundred
  * thousand requests was invisible to anyone not looking at that one tab — and the one line the app did
@@ -494,7 +494,7 @@ export interface CopyBar {
 }
 
 /**
- * The files half of the copy (ADR 0140), as the main process reports it.
+ * The files half of the copy (ADR 0103), as the main process reports it.
  *
  * **Absent means this app cannot say**, which is not the same as none: a main process older than the
  * file push sends nothing here, and the rule (CLAUDE.md, "Releasing") is that the shell renders that
@@ -572,7 +572,7 @@ function barsFor(
     if (rowsMoving) {
         /*
          * **`discovered` is not a total.** It is what the pass has heard of — the breadth-first
-         * frontier in `walkFrom`, and in the first copy (ADR 0136) literally `all.length`, the same
+         * frontier in `walkFrom`, and in the first copy (ADR 0103) literally `all.length`, the same
          * number as `containers`. So `containers of discovered` read `10111 of 10111` at 100% for the
          * whole of a first pass while it was still fetching.
          *
@@ -644,7 +644,7 @@ function barsFor(
 }
 
 /**
- * The panel's whole account of the copy (ADR 0041, 0140), in words rather than in a bar.
+ * The panel's whole account of the copy (ADR 0041, 0103), in words rather than in a bar.
  *
  * Here rather than in the component because these are the sentences, and the sentences are the
  * feature: "a full progress bar" was the entire report a finished copy gave, which says *nearly done*
@@ -670,7 +670,7 @@ export function describeCopy(
         /*
          * **No walk to report on, which is not the same as nothing happening.**
          *
-         * The rows arrive over the container push (ADR 0137) on a machine that has never run a walk,
+         * The rows arrive over the container push (ADR 0103) on a machine that has never run a walk,
          * so `backfill` is null there while files are streaming in over the same socket. Returning
          * `undefined` for that hid the file queue behind the absence of the *other* queue — the panel
          * drew nothing at all, which is what a copy that is doing nothing also looks like.

@@ -41,7 +41,7 @@ export function placeInside(
         return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
     }
     /*
-     * **Two people's trees never exchange containers** (ADR 0116), so this is a link too.
+     * **Two people's trees never exchange containers** (ADR 0112), so this is a link too.
      *
      * Ownership follows the tree: a container that crossed would have to change hands, and nothing in
      * the product changes who owns something. Dragging a page out of a folder somebody shared, into

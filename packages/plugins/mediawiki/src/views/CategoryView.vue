@@ -17,7 +17,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
  * for, and which member to read first. So this draws both, in the order a reader wants them: the
  * description at the top, the members underneath, and the rest of the category still on the wiki.
  *
- * **The listing is `@note/ui`'s** (ADR 0026), the same component the directory and the platform's own
+ * **The listing is `@note/ui`'s** (ADR 0004), the same component the directory and the platform's own
  * listing draw — searching, paging and windowing included, none of which is worth a second opinion.
  * What is this plugin's is the `lead`: the prose, its links resolved to the containers mirroring
  * them, and the chips for the categories this category is itself filed under.
@@ -123,7 +123,7 @@ async function loadSite(): Promise<void> {
         return;
     }
     try {
-        // `maybeContainer`, twice: a category can be shared on its own (ADR 0116), and then neither
+        // `maybeContainer`, twice: a category can be shared on its own (ADR 0112), and then neither
         // the drawer nor the site above it is this reader's to see. That is a link this view will not
         // draw, not an error — and asking with `get` made it two red 404s in the console.
         const drawer = await maybeContainer(props.ctx.containers, drawerId);
@@ -166,7 +166,7 @@ async function refresh(): Promise<void> {
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
-    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
     if (event.change === "content") {
         return;
     }

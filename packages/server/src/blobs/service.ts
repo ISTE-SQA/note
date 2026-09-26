@@ -38,7 +38,7 @@ import { BlobStorage } from "./storage.js";
  *
  * - **Only a `ready` blob is served, deduplicated against or listed.** The digest is the uploader's
  *   claim until the platform has hashed the bytes on their way through; believing it earlier would
- *   let one account decide what another account's file contains (ADR 0005, ADR 0007).
+ *   let one account decide what another account's file contains (ADR 0005).
  * - **`refcount` counts the containers referencing bytes that exist.** A `blob_reference` row is
  *   written the moment an upload is requested, so the role survives until the bytes arrive, but it
  *   only starts counting when the blob turns `ready` — which is exactly what makes an upload that was
@@ -122,7 +122,7 @@ export class BlobService {
             await this.addReference(tx, row.id, request.containerId, request.role, false);
         });
 
-        // A route on this origin, not a signature on the store's (ADR 0007). Nothing about the bucket
+        // A route on this origin, not a signature on the store's (ADR 0005). Nothing about the bucket
         // — not its address, not its credentials, not a URL good for one object — leaves this process.
         return {
             blob: toDto(row),
@@ -136,7 +136,7 @@ export class BlobService {
 
     /**
      * Step two, and the last one: the bytes arrive here, on this origin, and are written through to
-     * the store as they come (ADR 0007).
+     * the store as they come (ADR 0005).
      *
      * The digest is computed **while streaming**, which is what makes this simpler than the presigned
      * arrangement it replaced rather than merely different: the platform is holding the bytes anyway,
@@ -406,7 +406,7 @@ export class BlobService {
     }
 
     /**
-     * The same listing as {@link listForContainer}, for a whole page of containers at once (ADR 0140).
+     * The same listing as {@link listForContainer}, for a whole page of containers at once (ADR 0103).
      *
      * The socket push needs it because the per-container form is the wrong shape at that scale, and
      * not for the reason a batched HTTP route exists. `listForContainer` calls `requireActor`, so a
@@ -568,7 +568,7 @@ export class BlobService {
     }
 
     /**
-     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0181).
+     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0005).
      *
      * The one place the `encoding` column is acted on. An `identity` row is the store's own answer,
      * untouched — including the `Range`, which `BlobStorage` hands over without interpreting, because
@@ -624,10 +624,10 @@ export class BlobService {
              * **Every home of the file changed, because a listing carries the flag.**
              *
              * `safety` is on the `Blob` DTO, so it is inside every container's listing — and a listing
-             * is only re-sent for a container whose row moved (ADR 0140). Updating the blob row alone
+             * is only re-sent for a container whose row moved (ADR 0103). Updating the blob row alone
              * left each referencing container's `rev` where it was: the socket never re-announced the
              * listing, the desktop copy kept the flag as it was last pushed, and a file marked safe
-             * online was blocked again offline, offering "Mark safe" a second time (ADR 0158).
+             * online was blocked again offline, offering "Mark safe" a second time (ADR 0103).
              *
              * Every reference, not just the container the request came through, for the reason the
              * comment above gives: the flag is about the bytes, so every listing naming them is stale.
@@ -675,7 +675,7 @@ export class BlobService {
         }
 
         /*
-         * Compressed here rather than left to the sweep (ADR 0181). This is the one write path that
+         * Compressed here rather than left to the sweep (ADR 0005). This is the one write path that
          * already holds the whole file in memory, so there is nothing to buffer and no length to
          * discover — `encode` answers both questions before the object is written, and the row can
          * say what is in the bucket in the same breath as putting it there.
@@ -836,7 +836,7 @@ export class BlobService {
     }
 
     /**
-     * Deletes the objects compaction replaced, once their grace period is up (ADR 0181).
+     * Deletes the objects compaction replaced, once their grace period is up (ADR 0005).
      *
      * Compaction repoints the row at a new key and leaves the old object where it is, precisely so
      * that a reader holding the old row reads the object that row describes. The old object then has
@@ -871,7 +871,7 @@ export class BlobService {
     }
 
     /**
-     * Stores what is already here more cheaply (ADR 0181). Returns how many blobs it compressed.
+     * Stores what is already here more cheaply (ADR 0005). Returns how many blobs it compressed.
      *
      * **A sweep rather than the upload path**, for two reasons that both point the same way. An
      * upload is a stream whose compressed length nobody knows until it ends, and `BlobStorage.write`
@@ -1013,9 +1013,9 @@ export class BlobService {
     }
 
     /**
-     * Puts compacted blobs back the way they arrived (ADR 0181). Returns how many it restored.
+     * Puts compacted blobs back the way they arrived (ADR 0005). Returns how many it restored.
      *
-     * The stated way out. ADR 0181 says reversing this is a script rather than a migration because
+     * The stated way out. ADR 0005 says reversing this is a script rather than a migration because
      * the key is derivable from the digest; this is that script, so that the claim is something the
      * repository can run rather than something it asserts. It is what an operator reaches for when a
      * release has to go back to a version that cannot read `encoding` — after which every object is
@@ -1172,7 +1172,7 @@ export class BlobService {
      */
     private async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
         // What the *object* should weigh, which is not what the file weighs once it has been
-        // compacted (ADR 0181). Comparing the store's answer against `row.size` for a compressed row
+        // compacted (ADR 0005). Comparing the store's answer against `row.size` for a compressed row
         // would call every compacted blob corrupt and refuse every re-upload of one.
         const expected = storedBytes(row);
         if (expected > 0) {
@@ -1274,7 +1274,7 @@ export class BlobService {
     }
 
     /**
-     * Says on the clock that this container changed, because its files did (ADR 0140).
+     * Says on the clock that this container changed, because its files did (ADR 0103).
      *
      * **Nothing else said it.** `blob_reference` has no revision and the container row is not written
      * when one is added or removed, so attaching a file to a container was a change no feed reported
@@ -1517,7 +1517,7 @@ const gcSweepIntervalMs = 60 * 60 * 1000;
 const gcBatchSize = 500;
 
 /**
- * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0181).
+ * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0005).
  *
  * Five minutes and two hundred, which is a deliberate pace rather than a cautious one. Every blob on
  * the instance passes through this once, so a fresh deployment has its whole history to work through

@@ -40,7 +40,7 @@ files:
   - package.json
 
 # The shell that ships with the installer — the **floor**, not the ceiling. The app prefers whatever
-# the configured server is serving and caches it (ADR 0039), so this is what a fresh install draws
+# the configured server is serving and caches it (ADR 0002), so this is what a fresh install draws
 # before it has ever reached a server, and what it falls back to when a server is unreachable or is
 # serving a shell that needs a newer app. `scripts/package.mjs` puts the client's build here.
 extraResources:
@@ -62,7 +62,7 @@ extraResources:
 # not meant to be — the isolation that matters is in the renderer (D4).
 asar: true
 
-# PGlite's Postgres, which is 9.7 MB of WebAssembly and 6.1 MB of data directory (ADR 0061).
+# PGlite's Postgres, which is 9.7 MB of WebAssembly and 6.1 MB of data directory (ADR 0041).
 #
 # **Unpacked on purpose.** Its Node loader resolves the assets as `new URL("./pglite.wasm", …)` and
 # hands the resulting `file:` URL straight to `readFileSync`. Electron's asar shim is reliable for
@@ -88,7 +88,7 @@ nsis:
   # Per-user, so installing needs no administrator. An internal tool that demands elevation is an
   # internal tool that half the people who need it cannot install.
   #
-  # **And so an update can be silent** (ADR 0104). Updates run this installer with `/S --updated`
+  # **And so an update can be silent** (ADR 0101). Updates run this installer with `/S --updated`
   # while the app is quitting, and the only thing on that path that could put something on screen is
   # UAC. Per-user installs never elevate, so nothing can prompt. `oneClick: false` is fine alongside
   # it: electron-builder's assisted installer honours `/S`, and `initMultiUser` finds the existing
@@ -126,7 +126,7 @@ linux:
 # an installer and no metadata, and there is nothing for an updater to read.
 #
 # The URL is a placeholder and is *always* overridden at runtime. It cannot be otherwise: the app is
-# pointed at whichever instance somebody types into the first-run page (ADR 0039), so the feed is a
+# pointed at whichever instance somebody types into the first-run page (ADR 0002), so the feed is a
 # property of that instance and not of the build. `src/updater.ts` calls `setFeedURL` with the
 # configured server before it ever checks (ADR 0101).
 publish:

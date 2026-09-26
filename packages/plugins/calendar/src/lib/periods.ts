@@ -155,7 +155,7 @@ export async function calendarOf(containers: ContainerApi, container: Container)
         if (parent.type === "calendar") {
             return parent;
         }
-        // A changed occurrence is filed under the series it belongs to (ADR 0119), so the walk is one
+        // A changed occurrence is filed under the series it belongs to (ADR 0029), so the walk is one
         // step longer than the folders alone would make it: exception → series → month → year →
         // calendar. Without this an override could not find its own calendar, and everything that
         // asks — filing, the invitation path, the day view's "which calendar am I in" — answered
@@ -189,15 +189,15 @@ export async function refile(
     }
     if (fields.recurrenceId) {
         /*
-         * A changed occurrence lives under its series and nowhere else (ADR 0119). Filing it by month
+         * A changed occurrence lives under its series and nowhere else (ADR 0029). Filing it by month
          * would move it out from under the thing it belongs to — which is not tidying, it is the
-         * container leaving the grant that covered it (ADR 0118) and the series losing the exception
+         * container leaving the grant that covered it (ADR 0112) and the series losing the exception
          * that told it not to draw that Thursday.
          */
         return;
     }
     const target = fields.recurrence
-        ? // A repeating event is not an event in March (ADR 0071). It is filed loose in the calendar,
+        ? // A repeating event is not an event in March (ADR 0029). It is filed loose in the calendar,
           // which is also what makes it *findable*: `loadEntries` reads only the months a view asks
           // for, and a weekly meeting filed under the month it began in would vanish from every month
           // after that one.

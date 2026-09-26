@@ -29,7 +29,7 @@ import { RedisBus } from "../ws/bus.js";
  * plugin gets into an instance without a trip through the admin UI. That second half is the job this
  * file still has; the first is only here so a deploy is in step before the server's next tick.
  *
- * There is no per-plugin refresh any more (ADR 0152): a plugin's version is a digest of its build, so
+ * There is no per-plugin refresh any more (ADR 0102): a plugin's version is a digest of its build, so
  * there is nothing to pin and nothing for a person to ask for.
  *
  * ## Telling the server

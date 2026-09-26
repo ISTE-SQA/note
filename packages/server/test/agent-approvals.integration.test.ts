@@ -239,7 +239,7 @@ describe("a sticky grant taken on a write call", () => {
 });
 
 /**
- * Consent to a container is consent to what goes in it (ADR 0094).
+ * Consent to a container is consent to what goes in it (ADR 0035).
  *
  * The complaint this answers is not subtle: in ask mode, "make me a folder for the trip" was one
  * question, and then putting the first page in it was another, and the second page a third. Every one

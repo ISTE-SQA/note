@@ -371,7 +371,7 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
-     * Every uid the mailbox holds (ADR 0070).
+     * Every uid the mailbox holds (ADR 0027).
      *
      * `SEARCH ALL`, which is the only IMAP command that answers "what is in here" without fetching
      * any of it. A hundred thousand mails is a list of a hundred thousand numbers, asked for **once**
@@ -425,7 +425,7 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
-     * What the server now says about the read state of mail this mirror already holds (ADR 0070).
+     * What the server now says about the read state of mail this mirror already holds (ADR 0027).
      *
      * Two shapes, and which one runs is the server's choice rather than ours:
      *
@@ -698,7 +698,7 @@ export class ImapMailProvider implements MailProvider {
      *
      * What is deliberately *not* here: turning embeds into anything. The composer does that — a table
      * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
-     * everything else as an exported file (ADR 0165).
+     * everything else as an exported file (ADR 0025).
      */
     async send(message: OutgoingMail): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;

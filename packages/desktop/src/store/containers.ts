@@ -8,20 +8,20 @@ import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
 
 /**
- * Making, renaming, moving and deleting a container with no server (ADR 0046).
+ * Making, renaming, moving and deleting a container with no server (ADR 0042).
  *
- * Reading offline is the copy answering ([ADR 0041](../../docs/adr/0041-the-local-copy.md)); editing a
- * document offline is the peer holding it ([ADR 0042](../../docs/adr/0042-the-peer-in-the-middle.md)).
+ * Reading offline is the copy answering ([ADR 0041](../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md)); editing a
+ * document offline is the peer holding it ([ADR 0042](../../docs/adr/0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)).
  * **Structure** is the third one, and until this it was the hole in the middle: a person offline could
  * write in a note and could not make one.
  *
  * It works because two other things were built first, neither of them for this:
  *
- * - [ADR 0040](../../docs/adr/0040-the-containment-tree-is-a-movable-tree.md) made the containment
+ * - [ADR 0003](../../docs/adr/0003-the-containment-tree-is-a-movable-tree.md) made the containment
  *   tree a CRDT, so where a container sits is something two disconnected machines can disagree about
  *   and converge on. The tree document rides the same socket as every other, so the peer already
  *   carries it.
- * - [ADR 0045](../../docs/adr/0045-a-copy-you-can-live-on.md) let a caller choose a container's id,
+ * - [ADR 0045](../../docs/adr/0045-a-copy-you-can-live-on-can-seed-a-new-server.md) let a caller choose a container's id,
  *   for the restore. That is exactly what a container made offline needs: it has to have an id the
  *   moment it exists, because the tree document and every embed pointing at it are written with one.
  *
@@ -72,7 +72,7 @@ export class OfflineContainers {
         private readonly log: Logger,
         private readonly projection?: Projection,
         /**
-         * The rows, for the questions the response cache can no longer answer (ADR 0135, 0141).
+         * The rows, for the questions the response cache can no longer answer (ADR 0135).
          *
          * Everything here used to find a container by reading `GET /api/containers/:id` back out of
          * the cache, because that is how it got there: the shell fetched it. The shell does not fetch
@@ -91,7 +91,7 @@ export class OfflineContainers {
      * A container this machine holds, wherever it holds it: the cache first, then the rows.
      *
      * The cache answers for anything created or amended here, which is written under the URL the
-     * server's answer would have had. The model answers for everything else, which since ADR 0141 is
+     * server's answer would have had. The model answers for everything else, which since ADR 0135 is
      * most of it.
      */
     private async look(containerId: string): Promise<OfflineContainer | undefined> {
@@ -144,7 +144,7 @@ export class OfflineContainers {
         };
 
         await this.remember(container);
-        // The two answers the sidebar asks for next, which nothing used to write (ADR 0046). See
+        // The two answers the sidebar asks for next, which nothing used to write (ADR 0042). See
         // {@link putInParentListing}.
         await this.rememberChildren(id, []);
         await this.putInParentListing(container);
@@ -194,7 +194,7 @@ export class OfflineContainers {
 
     /**
      * A move. **Written to the tree document and not queued**, because the document is what decides
-     * where a container sits (ADR 0040): when the peer reconnects, the server's mirror writes the
+     * where a container sits (ADR 0003): when the peer reconnects, the server's mirror writes the
      * columns from it. Queueing a `POST /move` as well would be the same change made twice, by two
      * mechanisms that can disagree.
      */
@@ -257,7 +257,7 @@ export class OfflineContainers {
      * of those had nowhere to write the flag, so it answered "this machine has no copy of that
      * container" about something the person was looking straight at.
      *
-     * So the document is used where it exists, because it is the mechanism that converges (ADR 0040),
+     * So the document is used where it exists, because it is the mechanism that converges (ADR 0003),
      * and the **outbox is the fallback where it does not** — the same shape `create` and the rename
      * already use, and no risk of the change being made twice, because the two cases are exclusive.
      * Either way the copy loses it now: the row has to go from the tree at once, or the gesture looks
@@ -329,7 +329,7 @@ export class OfflineContainers {
     }
 
     /**
-     * The batch read routes, answered from what this machine already has (ADR 0108, 0059).
+     * The batch read routes, answered from what this machine already has (ADR 0107, 0059).
      *
      * **Why these cannot be `copy`.** The copy is keyed by the URL the shell asked with, and these two
      * carry their ids *in the query string* — a set assembled at render time out of whatever a view

@@ -163,7 +163,7 @@ export class PluginRegistry {
 
     /**
      * What each enabled plugin's bundle is made of, for a cache deciding whether it has to look
-     * (ADR 0131).
+     * (ADR 0102).
      *
      * The fingerprint is over the **proxied paths, in the order they are returned**, so "the
      * fingerprint matches" means "the list I would have been given is the list I already have", with
@@ -270,7 +270,7 @@ export class PluginRegistry {
     /**
      * Re-reads every enabled plugin's manifest from its origin and adopts the ones that have changed.
      *
-     * **This is the only upgrade path, and nobody asks for it** (ADR 0152). There was a refresh button
+     * **This is the only upgrade path, and nobody asks for it** (ADR 0102). There was a refresh button
      * and a route behind it; both are gone, because "the origin has a newer build" has no answer other
      * than "take it". The clock (`PLUGIN_AUTO_REFRESH_MS`) and the asset proxy's stale-entry signal are
      * what call this. It writes **only** when the manifest actually differs, so a sweep that finds
@@ -659,7 +659,7 @@ export class PluginRegistry {
 
 /**
  * What an installation is at: the version its build wrote, or a digest of the manifest when the build
- * wrote none (ADR 0152).
+ * wrote none (ADR 0102).
  *
  * The fallback is the manifest rather than nothing because the manifest names content-hashed files, so
  * its digest moves whenever a bundle does — the same property the build's own digest has, for a

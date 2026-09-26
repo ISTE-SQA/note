@@ -24,7 +24,7 @@ import { ref, type Directive, type Ref } from "vue";
  * One at a time, module-scope, in the style of `state/picker.ts`: a second tooltip on screen is always
  * a bug, and a singleton cannot have one.
  *
- * A focus opens one only when the keyboard walked here (`@note/ui/lib/gesture`, ADR 0109). The focus
+ * A focus opens one only when the keyboard walked here (`@note/ui/lib/gesture`, ADR 0018). The focus
  * an overlay hands back to the control that opened it, on its way out, is not that.
  */
 
@@ -67,7 +67,7 @@ export function attachTooltip(
          * travelling, not inspecting, and an instant tooltip on every row it passes flashes a label
          * over the row above at every keystroke. Those rows pass `false` and get the same delay the
          * pointer already gets, so pausing on one still shows a clipped title and walking past does
-         * not — which is the rule ADR 0109 states for the pointer, applied to the other hand.
+         * not — which is the rule ADR 0018 states for the pointer, applied to the other hand.
          */
         instantOnFocus?: boolean;
     } = {}

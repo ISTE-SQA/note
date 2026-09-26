@@ -21,7 +21,7 @@ import {
  * Every first-party plugin the suite depends on, in no particular order: none of them depends on
  * another. `chat` and `workflow` are here because the agent and the canvas are plugins now (ADR 0052)
  * — without them those containers open as unknown types and the agent's button is not drawn at all.
- * `table` because a chat imports a markdown table into one (ADR 0051), and `hylimo` because
+ * `table` because a chat imports a markdown table into one (ADR 0009), and `hylimo` because
  * `diagrams.spec.ts` opens one (ADR 0085). `disposable` is the one nothing depends on, which is what
  * it is for: `plugins.spec.ts` disables it, and a plugin is disabled for the whole instance rather
  * than for the worker that did it.
@@ -62,7 +62,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
                 await worker.api.dispose();
             }
             /*
-             * And the account that worker shares with (ADR 0116). A **member**, not an admin: what is
+             * And the account that worker shares with (ADR 0112). A **member**, not an admin: what is
              * being tested is an ordinary collaborator, and an administrator would pass a check by
              * being one rather than by having been granted something.
              *
@@ -205,7 +205,7 @@ async function installPlugins(admin: Admin): Promise<void> {
      * a test about something else entirely.
      *
      * The server keeps these in step on its own (ADR 0102) and there is nothing to ask it with any more
-     * (ADR 0152), so this waits for it: a suite that started inside the server's interval would
+     * (ADR 0102), so this waits for it: a suite that started inside the server's interval would
      * otherwise be racing a timer for its first spec. A build's `version` is a digest of what it
      * emitted, so "the registry holds the origin's version" is the whole of "in step".
      */

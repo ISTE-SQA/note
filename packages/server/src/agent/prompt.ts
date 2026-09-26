@@ -18,7 +18,7 @@ import type { LlmMessage } from "./provider.js";
  * What is **not** here any more is how to do any one thing. Two paragraphs used to be — a workflow
  * recipe and a note about the memory — and they were sent to every conversation, whether it was about
  * a workflow or about what somebody wrote down on Tuesday, while eleven plugins had no way to add a
- * third. They are skills now (ADR 0093): {@link skillsBlock} lists what there is, and `read_skill`
+ * third. They are skills now (ADR 0057): {@link skillsBlock} lists what there is, and `read_skill`
  * hands over the page. What stays here is what is true of every turn.
  *
  * §8's "no internet access" is **restated** since ADR 0035, because it stopped being true in the
@@ -143,7 +143,7 @@ export function memoryBlock(memory: string): string {
 }
 
 /**
- * The index of what can be looked up (ADR 0093).
+ * The index of what can be looked up (ADR 0057).
  *
  * One line per skill, and the line is the *description* — which says when to use the page rather than
  * what is on it, because that is the only question this block has to answer. The bodies are behind

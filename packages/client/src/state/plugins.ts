@@ -257,7 +257,7 @@ async function runRefresh(): Promise<void> {
     let listing: PluginRuntime[];
     try {
         /*
-         * **Asked once** (ADR 0220). Nothing can mount until this answers, and a desktop app answers
+         * **Asked once** (ADR 0135). Nothing can mount until this answers, and a desktop app answers
          * it from its copy with no round trip; the socket says when it moves — `pluginChanged` for
          * everybody, `readChanged` for this person's own settings — and that is the only re-read.
          */
@@ -594,7 +594,7 @@ const containerApi: ContainerApi = {
      * this event of yours" for an event somebody had deleted, and the message drew a broken box.
      */
     /*
-     * **Out of the shell's own store, and only then off the wire** (ADR 0135, 0137).
+     * **Out of the shell's own store, and only then off the wire** (ADR 0135, 0103).
      *
      * This object is handed to every plugin by reference, so where it reads from is the transport for
      * all of them at once — and it was a round trip *per call*, with no cache anywhere, while the
@@ -607,7 +607,7 @@ const containerApi: ContainerApi = {
      */
     get: (id) => ensureContainer(id),
     /**
-     * Listings stay a request, deliberately (ADR 0170).
+     * Listings stay a request, deliberately (ADR 0135).
      *
      * A level is ordered by the platform's collation and paged by a keyset cursor on it, and answering
      * this from memory would mean another implementation of that order next to the server's SQL. The
@@ -615,7 +615,7 @@ const containerApi: ContainerApi = {
      */
     children: (id, options) => listChildrenPage(id, options ?? {}),
     /**
-     * **One read each, answered by whoever holds the text** (ADR 0219) — a desktop window's copy when
+     * **One read each, answered by whoever holds the text** (ADR 0135) — a desktop window's copy when
      * it holds every document asked about, the server otherwise.
      *
      * A document that changes afterwards is announced once it settles, and reaches a plugin as an
@@ -714,7 +714,7 @@ const containerApi: ContainerApi = {
         return answer.containerId;
     },
     /**
-     * **Still the nudge, on purpose** (ADR 0137).
+     * **Still the nudge, on purpose** (ADR 0103).
      *
      * The shell itself stopped listening for `containerChanged` when the server started pushing rows:
      * a nudge says only that *something* changed, so the only thing to do with one is ask what, and
@@ -724,7 +724,7 @@ const containerApi: ContainerApi = {
      * not whether it was created, moved or restored to get there.
      *
      * The server sends both, so nothing here is stale — and it sends them **in that order**, the row
-     * first (ADR 0148). That matters here and nowhere else in the shell: the listener below is the
+     * first (ADR 0103). That matters here and nowhere else in the shell: the listener below is the
      * one consumer of the nudge that is left, and what it wakes is a plugin that answers by reading
      * the copy `state/containers.ts` fills from those very rows. `applyPushed` is synchronous and
      * this listener is on the same `connection.on` fan-out, so a row that arrived first has been
@@ -741,7 +741,7 @@ const containerApi: ContainerApi = {
                 });
             } else if (message.channel === "sync" && message.type === "containers") {
                 // What changed while the desktop app's socket was down, which comes as rows alone —
-                // and every document whose text changed, live or caught up (ADR 0219).
+                // and every document whose text changed, live or caught up (ADR 0135).
                 for (const nudge of [
                     ...catchUpNudges(message),
                     ...contentNudges(message, (id) => containersById.get(id)?.parentId ?? null)
@@ -1349,10 +1349,10 @@ const ui: UiApi = {
     confirm: (question, options) => requestConfirmation(question, options),
     open(containerId, openOptions) {
         // The shell's one door (§6.3), and a **temporary** tab unless the caller says otherwise
-        // (ADR 0209): a click on something inside a page is a glance, as a single click in the sidebar
+        // (ADR 0028): a click on something inside a page is a glance, as a single click in the sidebar
         // is, and the next one replaces it rather than piling up beside it.
         //
-        // And captured unless the caller says otherwise (ADR 0087): a chip, an embed, a citation, a
+        // And captured unless the caller says otherwise (ADR 0028): a chip, an embed, a citation, a
         // "go to what this came from" are navigation, and navigation lands where a person can act.
         void openContainer(containerId, {
             exact: openOptions?.exact === true,
@@ -1440,11 +1440,11 @@ const ui: UiApi = {
         /*
          * **And asked again if that was decided without the container**, once it turns up.
          *
-         * Taking a picture out of a page trashes it (ADR 0202), so the undo that puts the text back
+         * Taking a picture out of a page trashes it (ADR 0011), so the undo that puts the text back
          * mounts the embed while the row is still in the trash — no row, nothing to be part of, and
          * the picture came back wearing the card of something that lives somewhere else, and kept it
          * until the tab was reloaded. Reported 2026-09-21. The restore lands a settle later and
-         * pushes the row (ADR 0148), which is the trigger here; `EmbeddedContainer` below is what
+         * pushes the row (ADR 0103), which is the trigger here; `EmbeddedContainer` below is what
          * holds the id open for as long as this is on screen, and so what makes the row arrive at
          * all.
          *
@@ -2081,7 +2081,7 @@ connection.on((message) => {
  * is reloaded unless a version actually moved.
  *
  * A *re*connect: the first connection of a window that has just asked is the same question twice in
- * the same second (ADR 0220). A desktop window's socket ends in its own app and does not drop when
+ * the same second (ADR 0135). A desktop window's socket ends in its own app and does not drop when
  * the server does; the app checks for it on reconnecting and says `readChanged` if anything moved.
  */
 let connectedBefore = false;

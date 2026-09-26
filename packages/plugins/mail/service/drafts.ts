@@ -63,7 +63,7 @@ export class DraftIndex {
             } else {
                 await this.unlink(container);
             }
-            // The row the conversation draws says whether a reply is waiting in it (ADR 0090), and
+            // The row the conversation draws says whether a reply is waiting in it (ADR 0027), and
             // this handler is the one place that knows a draft has appeared or gone.
             await this.countInto(container);
         } catch (error) {
@@ -269,7 +269,7 @@ export class DraftIndex {
     /**
      * The account a draft belongs to, walked rather than counted: a draft sits in a conversation, or
      * in a folder when it is a new mail to somebody there is no conversation with yet — and, for a
-     * mail mirrored before ADR 0090, one level deeper than it was when the event was emitted.
+     * mail mirrored before ADR 0027, one level deeper than it was when the event was emitted.
      */
     async accountOf(from: Container): Promise<Container | undefined> {
         let current: Container | undefined = from;

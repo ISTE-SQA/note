@@ -18,13 +18,13 @@ import { dropPointAt, hideDropCaret, showDropCaret } from "./drop-caret.js";
  * embedded in a cell is another, and a page with a table on it holds a dozen of them: dragging a word
  * from one cell to the next left it in both, and so did dragging it out of the table onto the page.
  * Reported on 2026-08-26 — "moving it inside a table copies it there instead of moving, same for
- * moving out of table" — and it is the same sentence as ADR 0077's, one gesture along: these are
+ * moving out of table" — and it is the same sentence as ADR 0072's, one gesture along: these are
  * separate documents, and the thing being dragged does not belong to either of them until it lands.
  *
  * ## How the two ends find each other
  *
  * The drag carries an **id** in `dataTransfer`, and the editor that takes the drop announces that id
- * on `document`; the editor holding that id deletes its range. It is the mechanism ADR 0077 chose for
+ * on `document`; the editor holding that id deletes its range. It is the mechanism ADR 0072 chose for
  * the selected card, for the same three reasons: a DOM event crosses shadow roots and plugin bundles,
  * it needs no registry to keep in step, and an editor that is torn down mid-drag simply stops
  * listening — so the worst outcome of a lost end is a copy, which is what this used to do anyway.
@@ -39,7 +39,7 @@ import { dropPointAt, hideDropCaret, showDropCaret } from "./drop-caret.js";
  * two hundred and fifty pixels of `<td>`, a page's content is centred inside a much wider scroller,
  * and a drop aimed at either of those margins reaches no editor at all. {@link offerTextDrag} and
  * {@link takeTextDrag} are what a host that owns such a box calls, so that the whole of it belongs to
- * the text in it — the same claim ADR 0076 makes about the cell, made for one more gesture.
+ * the text in it — the same claim ADR 0072 makes about the cell, made for one more gesture.
  */
 
 /** Names Note's own text in `dataTransfer`, and says which drag it is. Readable during `dragover`. */
@@ -227,7 +227,7 @@ class TextDragPlugin implements PluginValue {
  * between two blocks rather than a place in a sentence. Text put there as-is is text spliced into
  * `!embed[<uuid>]{mode=embed}`, and a card that becomes a paragraph of markup reads as the embed
  * having vanished. So text dropped at a card's edge takes a line of its own, which is what dropping
- * something between two blocks means everywhere else in this editor (ADR 0081).
+ * something between two blocks means everywhere else in this editor (ADR 0012).
  */
 function textLanding(state: EditorState, at: number, text: string): { at: number; insert: string } {
     const line = blockEmbedLine(state.doc, at);

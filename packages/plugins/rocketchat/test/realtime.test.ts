@@ -134,7 +134,7 @@ describe("the realtime socket", () => {
         });
 
         // When it was posted travels with it, converted out of EJSON: the rail sorts rooms by it. So
-        // does the message itself, dates and all in the form REST sends them (ADR 0207).
+        // does the message itself, dates and all in the form REST sends them (ADR 0069).
         expect(events).toEqual([
             {
                 kind: "message",
@@ -412,7 +412,7 @@ describe("the realtime supervisor", () => {
         }
     });
 
-    /** ADR 0207: what a message frame carries is written at once, and explains the room's frames. */
+    /** ADR 0069: what a message frame carries is written at once, and explains the room's frames. */
     it("writes a whole message at once, and reads a room only for what no message explains", async () => {
         vi.useFakeTimers();
         try {

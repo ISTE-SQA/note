@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The window let in on the session the desktop app remembers (ADR 0175).
+ * The window let in on the session the desktop app remembers (ADR 0002).
  *
  * Nothing renders until `restoreSession` resolves — the router awaits it before the first route — so
  * what this is about is which answer the shell is willing to open on, and what it does behind it. The

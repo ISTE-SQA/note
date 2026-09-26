@@ -16,7 +16,7 @@ import { leadTimes } from "./src/lib/upcoming.js";
  * able to read every event of a month out of one `children` page instead of opening one CRDT
  * document per entry to find out when it is.
  *
- * **The notes are the exception, and they are a container rather than a field** (ADR 0024). They are
+ * **The notes are the exception, and they are a container rather than a field** (ADR 0021). They are
  * the one part of an appointment that is prose — an agenda, what to bring, the paper being discussed
  * — so they are an ordinary `document` filed under the event, made the first time somebody writes
  * one and visible in the tree from then on. That is not the "two mechanisms in one container" ADR
@@ -87,7 +87,7 @@ export const readInvitationArgs = {
 } as const;
 
 /**
- * `calendar.applyResponse` takes one thing: the iCalendar of a message that arrived (ADR 0071).
+ * `calendar.applyResponse` takes one thing: the iCalendar of a message that arrived (ADR 0029).
  *
  * Not the event id, deliberately — the `UID` inside the invitation is what names the event, and a
  * caller that could pass an id of its own choosing would be a caller that could write an answer onto
@@ -171,7 +171,7 @@ export const manifest = {
         }
     ],
     /**
-     * How an appointment is actually made (ADR 0093).
+     * How an appointment is actually made (ADR 0057).
      *
      * The page exists for two facts that this file states correctly and that nothing carries to a
      * model: that an event is filed **in the calendar** and never in one of the period folders the
@@ -252,7 +252,7 @@ is no such event, there is nothing to apply.`
             // point — and its children are also listed under it in the tree.
             structural: false,
             /**
-             * **This calendar is the application over everything under it** (ADR 0087).
+             * **This calendar is the application over everything under it** (ADR 0028).
              *
              * An appointment opened from anywhere — the palette, a folder's panel, a chip embedded in
              * a page of notes, a reference — opens *this*, moved to the day it is on and with the
@@ -365,13 +365,13 @@ is no such event, there is nothing to apply.`
             icon: "calendar-clock",
             /*
              * `calendar-event` is in its own `creatableIn` because one occurrence of a series that
-             * happens differently is an event filed **under** that series (ADR 0119) — and the
+             * happens differently is an event filed **under** that series (ADR 0029) — and the
              * platform checks both ends of that rule, so leaving either out makes the exception
              * impossible to create rather than merely undocumented.
              */
             creatableIn: ["calendar", "calendar-period", "calendar-event"],
             /**
-             * One document — the notes (ADR 0024) — and the occurrences of a series that differ.
+             * One document — the notes (ADR 0021) — and the occurrences of a series that differ.
              *
              * This used to be a leaf, because an event's fields are configuration and the notes were
              * a line of characters in with them. They are the one part of an appointment that is
@@ -381,7 +381,7 @@ is no such event, there is nothing to apply.`
              *
              * **And a changed occurrence, for a reason that is about sharing rather than about
              * tidiness.** A grant reaches everything under the container it is attached to and
-             * nothing stops it (ADR 0118), so an exception filed here is shared exactly when the
+             * nothing stops it (ADR 0112), so an exception filed here is shared exactly when the
              * series is, moves with it and is deleted with it. Filed as a sibling — under the month,
              * where its date says it belongs — it would be outside the grant somebody made on the
              * series, and a person who was shared a repeating meeting would see the occurrence at its
@@ -389,7 +389,7 @@ is no such event, there is nothing to apply.`
              */
             contains: ["document", "calendar-event"],
             structural: false,
-            // Its iCalendar is written by the service (ADR 0171), with the `eventAsIcs` the page uses.
+            // Its iCalendar is written by the service (ADR 0006), with the `eventAsIcs` the page uses.
             exports: [{ from: "service", mimeType: "text/calendar" }],
             // An event is a natural thing to link to from the document that is about it.
             referencable: true,

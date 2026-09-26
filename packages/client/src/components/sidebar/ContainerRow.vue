@@ -258,7 +258,7 @@ const structural = computed(() => isStructural(subject.value.type));
  */
 const derived = computed(() => isDerived(props.container.type));
 
-/* --- sharing (ADR 0116) -------------------------------------------------------------------------- */
+/* --- sharing (ADR 0112) -------------------------------------------------------------------------- */
 
 /**
  * Whether this account owns the container the row is about — the one question every sharing decision
@@ -417,7 +417,7 @@ function open(event: MouseEvent): void {
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
     //
-    // `exact`, like every other way out of the tree (ADR 0087): a row **is** the container, pointed at
+    // `exact`, like every other way out of the tree (ADR 0028): a row **is** the container, pointed at
     // by name in the one place that shows where everything lives, and answering it with the
     // application three levels above would make the tree lie about itself.
     void openContainer(treeId.value, { preview: true, exact: true });
@@ -552,7 +552,7 @@ function onCloseAutoFocus(event: Event): void {
  * reconfigured. A link is excluded because a link has no configuration of its own — it has the
  * target's, and the target is where that question belongs.
  *
- * And only by its **owner** when the type holds a credential (ADR 0117): the configuration says where
+ * And only by its **owner** when the type holds a credential (ADR 0112): the configuration says where
  * the stored password goes, so changing it is the owner's, whatever level the row was shared at. The
  * server refuses anybody else; this just keeps the item out of a menu where it could only fail.
  */
@@ -786,7 +786,7 @@ const deletable = computed(() => canEdit.value && !derived.value);
  * nothing is being dragged to. And Shift is not an idle keystroke here: it is half of the range
  * selection, so the ring appeared during the one gesture it was most confusing during.
  *
- * {@link focusWasWalkedHere} is the shell's existing answer to this exact question (ADR 0109): true
+ * {@link focusWasWalkedHere} is the shell's existing answer to this exact question (ADR 0018): true
  * only when the last thing the user did was press a key that *moves the focus* — Tab, the arrows,
  * Home/End. A press is not one, and neither is any other key, so the focus an overlay hands back on
  * its way out does not count either.

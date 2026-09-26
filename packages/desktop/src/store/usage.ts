@@ -22,7 +22,7 @@ export interface HeldElsewhere {
 
 export interface LocalHeld {
     containers: HeldByContainer[];
-    /** Plugin bundles (ADR 0105), which draw every container and belong to none of them. */
+    /** Plugin bundles (ADR 0102), which draw every container and belong to none of them. */
     code: HeldElsewhere;
     /** Listings that span containers, the account, the plugin registry, search answers. */
     other: HeldElsewhere;

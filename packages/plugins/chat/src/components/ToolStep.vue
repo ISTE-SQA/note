@@ -176,7 +176,7 @@ const subject = computed(() => {
             <span v-if="riskNote" class="shrink-0 pl-2 opacity-60">{{ riskNote }}</span>
             <!--
                 Not while it is waiting. An `awaiting` step's summary *is* the question, and since
-                ADR 0091 the question is a card on the next row down — so the row and the card said
+                ADR 0035 the question is a card on the next row down — so the row and the card said
                 the same sentence twice, stacked, one of them truncated.
             -->
             <span v-if="step.summary && step.state !== 'awaiting'" class="shrink-0 pl-2 truncate">

@@ -133,7 +133,7 @@ const saveLabel = computed(() => {
  *
  * There is no send button in this card, and that is not the old reason (there was nothing yet for an
  * invitation to be *about*). It is that Save is the send: one button, saying what it is about to do
- * before it is pressed, which is ADR 0080's "send on a click" with the click being the one that files
+ * before it is pressed, which is ADR 0029's "send on a click" with the click being the one that files
  * the appointment. Two buttons would be a card where the safe-looking one is the one that leaves the
  * building.
  */
@@ -189,7 +189,7 @@ const side = computed(() => (drawn.value ? sideForBox(drawn.value, WIDTH) : "bot
  * the kind of thing it lands on top of: the button is round, opaque and above everything, and what it
  * covers here is Save. So the popup declares itself as space that must stay clear (ADR 0016) and the
  * button climbs over it for as long as this is open. It is the popup's own box, not the pane's corner —
- * a reservation is the visible thing (ADR 0017), and while this is up that is the whole card.
+ * a reservation is the visible thing (ADR 0016), and while this is up that is the whole card.
  */
 let release: (() => void) | undefined;
 

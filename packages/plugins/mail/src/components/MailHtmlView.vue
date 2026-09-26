@@ -150,7 +150,7 @@ function themeColours(): {
 }
 
 /**
- * The sender's document, for the reader's `Ctrl+F` (ADR 0113).
+ * The sender's document, for the reader's `Ctrl+F` (ADR 0059).
  *
  * Handed up rather than searched here: what the panel asks is "where in this message", and a message
  * is this frame *and* the page around it — the attachment strip, an invitation drawn as an event. Only

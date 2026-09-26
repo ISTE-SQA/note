@@ -4,7 +4,7 @@ import { afterPort, donePort, failedPort, portsFromSchema } from "./workflow-por
 /**
  * What each node kind takes and gives — **one implementation, both sides**.
  *
- * ADR 0037's eight, plus `agent` (ADR 0055) and `container` (ADR 0056).
+ * ADR 0037's eight, plus `agent` and `container`.
  *
  * A node's ports are a function of its *configuration*, not of its kind alone: an `operate` node
  * bound to `create_container` has a `parentId` port and one bound to `delete_container` does not. The
@@ -46,7 +46,7 @@ export interface NodeContext {
     templates: readonly WorkflowNodeTemplate[];
     /**
      * The container types on this instance, for the checks that need to know where a container may
-     * live (ADR 0056). Optional, and **absent is not empty**: a caller that has not got the listing
+     * live (ADR 0037). Optional, and **absent is not empty**: a caller that has not got the listing
      * yet must not have the planner conclude that no type exists, so every check that reads this
      * treats an empty list as "no answer available" rather than as "nothing is allowed".
      */
@@ -126,7 +126,7 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
         }
 
         /**
-         * A container, named on the canvas (ADR 0056).
+         * A container, named on the canvas (ADR 0037).
          *
          * The one node that is a **value** rather than a step, and its shape says so: no `after`,
          * because there is nothing it could wait for, and no `done`, because "finished" means nothing
@@ -177,7 +177,7 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
         }
 
         /**
-         * The agent node (ADR 0055): a task, and the authority it is allowed to do it with.
+         * The agent node (ADR 0037): a task, and the authority it is allowed to do it with.
          *
          * Its shape is a function of its **configuration**, which is what makes it honest. The risk
          * word on the card is `config.authority`, so a node that may change things says so before it

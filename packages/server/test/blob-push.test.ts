@@ -7,7 +7,7 @@ import { BlobPush } from "../src/ws/blobs.js";
 import type { Connection } from "../src/ws/gateway.js";
 
 /**
- * Files on the socket (ADR 0140), without a socket.
+ * Files on the socket (ADR 0103), without a socket.
  *
  * The peer is faked because what is being tested is the *shape of the conversation*: which frames go
  * out, in what order, and what happens to a file that cannot be read. A real socket would add a
@@ -91,7 +91,7 @@ describe("telling a copy what its containers hold", () => {
 
         expect(json).toHaveLength(1);
         /*
-         * The empty listing is the point (ADR 0158). Removing a container's last attachment re-pushes
+         * The empty listing is the point (ADR 0103). Removing a container's last attachment re-pushes
          * its row, and without an empty listing behind it the copy kept the removed file for ever — and
          * could never tell "references nothing" from "was never told".
          */

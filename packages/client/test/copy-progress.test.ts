@@ -126,7 +126,7 @@ describe("what the panel says about the copy", () => {
 });
 
 /**
- * The two queues, as one claim (ADR 0140).
+ * The two queues, as one claim (ADR 0103).
  *
  * The rows arrive over the container push and the bytes over the file push, and the rows finish
  * first. Reported separately — a sentence about the rows above a line about the files — the panel
@@ -230,7 +230,7 @@ describe("numbers that are not totals", () => {
     });
 
     it("does not draw a full bar over a first copy that has barely started", () => {
-        // Exactly what `Backfill.initial` reports (ADR 0136): both counters are `all.length`.
+        // Exactly what `Backfill.initial` reports (ADR 0103): both counters are `all.length`.
         const status = describeCopy({
             ...idle,
             state: "running",

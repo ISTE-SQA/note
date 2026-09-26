@@ -8,7 +8,7 @@ import { acknowledged, type Quiet } from "./pacing.js";
 import type { BlobPush } from "./blobs.js";
 
 /**
- * Containers, pushed (ADR 0137).
+ * Containers, pushed (ADR 0103).
  *
  * ### What this replaces
  *
@@ -23,8 +23,8 @@ import type { BlobPush } from "./blobs.js";
  *
  * ### The two questions behind one frame
  *
- * `since: 0` is "I hold nothing" and is answered from the ACL-scoped scan (ADR 0136); anything else
- * is a watermark and is answered from the change feed (ADR 0124). They are genuinely different
+ * `since: 0` is "I hold nothing" and is answered from the ACL-scoped scan (ADR 0103); anything else
+ * is a watermark and is answered from the change feed (ADR 0103). They are genuinely different
  * questions — one is scoped by what this reader can read, the other by the instance's clock — and
  * which one applies is not something a client is in a position to know. It says where it stands and
  * the server picks.
@@ -57,7 +57,7 @@ const rowsPerRead = 1000;
 const maxRounds = 2_000;
 
 /**
- * How much of the top of the tree goes out ahead of a first copy (ADR 0169): roots, and one page of
+ * How much of the top of the tree goes out ahead of a first copy (ADR 0103): roots, and one page of
  * what is directly inside each. Bounds rather than targets — anything past them arrives with the copy,
  * which is where all of it used to be.
  */
@@ -118,7 +118,7 @@ function reserveCatchUp(userId: string, now: number): number {
 
 export class ContainerPush {
     /**
-     * Connections that asked for the files as well as the rows (ADR 0140).
+     * Connections that asked for the files as well as the rows (ADR 0103).
      *
      * A `WeakSet` rather than a field on `Connection`, because it is one push's business and not the
      * gateway's: nothing else in the platform has any reason to know that this socket belongs to a
@@ -139,7 +139,7 @@ export class ContainerPush {
      * So: one running, and at most one waiting. **Superseded rather than queued** — a copy is a
      * question about where the reader stands *now*, so the newest frame is the only one worth
      * answering and the ones it overtook are answered by it. That keeps the legitimate re-ask
-     * working (turning "Everything" on mid-connection asks again, ADR 0140) without letting a client
+     * working (turning "Everything" on mid-connection asks again, ADR 0103) without letting a client
      * stack copies up.
      */
     private readonly running = new WeakSet<Connection>();
@@ -211,7 +211,7 @@ export class ContainerPush {
 
         try {
             // The account's private root is made on first use, and the copy is now that use: the shell
-            // stopped asking `GET /api/containers/roots` (ADR 0141), which was the only other door a
+            // stopped asking `GET /api/containers/roots` (ADR 0135), which was the only other door a
             // person walks through. An account made by `seed:admin` or an invitation has no root until
             // then, and a tree with no root of its own stays a skeleton for ever. A new root's `rev`
             // is above any watermark, so the scan below — first copy or catch-up — carries it.
@@ -239,7 +239,7 @@ export class ContainerPush {
     private readonly reached = new WeakMap<Connection, number>();
 
     /**
-     * **What the catch-up held back, sent once it has settled** (ADR 0219).
+     * **What the catch-up held back, sent once it has settled** (ADR 0135).
      *
      * The feed stops short of anything younger than the settle window, because a revision that young
      * may still have a lower one committing behind it. So a catch-up says `complete` at a watermark
@@ -303,7 +303,7 @@ export class ContainerPush {
 
         /*
          * The two changes that can take a container out of what somebody reads without destroying it
-         * (M7, the 2026-09-17 review; ADR 0195). A delete has its tombstone in `removed`; a withdrawn
+         * (M7, the 2026-09-17 review; ADR 0103). A delete has its tombstone in `removed`; a withdrawn
          * share or a move out of a shared folder has nothing, because every row is still there.
          */
         const narrows = event.change === "moved" || event.change === "aclChanged";
@@ -319,13 +319,13 @@ export class ContainerPush {
                  *
                  * For a move or a grant change this may be the moment the reader *lost* it, and no
                  * later frame would ever say so — so it is told the id, and its copy forgets the
-                 * container and asks again, through the ACL, for what it holds beneath it (ADR 0195).
+                 * container and asks again, through the ACL, for what it holds beneath it (ADR 0103).
                  *
                  * **Sent to every connected reader who cannot read it, including those who never
                  * held it.** Who held it before the change is not knowable here — the grant or the
                  * parent it was reached through is already gone — and asking is exactly the check
                  * that just failed. That is the reasoning `removed` already rests on, unfiltered by
-                 * design (ADR 0125): an id with no row says nothing about what the container is, and
+                 * design (ADR 0103): an id with no row says nothing about what the container is, and
                  * a receiver acts only on the ids it holds.
                  */
                 if (narrows) {
@@ -353,7 +353,7 @@ export class ContainerPush {
                 socket.sendRaw(frame);
                 /*
                  * A container whose files changed is a container that changed — `BlobService` bumps
-                 * the row for exactly this reason (ADR 0140) — so the listing rides the same event.
+                 * the row for exactly this reason (ADR 0103) — so the listing rides the same event.
                  *
                  * Not awaited. This loop is the fan-out to *everybody* who may see the container, and
                  * a listing that had to be acknowledged before the next person was told would make
@@ -365,7 +365,7 @@ export class ContainerPush {
     }
 
     /**
-     * A document went quiet after a change: tell everyone who may read it (ADR 0219).
+     * A document went quiet after a change: tell everyone who may read it (ADR 0135).
      *
      * The live half of the feed's `documents`, which until now only a catch-up carried. A socket
      * subscribed to the document already has the update itself; what nobody had was the fact, so a
@@ -416,7 +416,7 @@ export class ContainerPush {
         return byUser;
     }
 
-    /** Everything this reader can read, from the ACL-scoped scan (ADR 0136). */
+    /** Everything this reader can read, from the ACL-scoped scan (ADR 0103). */
     private async pushEverything(connection: Connection, userId: string): Promise<number> {
         let watermark: number | undefined;
         const quiet = { since: 0 };
@@ -428,7 +428,7 @@ export class ContainerPush {
          * The two halves of a copy are a database doing a recursive ACL scan and a socket waiting for
          * a peer to acknowledge each frame, and neither needs the other: a page is decided by a
          * keyset cursor this side already holds. Awaited one after the other they added up — measured
-         * on the development instance in ADR 0139, a page of 1,000 is about 245 ms of server time,
+         * on the development instance in ADR 0103, a page of 1,000 is about 245 ms of server time,
          * and an account with ten thousand readable containers is ten of those *plus* ten rounds of
          * frames and acknowledgements. Overlapped, the copy costs the larger of the two rather than
          * their sum.
@@ -483,7 +483,7 @@ export class ContainerPush {
                 );
             }
             /*
-             * And what those containers hold (ADR 0140) — a page at a time, behind the rows.
+             * And what those containers hold (ADR 0103) — a page at a time, behind the rows.
              *
              * Behind, because the listing is only useful to a receiver that has the container to
              * attach it to; a page at a time rather than at the end, because the whole point is that
@@ -499,7 +499,7 @@ export class ContainerPush {
 
     /**
      * The top of every tree this reader holds — its roots and what is directly inside them — ahead of
-     * the scan (ADR 0169).
+     * the scan (ADR 0103).
      *
      * **The scan is in id order, and an id is a creation time.** A top-level folder made last month is
      * therefore at the end of the copy, behind every message in every room that is older than it, and
@@ -520,7 +520,7 @@ export class ContainerPush {
                 )
             );
             const rows = [...roots, ...levels.flatMap((level) => level.items)];
-            // Paced like the scan (ADR 0137): at its bounds this is thousands of rows, and a prefix
+            // Paced like the scan (ADR 0103): at its bounds this is thousands of rows, and a prefix
             // that skipped the acknowledgement would be the one frame the bound does not cover.
             const quiet = { since: 0 };
             for (const batch of chunk(rows, rowsPerFrame)) {
@@ -534,7 +534,7 @@ export class ContainerPush {
         }
     }
 
-    /** What has changed since a watermark, from the feed (ADR 0124, 0134). */
+    /** What has changed since a watermark, from the feed (ADR 0103). */
     private async pushChanges(connection: Connection, userId: string, since: number): Promise<number> {
         let watermark = since;
         let sent = 0;
@@ -625,7 +625,7 @@ export class ContainerPush {
             // what an installed app has always been sent.
             ...(parts.unreadable && parts.unreadable.length > 0 && { unreadable: parts.unreadable }),
             documents: parts.documents ?? [],
-            // Always empty since ADR 0170; the field stays because installed apps' schema requires it.
+            // Always empty since ADR 0135; the field stays because installed apps' schema requires it.
             references: [],
             watermark: parts.watermark,
             complete: parts.complete,

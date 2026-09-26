@@ -1,5 +1,5 @@
 /**
- * **Opening a container is not always opening that container** (ADR 0087).
+ * **Opening a container is not always opening that container** (ADR 0028).
  *
  * Some container types are applications over their own subtree rather than folders of independently
  * interesting things: a RocketChat server, a mail account, a calendar. A message inside one of them
@@ -12,7 +12,7 @@
  * means "show me this place inside you", and a capturing ancestor being asked to show a descendant is
  * the same sentence.
  *
- * This was a search-only rule until ADR 0087 (it was called `searchCapture`, and only the palette,
+ * This was a search-only rule until ADR 0028 (it was called `searchCapture`, and only the palette,
  * the start page and a container's `Ctrl+F` panel honoured it). It now applies to every *programmatic*
  * open — an embedded container clicked, a reference followed, a notification's action, `ui.open`, a
  * pasted `/c/:id` link. The two gestures it does **not** apply to are the ones where a person pointed
@@ -82,7 +82,7 @@ export interface ContainerNavigation {
      * Reached two ways, and they are the same call. From **inside**: a hit in this container's own
      * `Ctrl+F` panel (ADR 0059). From **outside**: this type declares `openCapture`, somebody opened
      * something beneath it, and the shell opened this instead and is now handing over what they asked
-     * for (ADR 0087). A type that captures must implement this — capture without it opens the
+     * for (ADR 0028). A type that captures must implement this — capture without it opens the
      * application and shows nothing, having thrown away the container that was clicked on.
      *
      * Return `false` to say "I could not show that", and the shell falls back to opening the target's

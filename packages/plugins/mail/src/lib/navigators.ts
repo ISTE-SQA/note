@@ -2,7 +2,7 @@ import type { ContainerContext, RevealTarget, SearchScope } from "@note/plugin-a
 
 /**
  * The mail client mounted for one container context, so that a search hit can be shown **in it**
- * (ADR 0060).
+ * (ADR 0028).
  *
  * A mirrored mail opened on its own is a message with no folder around it, no conversation above it
  * and nothing to reply with. What knows how to show one is the account view — the rail, the list and
@@ -43,7 +43,7 @@ export interface MailNavigator {
      */
     reveal(target: MailTarget): boolean | Promise<boolean>;
     /**
-     * Which containers a search in this view should ask about, nearest first (ADR 0113).
+     * Which containers a search in this view should ask about, nearest first (ADR 0059).
      *
      * Answered by the **view** rather than by the container type, for the same reason `reveal` is: an
      * account is one container holding every folder, so the type sees the same subtree whether a mail
@@ -208,7 +208,7 @@ export function messageOf(hit: Pick<RevealTarget, "containerId" | "type" | "path
 
 /**
  * Where a search hit sits in the client, worked out from the ancestry the hit already carries
- * (ADR 0060).
+ * (ADR 0028).
  *
  * The server populates `path` root-first so a result list can draw a breadcrumb without a request per
  * hit, and it is the same list capture was resolved from — so this costs nothing and reaches the

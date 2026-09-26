@@ -59,7 +59,7 @@ export const searchHitSchema = z.object({
     /**
      * Where it sits, root first, so the UI can show a path without a query per hit.
      *
-     * The `type` is carried for search **capture** (ADR 0060): resolving which ancestor a hit should
+     * The `type` is carried for search **capture** (ADR 0028): resolving which ancestor a hit should
      * open is a walk over this list, and it has to be answerable without a request per ancestor —
      * which is the same reason the path is here at all.
      */

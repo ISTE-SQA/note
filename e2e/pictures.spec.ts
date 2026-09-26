@@ -332,7 +332,7 @@ test.describe("a picture in a page", () => {
     });
 
     /**
-     * **Taking the picture out of the page takes it out of the tree** (ADR 0201), and putting the
+     * **Taking the picture out of the page takes it out of the tree** (ADR 0011), and putting the
      * edit back puts it back.
      *
      * A picture pasted into a page is filed on that page and drawn as part of it, so a row in the
@@ -423,7 +423,7 @@ test.describe("a picture in a page", () => {
         await expect(content).toBeVisible({ timeout: 20_000 });
         expect(await state()).toBe("trashed");
 
-        // **And it is in nobody's trash listing** (ADR 0202): nobody deleted this picture, so being
+        // **And it is in nobody's trash listing** (ADR 0011): nobody deleted this picture, so being
         // asked to tidy it up would be being asked about an edit that was already made.
         const listed = await admin.api.get("/api/containers/trash", {
             headers: { authorization: `Bearer ${admin.token}` }
@@ -438,7 +438,7 @@ test.describe("a picture in a page", () => {
      *
      * An embed copied onto a second page makes that page a reader of this picture, and the page it
      * happens to be filed under does not get to delete what another page is showing. The graph of who
-     * reads what lives on the server, which is why the decision does too (ADR 0202).
+     * reads what lives on the server, which is why the decision does too (ADR 0011).
      */
     test("leaves a picture a second page is drawing", async ({ page }) => {
         const admin = await adminApi();
@@ -479,7 +479,7 @@ test.describe("a picture in a page", () => {
      * **Dragging a picture from one part of a page to another moves it. It does not upload it again.**
      *
      * The gesture a person makes with a picture is to drag the picture — there is no chrome on one to
-     * take hold of (ADR 0200) — and that is a gesture the browser already knows: Chromium puts the
+     * take hold of (ADR 0011) — and that is a gesture the browser already knows: Chromium puts the
      * image in the drag as a **file**, with a uuid for a name. So the drop arrived at the editor
      * indistinguishable from a screenshot dropped in from the desktop and was taken as one: a second
      * file container, a second embed, the same bytes twice. Reported 2026-09-21, one picture dragged
@@ -599,9 +599,9 @@ test.describe("a picture in a page", () => {
     /**
      * **A picture filed under a heading stays under it**, however often anybody's tree settles.
      *
-     * Where a container sits lives in its root's tree document (ADR 0040); `parent_id` is the
+     * Where a container sits lives in its root's tree document (ADR 0003); `parent_id` is the
      * denormalisation of it. The projection files an embedded picture under the heading it is
-     * written below (ADR 0020) — and did it in SQL alone, so the document went on saying the picture
+     * written below (ADR 0011) — and did it in SQL alone, so the document went on saying the picture
      * was a child of the page. Every settle of that document, which is every create and every move
      * anybody makes anywhere in the root, then compared the two, believed the node and moved the
      * picture back out to the top of the page; the next keystroke filed it again. The reporter saw

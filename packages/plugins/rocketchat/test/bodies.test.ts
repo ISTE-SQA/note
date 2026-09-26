@@ -81,7 +81,7 @@ describe("the text of a message", () => {
     });
 });
 
-describe("a text the platform says has changed (ADR 0219)", () => {
+describe("a text the platform says has changed (ADR 0135)", () => {
     it("is believed at once, even for a message made a moment ago", () => {
         const fresh: BodyRow = { id: "m", editedAt: "", createdAt: new Date(NOW - 1000).toISOString() };
         // Read before the mirror's write landed: empty, and still awaited.

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type Harness } from "./harness.js";
 
 /**
- * A launch read is asked once, and the push keeps it current (ADR 0220).
+ * A launch read is asked once, and the push keeps it current (ADR 0135).
  *
  * The saved workspaces are the case with no other signal: nothing about a container changes when one
  * is saved, so before this a workspace saved on another device reached a running desktop window only

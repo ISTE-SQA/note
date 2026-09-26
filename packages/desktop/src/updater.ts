@@ -9,7 +9,7 @@ import type { Session } from "./session.js";
  * Keeping the native half up to date (ADR 0101).
  *
  * The shell already upgrades itself: the app fetches it from whichever server it is pointed at and
- * caches it (ADR 0039), so a deploy reaches every desktop client with nobody reinstalling anything.
+ * caches it (ADR 0002), so a deploy reaches every desktop client with nobody reinstalling anything.
  * What that cannot carry is this process — a new preload method, a raised `nativeContract`, a
  * Chromium security release. Those need a new installer, and the shell's own contract check is the
  * thing that notices: a client too old for the server's shell falls back to its bundled copy and
@@ -29,13 +29,13 @@ import type { Session } from "./session.js";
  * *that* instance is the one whose releases it should take. So `electron-builder.yml` carries a
  * placeholder provider — only so the channel files are emitted — and the real URL is set here.
  *
- * **And it is silent (ADR 0104).** The first version of this made a download a button and an install
+ * **And it is silent (ADR 0101).** The first version of this made a download a button and an install
  * another one, on the reasoning that a download is somebody's bandwidth. On Windows the second button
  * then spawned the NSIS installer with its window up, so keeping up to date meant clicking Download,
  * clicking Restart and install, and then clicking through a setup wizard for software already
  * installed. Nobody wants a setup wizard for an app they are already running. So: it downloads when it
  * finds something, and installs on the way out, with `/S` — a person closes Note and the next launch
- * is the new version. See {@link Updater.ready} for the two flags that is, and ADR 0104 for why the
+ * is the new version. See {@link Updater.ready} for the two flags that is, and ADR 0101 for why the
  * bandwidth argument does not survive contact with an internal tool on a LAN.
  */
 
@@ -257,7 +257,7 @@ export class Updater {
                 `electron-updater exported no autoUpdater (keys: ${Object.keys(module).join(", ") || "none"})`
             );
         }
-        // The two flags that make an update something nobody has to do (ADR 0104).
+        // The two flags that make an update something nobody has to do (ADR 0101).
         //
         // `autoDownload`: a check that finds a release fetches it there and then. `autoInstallOnAppQuit`:
         // electron-updater registers a quit handler that runs the installer with `/S`, silently, as

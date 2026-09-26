@@ -592,7 +592,7 @@ async function title(deps: OperationDeps, containerId: string): Promise<string> 
  * The permission check is not repeated here because the caller has already made one.
  *
  * `assistantFor` rides along on the frame this produces: a window with the document open may take this
- * edit back with Ctrl-Z, and only this window's own person's assistant qualifies (ADR 0204).
+ * edit back with Ctrl-Z, and only this window's own person's assistant qualifies (ADR 0084).
  */
 async function writeMarkdown(
     deps: OperationDeps,

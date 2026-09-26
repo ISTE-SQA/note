@@ -139,7 +139,7 @@ export function canContain(parentType: string | undefined, childType: string | u
     if (!loaded.value) {
         return false;
     }
-    // The rule itself is `container-model`'s since ADR 0056 — the server checks placements with the
+    // The rule itself is `container-model`'s since ADR 0037 — the server checks placements with the
     // same function, and so does the workflow canvas. What is left here is the shell's own answer to
     // "and what if I have not been told the types yet", which is the `loaded` guard above.
     return placementAllowed(
@@ -149,7 +149,7 @@ export function canContain(parentType: string | undefined, childType: string | u
 }
 
 /**
- * Whether this type is an application over everything beneath it (ADR 0087).
+ * Whether this type is an application over everything beneath it (ADR 0028).
  *
  * A type that says so captures the *opening* of anything in its subtree: a chat message opens the
  * chat client at that message, a mail opens the mailbox at that mail. It changes nothing about what
@@ -220,7 +220,7 @@ let wait = FIRST_RETRY_MS;
 
 async function load(): Promise<void> {
     try {
-        // Asked once (ADR 0220): a desktop app answers it from its copy, and the socket says when the
+        // Asked once (ADR 0135): a desktop app answers it from its copy, and the socket says when the
         // registry it describes moves.
         const descriptors = await api.listContainerTypes();
         byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));

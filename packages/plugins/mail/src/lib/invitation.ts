@@ -31,7 +31,7 @@ export interface DetectedEvent {
     /** Opaque here: the fields as the calendar plugin returns them, passed straight back to it. */
     fields: Record<string, unknown>;
     /**
-     * What the sender is doing (ADR 0071): `REQUEST`, `REPLY`, `CANCEL`, or empty.
+     * What the sender is doing (ADR 0029): `REQUEST`, `REPLY`, `CANCEL`, or empty.
      *
      * Read by the calendar out of the message's own `METHOD` and passed straight through. Mail acts
      * on it in exactly one way — a reply or a cancellation about an event this instance has is handed
@@ -128,7 +128,7 @@ export async function detectEvent(
  * Which calendar an invitation goes into — the account's setting, or a question asked once.
  *
  * The account's own choice first, then a question, and **the answer is written back to the account**
- * so that it is asked once and not once per browser session (ADR 0070). The session variable below
+ * so that it is asked once and not once per browser session (ADR 0027). The session variable below
  * survives only as the fallback for somebody who may read an account and not configure it.
  *
  * There used to be no default at all, and the reasoning was sound while it held: a plugin's settings
@@ -175,7 +175,7 @@ export async function chooseCalendar(ctx: ContainerContext, account?: Container)
 }
 
 /**
- * Hands a reply or a cancellation back to the calendar to record (ADR 0071).
+ * Hands a reply or a cancellation back to the calendar to record (ADR 0029).
  *
  * Mail's whole part in this is *carrying* it: the message arrived here, the calendar owns what it
  * means. Nothing happens for an ordinary invitation, for a message about an event this instance does

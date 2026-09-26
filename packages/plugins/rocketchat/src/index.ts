@@ -65,7 +65,7 @@ const server: ContainerTypeImpl = {
         return lines.join("\n");
     },
     /**
-     * Showing a message somebody found somewhere else (ADR 0060).
+     * Showing a message somebody found somewhere else (ADR 0028).
      *
      * The manifest declares `openCapture` on this type, so a hit anywhere beneath a server opens
      * the **client** and is then handed here. The room comes out of the hit's own ancestry — the
@@ -116,7 +116,7 @@ const server: ContainerTypeImpl = {
      */
     searchUpstream,
     /**
-     * **Prefer the room on screen** (ADR 0113).
+     * **Prefer the room on screen** (ADR 0059).
      *
      * A server is one container holding every room, so `Ctrl+F` here used to rank a message in the
      * conversation the reader is looking at exactly as it ranked one from a channel nobody has opened

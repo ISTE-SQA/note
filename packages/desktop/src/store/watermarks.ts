@@ -2,7 +2,7 @@ import type { SyncContainers } from "@note/protocol";
 import { watermarkKey } from "./backfill.js";
 
 /**
- * Where the copy stands — **two questions, and they are not the same one** (ADR 0137).
+ * Where the copy stands — **two questions, and they are not the same one** (ADR 0103).
  *
  * The push and the walk both advance through the same monotonic `rev` clock, and for one release they
  * shared the same line in `meta` for how far they had got. That looked like a saving and was a hole:
@@ -58,7 +58,7 @@ export function rememberPush(store: Meta, watermark: number): void {
 
 /**
  * What a pushed frame says about where this copy stands — **nothing at all, when it is live**
- * (ADR 0195).
+ * (ADR 0103).
  *
  * A frame the server sends because somebody changed a container goes to every connected reader
  * whatever it asked for, so its `watermark` and `complete` describe no position in this copy. They are

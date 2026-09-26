@@ -9,7 +9,7 @@
  * - **A create racing its own text.** The mirror makes the container and writes its body a moment
  *   later (`storeMessage`). A reload that landed in between read an empty body, and it was
  *   remembered as a message with nothing in it. The platform announces the write when it settles
- *   (ADR 0219), and {@link settledBodies} is what the transcript does with that.
+ *   (ADR 0135), and {@link settledBodies} is what the transcript does with that.
  * - **A failed read.** Every message asked for was recorded as empty, so one timeout put a page of
  *   confidently blank messages on screen that nothing would ever ask about again.
  *
@@ -114,7 +114,7 @@ export function unsettled(rows: readonly BodyRow[], cache: ReadonlyMap<string, B
 }
 
 /**
- * The cache after texts the platform **said had changed** were read again (ADR 0219).
+ * The cache after texts the platform **said had changed** were read again (ADR 0135).
  *
  * Believed at once, with nothing awaited: the announcement comes after the write has settled, so the
  * answer is the text as it now is — whatever it was before, and however recently the message was

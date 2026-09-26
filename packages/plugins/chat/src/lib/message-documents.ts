@@ -2,7 +2,7 @@ import { logger, platform } from "./context.js";
 import { shallowRef, triggerRef } from "vue";
 
 /**
- * What a message's **document** says, for the transcript to render (ADR 0051).
+ * What a message's **document** says, for the transcript to render (ADR 0009).
  *
  * A message is written into a document when it settles, and from then on that page is the thing worth
  * rendering rather than the row it was written from. They start identical and come apart the moment
@@ -50,7 +50,7 @@ let rereadTimer: ReturnType<typeof setTimeout> | undefined;
 let watching = false;
 
 /**
- * **A held body is read again when its document changes** (ADR 0219).
+ * **A held body is read again when its document changes** (ADR 0135).
  *
  * A body already held is one {@link loadMessageBodies} does not ask for again, so without this a page
  * edited after the conversation was drawn — a table imported, a correction — stayed as it was until a

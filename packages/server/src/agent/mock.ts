@@ -59,7 +59,7 @@ export class MockProvider implements LlmProvider {
          * `append <container id> <text>` — the assistant writing into a document somebody is looking
          * at, drivable without a model.
          *
-         * It exists for the same reason `create ` does: ADR 0204 lets a window take back an edit the
+         * It exists for the same reason `create ` does: ADR 0084 lets a window take back an edit the
          * assistant made into a container it has open, and nothing the mock could do before this
          * produced one. The id comes from the prompt rather than from the system message, because the
          * test that presses Ctrl-Z is the one that made the document.
@@ -142,7 +142,7 @@ export class MockProvider implements LlmProvider {
             if (thinks) {
                 yield* words("The mock provider always searches once before answering. ", "reasoning");
             }
-            // Said *before* a call, which is the shape ADR 0095 is about: text from a round that ends
+            // Said *before* a call, which is the shape ADR 0074 is about: text from a round that ends
             // in a tool call is narration and belongs on the rail, not appended to the answer. A real
             // model does this in most rounds; a mock that never did left the whole path untested.
             yield* words("Let me look for that first. ", "text");

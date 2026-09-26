@@ -9,7 +9,7 @@
  *   npm run android:package -- --skip-build   # reuse the dist the last `npm run build` made
  *
  * **This is the build for a machine that has the tools.** `npm run android:build` is the same thing
- * in a container (ADR 0212), which is what a workstation with only Docker runs — and what runs this
+ * in a container (ADR 0101), which is what a workstation with only Docker runs — and what runs this
  * script, inside the image, once the workspace is built.
  *
  * Needs the Android SDK (`ANDROID_HOME`, or ~/android-sdk), a JDK 17+, patchelf, and the tunnel's

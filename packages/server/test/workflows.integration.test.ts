@@ -35,7 +35,7 @@ import { nextDue } from "../src/workflows/index.js";
  * Everything else here is a property that graph depends on and that would be invisible if only the
  * happy path were tested — that the arm of a branch which did not fire is *skipped* rather than run,
  * that a subscription is derived from the graph rather than written, that a plugin cannot fire a
- * trigger it does not declare, and that a `confirm` operation runs rather than asking (ADR 0091).
+ * trigger it does not declare, and that a `confirm` operation runs rather than asking (ADR 0035).
  *
  * The model is the mock provider. Its structured-output answer fills a string field with the first
  * line of what it was given, which is what lets the assertions follow a real value the whole way
@@ -276,7 +276,7 @@ describe("the catalogue is what is installed", () => {
 
 describe("the canvas is told where a container may live", () => {
     /**
-     * ADR 0056's static check needs the containment rules in the browser, and needs them for types
+     * ADR 0037's static check needs the containment rules in the browser, and needs them for types
      * nobody may create — a container node can name a conversation or a mail account, and the rule
      * still has to be answerable about it.
      */
@@ -878,7 +878,7 @@ describe("a plugin's trigger starts the workflows that asked for it", () => {
     });
 });
 
-describe("a model step that cannot answer still leaves a way through (ADR 0166)", () => {
+describe("a model step that cannot answer still leaves a way through (ADR 0149)", () => {
     /**
      * The production graph, in small: a model decides whether something is worth a notification, a
      * branch drops the ones it says to skip — and the notification's `after` is also wired to the
@@ -1002,7 +1002,7 @@ describe("a model step that cannot answer still leaves a way through (ADR 0166)"
 
 describe("a notify step decides how its notification looks", () => {
     /**
-     * ADR 0099. The icon and the colour are **input ports**, so the two things worth proving are that
+     * ADR 0053. The icon and the colour are **input ports**, so the two things worth proving are that
      * a value fixed on the node reaches the stored row, and that a value a wire computed reaches it
      * the same way — that is the whole reason they are ports rather than configuration.
      */
@@ -1285,7 +1285,7 @@ describe("a confirm operation runs rather than asking", () => {
             [
                 node("t", "trigger", { trigger: "manual" }),
                 // Deleting is `confirm` in every mode (ADR 0035) and this used to park the run and
-                // raise an approval with nobody at the keyboard, which is what ADR 0091 undid: the
+                // raise an approval with nobody at the keyboard, which is what ADR 0035 undid: the
                 // person picked the operation, wired its argument and turned the workflow on.
                 node("d", "operate", { operation: "delete_container", bindings: { containerId: document.id } })
             ],
@@ -1315,7 +1315,7 @@ describe("a confirm operation runs rather than asking", () => {
 });
 
 /**
- * The agent step, running for real (ADR 0055).
+ * The agent step, running for real (ADR 0037).
  *
  * The mock provider is enough to drive the whole loop and — more usefully — enough to *observe the
  * bound*, because its behaviour depends on which tools it is offered: given `search_containers` it
@@ -1324,7 +1324,7 @@ describe("a confirm operation runs rather than asking", () => {
  * than only in the unit tests over `scope.ts`.
  */
 /**
- * A container as a box on the canvas (ADR 0056).
+ * A container as a box on the canvas (ADR 0037).
  *
  * The point of the kind is that "which folder" becomes a *thing in the picture* rather than a value
  * in a side panel, and these are the three consequences that are observable from outside: it feeds a
@@ -1521,7 +1521,7 @@ describe("an agent step runs inside the authority its graph declared", () => {
 });
 
 /**
- * The platform's own skills, against the catalogue they teach (ADR 0093).
+ * The platform's own skills, against the catalogue they teach (ADR 0057).
  *
  * A skill fails silently and at a distance. A body naming a step that has been renamed produces a
  * refusal inside a turn, about the step, hours after the rename — and the page that sent the model
@@ -1582,7 +1582,7 @@ describe("the skills teach steps that exist", () => {
     });
 });
 
-describe("a notification is sent as its workflow (ADR 0167)", () => {
+describe("a notification is sent as its workflow (ADR 0053)", () => {
     const tell = (title: string) =>
         makeWorkflow(
             [node("t", "trigger", { trigger: "manual" }), node("n", "notify", { bindings: { title } }, 1)],

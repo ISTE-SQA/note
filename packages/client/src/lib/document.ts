@@ -52,7 +52,7 @@ const presenceThrottleMs = 50;
  * identical one up in the same breath — and without this, that released the document, threw the
  * `LoroDoc` away, and asked the server for a fresh snapshot of something this tab already had. The
  * undo history went with it, because a Loro `UndoManager` belongs to the document: everything typed
- * before the layout moved became unreachable by Ctrl-Z (ADR 0205).
+ * before the layout moved became unreachable by Ctrl-Z (ADR 0084).
  *
  * Short enough that a tab really closed is unsubscribed while somebody is still looking at the thing
  * that replaced it, and long enough for a remount, which is immediate.
@@ -397,7 +397,7 @@ export class DocumentStore {
             return;
         }
         // Not every frame on these two channels is about one document: `containers` carries a batch
-        // of rows and belongs to `state/containers.ts` (ADR 0137). This used to read `containerId`
+        // of rows and belongs to `state/containers.ts` (ADR 0103). This used to read `containerId`
         // off whatever arrived, which was sound only for as long as the union had nothing else in it.
         if (!("containerId" in message)) {
             return;
@@ -462,12 +462,12 @@ export class DocumentStore {
 
     private receiveBinary(frame: BinaryFrame): void {
         if (frame.header.type === "blob") {
-            // A file, on its way to a desktop app's offline copy (ADR 0140). A browser tab never asks
+            // A file, on its way to a desktop app's offline copy (ADR 0103). A browser tab never asks
             // for one and is never sent one; if it arrives anyway there is nothing here that wants it.
             return;
         }
         if (frame.header.kind !== "content") {
-            // The containment tree's document rides the same socket (ADR 0040) and is not this
+            // The containment tree's document rides the same socket (ADR 0003) and is not this
             // store's business: the desktop app's local peer is what subscribes to it, and in the
             // browser nothing does yet.
             return;
@@ -506,7 +506,7 @@ export class DocumentStore {
      * Applies the bytes, saying what they are while they land — **the assistant's, or nothing**.
      *
      * An editor may let you take back an edit the assistant wrote into a document you have open
-     * (ADR 0204), and the provenance can only come from here: Loro raises an imported change with an
+     * (ADR 0084), and the provenance can only come from here: Loro raises an imported change with an
      * empty origin and no argument to `import` would fill one in, so the frame that carried the bytes
      * is the only thing that knows. `asIncoming` holds the answer for exactly as long as the import
      * runs, which is when the editors bound to this document are drawing it.

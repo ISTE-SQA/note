@@ -70,7 +70,7 @@ import type { Session } from "./session.js";
  * available, which is what makes it safe for the shell to have dropped the branches that carried
  * those apps' missing IPC fields.
  *
- * **4 is the operating system's notifications** (ADR 0151): `notify` and `onNotificationActivated`.
+ * **4 is the operating system's notifications** (ADR 0053): `notify` and `onNotificationActivated`.
  * The client's `shellNativeContract` stays at 3 and feature-detects them instead of asking for 4 —
  * raising the floor would refuse this shell to every app installed today, to deliver a toast.
  *
@@ -88,7 +88,7 @@ interface Answer {
 /**
  * What the app is running, and where it got it — the other half of the code check.
  *
- * The plugin copy has said how much of the plugins' code is here since ADR 0105; **the shell's own
+ * The plugin copy has said how much of the plugins' code is here since ADR 0102; **the shell's own
  * code said nothing at all**, and it is the half that decides whether a window opens. Everything
  * here was already known to this class and thrown away: which build the server declared, whether the
  * cache is that build's, how much of it is on the disk, and — the one that answers "is this app
@@ -120,7 +120,7 @@ export interface ShellReport {
     checkedAt?: string;
     /** What this machine holds for this server, in files and bytes. */
     cached: { files: number; bytes: number };
-    /** Set when the server's shell needs a newer installer than this one (ADR 0039). */
+    /** Set when the server's shell needs a newer installer than this one (ADR 0002). */
     refused?: { needs: number; have: number };
     /** Files answered this launch, by where the answer came from. The evidence for `source`. */
     served: { cache: number; server: number; bundled: number };
@@ -267,7 +267,7 @@ export class ShellSource {
     }
 
     /**
-     * Asks the server what it is serving, once per launch, **behind the window** (ADR 0174).
+     * Asks the server what it is serving, once per launch, **behind the window** (ADR 0002).
      *
      * Failing is normal — this is an application that is expected to run with no network — and the
      * only consequence is that the cached or bundled shell is used.
@@ -438,7 +438,7 @@ export class ShellSource {
      * Content-hashed names are asked of the cache first because the answer cannot have changed and a
      * request would be a round trip to be told so.
      *
-     * **A stamped cache is asked first too** (ADR 0174). The stamp names the build every file in the
+     * **A stamped cache is asked first too** (ADR 0002). The stamp names the build every file in the
      * cache came from, so what it answers with is a whole coherent shell — this machine's, possibly
      * one deploy behind. Asking the server first for the index and the handful of other mutable names
      * is a round trip *per file* in front of the first paint, on a connection that may be the reason

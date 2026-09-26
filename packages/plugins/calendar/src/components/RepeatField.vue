@@ -7,7 +7,7 @@ import { codeOf, describeRule, parseRule, writeRule, type Freq, type Recurrence 
 import { computed } from "vue";
 
 /**
- * How often this happens (ADR 0071).
+ * How often this happens (ADR 0029).
  *
  * Five choices and two details, which is the whole of what people write: never, daily, weekly,
  * monthly, yearly — then "every _n_" and "until". Everything richer that iCalendar can express is

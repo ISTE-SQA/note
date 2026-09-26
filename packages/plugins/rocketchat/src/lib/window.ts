@@ -113,7 +113,7 @@ export function absorb(current: Stored[], arrival: Stored): Stored[] {
  * **A message mirrored because somebody clicked a search hit** (`viaSearch`, ADR 0062) is not part of
  * the room's window at all. It was fetched out of band and written now, so it sits at the end of the
  * tree's order however old it is — and drawing it would put a message from 2023 under today's, which
- * is the same fault ADR 0178 removed from the mirror, in miniature. It is reachable the way it was
+ * is the same fault ADR 0069 removed from the mirror, in miniature. It is reachable the way it was
  * always meant to be reached: by its own id, in its own tab.
  */
 export function transcriptRows(rows: Stored[]): Stored[] {

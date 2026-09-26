@@ -7,7 +7,7 @@ import { ShieldAlert } from "@lucide/vue";
 import { computed } from "vue";
 
 /**
- * "The assistant would like to…", **in the conversation** (ADR 0091).
+ * "The assistant would like to…", **in the conversation** (ADR 0035).
  *
  * It was a modal over the whole application (ADR 0035, `client/src/components/ApprovalDialog.vue`,
  * which still draws the ones with no chat behind them). Two things were wrong with that once the
@@ -37,7 +37,7 @@ const note = computed(() =>
 );
 
 /**
- * How far this yes reaches (ADR 0094).
+ * How far this yes reaches (ADR 0035).
  *
  * Said out loud because it is the one answer here that covers more than the call it is about: the
  * assistant will go on to put things in what it just made, and being asked about each of those

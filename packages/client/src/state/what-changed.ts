@@ -11,16 +11,16 @@ import { toast } from "vue-sonner";
  * Three parts of this product update themselves, on their own schedules, and until now not one of
  * them said so:
  *
- * - **The desktop application**, which installs on the way out (ADR 0104). The next launch is a
+ * - **The desktop application**, which installs on the way out (ADR 0101). The next launch is a
  *   different version and looks identical.
  * - **The shell**, which the app fetches from whichever server it is pointed at and caches (ADR
- *   0039), so upgrading a server upgrades every client on its next launch — deliberately without
+ *   0002), so upgrading a server upgrades every client on its next launch — deliberately without
  *   anybody reinstalling anything, and therefore without anybody being told.
  * - **The plugins**, which arrive the same way, and which are most of what the product *is* to
  *   somebody using it.
  *
  * For the plugins, only a plugin **arriving or leaving** is said. A plugin's version is a digest of
- * its build (ADR 0152) and the platform adopts a rebuild without anybody asking, so a new build is
+ * its build (ADR 0102) and the platform adopts a rebuild without anybody asking, so a new build is
  * background work: on a development box it happens on every save, and "Document was updated" once a
  * minute is a notice about nothing a person did or can do anything about.
  *

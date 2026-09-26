@@ -119,7 +119,7 @@ const heldLimit = 50;
 
 /**
  * How long a changed document waits before the windows are told, so that a burst is one notice
- * (ADR 0219). Under the server's own settle (400 ms) — a window should not hear later from its own
+ * (ADR 0135). Under the server's own settle (400 ms) — a window should not hear later from its own
  * machine than a browser hears from the server.
  */
 const noticeAfterMs = 150;
@@ -160,18 +160,18 @@ export interface GatewayOptions {
      */
     onChange?: (online: boolean) => void;
     /**
-     * Told when the server says a container has gone (ADR 0124), so the copy drops it now rather than
+     * Told when the server says a container has gone (ADR 0103), so the copy drops it now rather than
      * at the next full pass.
      *
      * The frame passes through here on its way to the window anyway — the main process is the socket
-     * (ADR 0039), so this is the only place that sees it without the window having to relay it back.
+     * (ADR 0002), so this is the only place that sees it without the window having to relay it back.
      * A soft delete is the ordinary case and is the one worth acting on: it is what the sidebar has
      * just stopped showing, and leaving it searchable offline is how the copy came to hold everything
      * anyone had ever deleted.
      */
     onContainerGone?: (containerId: string) => void;
     /**
-     * The copy's end of the container push (ADR 0137).
+     * The copy's end of the container push (ADR 0103).
      *
      * Absent on an installation with no local copy — a box with no keyring — in which case this
      * process asks for nothing and the windows are on their own, which is what they already are
@@ -184,7 +184,7 @@ export interface GatewayOptions {
         apply(batch: SyncContainers): Promise<void>;
     };
     /**
-     * The copy's end of the file push (ADR 0140).
+     * The copy's end of the file push (ADR 0103).
      *
      * Present exactly when {@link GatewayOptions.containers} is, and for the same reason: it is the
      * offline copy's half of the read path, and an installation with no copy has nothing to fill.
@@ -215,7 +215,7 @@ export interface GatewayOptions {
      */
     registryVersion?: { read(): number | undefined; write(version: number): void };
     /**
-     * The launch reads the copy answers for its windows (ADR 0220): the plugin registry, the
+     * The launch reads the copy answers for its windows (ADR 0135): the plugin registry, the
      * container types, the saved workspaces and the shares.
      *
      * `refresh` asks the server for one and keeps the answer, saying whether it moved. It is called
@@ -272,7 +272,7 @@ export class SyncGateway {
      */
     private applying: Promise<void> = Promise.resolve();
     /**
-     * Content documents that changed on this machine since the windows were last told (ADR 0219).
+     * Content documents that changed on this machine since the windows were last told (ADR 0135).
      * Sent as one frame {@link noticeAfterMs} after the first, so a burst — a first copy's snapshots,
      * somebody typing — is a handful of frames rather than one per update.
      */
@@ -284,7 +284,7 @@ export class SyncGateway {
         this.server = new WebSocketServer({ noServer: true });
         this.knownRegistryVersion = options.registryVersion?.read();
         /*
-         * **A change this process makes itself goes out like any other** (ADR 0046).
+         * **A change this process makes itself goes out like any other** (ADR 0042).
          *
          * The structural writes mutate a tree document in the main process. Nothing carried them:
          * the only thing that ever sent one was the reconcile after a *subscribe*, and the only
@@ -296,10 +296,10 @@ export class SyncGateway {
          * watching, and because this peer has to stay current on a document it has just changed.
          */
         /*
-         * **A window hears that a document changed once this machine's copy of it has** (ADR 0219).
+         * **A window hears that a document changed once this machine's copy of it has** (ADR 0135).
          *
          * Not when the server says so. A window answers the news by reading the text again, and
-         * since ADR 0219 that read is answered here, from the copy — so a notice that overtook the
+         * since ADR 0135 that read is answered here, from the copy — so a notice that overtook the
          * update would have it read the words from before the change and draw them as current.
          * Whoever changed it: an update from upstream, a snapshot the walk fetched, or another window.
          */
@@ -505,7 +505,7 @@ export class SyncGateway {
          *
          * The shell only sends these in a browser (ADR 0138), because in this app a window's `/api`
          * request already ends at this machine's `LocalOrigin` — which applies the write to the copy
-         * and queues it in the outbox when there is no server (ADR 0043, 0046). Carrying the same
+         * and queues it in the outbox when there is no server (ADR 0042). Carrying the same
          * write over a socket that ends in this very process, to hand it back to that origin, is a
          * longer path to the same place and one that would need its own copy of the offline write
          * path to get there.
@@ -585,7 +585,7 @@ export class SyncGateway {
          */
         /*
          * **A window's request for the copy is not forwarded.** The shell loads its tree on demand
-         * (ADR 0170) and no longer sends one, but a shell cached from before that still might — and
+         * (ADR 0135) and no longer sends one, but a shell cached from before that still might — and
          * forwarded, it would have the server scan the whole workspace onto this socket again. This
          * process asks for the copy itself, once per connection.
          */
@@ -706,7 +706,7 @@ export class SyncGateway {
             this.upstreamReady = false;
             if (wasReady) {
                 this.options.onChange?.(false);
-                // Nothing half-arrived survives a connection (ADR 0140): a file is written whole or
+                // Nothing half-arrived survives a connection (ADR 0103): a file is written whole or
                 // not at all, and what was outstanding is asked for again on the next one.
                 this.options.blobs?.reset();
             }
@@ -753,7 +753,7 @@ export class SyncGateway {
         if (parsed.channel === "system" && (parsed.type === "welcome" || parsed.type === "pluginChanged")) {
             // What the plugins are, as a number that only moves when they do. The server announces it
             // on the welcome and again whenever the registry changes, which is what lets the copy of
-            // the plugins' code (ADR 0105) ask "is there anything new?" without asking anything.
+            // the plugins' code (ADR 0102) ask "is there anything new?" without asking anything.
             this.rememberRegistryVersion(parsed.pluginRegistryVersion ?? parsed.registryVersion);
         }
 
@@ -774,7 +774,7 @@ export class SyncGateway {
              * The set below is built by windows subscribing, so a process that has just started is
              * watching nothing at all — and a document holding a week of offline typing had no
              * reason to be offered to anybody. Worse for a tree document, which no window ever
-             * subscribes to: a move or a deletion made with no server (ADR 0046 writes both there
+             * subscribes to: a move or a deletion made with no server (ADR 0042 writes both there
              * and queues neither) had no path back across a restart.
              *
              * Subscribing is the whole of the fix. The server answers with its version vector and
@@ -790,7 +790,7 @@ export class SyncGateway {
                 this.sendSubscribe(containerId, kind);
             }
             /*
-             * **Ask once, and then stop asking** (ADR 0137).
+             * **Ask once, and then stop asking** (ADR 0103).
              *
              * One frame per connection is the whole of the container read path now: this machine
              * says where it stands and the server pushes until it is level, then keeps pushing as
@@ -803,7 +803,7 @@ export class SyncGateway {
              */
             this.askForContainers();
             this.catchUpOnLaunchReads();
-            // And what an earlier connection never finished fetching (ADR 0140). After the frame
+            // And what an earlier connection never finished fetching (ADR 0103). After the frame
             // above rather than instead of it: this connection's own listings are the fresher answer
             // and go on the front of the queue, and this fills in behind them.
             void this.options.blobs?.sweep().catch((error: unknown) => {
@@ -848,7 +848,7 @@ export class SyncGateway {
         }
 
         /*
-         * Containers, pushed (ADR 0137). Applied here **and** forwarded on.
+         * Containers, pushed (ADR 0103). Applied here **and** forwarded on.
          *
          * Applied, because this process holds the copy and a row that reached only the windows is a
          * row that is gone at the next launch. Forwarded, because the windows keep their own
@@ -868,11 +868,11 @@ export class SyncGateway {
                         this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
                     });
                 /*
-                 * **Forwarded once it is applied, not before** (ADR 0219).
+                 * **Forwarded once it is applied, not before** (ADR 0135).
                  *
                  * The copy answers a window's reads now, connected or not, so a frame that reached a
                  * window ahead of the copy had it re-read the container and get the state from before
-                 * the change — the race ADR 0148 closed between the row and the nudge, one hop further
+                 * the change — the race ADR 0103 closed between the row and the nudge, one hop further
                  * in. The documents it names are left out: {@link documentChanged} says those, once
                  * their updates are here. A frame that named nothing else is not forwarded at all.
                  */
@@ -890,7 +890,7 @@ export class SyncGateway {
         }
 
         /*
-         * The files those containers hold (ADR 0140). Taken here and **not** forwarded: a listing is
+         * The files those containers hold (ADR 0103). Taken here and **not** forwarded: a listing is
          * for the copy, and a window that wanted one would ask the proxy, which answers it out of what
          * this just wrote down.
          */
@@ -929,12 +929,12 @@ export class SyncGateway {
                 this.toWindowsOnceRefreshed(["shares"], raw);
                 return;
             }
-            // Behind the row it is about, which may still be on its way into the copy (ADR 0148, 0219).
+            // Behind the row it is about, which may still be on its way into the copy (ADR 0103, 0135).
             this.toWindowsInOrder(raw);
             return;
         }
 
-        // The registry moved, and with it the container types (ADR 0220).
+        // The registry moved, and with it the container types (ADR 0135).
         if (parsed.channel === "system" && parsed.type === "pluginChanged") {
             this.toWindowsOnceRefreshed(["plugins", "containerTypes"], raw);
             return;
@@ -951,11 +951,11 @@ export class SyncGateway {
     }
 
     /**
-     * **Passes a frame on once the launch reads it names are level in the copy** (ADR 0220), and once
+     * **Passes a frame on once the launch reads it names are level in the copy** (ADR 0135), and once
      * the batches ahead of it are applied.
      *
      * The copy answers those reads for the windows now, so a window told first would ask and be
-     * given the answer from before the change — the order ADR 0219 set for rows, for these four.
+     * given the answer from before the change — the order ADR 0135 set for rows, for these four.
      * Outside {@link applying} on purpose: the refresh is a round trip, and the rows behind this frame
      * have no reason to wait for it.
      */
@@ -965,7 +965,7 @@ export class SyncGateway {
     }
 
     /**
-     * **The check on every connection** (ADR 0220): what the launch reads say now, asked as "has this
+     * **The check on every connection** (ADR 0135): what the launch reads say now, asked as "has this
      * changed?", and a window told of each one that has.
      *
      * Nothing else would tell it. A change made while this machine was away was pushed to nobody,
@@ -1032,7 +1032,7 @@ export class SyncGateway {
             return;
         }
         /*
-         * A file, not a document (ADR 0140). It goes to the copy and no further: the windows read
+         * A file, not a document (ADR 0103). It goes to the copy and no further: the windows read
          * bytes through the proxy, from the store this is filling, and a megabyte relayed to four
          * windows that did not ask for it is four megabytes of nothing.
          */
@@ -1056,7 +1056,7 @@ export class SyncGateway {
      *
      * One frame, and the server decides what it means: a watermark is answered from the feed and
      * `0` from the ACL-scoped scan. It exists for the moment somebody turns "Everything" on while the
-     * app is already connected — the read path is asked for **once per connection** (ADR 0137), so
+     * app is already connected — the read path is asked for **once per connection** (ADR 0103), so
      * without this the files would arrive whenever the socket next happened to be rebuilt.
      *
      * Harmless to call at any time: every batch is an upsert keyed by id, which is the same property
@@ -1067,7 +1067,7 @@ export class SyncGateway {
     }
 
     /**
-     * Asks the server for the copy, from where it stands (ADR 0137).
+     * Asks the server for the copy, from where it stands (ADR 0103).
      *
      * One frame, and the server decides what it means: a watermark is answered from the feed and `0`
      * from the ACL-scoped scan. An installation with no copy asks for nothing.
@@ -1082,7 +1082,7 @@ export class SyncGateway {
                 channel: "sync",
                 type: "containersSince",
                 since: copy.since(),
-                // And what those containers hold (ADR 0140). Only this peer asks for the bytes: a
+                // And what those containers hold (ADR 0103). Only this peer asks for the bytes: a
                 // browser tab has a server and fetches a file when it draws one.
                 ...(this.options.blobs && { blobs: true })
             })
@@ -1090,7 +1090,7 @@ export class SyncGateway {
     }
 
     /**
-     * Asks the server for the bytes of some files (ADR 0140).
+     * Asks the server for the bytes of some files (ADR 0103).
      *
      * Answers false when there is no server, which is the whole of the error handling this needs: the
      * copy puts what it asked for back on its queue and the next welcome sends the listings again.

@@ -16,7 +16,7 @@ import { restore } from "../src/sync/restore.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * The copy as something to survive on (ADR 0045, ADR 0120).
+ * The copy as something to survive on (ADR 0045).
  *
  * Not a trash can — a deletion on the server is a deletion here — but the two things the "everything"
  * setting is actually for: a server that is down for days, and a server that is not coming back.
@@ -229,7 +229,7 @@ describe("writing a snapshot", () => {
     });
 
     /**
-     * ADR 0120. A wiki with no address is a row, not a wiki — and every one of these was dropped by a
+     * ADR 0045. A wiki with no address is a row, not a wiki — and every one of these was dropped by a
      * writer that kept six fields.
      */
     it("keeps what a container is for, not only what it is called", async () => {
@@ -531,7 +531,7 @@ describe("restoring into a fresh installation", () => {
         expect(adopted).toContain(pageId);
     });
 
-    /** ADR 0120: a container is restored as what it is. */
+    /** ADR 0045: a container is restored as what it is. */
     it("sends the configuration, the link and the colour with the container", async () => {
         await push(await snapshots.containers());
 
@@ -636,7 +636,7 @@ describe("restoring into a fresh installation", () => {
     });
 
     /**
-     * The write budget is a minute long and an instance is bigger than a minute (ADR 0120). This used
+     * The write budget is a minute long and an instance is bigger than a minute (ADR 0045). This used
      * to be counted as a failure, which made a restore stop at the limit **for ever**: the next
      * attempt spent the same budget being told the first six hundred were already there.
      */
@@ -672,7 +672,7 @@ describe("restoring into a fresh installation", () => {
     });
 
     /**
-     * A copy holds what the account could read, and ownership follows the tree (ADR 0116) — so what
+     * A copy holds what the account could read, and ownership follows the tree (ADR 0112) — so what
      * somebody shared is now this person's. Counted and reported rather than discovered later.
      */
     it("says how much of what it pushed belonged to somebody else", async () => {

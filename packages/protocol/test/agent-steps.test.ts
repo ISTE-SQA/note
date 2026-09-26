@@ -12,7 +12,7 @@ import { chatNodeSchema, chatTranscriptSchema } from "../src/agent.js";
  * `z.array(chatStepSchema)` one unknown `kind` in a rail did exactly that.
  *
  * It is a forward-compatibility test rather than a historical one. `settled` (ADR 0074, withdrawn by
- * ADR 0091) is the row that made this concrete and is gone from the union as of 2026-09-05; the
+ * ADR 0035) is the row that made this concrete and is gone from the union as of 2026-09-05; the
  * kinds that will exercise it are the ones added after this file was written, arriving at a desktop
  * app on a cached shell or a browser that has not reloaded.
  */
@@ -54,7 +54,7 @@ describe("a node's steps", () => {
     });
 
     it("drops a withdrawn settled row rather than the turn that carries it", () => {
-        // Exactly what a chat written between ADR 0074 and ADR 0091 holds.
+        // Exactly what a chat written between ADR 0074 and ADR 0035 holds.
         const parsed = chatNodeSchema.safeParse(
             node([
                 { kind: "tool", callId: "c1", tool: "create_container", summary: "created “Q3”" },

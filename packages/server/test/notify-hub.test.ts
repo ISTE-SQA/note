@@ -164,7 +164,7 @@ describe("the notify hub", () => {
     });
 
     /**
-     * A launch read that moved (ADR 0220). A saved workspace is written on a debounce while somebody
+     * A launch read that moved (ADR 0135). A saved workspace is written on a debounce while somebody
      * drags a splitter, so a frame per write would be a re-read per write in every window they have
      * open. One frame, after the burst, to all of them and to the other instances.
      */

@@ -42,7 +42,7 @@ const props = defineProps<{
      * that search everything. What the hit's {@link HitLocation} is worked out relative to.
      */
     scope?: string;
-    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
+    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0059). */
     claimed?: boolean;
     /** What was searched for, handed to the row so it can mark the words in what it draws. */
     query?: string;
@@ -51,7 +51,7 @@ const props = defineProps<{
 const host = useTemplateRef<HTMLElement>("host");
 
 /**
- * Where the hit is, relative to where the reader is standing (ADR 0064).
+ * Where the hit is, relative to where the reader is standing (ADR 0059).
  *
  * Worked out **here** rather than in the plugin's row, because it takes two things a plugin does not
  * have: what this list is scoped to, and which container types capture a subtree. A row that built a
@@ -101,7 +101,7 @@ function mount(): void {
     point.classList.toggle("dark", theme.value === "dark");
     shadow.append(point);
 
-    // `teleportTo`, for the same reason `ContainerHost` sets it (ADR 0026): a `@note/ui` tooltip or
+    // `teleportTo`, for the same reason `ContainerHost` sets it (ADR 0004): a `@note/ui` tooltip or
     // popover in a row would otherwise portal into `body`, outside the sheet adopted above.
     const instance = createApp({
         name: "SearchHitBoundary",

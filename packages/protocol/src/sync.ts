@@ -14,7 +14,7 @@ import { containerSchema, permissionLevels } from "./containers.js";
  */
 
 /**
- * Which of a container's documents a `sync` frame is about (ADR 0040).
+ * Which of a container's documents a `sync` frame is about (ADR 0003).
  *
  * `content` is the container's own document — the text, the cells, the drawing — and is what every
  * frame meant before there was a second kind. `tree` is the containment structure governed by an ACL
@@ -47,13 +47,13 @@ export const syncUnsubscribeSchema = z.object({
 });
 
 /**
- * **Send me the containers I do not have** (ADR 0137).
+ * **Send me the containers I do not have** (ADR 0103).
  *
  * The whole read path for containers, asked once per connection rather than per view. The client
  * says where it stands and the server pushes until it is level; after that the same `containers`
  * frames keep arriving as things change, with nothing further asked for.
  *
- * `since: 0` means "I hold nothing", and the server answers it from the ACL-scoped scan (ADR 0136)
+ * `since: 0` means "I hold nothing", and the server answers it from the ACL-scoped scan (ADR 0103)
  * rather than from the change feed — the two are different questions and only the server is in a
  * position to know which one this is. Anything else is a watermark and is answered from the feed.
  *
@@ -66,7 +66,7 @@ export const syncContainersSinceSchema = z.object({
     type: z.literal("containersSince"),
     since: z.number().int().min(0),
     /**
-     * **And the files, please** (ADR 0140).
+     * **And the files, please** (ADR 0103).
      *
      * Asked for by the peer that keeps an offline copy and by nothing else. A browser tab wants a
      * container's bytes when it draws one and not a moment before — it has a server, and an `<img>`
@@ -141,7 +141,7 @@ export const presenceLeftSchema = z.object({
 });
 
 /**
- * A batch of containers, pushed (ADR 0137).
+ * A batch of containers, pushed (ADR 0103).
  *
  * The answer to {@link syncContainersSinceSchema}, and then every later change, in the same shape —
  * which is the point: a client applies one kind of frame and never has to know whether a row arrived
@@ -161,7 +161,7 @@ export const syncContainersSchema = z.object({
     rows: z.array(containerSchema),
     /**
      * Containers that no longer exist — ids only, and **not** permission-filtered, because there is
-     * no row left to check one against (ADR 0125). Always empty on a first copy: nothing that was
+     * no row left to check one against (ADR 0103). Always empty on a first copy: nothing that was
      * destroyed is part of "everything there is".
      */
     removed: z.array(idSchema),
@@ -175,10 +175,10 @@ export const syncContainersSchema = z.object({
      * Optional so that an app built before it parses the frame unchanged, and absent when empty.
      */
     unreadable: z.array(idSchema).optional(),
-    /** Documents whose content moved, so a peer knows which snapshots to ask for (ADR 0124). */
+    /** Documents whose content moved, so a peer knows which snapshots to ask for (ADR 0103). */
     documents: z.array(z.object({ containerId: idSchema, kind: z.enum(["content", "tree"]) })),
     /**
-     * Which of these containers embed which others (ADR 0142) — **always empty since ADR 0170**, which
+     * Which of these containers embed which others — **always empty** since ADR 0135
      * took away the only reader. Kept on the wire because installed desktop apps parse frames with a
      * schema that requires it.
      */
@@ -189,7 +189,7 @@ export const syncContainersSchema = z.object({
      *
      * On a first copy this is the clock as it stood **before** the scan began, repeated on every
      * batch, so that anything which changes during the copy is delivered again by the feed rather
-     * than falling in the gap (ADR 0136).
+     * than falling in the gap (ADR 0103).
      */
     watermark: z.number().int(),
     /**
@@ -224,7 +224,7 @@ export const syncContainersSchema = z.object({
 });
 
 /**
- * **Which files these containers hold** (ADR 0140).
+ * **Which files these containers hold** (ADR 0103).
  *
  * Sent only to a peer that asked for them in {@link syncContainersSinceSchema}, and sent as the rows
  * go out — the same batches, one frame behind — so a copy learns what a container references at the
@@ -253,7 +253,7 @@ export const syncBlobsSchema = z.object({
 });
 
 /**
- * **Send me these bytes** (ADR 0140).
+ * **Send me these bytes** (ADR 0103).
  *
  * The other half of {@link syncBlobsSchema}, and the reason the push does not simply send everything:
  * what a copy is missing is a fact only the copy has. Bounded by the client — it asks for a few at a
@@ -288,7 +288,7 @@ export const syncBlobMissingSchema = z.object({
 /**
  * Structural changes the sidebar must reflect without polling.
  *
- * **Superseded in practice by {@link syncContainersSchema}** (ADR 0137) and kept because a shell
+ * **Superseded in practice by {@link syncContainersSchema}** (ADR 0103) and kept because a shell
  * older than the server still listens for it. It says only that *something* about a container
  * changed, so every receiver answered it by asking the server what — three separate reaction sites
  * in the shell, each with its own debouncer, each re-fetching. The push carries the row instead.

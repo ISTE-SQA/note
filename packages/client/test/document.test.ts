@@ -167,7 +167,7 @@ describe("reference counting", () => {
     });
 
     /**
-     * **A view being rebuilt is not a document being closed** (ADR 0205).
+     * **A view being rebuilt is not a document being closed** (ADR 0084).
      *
      * Splitting a pane, dragging a tab to another column and opening the assistant beside a document
      * all tear the view down and put an identical one up in the same breath. Releasing the document
@@ -346,7 +346,7 @@ describe("remote updates", () => {
  * **Whose write is arriving** — the one thing this store says about an update beyond its bytes.
  *
  * An editor may let a person take back an edit the assistant wrote into a document they have open
- * (ADR 0204), and the provenance cannot come from the CRDT: Loro raises an imported change with an
+ * (ADR 0084), and the provenance cannot come from the CRDT: Loro raises an imported change with an
  * empty origin and no argument to `import` would fill one in. So it comes from the frame, and this is
  * where the two meet. The assertions are what an editor sees *while the change is landing*, because
  * that is the only moment the answer exists.

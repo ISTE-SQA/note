@@ -23,7 +23,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
  * window edges, with a hard-coded `height = 168` standing in for a measurement it could not take, so a
  * card whose person had a status line wrapped past the fold. floating-ui measures the real box and
  * flips it. The popover is portaled to the plugin's own root by the platform (`ConfigProvider
- * teleportTo`, ADR 0026), so the transcript's scroller still cannot clip it.
+ * teleportTo`, ADR 0004), so the transcript's scroller still cannot clip it.
  */
 const props = defineProps<{
     ctx: ContainerContext;
@@ -66,7 +66,7 @@ onMounted(async () => {
 });
 
 function open(): void {
-    // `exact` (ADR 0087): a person is not a place the chat client navigates to — its `reveal` says so
+    // `exact` (ADR 0028): a person is not a place the chat client navigates to — its `reveal` says so
     // — and without this the click would put the client up first and the person's page beside it.
     props.ctx.ui.open(props.containerId, { exact: true });
     emit("close");

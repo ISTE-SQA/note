@@ -61,7 +61,7 @@ const configSchema = z
             .min(60)
             .default(24 * 3600),
         /**
-         * Whether this instance **writes** compressed objects (ADR 0181) — the compaction sweep and
+         * Whether this instance **writes** compressed objects (ADR 0005) — the compaction sweep and
          * the inline compression in `BlobService.store` alike.
          *
          * **Off by default, and the reason is a rolling deploy.** A server from before this existed
@@ -94,7 +94,7 @@ const configSchema = z
         TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
         /**
          * How long a change is left alone before the change feed will let a watermark past it
-         * (ADR 0125).
+         * (ADR 0103).
          *
          * The clock is a sequence, and a sequence has gaps that can commit out of order: a
          * transaction can take `rev = 100` and commit after one that took 101, so a reader that
@@ -281,7 +281,7 @@ const configSchema = z
          * installed is a few hundred chunks, so the old number was a couple of page loads — which
          * held for a browser and not for the two callers that fetch *whole* bundles: the end-to-end
          * suite, eight cold contexts through one address, and the desktop app's plugin-asset pass
-         * (ADR 0105), which copies every file of every plugin so that what has been copied can also
+         * (ADR 0102), which copies every file of every plugin so that what has been copied can also
          * be opened. Both hit it, and both look like something else when they do — plugin views that
          * never mount, in whichever spec happened to be loading when the minute filled.
          *

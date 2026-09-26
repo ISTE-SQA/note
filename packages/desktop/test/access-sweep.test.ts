@@ -3,7 +3,7 @@ import { createLogger } from "../src/logger.js";
 import { AccessSweep } from "../src/store/access-sweep.js";
 
 /**
- * The reconnect's access sweep (M7's offline half, the 2026-09-17 review; ADR 0195).
+ * The reconnect's access sweep (M7's offline half, the 2026-09-17 review; ADR 0103).
  *
  * A revoke or a move made while this machine was closed is pushed to nobody: the feed reports only
  * what was destroyed, and a revoke destroys nothing. So a welcome asks — once per connection, and not

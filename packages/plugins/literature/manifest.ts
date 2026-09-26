@@ -103,11 +103,11 @@ export const manifest = {
             // Both halves of a placement have to agree, and these two do.
             creatableIn: ["directory", "literature-library"],
             // The PDF, the supplementary material, the scan of a page — and one `document`, which is
-            // the comment (ADR 0024): what *we* think about this source, as a page that can hold an
+            // the comment (ADR 0021): what *we* think about this source, as a page that can hold an
             // embed, as opposed to BibTeX's `note` field, which goes out in the `.bib` file.
             contains: ["file", "document"],
             structural: false,
-            // Its BibTeX is written by the service (ADR 0171), with the `toBibtex` the page uses.
+            // Its BibTeX is written by the service (ADR 0006), with the `toBibtex` the page uses.
             exports: [{ from: "service", mimeType: "application/x-bibtex" }],
             // Cited from the document that is about it — this is the type referencing exists for.
             referencable: true,

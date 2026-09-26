@@ -74,11 +74,11 @@ import type { NotificationService } from "../shell/notifications.js";
  * ### Authority
  *
  * Every operation runs as the workflow's **owner**, through the same registry as the agent's
- * (ADR 0035) — and the gate is asked at a different **time** (ADR 0091). A step somebody dropped on
+ * — and the gate is asked at a different **time** (ADR 0035). A step somebody dropped on
  * the canvas, named, wired up and switched on is an operation approved in advance: `read`, `write`
  * and `confirm` all run, and `never` is refused. An `agent` node is the opposite case and keeps the
  * strict rule, because nobody wrote down in advance what it would call: `scope.ts` refuses `confirm`
- * outright rather than asking (ADR 0055).
+ * outright rather than asking (ADR 0037).
  *
  * The one thing that still stops a run on a person is the **`ask` node**, which is somebody having
  * drawn "put this to me" into the graph. See {@link WorkflowRunner.runAsk}.
@@ -94,7 +94,7 @@ const pullLimit = 8;
 const maxNodesPerRun = 500;
 
 /**
- * How many tool rounds one `agent` node may take (ADR 0055).
+ * How many tool rounds one `agent` node may take (ADR 0037).
  *
  * Four, where the chat's is six, and the difference is on purpose: a chat can be watched, interrupted
  * and told "answer now", and a workflow step has none of those. A node that has not finished in four
@@ -129,7 +129,7 @@ function agentSystemPrompt(task: string, scope: AgentScope, skills: string): str
         reach,
         "Do the task with the tools you have, then answer in one short paragraph.",
         "Say what you actually did — which things you changed, or that you changed nothing. Do not report success you did not have.",
-        // The index, for the same reason a chat gets it and rather more so (ADR 0093): this step has
+        // The index, for the same reason a chat gets it and rather more so (ADR 0057): this step has
         // no conversation to work it out in, no person to ask, and a fixed number of rounds to spend.
         // A page read in round one is cheaper here than anywhere else in the product.
         skills,
@@ -140,7 +140,7 @@ function agentSystemPrompt(task: string, scope: AgentScope, skills: string): str
 }
 
 /**
- * Whether anything is wired to a node's `failed` port (ADR 0166) — which is what turns its failure
+ * Whether anything is wired to a node's `failed` port (ADR 0149) — which is what turns its failure
  * from the end of the run into a path the run carries on down.
  */
 function failureIsWired(planned: Plan, nodeId: string): boolean {
@@ -188,7 +188,7 @@ interface NodeOutcome {
     /**
      * Set when the node stopped to ask somebody. The run parks and resumes on the answer.
      *
-     * Only an `ask` node sets it, since ADR 0091. A `confirm`-class operation on an operate node used
+     * Only an `ask` node sets it, since ADR 0035. A `confirm`-class operation on an operate node used
      * to as well, and that was the thing that made a schedule unusable.
      */
     park?: { approvalId: string; question: string; tool: string; risk: Risk; args: Record<string, unknown> };
@@ -196,7 +196,7 @@ interface NodeOutcome {
 
 export class WorkflowRunner {
     /**
-     * How long a model step waits and how often it asks again (ADR 0166). A field rather than the
+     * How long a model step waits and how often it asks again (ADR 0149). A field rather than the
      * constant so that a test can make three attempts take milliseconds.
      */
     modelLimits: ModelStepLimits = modelStepLimits;
@@ -214,7 +214,7 @@ export class WorkflowRunner {
         const [templates, containerTypes] = await Promise.all([
             buildCatalogue(this.deps.operations.plugins, registry),
             // The same list the canvas plans against, so a placement the editor underlined in red is
-            // one this refuses too (ADR 0056). Two answers to that question is the failure the shared
+            // one this refuses too (ADR 0037). Two answers to that question is the failure the shared
             // planner exists to prevent.
             buildContainerTypes(this.deps.operations.types)
         ]);
@@ -377,7 +377,7 @@ export class WorkflowRunner {
             // An `ask` node that has already been put to the owner arrives here with its answer in
             // hand — read from the approval row, so a run parked before a restart is answerable after
             // one. A question that is still pending leaves `answered` undefined and the node parks
-            // again, which is what a question nobody has answered yet should do. Since ADR 0091 the
+            // again, which is what a question nobody has answered yet should do. Since ADR 0035 the
             // `ask` node is the only thing that reaches this.
             const answered =
                 existing?.state === "awaiting" && run.awaitingApprovalId
@@ -397,7 +397,7 @@ export class WorkflowRunner {
                 return;
             }
 
-            // A model step that failed for good fires `failed` with what went wrong (ADR 0166). It is
+            // A model step that failed for good fires `failed` with what went wrong (ADR 0149). It is
             // recorded whether or not anything is wired to it, so the history carries the sentence;
             // only a wire makes it a path rather than the end of the run.
             if (outcome.state === "error" && node.shape.outputs.some((port) => port.id === failedPort.id)) {
@@ -465,7 +465,7 @@ export class WorkflowRunner {
             let found = false;
             for (const wire of wires) {
                 const upstream = done.get(wire.from)?.state;
-                // A step that failed fired exactly one port — the one that says so (ADR 0166).
+                // A step that failed fired exactly one port — the one that says so (ADR 0149).
                 if (upstream !== "done" && !(upstream === "error" && wire.fromPort === failedPort.id)) {
                     continue;
                 }
@@ -578,7 +578,7 @@ export class WorkflowRunner {
     }
 
     /**
-     * A container named on the canvas (ADR 0056).
+     * A container named on the canvas (ADR 0037).
      *
      * It fetches, which is the whole reason this is a node with a `read` risk rather than a constant
      * substituted into the graph. Two things come of the fetch: the **title** is the one it has now
@@ -715,7 +715,7 @@ export class WorkflowRunner {
     }
 
     /**
-     * The agent node: a task, a bounded tool loop, and an authority the graph declared (ADR 0055).
+     * The agent node: a task, a bounded tool loop, and an authority the graph declared (ADR 0037).
      *
      * ### Why this is not `AgentRuntime`
      *
@@ -804,7 +804,7 @@ export class WorkflowRunner {
             /*
              * Asking again is safe while nothing has been done. A read-only agent can only have read;
              * a writing one that has called anything may have changed something, and a retry would
-             * change it twice — so its failure is reported, not repeated (ADR 0166).
+             * change it twice — so its failure is reported, not repeated (ADR 0149).
              */
             const repeatable = () => scope.authority === "read" || used.length === 0;
             let answer = "";
@@ -878,7 +878,7 @@ export class WorkflowRunner {
     }
 
     /**
-     * A model step, attempted up to `retryDelaysMs.length + 1` times (ADR 0166).
+     * A model step, attempted up to `retryDelaysMs.length + 1` times (ADR 0149).
      *
      * Each attempt has its own cap, `attemptMs`; inside it, `streamWatched` gives up on a model that
      * never starts or goes quiet. An attempt that **throws** is judged by `worthRetrying`; one that
@@ -977,9 +977,9 @@ export class WorkflowRunner {
     }
 
     /**
-     * One operation from the registry, named by the graph (ADR 0035, ADR 0091).
+     * One operation from the registry, named by the graph (ADR 0035).
      *
-     * **`confirm` does not ask here, and that is the whole of ADR 0091.** The class means "a person
+     * **`confirm` does not ask here, and that is the whole of ADR 0035.** The class means "a person
      * has to have decided this", and on an operate node a person did: they picked the operation out
      * of the catalogue, wired its arguments, gave the workflow a trigger and turned it on. Asking
      * again at three in the morning re-poses a question that was already answered on the canvas, to
@@ -990,7 +990,7 @@ export class WorkflowRunner {
      * of a call can be a fact about its arguments.
      *
      * The `agent` node is not this case and keeps the strict rule: nobody wrote down in advance what
-     * it would call, so `scope.ts` refuses `confirm` rather than asking (ADR 0055).
+     * it would call, so `scope.ts` refuses `confirm` rather than asking (ADR 0037).
      */
     private async runOperate(
         node: PlannedNode,
@@ -1079,7 +1079,7 @@ export class WorkflowRunner {
     }
 
     /**
-     * The one step that stops a run on a person, and the only one left (ADR 0091).
+     * The one step that stops a run on a person, and the only one left (ADR 0035).
      *
      * It asks because somebody drew "put this to me before carrying on" into the graph, which is a
      * different thing from the platform second-guessing an operation the same person picked out of
@@ -1123,7 +1123,7 @@ export class WorkflowRunner {
         // name the browser cannot resolve.
         const icon = typeof inputs.icon === "string" ? inputs.icon.trim().slice(0, 64) : "";
         const color = paletteColour(inputs.color);
-        // Sent as this workflow, so a mute on it silences this graph and no other (ADR 0167).
+        // Sent as this workflow, so a mute on it silences this graph and no other (ADR 0053).
         await this.deps.notifications.emit({
             userId: run.userId,
             workflowId: run.workflowId,

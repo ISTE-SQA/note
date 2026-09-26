@@ -44,7 +44,7 @@ import { showSplash, type Splash } from "./splash.js";
 import type { NativeNotificationRequest } from "./notifications.js";
 
 /**
- * The desktop app (ADR 0002, ADR 0039).
+ * The desktop app (ADR 0002).
  *
  * The order matters and is the whole of this file:
  *
@@ -123,7 +123,7 @@ let shuttingDown = false;
 /** Whether a window asked for during that teardown has already arranged a fresh start. */
 let relaunching = false;
 /**
- * Whether an installer is waiting for this process to go (ADR 0104).
+ * Whether an installer is waiting for this process to go (ADR 0101).
  *
  * It changes one decision, and the reasoning is worth keeping: the quit is normally held while the
  * copy is closed in order — the outbox, the documents this peer has not sent, the database — and the
@@ -220,7 +220,7 @@ async function start(): Promise<void> {
         // window opening the same container at once is not what a click asked for.
         onActivate: activateInShell
     });
-    // Every click on Windows, whether or not its toast is still an object here (ADR 0214). Registered
+    // Every click on Windows, whether or not its toast is still an object here (ADR 0210). Registered
     // once the handler has somewhere to go; a click that started the app is replayed to it.
     if (process.platform === "win32") {
         Notification.handleActivation((details) => {
@@ -291,7 +291,7 @@ async function start(): Promise<void> {
     openWindow();
 
     /*
-     * **The check runs behind the window** (ADR 0174).
+     * **The check runs behind the window** (ADR 0002).
      *
      * It was awaited before the window, so that the first paint was the newest shell rather than the
      * previous one replaced a second later. What that costs against a server that is merely slow is up
@@ -484,7 +484,7 @@ function primaryWindow(): BrowserWindow | undefined {
 }
 
 /**
- * A clicked notification, for the shell to open (ADR 0214).
+ * A clicked notification, for the shell to open (ADR 0210).
  *
  * Handed over only to a shell that has said it is listening: a click that started the app, or that
  * came while the window was loading or on the sign-in page, would otherwise be sent to a page with
@@ -633,7 +633,7 @@ function registerHandlers(): void {
      * tray. Closing the last window only hides it, so without this a person has no way from inside
      * the app to stop it. The flag is raised first for the same reason the install above raises it —
      * nothing may hide instead of closing on the way out. A downloaded update still installs on this
-     * quit (ADR 0104), exactly as it does on the tray's.
+     * quit (ADR 0101), exactly as it does on the tray's.
      */
     ipcMain.on("note:quit", () => {
         quitting = true;
@@ -703,7 +703,7 @@ function registerHandlers(): void {
      * Answers what happened rather than nothing: a shell that cannot tell "shown" from "this machine
      * has no notification service" has no way to fall back, and no way to say so in diagnostics.
      */
-    /** A shell starts listening for clicks, and takes the one that came before it could (ADR 0214). */
+    /** A shell starts listening for clicks, and takes the one that came before it could (ADR 0210). */
     ipcMain.handle("note:notification-subscribe", (event) => {
         const contents = event.sender;
         if (!listening.has(contents.id)) {
@@ -723,7 +723,7 @@ function registerHandlers(): void {
         listening.delete(event.sender.id);
     });
 
-    /** Read or dismissed, here or on another device: its toast comes down (ADR 0214). */
+    /** Read or dismissed, here or on another device: its toast comes down (ADR 0210). */
     ipcMain.handle("note:notify-close", (_event, value: unknown) => {
         const ids = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : null;
         notifications?.retract(ids);
@@ -803,7 +803,7 @@ function watchPower(): void {
 }
 
 /**
- * Windows ending the session — a shutdown, a restart, a log-off — **which is not a quit** (ADR 0215).
+ * Windows ending the session — a shutdown, a restart, a log-off — **which is not a quit** (ADR 0041).
  *
  * Electron emits neither `before-quit` nor `will-quit` for it, and Windows ends the process once
  * `session-end` has been handled. So the teardown on `will-quit` never ran at a shutdown, the database
@@ -902,7 +902,7 @@ app.on("will-quit", (event) => {
      * still held) and opens a window on an origin that is no longer listening, which is a blank page.
      * It was reported exactly so: "three Note processes remain, I have to quit again", and "a fully
      * blank screen when I open it again". Nothing is left to ask by this point, so nothing is asked.
-     * `exit` still emits `quit`, which is what installs a downloaded update (ADR 0104).
+     * `exit` still emits `quit`, which is what installs a downloaded update (ADR 0101).
      *
      * The deadline is not `unref`'d, for the same reason: it is the one thing that must still fire
      * when everything else in the process has stopped.
@@ -929,7 +929,7 @@ app.on("will-quit", (event) => {
 
 if (singleInstance) {
     if (process.platform === "win32") {
-        // Before ready, so it is the one registered for this run (ADR 0214). Left to Electron it is a
+        // Before ready, so it is the one registered for this run (ADR 0210). Left to Electron it is a
         // new random one per launch, and a toast from the last run, clicked in Action Center, names
         // a COM class nobody serves any more: Windows starts a second copy, which quits.
         try {

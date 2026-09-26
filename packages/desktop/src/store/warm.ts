@@ -25,7 +25,7 @@ import { sealedHeaderBytes, sealedSlotBytes } from "./sealed-fs.js";
  * and what is left is the operating system's cache, warm, under every read Postgres is about to make.
  *
  * Nothing here is sealed or unsealed: this reads the stored slots exactly as they sit on disk, and the
- * list is file names and block numbers, which are in the clear already (ADR 0182). A list that is
+ * list is file names and block numbers, which are in the clear already (ADR 0041). A list that is
  * wrong — a file Postgres has since recycled, a block beyond its end — costs a read that finds nothing.
  */
 

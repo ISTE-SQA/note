@@ -414,7 +414,7 @@ describe("re-lighting a mark", () => {
  * The wait that stands between "not yet" and "cannot".
  *
  * This exists because a `reveal` is asked its question *before* the view it belongs to has been laid
- * out (ADR 0087), and a view that answers from an unmeasured pane says "I cannot show that" about
+ * out (ADR 0028), and a view that answers from an unmeasured pane says "I cannot show that" about
  * something it is a frame away from showing — whereupon the shell opens the bare container the
  * capture rule exists to prevent. The cases below are the two halves of that: late is not the same as
  * absent, and absent still has to end.

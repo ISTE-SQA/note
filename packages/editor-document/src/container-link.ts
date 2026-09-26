@@ -16,7 +16,7 @@
  * Both renderers need it and they cannot share a file. `render/nodes.ts` imports Vue and two `.vue`
  * components; `editor/live-preview.ts` imports neither and must not start — it is the editor's hot
  * path, compiled into every plugin that has a composer. So the rule that decides what a `/c/` link
- * *is* lives here, with no imports at all, and both sides read it from one place (ADR 0177).
+ * *is* lives here, with no imports at all, and both sides read it from one place (ADR 0176).
  */
 const containerLink = /^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 

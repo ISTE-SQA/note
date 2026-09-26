@@ -184,7 +184,7 @@ export function tabCount(layout: Layout): number {
  * pane has focus, and whether a tab is still a preview all change as a person reads, and none of them
  * is a thing anybody means by "I have changed this workspace". A saved workspace that called itself
  * modified because somebody clicked a second tab would be asking to be saved all day, and a mark that
- * is always on says nothing (ADR 0019).
+ * is always on says nothing (ADR 0008).
  *
  * Node ids are compared, not just the shape: they survive a round trip through storage, and two
  * arrangements that differ only by identity are not something the shell can produce.
@@ -816,7 +816,7 @@ function repair(nodes: LayoutNode[]): void {
         // rescaling *that* takes a thousandth off the largest one — for ever, a little more each
         // time anything at all is done to the layout. Which is not a rendering problem (the sizes
         // are weights and are shared out again on the way to the screen) but a **saving** one: a
-        // saved workspace is marked as changed by comparing arrangements (ADR 0019), and sizes that
+        // saved workspace is marked as changed by comparing arrangements (ADR 0008), and sizes that
         // never stop moving mean a mark that never goes out.
         if (total <= 0 || Math.abs(total - 100) < 0.01) {
             continue;

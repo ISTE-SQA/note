@@ -51,12 +51,12 @@ const router = useRouter();
 /** Stops the reachability probe when this view goes away. See `state/probe.ts`. */
 let stopProbing: (() => void) | undefined;
 let stopWatchingServer: (() => void) | undefined;
-/** Clicks on the desktop app's native notifications (ADR 0151). Nothing at all in a browser. */
+/** Clicks on the desktop app's native notifications (ADR 0053). Nothing at all in a browser. */
 let stopWatchingNotifications: (() => void) | undefined;
 /** Notifications a workflow marked read-when-opened, read as they come on screen. */
 let stopReadingWhenOpened: (() => void) | undefined;
 let stopWatchingDownloads: (() => void) | undefined;
-/** The Android app's back button (ADR 0214). */
+/** The Android app's back button (ADR 0210). */
 let stopWatchingBack: (() => void) | undefined;
 
 onMounted(() => {

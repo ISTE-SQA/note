@@ -56,7 +56,7 @@ describe("the copy's two watermarks", () => {
 });
 
 /**
- * A live frame's watermark is not a position (L5, the 2026-09-17 review; ADR 0195).
+ * A live frame's watermark is not a position (L5, the 2026-09-17 review; ADR 0103).
  *
  * The server sends `watermark: 0, complete: true` on every announce, because an app built before
  * `live` existed reads both fields whatever the frame is. A receiver that did the same reset its mark

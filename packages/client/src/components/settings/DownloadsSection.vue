@@ -39,7 +39,7 @@ const icons: Record<ReleasePlatform, Component> = {
     "mac-x64": Apple,
     "mac-arm64": Apple,
     // The APK, which is a download and never an update: Android installs it, and a phone already
-    // holding an older one needs the same signing key or it refuses (ADR 0212).
+    // holding an older one needs the same signing key or it refuses (ADR 0101).
     android: Smartphone
 };
 
@@ -66,7 +66,7 @@ const version = ref<string | undefined>(undefined);
 /**
  * Whether the installer somebody would download is older than the shell they are looking at.
  *
- * The contract check exists so an old app refuses a new shell rather than breaking on it (ADR 0039),
+ * The contract check exists so an old app refuses a new shell rather than breaking on it (ADR 0002),
  * which is a correct failure and an opaque one. Saying it here, next to the download, turns it into
  * an instruction.
  */
@@ -108,7 +108,7 @@ async function act(action: "check" | "download" | "install"): Promise<void> {
 /**
  * One sentence per state, so the panel never shows a verb without a subject.
  *
- * Every one of these describes something happening on its own (ADR 0104). There is no state whose
+ * Every one of these describes something happening on its own (ADR 0101). There is no state whose
  * sentence asks for a click: `available` is momentary because the download starts itself, and `ready`
  * says when it will be installed rather than offering to install it. The panel is a report.
  */
@@ -196,7 +196,7 @@ onUnmounted(() => stop?.());
         <!--
             Desktop only: the same question the downloads answer, asked about this copy.
 
-            Nothing here is required. The app checks, downloads and installs on its own (ADR 0104), so
+            Nothing here is required. The app checks, downloads and installs on its own (ADR 0101), so
             this panel exists to say what it is doing and to offer the one thing impatience wants — not
             to install, which happens anyway, but to have it happen *now* instead of at the next close.
         -->

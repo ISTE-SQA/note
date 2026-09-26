@@ -173,7 +173,7 @@ class SyncBinding implements PluginValue {
     }
 
     /**
-     * Remembers an arriving write as something this page can take back — when it is one (ADR 0204).
+     * Remembers an arriving write as something this page can take back — when it is one (ADR 0084).
      *
      * The rule, and the whole of it: **the assistant's writes, into a container this window has open,
      * and nothing else.** A colleague typing, a mail mirror filling a message and another person's

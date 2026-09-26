@@ -542,7 +542,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **A section opens in the page it is part of** (ADR 0087).
+     * **A section opens in the page it is part of** (ADR 0028).
      *
      * A section, a code fence and a table are containers with ids and backlinks, and every one of them
      * is a *range of a document's markdown*. Following a reference to one used to give a read-only
@@ -805,7 +805,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **A word found in a cell is a hit on the page, and it takes you to the cell** (ADR 0087).
+     * **A word found in a cell is a hit on the page, and it takes you to the cell** (ADR 0028).
      *
      * Two halves of one gesture, and both of them were wrong. A table made on a page is a container
      * so that two people can edit one grid — not because anybody files it beside the page — and the
@@ -1317,7 +1317,7 @@ test.describe("the document editor", () => {
 
         await expect(cell.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
         // One drag, one outcome: nothing opened a tab behind it. And the card **left the page** — a
-        // block moves within one page and a cell of a table on it is that page (ADR 0082), so what is
+        // block moves within one page and a cell of a table on it is that page (ADR 0012), so what is
         // left up there is the table alone. It used to be two: the announcement that lets the source
         // go was disarmed by `dragend` a moment before it arrived, and every move was a copy.
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
@@ -1325,7 +1325,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **A card moves within a page**, whichever of its editors it starts and ends in (ADR 0082).
+     * **A card moves within a page**, whichever of its editors it starts and ends in (ADR 0012).
      *
      * The rule is one sentence — a block dropped somewhere else on the same page is moved, and one
      * dropped on a different page is embedded there and left alone — and the page in question has a
@@ -1553,7 +1553,7 @@ test.describe("the document editor", () => {
      * `posAtCoords` puts it there — the whole box, one answer, no second implementation of "where".
      *
      * The move is the other. `inputState.draggedContent` is private to the view that started the drag,
-     * so between two views CodeMirror can only copy; ADR 0079 gives the drag an id and has the editor
+     * so between two views CodeMirror can only copy; ADR 0012 gives the drag an id and has the editor
      * that takes it announce that id, so the one that lost the text deletes its range.
      *
      * Sampled **while the drag is in the air**, top to bottom of an empty cell, because the report was
@@ -1663,7 +1663,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * A markdown link to a container is drawn as the badge it names (ADR 0177).
+     * A markdown link to a container is drawn as the badge it names (ADR 0176).
      *
      * `[Trip plan](/c/019ff…)` reaches a page by every road that does not go through the editor's own
      * gestures — a URL pasted out of the address bar, a mirrored message whose embed left the building
@@ -1718,7 +1718,7 @@ test.describe("the document editor", () => {
      * The second half is a defect this found rather than caused: a bare URL is a lone `URL` node with
      * no label in front of it, `HIDDEN_MARKS` hid it like the tail of a `[label](url)`, and every bare
      * URL in every document was therefore an empty gap. `Bare https://example.com/x here.` drew as
-     * `Bare  here.` (ADR 0177).
+     * `Bare  here.` (ADR 0176).
      */
     test("draws a bare container URL as a badge, and a bare external URL as itself", async ({ page }) => {
         const stamp = Date.now();
@@ -1823,16 +1823,16 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **An embed asks for its container; it does not wait to be told about it** (ADR 0170).
+     * **An embed asks for its container; it does not wait to be told about it** (ADR 0135).
      *
      * `/table` creates a container and writes the embed for it into the document in the same
      * keystroke, and the two reach another window of the same account by different roads: the text on
      * the document's sync, the row on the change feed. When the text wins, the card is drawn about a
      * container this window has not been told about.
      *
-     * Under ADR 0141 that was answered out of the copy, so the honest answer to "is this shared with
+     * Under ADR 0135 that was answered out of the copy, so the honest answer to "is this shared with
      * me" was *no* — reported once, on mount, and left on screen until the tab was reloaded. This
-     * test asserted that refusal appeared and then cleared. ADR 0170 took the full copy away: a
+     * test asserted that refusal appeared and then cleared. ADR 0135 took the full copy away: a
      * container reached by id is fetched when somebody asks for it, so the card resolves over HTTP
      * and the refusal has no moment to exist in. Keeping the old assertion would have meant keeping
      * a placeholder alive to be asserted on.

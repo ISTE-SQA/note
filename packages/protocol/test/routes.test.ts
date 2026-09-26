@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { match, routes, url } from "../src/routes.js";
 
 /**
- * The catalogue's two functions (ADR 0108).
+ * The catalogue's two functions (ADR 0107).
  *
  * What the catalogue *says* is checked against a real server in
  * `packages/server/test/routes.integration.test.ts`. This is the smaller, faster half: that the URL a

@@ -2,7 +2,7 @@ import { hitLocation } from "@/components/search/location";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * Where a search hit is, said only as far as the reader does not already know it (ADR 0064).
+ * Where a search hit is, said only as far as the reader does not already know it (ADR 0059).
  *
  * The arithmetic behind one line of every result row, in all three lists. It is worth a unit test
  * because the whole point of it is that the *same* hit comes out differently in each of them, and
@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/state/container-types", () => ({
     // The one thing the real module is asked, and the reason this file mocks rather than seeds: the
-    // registry is a fetch, and which types capture a subtree (ADR 0060) is a fact about the plugins
+    // registry is a fetch, and which types capture a subtree (ADR 0028) is a fact about the plugins
     // installed on somebody's instance.
     capturesOpen: (type: string | undefined) => type === "chat-server"
 }));
@@ -54,7 +54,7 @@ describe("the location of a search hit", () => {
     });
 
     it("starts at the application a click would open, not at where that application is filed", () => {
-        // ADR 0060: a chat message opens the server. That the mirror sits under "Home / Work" is this
+        // ADR 0028: a chat message opens the server. That the mirror sits under "Home / Work" is this
         // instance's housekeeping, and is not where anybody said anything.
         const at = hitLocation({ containerId: "message", path });
         expect(at.entries.map((entry) => entry.title)).toEqual(["Rocket.Chat", "Channels", "backlog"]);

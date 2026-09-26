@@ -1,10 +1,10 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The agent's chat (Note.md §8.1, ADR 0049, ADR 0052).
+ * The agent's chat (Note.md §8.1, ADR 0009, ADR 0052).
  *
  * No `containerTypes`. `chat` is a **platform** type and has to be: the server creates the container,
- * a job runs the turn, every settled message is written into a document by a projection (ADR 0051),
+ * a job runs the turn, every settled message is written into a document by a projection (ADR 0009),
  * and `GET /containers/:id/text` answers from the transcript rows with no browser in sight. What was
  * never the platform's business is the *picture* of it — and the argument that kept it there ("the
  * agent's authority is the user's whole ACL, which no plugin may hold") is about the **runner**, not
@@ -22,9 +22,9 @@ import type { PluginManifestInput } from "@note/protocol";
  *   four weeks choosing a folder said "New chats go to …" and changed nothing, and the first chat made
  *   a second folder called Chats.
  *
- * Approvals **are** here now, for the ones that name a chat (ADR 0091). ADR 0035 gave them all to the
+ * Approvals **are** here now, for the ones that name a chat (ADR 0035). They were all given to the
  * shell because a workflow could raise one with no conversation anywhere near it; a graph's steps run
- * unattended since ADR 0091, so what is left asking is a tool call in a turn somebody is watching, and
+ * unattended, so what is left asking is a tool call in a turn somebody is watching, and
  * it is drawn on that turn's rail. Both halves are already declared above and neither is new reach:
  * the request rides the `agent` channel, the answer goes back on it, and `/api/agent/approvals` is
  * what a window that missed the push refetches. The shell keeps the dialog for a question with no

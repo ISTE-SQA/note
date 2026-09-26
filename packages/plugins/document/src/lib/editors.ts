@@ -21,7 +21,7 @@ export interface RevealableEditor {
 const editors = new WeakMap<ContainerContext, RevealableEditor>();
 
 /**
- * A selection asked for **before there was an editor to make it** (ADR 0087).
+ * A selection asked for **before there was an editor to make it** (ADR 0028).
  *
  * Capture opens the page and then asks it to go to a block, and those two are not simultaneous: the
  * tab appears, the shell registers the instance, and CodeMirror is mounted after that. So the first

@@ -37,7 +37,7 @@ const props = defineProps<{
 const session = computed(() => chatSession(props.chatId));
 
 /**
- * What this conversation has stopped to ask (ADR 0091), and which turn wears it.
+ * What this conversation has stopped to ask (ADR 0035), and which turn wears it.
  *
  * There is at most one turn in flight per chat, so the parked one is the turn that is `awaiting` —
  * a fact about the conversation rather than about a message, which is why it is decided here and
@@ -46,7 +46,7 @@ const session = computed(() => chatSession(props.chatId));
 const approvals = approvalsFor(() => props.chatId);
 
 /**
- * The documents the messages were written into (ADR 0051), read in one request for the whole
+ * The documents the messages were written into (ADR 0009), read in one request for the whole
  * conversation.
  *
  * The transcript renders the *page*, not the row it was written from, because the two come apart the

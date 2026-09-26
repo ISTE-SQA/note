@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
  * Which entry a search result is about (ADR 0059).
  *
  * The interesting case is the one that is not the hit itself: an appointment's notes are a **document
- * under it** (ADR 0024), so a search for something written in the notes finds the document — and the
+ * under it** (ADR 0021), so a search for something written in the notes finds the document — and the
  * place to go is the appointment, on the day it is on.
  */
 

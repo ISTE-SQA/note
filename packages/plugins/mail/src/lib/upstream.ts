@@ -147,7 +147,7 @@ export async function searchUpstream(
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
     /**
-     * **The scope, not the view's container** (ADR 0113).
+     * **The scope, not the view's container** (ADR 0059).
      *
      * The panel asks about the open folder before it asks about the account, and the door takes a
      * container id already — the service reads the mailbox out of it (`service/main.ts`), so this is
@@ -211,7 +211,7 @@ async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRe
  *
  * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id, and
  * opening it in a tab would put a mail on screen with no folder around it and no conversation above
- * it — which is the exact failure `openCapture` exists to prevent (ADR 0060), arrived at from
+ * it — which is the exact failure `openCapture` exists to prevent (ADR 0028), arrived at from
  * inside the client rather than from the palette. So the ancestry of what was just written is walked
  * and handed to the same navigator a local hit uses.
  *

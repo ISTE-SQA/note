@@ -18,11 +18,11 @@ import { dirname, join, relative, sep } from "node:path";
 import type { Sealer } from "./crypto.js";
 
 /**
- * The local database's disk, **sealed a block at a time** (ADR 0182).
+ * The local database's disk, **sealed a block at a time** (ADR 0041).
  *
  * ### Why this exists
  *
- * [ADR 0061](../../../../docs/adr/0061-the-local-index.md) put the copy's projection in PGlite and
+ * [ADR 0041](../../../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) put the copy's projection in PGlite and
  * kept the whole database **in memory**, checkpointed to disk as one sealed file, because a sealed
  * file is the only shape a value-sealing store can give a database it does not control. That bought
  * confidentiality and cost everything else: the datadir lives in the WebAssembly heap, so the app's
@@ -35,7 +35,7 @@ import type { Sealer } from "./crypto.js";
  * changed row**, every thirty seconds. On PGlite's own `NodeFS` the same database is 356 MB on disk
  * and flat in memory — and in plain text, which is the one thing that was never on offer.
  *
- * This is the third option the 0061 comment named and declined: a filesystem of our own that seals
+ * This is the third option ADR 0041 once named and declined: a filesystem of our own that seals
  * what it writes. Postgres reads and writes 8 KiB pages at page-aligned offsets, so a block cipher
  * per page is the natural unit and a page read costs one `pread` and one AES-GCM open — about four
  * microseconds against a disk read that is measured in tens.

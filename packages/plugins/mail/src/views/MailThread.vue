@@ -19,7 +19,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "
 /**
  * A conversation: its messages in the order they happened, and a composer under them.
  *
- * **A conversation of one is drawn as a mail** (ADR 0090). Every mirrored message is inside a thread
+ * **A conversation of one is drawn as a mail** (ADR 0027). Every mirrored message is inside a thread
  * now, including the receipt nobody will ever answer, so this is the view for most mail as well as
  * for a long exchange. The difference is one line of template: with a single message there is nothing
  * to collapse it *to*, so it is not collapsible and its header stops being a control. What is left is
@@ -123,7 +123,7 @@ const scrollEl = computed(
 );
 
 /**
- * Showing one message of this conversation, because somebody searched for it (ADR 0060).
+ * Showing one message of this conversation, because somebody searched for it (ADR 0028).
  *
  * A thread opens with its last message expanded and the rest as one line each, which is how a
  * conversation is read and exactly wrong for a hit in the third mail of eight: the words somebody
@@ -178,7 +178,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     try {
-        // One read, answered by this machine's copy where it holds the conversation (ADR 0219): a
+        // One read, answered by this machine's copy where it holds the conversation (ADR 0135): a
         // conversation already read opens at the speed of the disk rather than of the network.
         const children = await everyChild(props.ctx.containers, props.ctx.containerId);
         const rows = children
@@ -256,7 +256,7 @@ function started(draft: Container): void {
 }
 
 /**
- * The reply was thrown away. The conversation stays, because it is the mail (ADR 0090).
+ * The reply was thrown away. The conversation stays, because it is the mail (ADR 0027).
  *
  * This used to have to follow a thread that un-made itself when the reply that created it went. It
  * is now a redraw: one fewer composer at the foot of the pane, and the messages above it untouched.
@@ -304,7 +304,7 @@ onMounted(() => {
             return;
         }
         /*
-         * Text, not structure (ADR 0219). A draft's words are drawn here only as its preview; a mail's
+         * Text, not structure (ADR 0135). A draft's words are drawn here only as its preview; a mail's
          * are followed live by its own document (`MailBody`). Neither is a reason to list the
          * conversation again.
          */
@@ -410,7 +410,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                 of messages, not a stack of boxes. Unopened ones are a line each.
 
                 `collapsible` only when there is something to collapse *past*. A conversation of one is
-                a mail (ADR 0090), and a mail whose header folds it away to a single line — leaving an
+                a mail (ADR 0027), and a mail whose header folds it away to a single line — leaving an
                 empty pane with one row in it — is a control that can only ever make the view worse.
             -->
                 <MailEntry

@@ -2,7 +2,7 @@ import { CONTENTS_LIMIT, containerSchema, url, type Container } from "@note/prot
 import type { Logger } from "../logger.js";
 
 /**
- * A share changed, and what this copy holds beneath it is read again (ADR 0158).
+ * A share changed, and what this copy holds beneath it is read again (ADR 0103).
  *
  * ### The gap
  *
@@ -27,11 +27,11 @@ import type { Logger } from "../logger.js";
  *
  * ### What it forgets, and what it never does
  *
- * **A row the batch leaves out is forgotten** (ADR 0195). It did not use to be: absence was left to
+ * **A row the batch leaves out is forgotten** (ADR 0103). It did not use to be: absence was left to
  * the walk's share reconcile, which diffed share ids only, ran only in "Everything" and at most every
  * six hours — so a document moved out of a shared folder, or anything beneath a withdrawn share,
  * stayed readable offline for good. The batch read answers what this reader may read and leaves out
- * the rest without saying why (ADR 0146), so for an id this copy holds, left out *is* the refusal.
+ * the rest without saying why (ADR 0132), so for an id this copy holds, left out *is* the refusal.
  *
  * **Only a successful answer is one.** A request that throws, a `peek` with no server or no bearer,
  * a status other than 200, or a body that does not parse says nothing about who may read what, and
@@ -93,7 +93,7 @@ export class PermissionRefresh {
     }
 
     /**
-     * The server says this reader may no longer read these containers (ADR 0195).
+     * The server says this reader may no longer read these containers (ADR 0103).
      *
      * Each is forgotten now — the server said so, and nothing about it can come back — but only after
      * its subtree has been read out of the copy, because forgetting the row first would cut the parent

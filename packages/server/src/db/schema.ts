@@ -304,7 +304,7 @@ export const containers = pgTable(
          *
          * The two above are this instance's own and stay that way: `updated_at` is what the search
          * sweep detects staleness with, what a cache key is built from and what somebody debugging a
-         * mirror reads, and ADR 0124 already said what it is for — *"`container.updated_at` exists
+         * mirror reads, and ADR 0103 already said what it is for — *"`container.updated_at` exists
          * and is for people; this is for readers"*. Backdating it would have cost all three to answer
          * one question.
          *
@@ -341,7 +341,7 @@ export const containers = pgTable(
          */
         deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "set null" }),
         /**
-         * **The instance's clock, as this row last saw it** (ADR 0124).
+         * **The instance's clock, as this row last saw it** (ADR 0103).
          *
          * A single `bigint` drawn from `note_change_seq`, the sequence `crdt_update.seq` also draws
          * from — so one number orders every change this platform makes to a container or to a
@@ -361,7 +361,7 @@ export const containers = pgTable(
          * resolution. A sequence has neither problem.
          *
          * **What it cannot do is report a removal**, because a hard-deleted row is not there to have a
-         * `rev`. That is what {@link containerRemovals} is for (ADR 0125): the one thing a copy could
+         * `rev`. That is what {@link containerRemovals} is for (ADR 0103): the one thing a copy could
          * not learn from this number, written down beside it on the same clock.
          */
         rev: bigint("rev", { mode: "number" }).notNull().default(0)
@@ -418,7 +418,7 @@ export const containerReferences = pgTable(
 );
 
 /**
- * **What `container.rev` cannot say: that a container is gone** (ADR 0125).
+ * **What `container.rev` cannot say: that a container is gone** (ADR 0103).
  *
  * A feed over a table can only report rows that are in it. A hard-deleted container is not, so
  * "everything since watermark N" could never mention it, and for one release the copy compensated by
@@ -446,7 +446,7 @@ export const containerReferences = pgTable(
  * A share being revoked also takes a subtree out of somebody's view, and it is deliberately *not*
  * recorded here: it is not a removal, it is a change of who may see something, and the reader learns
  * it by comparing `/api/containers/shares` against what it holds — one request, and no row per person
- * per revocation for ever. ADR 0125 has the reasoning and the one case neither mechanism covers.
+ * per revocation for ever. ADR 0103 has the reasoning and the one case neither mechanism covers.
  */
 export const containerRemovals = pgTable(
     "container_removal",
@@ -461,7 +461,7 @@ export const containerRemovals = pgTable(
          * **Not a second clock, and not for reading back.** `rev` orders these; this exists so the
          * feed can tell a *settled* removal from one whose transaction may still be in flight, which
          * is the whole of what stops a watermark stepping over a removal nobody will mention again
-         * (ADR 0125). `container.updated_at` and `crdt_update.created_at` do the same job for the
+         * (ADR 0103). `container.updated_at` and `crdt_update.created_at` do the same job for the
          * other two sides; this table needed one of its own because the row it speaks for is gone.
          */
         createdAt
@@ -555,7 +555,7 @@ export const blobs = pgTable(
          */
         status: blobStatus("status").notNull().default("pending"),
         /**
-         * How the stored object is encoded (ADR 0181). `identity` is the file itself; `zstd` means the
+         * How the stored object is encoded (ADR 0005). `identity` is the file itself; `zstd` means the
          * object under {@link blobs.storageKey} is a zstd frame and every reader has to say so.
          *
          * Not a guess a reader may make from the bytes: the digest, the size and the quota all speak
@@ -788,7 +788,7 @@ export const searchDocuments = pgTable(
          * Stored rather than coalesced in the `where`, because these carry every date filter and the
          * wordless ranking, and an expression index is one more thing that has to be written the same
          * way in two databases — this index is generated for the desktop copy's PGlite as well
-         * (ADR 0061), and a query there that missed the index would scan the whole copy on somebody's
+         * (ADR 0041), and a query there that missed the index would scan the whole copy on somebody's
          * laptop.
          */
         shownCreatedAt: timestamp("shown_created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -798,7 +798,7 @@ export const searchDocuments = pgTable(
         index("search_document_tsv_idx").using("gin", table.tsv),
         /**
          * Trigrams over the title, for `word_similarity` — a search that found nothing exactly gets
-         * one look at what the reader might have meant (ADR 0067).
+         * one look at what the reader might have meant (ADR 0066).
          *
          * The title only. A trigram index over every body in the instance would be a large index over
          * text nobody is correcting the spelling of. `pg_trgm` is created by the same migration, and
@@ -822,7 +822,7 @@ export const searchDocuments = pgTable(
 /**
  * The text search configuration the generated column above is built with. Queries must match it.
  *
- * Re-exported rather than declared: it is shared with the desktop app's index (ADR 0061), and two
+ * Re-exported rather than declared: it is shared with the desktop app's index (ADR 0041), and two
  * databases answering the same question must name the same configuration.
  */
 export { searchTextConfig } from "@note/search-sql";
@@ -924,7 +924,7 @@ export const notifications = pgTable(
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
         /**
-         * `workflow:<id>` — the workflow that sent it (ADR 0167). With `kind`, the key a mute rule
+         * `workflow:<id>` — the workflow that sent it (ADR 0053). With `kind`, the key a mute rule
          * matches. Rows from before that say `shell` or a plugin id; nothing emits under either now.
          */
         source: text("source").notNull(),
@@ -938,7 +938,7 @@ export const notifications = pgTable(
         title: text("title").notNull(),
         body: text("body"),
         /**
-         * The glyph and its colour, as the emitter asked for them (ADR 0099). A lucide name and one
+         * The glyph and its colour, as the emitter asked for them (ADR 0053). A lucide name and one
          * of the eight palette names — the same pair a container carries, and stored the same way:
          * names rather than markup or hex, so both stay resolvable per theme and neither can put
          * anything into the DOM.
@@ -975,7 +975,7 @@ export const notifications = pgTable(
 );
 
 /**
- * Per-source, per-kind mute (§9). A source is one workflow (ADR 0167), and `kind = '*'` mutes
+ * Per-source, per-kind mute (§9). A source is one workflow (ADR 0053), and `kind = '*'` mutes
  * everything it sends — the switch the settings dialog offers.
  *
  * A muted emission is dropped rather than stored-and-hidden: the emitter is told it was accepted, and
@@ -1176,7 +1176,7 @@ export const agentGrants = pgTable(
 );
 
 /**
- * What the assistant has made in this conversation, with the person's consent (ADR 0094).
+ * What the assistant has made in this conversation, with the person's consent (ADR 0035).
  *
  * ADR 0035's `own` set, durable and per **chat** rather than per turn. It was a column on the turn,
  * and the turn is deleted when it settles — so "the folder you just told me to make" was a fact the
@@ -1210,7 +1210,7 @@ export const agentOwned = pgTable(
 export const chatTurnState = pgEnum("chat_turn_state", ["running", "awaiting", "done", "error", "aborted"]);
 
 /**
- * A turn in flight, durably (ADR 0049).
+ * A turn in flight, durably (ADR 0009).
  *
  * The transcript says what a turn *was*; this says what it is in the middle of, and it exists so that
  * a restart costs the round that was running rather than the whole answer. It is written **once per
@@ -1276,7 +1276,7 @@ export const chatTurns = pgTable(
         updatedAt
     },
     (table) => [
-        // One turn per chat (ADR 0049): the concurrency rule that used to be per user. A unique index
+        // One turn per chat (ADR 0009): the concurrency rule that used to be per user. A unique index
         // rather than a check in the hub, because two instances can accept two frames at once.
         uniqueIndex("chat_turn_chat_idx").on(table.chatId),
         index("chat_turn_user_idx").on(table.userId, table.startedAt)
@@ -1286,7 +1286,7 @@ export const chatTurns = pgTable(
 export const approvalState = pgEnum("approval_state", ["pending", "approved", "declined", "expired"]);
 
 /**
- * A question waiting for a person (ADR 0035, made durable by ADR 0049).
+ * A question waiting for a person (ADR 0035, made durable by ADR 0009).
  *
  * It was a `Map` of promises, which meant a deploy destroyed every question on every screen — and a
  * question that dies silently is worse than one that was never asked, because somebody is waiting for
@@ -1310,7 +1310,7 @@ export const agentApprovals = pgTable(
         risk: text("risk").notNull(),
         question: text("question").notNull(),
         args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
-        /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+        /** Whether yes also covers what goes inside what this call makes (ADR 0035). */
         grantsContents: boolean("grants_contents").notNull().default(false),
         state: approvalState("state").notNull().default("pending"),
         /** True when the person also said "stop asking about this here" (`write` only). */
@@ -1378,7 +1378,7 @@ export const containerSecrets = pgTable(
 export type ContainerSecretRow = typeof containerSecrets.$inferSelect;
 
 /**
- * What a mutation answered, remembered by the key the caller gave it (ADR 0043).
+ * What a mutation answered, remembered by the key the caller gave it (ADR 0042).
  *
  * This is what makes "sent exactly once" true rather than hoped for. The desktop app's outbox holds a
  * send that could not go out and retries it whenever there is a network; a retry that arrives after
@@ -1674,7 +1674,7 @@ export const instanceSettings = pgTable(
         /** Always 1. There is one instance and it has one set of settings. */
         id: integer("id").primaryKey().default(1),
         /**
-         * Whether a mirror may be asked what it has not fetched (ADR 0062, ADR 0065).
+         * Whether a mirror may be asked what it has not fetched (ADR 0062).
          *
          * `false` by default, in the column, so an instance that has never opened the settings dialog
          * reaches nobody. The row need not exist for that to hold — the service reads a missing row as

@@ -5,7 +5,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
 import { registerNest } from "../lib/nests";
 
 /**
- * **A test fixture, like the rest of this plugin.** This one is for capture (ADR 0087).
+ * **A test fixture, like the rest of this plugin.** This one is for capture (ADR 0028).
  *
  * A container type that declares `openCapture` is claiming to be an application over everything
  * beneath it: a hit inside its subtree opens *it*, and is then handed to its `reveal` to be shown in
@@ -18,7 +18,7 @@ import { registerNest } from "../lib/nests";
  * This is the smallest thing that makes those assertable. A nest holds probes, captures its subtree,
  * and says out loud which of them it was asked to show.
  *
- * **And since ADR 0087 it is a fixture for the other half too.** Capture stopped being a search rule
+ * **And since ADR 0028 it is a fixture for the other half too.** Capture stopped being a search rule
  * and became what *opening* means, so the two buttons beside each child are the two answers: `open`
  * goes through `ui.open` and is captured — no second tab, this nest is handed the child — and
  * `open exactly` is the escape hatch a plugin uses when it **is** the application and wants the
@@ -75,7 +75,7 @@ onMounted(async () => {
             <li v-for="child in children" :key="child.id" :data-child="child.id">
                 {{ child.title }}
                 <!-- Captured: an ancestor claims the subtree, so this opens *this* nest and hands it
-                     the child. Before ADR 0087 the same call put the probe in a tab of its own. -->
+                     the child. Before ADR 0028 the same call put the probe in a tab of its own. -->
                 <button type="button" data-testid="probe-nest-open" @click="ctx.ui.open(child.id)">open</button>
                 <!-- And the way out of it, for a caller that is the application itself. -->
                 <button

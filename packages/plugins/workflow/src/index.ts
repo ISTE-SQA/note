@@ -19,7 +19,7 @@ const workflow: ContainerTypeImpl = {
     type: "workflow",
 
     /**
-     * The middle of the canvas is the canvas's (ADR 0056).
+     * The middle of the canvas is the canvas's (ADR 0037).
      *
      * The flag is named for what a *document* does with a dropped container, and the question the
      * pane asks with it is the general one: does the view underneath want the body, or may a drop

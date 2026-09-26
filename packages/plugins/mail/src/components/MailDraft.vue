@@ -40,7 +40,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  *
  * **What a mail can show is written in; what it cannot is exported rather than dropped.** A table is a
  * `<table>` and a picture an `<img>`, so those types write themselves into the HTML body where they
- * stood, and nothing is rendered for them (ADR 0162). Any other embed is not text; on the way out the
+ * stood, and nothing is rendered for them (ADR 0025). Any other embed is not text; on the way out the
  * platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
  * the record of what was sent — and it is the container type's own best answer rather than a picture,
  * because this composer accepts every MIME type: an event leaves as an appointment, a file as itself,
@@ -105,7 +105,7 @@ const props = defineProps<{
  *
  * Discarding used to be able to take the *conversation* with it — a thread that existed only because
  * somebody had started a reply was un-made when the reply went — and the event carried the mail to go
- * to instead. Since ADR 0090 a conversation of one message is what a mail is, so throwing away a
+ * to instead. Since ADR 0027 a conversation of one message is what a mail is, so throwing away a
  * reply leaves the thread exactly where it was and there is nowhere else to be.
  */
 const emit = defineEmits<{ sent: []; discarded: [] }>();
@@ -129,7 +129,7 @@ const subjectField = ref(fields.value.subject);
 const showCc = ref(fields.value.cc.length > 0);
 
 // `within` the draft: a picture pasted into a reply is filed under it, and the page around it is the
-// conversation — so without this it wore the file's card, caption and path (ADR 0200).
+// conversation — so without this it wore the file's card, caption and path (ADR 0011).
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, { ...options, within: props.draft.id });
 
@@ -489,7 +489,7 @@ async function send(): Promise<void> {
         // send handler is given ids and fetches the bytes server-side rather than making this browser
         // upload a forwarded attachment twice (ADR 0010).
         // A table or a picture is written into the body where it stands, which needs no export at all;
-        // everything else is exported and attached (ADR 0162).
+        // everything else is exported and attached (ADR 0025).
         const outbound = await exportEmbeds(props.ctx, markdown, {
             storeIn: props.draft.id,
             accepts: ACCEPTS,
@@ -593,7 +593,7 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
 </script>
 
 <template>
-    <!-- The reservation is the content, not the bar (ADR 0017): the shell keeps one distance from
+    <!-- The reservation is the content, not the bar (ADR 0016): the shell keeps one distance from
          every reserved box, and measuring this one from the outside of the bar's padding would put
          the agent's button further from this composer than from the one next to it. -->
     <section

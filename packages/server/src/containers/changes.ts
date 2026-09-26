@@ -10,7 +10,7 @@ import { maxTreeDepth, type AclService } from "./acl.js";
 import { childCounts, toDto } from "./service.js";
 
 /**
- * What has changed on this instance since a watermark (ADR 0124, ADR 0125).
+ * What has changed on this instance since a watermark (ADR 0103).
  *
  * ### The clock
  *
@@ -27,7 +27,7 @@ import { childCounts, toDto } from "./service.js";
  *
  * ### Removals, which used to be the hole
  *
- * ADR 0124 shipped with a hole it named out loud: **a feed over a table cannot report a row that is
+ * ADR 0103 shipped with a hole it named out loud: **a feed over a table cannot report a row that is
  * not in it.** Soft deletes were fine — the row is still there with `deleted_at` set — but a hard
  * delete could only be discovered by enumerating what was left, so the copy walked the whole instance
  * once a day. That is O(n) for ever, on a platform whose premise is that most containers are kept
@@ -37,14 +37,14 @@ import { childCounts, toDto } from "./service.js";
  * `container_removal` closes it. Every hard delete on this instance goes through one transaction
  * ({@link ContainerService.purgeSubtree}) and that transaction now writes a tombstone per id on the
  * same clock. So this answer carries what changed **and** what went, and nothing has to be
- * rediscovered by enumeration. ADR 0125 has the reasoning and the two things it deliberately does not
+ * rediscovered by enumeration. ADR 0103 has the reasoning and the two things it deliberately does not
  * cover.
  *
  * **Removals are not ACL-filtered, and cannot be.** The row is gone; there is nothing left to check a
  * permission against. What is disclosed is an opaque id and the fact that it was destroyed — no
  * title, type, parent or content — to an account that is already told the instance's change *volume*
  * by the watermark it is handed. A reader acts only on ids it holds and ignores the rest. Scoping
- * these by owner or by root was considered and rejected in ADR 0125: it costs bytes in a table kept
+ * these by owner or by root was considered and rejected in ADR 0103: it costs bytes in a table kept
  * for ever, and it reopens the hole for anything that was shared.
  *
  * ### A sequence has gaps, and gaps can commit out of order
@@ -145,7 +145,7 @@ async function readableIds(tx: Executor, userId: string): Promise<string[]> {
      *
      * ### The dedupe, which containment being a tree does *not* make unnecessary
      *
-     * It is tempting to leave this out: one parent per container and no cycles (ADR 0040) means a
+     * It is tempting to leave this out: one parent per container and no cycles (ADR 0003) means a
      * descent cannot reach anything twice. That is true of the descent and false of the whole, because
      * **the seeds nest**. Own a folder and also own the document inside it — the ordinary case, since
      * everything you make is yours — and that document is both a seed and a descendant of one. The
@@ -370,7 +370,7 @@ export class ChangeFeed {
      * in {@link since} is doing the work anyway.
      */
     /**
-     * **Everything this account can read, one page at a time** (ADR 0136).
+     * **Everything this account can read, one page at a time** (ADR 0103).
      *
      * The half {@link since} is not, and cannot be made into. A feed is a scan over the instance's
      * clock with an ACL filter applied afterwards, which is exactly right for keeping a copy current
@@ -467,7 +467,7 @@ export class ChangeFeed {
              * frame and carries on, and the desktop walk ends only on a `null`. A short page is
              * therefore a page, not the end of one.
              */
-            // Always empty since ADR 0170: nothing reads the embed edges any more. Still sent, because
+            // Always empty since ADR 0135: nothing reads the embed edges any more. Still sent, because
             // installed desktop apps validate this response with a schema that requires the field.
             references: [],
             nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
@@ -495,7 +495,7 @@ export class ChangeFeed {
      * ### Why this is not per page
      *
      * The descent is cheap in the size of the *instance* and linear in the size of what **this**
-     * account can read, which is the right shape (ADR 0139) and still the wrong total: a copy is a
+     * account can read, which is the right shape (ADR 0103) and still the wrong total: a copy is a
      * page at a time, so deriving it per page makes a whole copy quadratic in the account's own size.
      * Measured against a million-container instance holding one account of 100,000: the descent is
      * 356 ms, and a copy at a thousand rows a page ran it a hundred times — **35.6 seconds** spent
@@ -580,7 +580,7 @@ export class ChangeFeed {
      *
      * A `moved` change can narrow what somebody reaches too, and deliberately does not come through
      * here: the filter covers it, moving a row is something people do all day, and dropping every
-     * copy set on each drag would trade a bounded amount of wasted reading for the descent ADR 0139
+     * copy set on each drag would trade a bounded amount of wasted reading for the descent ADR 0103
      * exists to keep rare.
      */
     forgetCopySets(): void {
@@ -683,7 +683,7 @@ const settleScan = 1000;
  *
  * Snake case and strings, because `db.execute` on a raw template has no column types for the driver to
  * parse against — the same reason the writes in this file carry an explicit `::timestamptz`. The whole
- * row is selected rather than four columns because the feed carries the DTO now (ADR 0134).
+ * row is selected rather than four columns because the feed carries the DTO now (ADR 0103).
  */
 /**
  * A container's own columns, as the database names them.

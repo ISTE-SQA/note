@@ -13,7 +13,7 @@ import { buildApp, type App } from "../src/http/app.js";
 import { LoroDoc } from "loro-crdt";
 
 /**
- * The containment tree as a CRDT (ADR 0040), against a real Postgres.
+ * The containment tree as a CRDT (ADR 0003), against a real Postgres.
  *
  * What is being checked is not "does a move work" — `containers.integration.test.ts` has done that
  * since Milestone 1 — but that the **document is the authority and the columns follow it**, in both

@@ -3,7 +3,7 @@ import type { ContainerContext, RevealTarget } from "@note/plugin-api";
 
 /**
  * Showing an entry somebody asked for from anywhere: `Ctrl+F`, the palette, an embedded chip, a
- * reference in a document (ADR 0059, ADR 0087).
+ * reference in a document (ADR 0059, ADR 0028).
  *
  * A calendar is the one type here whose search needs no provider of its own: its entries **are**
  * containers, so the platform's index already answers "what beneath you matches" better than
@@ -16,7 +16,7 @@ import type { ContainerContext, RevealTarget } from "@note/plugin-api";
  * makes a result *answer* the question rather than merely point at where the answer is kept.
  *
  * **And the manifest declares `openCapture`, which is what lets this be reached at all from
- * outside** (ADR 0060). This file used to name that flag as the thing preventing the same failure
+ * outside** (ADR 0028). This file used to name that flag as the thing preventing the same failure
  * "one level up" — in chat and in mail — without noticing that a calendar is the same shape: without
  * it, `reveal` only ever ran for a `Ctrl+F` inside the calendar, and every hit from the palette went
  * on opening the appointment alone.
@@ -50,7 +50,7 @@ export function registerCalendar(ctx: ContainerContext, calendar: RevealableCale
 /**
  * The entry a target is about, which is not always the container it names.
  *
- * A hit on the **notes** under an appointment (ADR 0024 — the prose of a record is a document under
+ * A hit on the **notes** under an appointment (ADR 0021 — the prose of a record is a document under
  * it) names the document, and the thing to go to is the appointment it hangs off. The ancestry the
  * server populates on every hit is walked from the inside out, so the nearest event wins.
  */

@@ -6,7 +6,7 @@ import { LoroDoc } from "loro-crdt";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * Going to the cell a search found (ADR 0059, ADR 0087).
+ * Going to the cell a search found (ADR 0059, ADR 0028).
  *
  * The interesting half is the one that has no locator. A hit from this table's own `Ctrl+F` says
  * which cell, because this plugin wrote it; a hit from the **platform's index** cannot, because there

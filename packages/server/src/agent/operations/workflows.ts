@@ -17,7 +17,7 @@ import type { WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
  * Two operations, because authoring anything has two halves — finding out what the parts are, and
  * putting them together — and because the first is a `read` and the second is a `write`.
  *
- * **Three, since ADR 0180.** `write_workflow` has said "read the workflow first if you are changing
+ * **Three, since ADR 0057.** `write_workflow` has said "read the workflow first if you are changing
  * one" since the day it was written, and until now there was nothing that could: a workflow's text
  * projection is its steps as prose (ADR 0036), which has the labels and none of the wiring, so a
  * caller that followed the instruction still rebuilt the graph out of a paraphrase and wrote the
@@ -307,7 +307,7 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
 /**
  * The arguments as a specification, with the shapes a model gets wrong turned into sentences.
  *
- * Exported for the test that feeds a skill's worked example through it (ADR 0093): an example is only
+ * Exported for the test that feeds a skill's worked example through it (ADR 0057): an example is only
  * worth shipping if it is the arguments this operation would actually accept, and checking it against
  * a second, similar conversion written in a test would check the wrong thing.
  */
@@ -375,7 +375,7 @@ const writtenAsAnExpression = (template: WorkflowNodeTemplate): boolean =>
     template.kind === "branch" || template.kind === "transform";
 
 /**
- * The expression language, for a caller who cannot see the panel that documents it (ADR 0180).
+ * The expression language, for a caller who cannot see the panel that documents it (ADR 0057).
  *
  * A `branch` and a `transform` are the two steps somebody has to *write* rather than configure, and
  * the language they are written in was reachable from one place: the properties panel on the canvas,

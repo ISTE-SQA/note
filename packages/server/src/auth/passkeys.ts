@@ -26,7 +26,7 @@ import type { Logger } from "../logger.js";
  * **The relying party is this deployment's public origin and nothing else.** WebAuthn binds a
  * credential to an origin; a credential made at `note.example.com` is invisible anywhere else, which
  * is the whole of its phishing resistance and is also why the desktop app cannot use these — its
- * shell is served from loopback (ADR 0039), so it is a different origin with a different RP ID. See
+ * shell is served from loopback (ADR 0002), so it is a different origin with a different RP ID. See
  * ADR 0068 for what it does instead.
  */
 

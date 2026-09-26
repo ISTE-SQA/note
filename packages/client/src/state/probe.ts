@@ -96,7 +96,7 @@ async function ask(): Promise<void> {
     asking = true;
     try {
         /*
-         * **`skipAuth`, because this is the request that has to get out** (ADR 0175).
+         * **`skipAuth`, because this is the request that has to get out** (ADR 0002).
          *
          * The comment above has always said this probe is unauthenticated, and until now it was not:
          * `ApiClient` puts the access token on everything, and offline that token is the placeholder

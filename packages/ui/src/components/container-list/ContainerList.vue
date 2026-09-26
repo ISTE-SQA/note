@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
  * one the platform draws for a structural container whose plugin has no view of its own are the same
  * question asked of different types; they were going to be two implementations of the same screen,
  * and the second would have started out looking like the first and stopped within a month. It lives
- * in `@note/ui` for the reason `schema-form` and `time` do (ADR 0026): the two places that draw it are
+ * in `@note/ui` for the reason `schema-form` and `time` do (ADR 0004): the two places that draw it are
  * the shell and a plugin inside a shadow root, and neither may import the other.
  *
  * **It holds no data.** Paging belongs to the caller — the shell reaches the platform through its

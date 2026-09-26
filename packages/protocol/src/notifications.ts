@@ -6,7 +6,7 @@ import { idSchema } from "./ids.js";
  * Notifications (Note.md §9). A workflow's `notify` step emits one; the platform persists it and fans
  * it out over the `notify` channel to the in-app centre.
  *
- * **That step is the only emitter, and nothing on the wire can emit** (ADR 0053, ADR 0167). There is
+ * **That step is the only emitter, and nothing on the wire can emit** (ADR 0053). There is
  * no `POST /api/notifications`: the runner calls the service in-process, so everything below is the
  * read side — the rows, the list, the mutes — and the frames that push them.
  */
@@ -14,7 +14,7 @@ import { idSchema } from "./ids.js";
 /**
  * The `source` of a notification a workflow sent: `workflow:<its container id>`.
  *
- * One source per workflow, so a mute is "stop this workflow interrupting me" (ADR 0167). The workflow
+ * One source per workflow, so a mute is "stop this workflow interrupting me" (ADR 0053). The workflow
  * is named rather than the run or the node: a run is gone by the time anybody reaches for a mute, and
  * a graph whose notify step is replaced by an identical one is still the same thing that was too loud.
  */
@@ -22,7 +22,7 @@ export function workflowNotificationSource(workflowId: string): string {
     return `workflow:${workflowId}`;
 }
 
-/** The workflow a source names, or `undefined` for a source that is not a workflow's (rows from before ADR 0167). */
+/** The workflow a source names, or `undefined` for a source that is not a workflow's (rows from before ADR 0053). */
 export function workflowIdOfSource(source: string): string | undefined {
     return source.startsWith("workflow:") ? source.slice("workflow:".length) || undefined : undefined;
 }
@@ -42,7 +42,7 @@ export const notificationSchema = z.object({
     id: idSchema,
     /**
      * Who sent it: `workflow:<id>` ({@link workflowNotificationSource}). Half of the mute key. A row
-     * stored before ADR 0167 says `shell` or a plugin id, and nothing emits under either any more.
+     * stored before ADR 0053 says `shell` or a plugin id, and nothing emits under either any more.
      */
     source: z.string().min(1).max(120),
     /** The emitter's own classification — `workflow.notify` for everything a workflow sends. The other half. */
@@ -124,7 +124,7 @@ export const notificationCountSchema = z.object({
 });
 
 /**
- * One mute rule. `kind: "*"` mutes a whole source, and since every source is one workflow (ADR 0167)
+ * One mute rule. `kind: "*"` mutes a whole source, and since every source is one workflow (ADR 0053)
  * that is the rule the settings dialog offers: "stop this workflow telling me things".
  */
 export const notificationMuteSchema = z.object({
@@ -137,7 +137,7 @@ export const notificationMutesSchema = z.object({
 });
 
 /**
- * A workflow that can put something in this person's centre: one they can read (ADR 0167). What the
+ * A workflow that can put something in this person's centre: one they can read (ADR 0053). What the
  * settings dialog lists a mute switch for.
  */
 export const notificationSourceSchema = z.object({

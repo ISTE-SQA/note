@@ -22,7 +22,7 @@ export const manifest = {
     },
     triggers: [],
     /**
-     * Putting a table on a page (ADR 0093).
+     * Putting a table on a page (ADR 0057).
      *
      * The one thing here that no operation's description can say, because it spans three of them: a
      * table is a container, and a container is not *on* a page until the page's markdown says so. A
@@ -74,7 +74,7 @@ then send back the whole thing with your change in it. Every cell is a string, i
             // **And in a table**, since ADR 0072: a cell is a page too, and a comparison inside a
             // cell of a comparison is a thing people write.
             //
-            // **And in a sent chat message** (ADR 0190): the message is the draft it was written in,
+            // **And in a sent chat message** (ADR 0025): the message is the draft it was written in,
             // and the table made in that draft moves under it. Not offered there — nobody makes a
             // table in something already said — only allowed, which is what the move needs.
             creatableIn: ["document", "mail-draft", "rocketchat-draft", "rocketchat-message", "table"],

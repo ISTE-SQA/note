@@ -23,7 +23,7 @@ import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * The questions the copy could never answer, asked of the copy (ADR 0061).
+ * The questions the copy could never answer, asked of the copy (ADR 0041).
  *
  * This is the suite that would have caught the bug the whole change is for, so every case below is
  * one the response cache is **structurally** unable to pass: the level is copied exactly once, by the
@@ -182,7 +182,7 @@ async function copyTheLevelAndDisconnect(): Promise<void> {
     await projection.flush();
     answering = false;
     // One request that has to find out, as the shell's probe does: a read the copy answers whole never
-    // goes to the network (ADR 0219), so until something does, this process has no reason to think the
+    // goes to the network (ADR 0135), so until something does, this process has no reason to think the
     // server has gone.
     await ask("/api/health");
 }
@@ -304,7 +304,7 @@ describe("a level copied once", () => {
 });
 
 /**
- * A file the copy holds in full (ADR 0140), asked for the way a viewer asks for it.
+ * A file the copy holds in full (ADR 0103), asked for the way a viewer asks for it.
  *
  * The bytes were never the hard part: the file push copies them and the walk covers for it, so a
  * machine set to "Everything" **had** the PDF. What it could not answer was the blob's own row —
@@ -316,7 +316,7 @@ describe("a level copied once", () => {
  * These are the three requests that view makes, in order, on a machine with no server.
  */
 /**
- * A tree read the window asks for copy-first, **with the server there** (ADR 0172). On a slow
+ * A tree read the window asks for copy-first, **with the server there** (ADR 0135). On a slow
  * connection a folder that waits for the server does not open, on a machine holding every row in it.
  */
 describe("a tree read asked for copy-first while connected", () => {
@@ -365,13 +365,13 @@ describe("a tree read asked for copy-first while connected", () => {
             headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
         });
 
-    it("answers the same read without the header from the copy too, and that is the answer (ADR 0219)", async () => {
+    it("answers the same read without the header from the copy too, and that is the answer (ADR 0135)", async () => {
         await copyTheLevel();
 
         const page = await mine(`/api/containers/${parent}/children?limit=200`);
         expect(page.status).toBe(200);
         // Not marked: a shell that did not ask copy-first has nothing to ask again, and the push keeps
-        // the copy level — a second read behind every answer is exactly what ADR 0219 removed.
+        // the copy level — a second read behind every answer is exactly what ADR 0135 removed.
         expect(page.headers.get(fromCopyHeader)).toBeNull();
         expect(page.headers.get(offlineHeader)).toBeNull();
         expect(((await page.json()) as { items: unknown[] }).items.length).toBeGreaterThan(0);

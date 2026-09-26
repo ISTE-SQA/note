@@ -40,7 +40,7 @@ import { toast } from "vue-sonner";
  * `preview` is VS Code's italic tab: a glance replaces the last glance, while anything the user asked
  * for by name stays. The sidebar passes `true`; a followed link does not.
  *
- * **And what opens is not always what was asked for** (ADR 0087). A type that declares `openCapture`
+ * **And what opens is not always what was asked for** (ADR 0028). A type that declares `openCapture`
  * is an application over everything beneath it, so opening a chat message opens the chat client with
  * that room and that message showing. That resolution happens here, once, for every door that leads
  * here — which is the whole reason it moved: it used to live in `openSearchHit`, where only a search
@@ -55,7 +55,7 @@ export interface OpenOptions {
     /** The tab whose subject has moved — see `OpenTabOptions.replace`. */
     replace?: string;
     /**
-     * **Open this container itself; let no ancestor capture it** (ADR 0087).
+     * **Open this container itself; let no ancestor capture it** (ADR 0028).
      *
      * For the two gestures where a person pointed at one specific container and said "that one": a
      * sidebar row, and a container dragged into a pane. Also for a plugin that *is* the application
@@ -68,7 +68,7 @@ export interface OpenOptions {
     exact?: boolean;
     /**
      * **The view the open came from**, when the caller is drawn inside one — an embed's caption or a
-     * reference badge passes its own view key (ADR 0157).
+     * reference badge passes its own view key (ADR 0028).
      *
      * Capture never resolves to a container already mounted along that key: the reader is looking at
      * it, and asking it to reveal a block of itself is a click that at best scrolls to where they
@@ -127,7 +127,7 @@ export async function openContainer(containerId: string, options: OpenOptions = 
     }
 
     /**
-     * **Capture** — what opens is the application, and this is what it is handed (ADR 0087).
+     * **Capture** — what opens is the application, and this is what it is handed (ADR 0028).
      *
      * After the link, because a link is a way to *reach* something and what it reaches is what gets
      * captured; before everything below, because from here on the subject of this call is the
@@ -192,7 +192,7 @@ export async function openContainer(containerId: string, options: OpenOptions = 
  * is likely already open in the workspace kept for chat, and opening a second client in whatever
  * workspace happened to be in front leaves the person with two copies and the wrong one showing.
  *
- * "Can show it" is the tab of the container itself, or of an ancestor that captures opens (ADR 0087):
+ * "Can show it" is the tab of the container itself, or of an ancestor that captures opens (ADR 0028):
  * the RocketChat server's tab shows any room and any message under it. The workspace in front is asked
  * first, then the others, most recently used first; within one, the container's own tab beats an
  * application over it.
@@ -258,7 +258,7 @@ async function tabShowing(
 
 /**
  * Asking a mounted instance to show a place inside itself, and opening the place itself if it will
- * not (ADR 0059, ADR 0087).
+ * not (ADR 0059, ADR 0028).
  *
  * **Ask the instance first.** A target may name a place *inside* the container this view is already
  * showing — the eleventh occurrence of a word in a document, a message in a room — and opening a tab
@@ -293,7 +293,7 @@ export async function revealIn(viewKey: string, target: RevealTarget): Promise<v
 /**
  * And then the last step, which the page cannot take: **the container the page embeds is asked too.**
  *
- * A page that captures shows a block of itself by scrolling to it (ADR 0087) — and a block that is a
+ * A page that captures shows a block of itself by scrolling to it (ADR 0028) — and a block that is a
  * container of its own knows things the page does not. A search for a word that lives in a table's
  * cell is the case this exists for: the document can find the `!embed[…]` line, and only the table
  * can find the cell. Before this the reader arrived at the card with the words still to look for by
@@ -320,7 +320,7 @@ async function revealInsideEmbed(hostKey: string, target: RevealTarget): Promise
 }
 
 /**
- * The application that should open instead of this container, and what to hand it (ADR 0087).
+ * The application that should open instead of this container, and what to hand it (ADR 0028).
  *
  * A type that declares `openCapture` is claiming to be an application over everything beneath it, so
  * anything in its subtree opens *it*. The walk is over the container's ancestry, root first.
@@ -338,7 +338,7 @@ async function revealInsideEmbed(hostKey: string, target: RevealTarget): Promise
  * An ancestry the ACL trimmed resolves to whatever is visible, which is the correct answer and not
  * always the expected one.
  *
- * **Two things are never captured** (ADR 0157):
+ * **Two things are never captured** (ADR 0028):
  *
  * - **A file.** Under a chat message, a mail or a page it is an attachment, and the application above
  *   it has nothing better to show than a card for it: the chat client's `reveal` declined after
@@ -376,7 +376,7 @@ async function capturedOpen(
     return { capture, target };
 }
 
-/** The platform's file type: opened as itself, never captured (ADR 0157). */
+/** The platform's file type: opened as itself, never captured (ADR 0028). */
 const fileType = "file";
 
 /**
@@ -416,7 +416,7 @@ function shownAlong(viewKey: string | undefined): Set<string> {
  * Opening a search hit, from any surface: the palette, the start page, a container's own panel.
  *
  * Everything about *where* this lands is {@link openContainer}'s, including capture — a hit is one
- * more programmatic open, and it stopped being the only one that resolved an application in ADR 0087.
+ * more programmatic open, and it stopped being the only one that resolved an application in ADR 0028.
  * What is left here is the two things only a search surface knows.
  *
  * **The hit is the reveal target.** It carries the locator that says where inside — this match, this

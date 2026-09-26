@@ -97,7 +97,7 @@ async function loadFiles(): Promise<void> {
 void loadFiles();
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
-    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
     if (event.change === "content") {
         return;
     }
@@ -465,7 +465,7 @@ async function applyBibtex(): Promise<void> {
                 </details>
 
                 <!-- What you actually came here to write: the reading notes, the argument with the paper,
-             the figure worth stealing. A page of its own (ADR 0024), so it can hold an embed. -->
+             the figure worth stealing. A page of its own (ADR 0021), so it can hold an embed. -->
                 <section class="flex max-w-[52rem] flex-col">
                     <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">Comment</h2>
                     <ProseField

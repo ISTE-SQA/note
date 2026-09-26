@@ -51,16 +51,16 @@ declare module "fastify" {
         aclService: AclService;
         crdtService: CrdtService;
         containerService: ContainerService;
-        /** Who a container is shared with, and the rules about who may change that (ADR 0116). */
+        /** Who a container is shared with, and the rules about who may change that (ADR 0112). */
         sharing: SharingService;
         treeService: TreeService;
         /** The trash, its listing and the sweep that ends it (ADR 0123). */
         trash: TrashService;
         /** What an account stores, by container type (ADR 0163). */
         storage: StorageService;
-        /** What changed since a watermark, over the instance's own clock (ADR 0124). */
+        /** What changed since a watermark, over the instance's own clock (ADR 0103). */
         changes: ChangeFeed;
-        /** Containers, pushed to open sockets (ADR 0137). */
+        /** Containers, pushed to open sockets (ADR 0103). */
         containerPush: ContainerPush;
         /** What is pushed to one person rather than to the readers of a container (Note.md §9). */
         notify: NotifyHub;
@@ -72,7 +72,7 @@ declare module "fastify" {
         documentProjection: DocumentProjection;
         textProjection: TextProjectionService;
         approvals: ApprovalService;
-        /** Turns in flight, and the job that carries them (ADR 0049). */
+        /** Turns in flight, and the job that carries them (ADR 0009). */
         agentTurns: AgentTurns;
         /** The document the assistant keeps what it was told to remember in (ADR 0050). */
         agentMemory: MemoryStore;

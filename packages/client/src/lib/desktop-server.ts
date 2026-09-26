@@ -10,7 +10,7 @@ import { ref, type Ref } from "vue";
  * twelve minutes. Reported as a pseudo-online mode, and the window had no way to know: everything it
  * could see was working.
  *
- * `undefined` means *this app cannot say* — a browser, or an app older than this shell (ADR 0039), or
+ * `undefined` means *this app cannot say* — a browser, or an app older than this shell (ADR 0002), or
  * an installation with no local copy, which forwards the socket and whose window socket therefore is
  * the answer. In all three the shell falls back to what it always read, which is right for each of
  * them and is why this is a tri-state rather than a boolean.

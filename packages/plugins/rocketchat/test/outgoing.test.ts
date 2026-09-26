@@ -12,7 +12,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
- * A message on its way (ADR 0190): what a draft says about its sending, and when a row that says
+ * A message on its way (ADR 0025): what a draft says about its sending, and when a row that says
  * "Sending…" has stopped being believable.
  *
  * The browser probe sends a table into a real RocketChat and watches the row become the message; what

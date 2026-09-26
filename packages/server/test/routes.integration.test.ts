@@ -6,9 +6,9 @@ import { buildApp, type App } from "../src/http/app.js";
 
 /**
  * The catalogue describes the platform, and this is what stops it describing a platform we no longer
- * have (ADR 0108).
+ * have (ADR 0107).
  *
- * ADR 0108 chose to **describe** the routes rather than generate them: the server keeps registering
+ * ADR 0107 chose to **describe** the routes rather than generate them: the server keeps registering
  * its own, with its own schemas, and `@note/protocol` says what they are. That trade is only sound
  * with this test under it — a description nothing checks is a comment, and a comment is what the
  * agreement between the shell, the copy and the platform has been made of until now, at a cost of

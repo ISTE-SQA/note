@@ -4,7 +4,7 @@
 -- message was sent, when a wiki page was last edited. Two on `search_document` for the resolved
 -- answer — `coalesce(source, ours)` — because every date filter and the wordless ranking read them
 -- and an expression index would have to be spelled identically in a second database (the desktop
--- copy's PGlite, ADR 0061).
+-- copy's PGlite, ADR 0041).
 --
 -- The backfill at the end is the reason this migration is not four lines. Every mirrored container
 -- already holds its source's date in `config`, put there by the plugin that wrote it and read by

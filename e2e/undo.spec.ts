@@ -290,7 +290,7 @@ test.describe("taking a change to the tree back", () => {
     });
 
     /**
-     * **What the assistant wrote into a document you are looking at** (ADR 0204).
+     * **What the assistant wrote into a document you are looking at** (ADR 0084).
      *
      * Not "undo the assistant's turn", which is a different and worse feature: this is one edit, into
      * one container this window has open, taken back by the same keystroke that takes back the
@@ -334,7 +334,7 @@ test.describe("taking a change to the tree back", () => {
         await expect(opened).toContainText(mine);
 
         // **Then the assistant, which puts the document in a column and rebuilds the view.** The
-        // order of steps survives that since ADR 0205; before it, everything above this line became
+        // order of steps survives that since ADR 0084; before it, everything above this line became
         // unreachable here and this test had to be written the other way round.
         await page.getByTestId("corner-agent").click();
         const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");

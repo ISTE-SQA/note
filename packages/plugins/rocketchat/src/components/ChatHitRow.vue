@@ -19,7 +19,7 @@ import { computed, shallowRef, watch } from "vue";
  * the two things somebody scanning chat results is actually reading by. **Who said it, and when.**
  *
  * That is the whole of what this adds, beside the line every row has: where the thing is, said only
- * as far as the reader does not already know it (ADR 0064). The face is the same face the transcript
+ * as far as the reader does not already know it (ADR 0059). The face is the same face the transcript
  * draws — the mirror's copy where there is one, initials in the mirror's own colours where there is
  * not — so a result list and the room it came from look like the same product.
  *
@@ -31,7 +31,7 @@ const props = defineProps<{
     hit: ContainerSearchHit;
     ctx: HitRowContext;
     /**
-     * Where the message was said, already relative to where the reader is standing (ADR 0064). The
+     * Where the message was said, already relative to where the reader is standing (ADR 0059). The
      * shell works it out; this row picks the two levels of it a person would say out loud.
      */
     location: HitLocation;
@@ -90,7 +90,7 @@ const avatarUrl = computed(() => {
 });
 
 /**
- * The room this view is showing, which the shell cannot know (ADR 0064).
+ * The room this view is showing, which the shell cannot know (ADR 0059).
  *
  * A chat server is **one container** holding every room, so a panel attached to it is scoped to the
  * whole server whether the reader is looking at `#backlog` or at the empty state. `selected` is the
@@ -126,13 +126,13 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
         <span class="flex min-w-0 flex-1 flex-col gap-[0.05rem]">
             <!--
                 Who, and where — and "where" shrinks to nothing as the reader gets closer to it
-                (ADR 0064), so the same row reads "Anna · Rocket.Chat / #backlog" in the palette and
+                (ADR 0059), so the same row reads "Anna · Rocket.Chat / #backlog" in the palette and
                 "Anna" inside the room. The time goes to the far edge, where every chat client puts it
                 and where it stops sitting between the two things being read together.
             -->
             <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
                 <MarkedText v-if="name" :text="markWords(name, words)" class="truncate font-semibold" />
-                <!-- Where it was said gives up its width first (ADR 0064): it is context beside a name
+                <!-- Where it was said gives up its width first (ADR 0059): it is context beside a name
                      that is the answer, so it ellipses rather than pushing the speaker out of a 340px
                      panel. -->
                 <MarkedText

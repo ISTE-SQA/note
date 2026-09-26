@@ -2,13 +2,13 @@ import { url, type Blob } from "@note/protocol";
 import type { Logger } from "../logger.js";
 
 /**
- * The receiving end of the file push (ADR 0140).
+ * The receiving end of the file push (ADR 0103).
  *
  * ### What it is for
  *
  * A copy that holds every container and none of their files is a copy that looks finished and is
  * not: every container opens, and every picture in every one of them is a 503. That is what happened
- * once the container push (ADR 0137) became fast — the rows arrived over the socket in a minute and
+ * once the container push (ADR 0103) became fast — the rows arrived over the socket in a minute and
  * the files came down a rate-limited HTTP walk over the following hours, and in between the app was
  * confidently wrong about what it could show.
  *
@@ -246,7 +246,7 @@ export class BlobCopy {
             /*
              * **The whole page's worth of "do I have this" in one question.**
              *
-             * It was one per file, and this loop is the reason ADR 0140 needed amending: the sweep
+             * It was one per file, and this loop is the reason ADR 0103 needed amending: the sweep
              * runs on every welcome — so every launch, and every reconnection on a link that flaps —
              * and a copy of twenty thousand files therefore ran twenty thousand statements against a
              * store measured in gigabytes to discover, nearly always, that nothing was missing.

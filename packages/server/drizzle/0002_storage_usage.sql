@@ -75,7 +75,7 @@ DROP TRIGGER IF EXISTS "container_storage_insert" ON "container";--> statement-b
 CREATE TRIGGER "container_storage_insert" AFTER INSERT ON "container"
     REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION "note_storage_container_inserted"();--> statement-breakpoint
 
--- A container that changed bucket — another owner (ADR 0116: ownership follows the tree), or into or
+-- A container that changed bucket — another owner (ADR 0112: ownership follows the tree), or into or
 -- out of the trash — takes everything it stores from the old bucket to the new one. Only then: the
 -- `WHEN` is evaluated before the function is called, so a rename costs nothing here.
 CREATE OR REPLACE FUNCTION "note_storage_container_moved"() RETURNS trigger AS $$

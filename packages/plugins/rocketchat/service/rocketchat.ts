@@ -170,7 +170,7 @@ function previewFields(raw: RawMessage | undefined): { lastText?: string; lastBy
 /**
  * A message the realtime socket carried, or undefined when the frame is not a whole message.
  *
- * The frame's first argument *is* the message document `chat.syncMessages` would return (ADR 0207),
+ * The frame's first argument *is* the message document `chat.syncMessages` would return (ADR 0069),
  * so it goes through {@link toMessage} like every other — there is one reader, not two. Anything
  * missing its id or its timestamp is left to a read of the room instead.
  */
@@ -950,7 +950,7 @@ function accountKey(settings: ChatAccountSettings): string {
 }
 
 /**
- * One call, **waiting out RocketChat's rate limiter rather than failing on it** (ADR 0154).
+ * One call, **waiting out RocketChat's rate limiter rather than failing on it** (ADR 0069).
  *
  * RocketChat limits every REST endpoint per account, and out of the box that is ten calls a minute
  * each. A mirror pass asks `chat.syncMessages` once per opened room, so an account with a dozen rooms

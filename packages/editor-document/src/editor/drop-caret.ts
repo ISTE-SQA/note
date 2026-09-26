@@ -27,7 +27,7 @@ import { blockEmbedLine } from "./embed-select.js";
  *
  * Everything else is CodeMirror's design, including the class name — `.cm-dropCursor` is what the
  * base theme and `style.css` both paint, and what `cm-note-block-dropping` hides while a block rule
- * is promising something else about the same drop (ADR 0081).
+ * is promising something else about the same drop (ADR 0012).
  */
 const setDropCaret = StateEffect.define<number | null>();
 
@@ -74,7 +74,7 @@ export function dropPointAt(view: EditorView, event: { clientX: number; clientY:
  *
  * Both stop being possible if the *point* is never inside a card. Above the middle of it means before
  * it and below means after it, which is what a person dragging something at a card means and what the
- * block rule (ADR 0081) has always promised for the same gesture.
+ * block rule (ADR 0012) has always promised for the same gesture.
  */
 function besideACard(view: EditorView, pos: number, clientY: number): number | null {
     const line = blockEmbedLine(view.state.doc, pos);

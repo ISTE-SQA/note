@@ -36,7 +36,7 @@ const instances = shallowReactive(new Map<string, ContainerInstance>());
 /**
  * Reveals waiting for a container that has not mounted yet, **by container id**.
  *
- * Capture (ADR 0087) opens a container and then asks it to show a descendant, and those are not
+ * Capture (ADR 0028) opens a container and then asks it to show a descendant, and those are not
  * simultaneous: the tab appears, the plugin's bundle may still be loading, and the request has to
  * survive the gap.
  *
@@ -92,7 +92,7 @@ export function whenContainerShown(containerId: string, show: (instance: Contain
 /**
  * The instance of `containerId` **embedded inside `hostKey`'s view**, waited for briefly.
  *
- * A reveal into a page does not end at the page (ADR 0087): a hit whose words are in a table's cell
+ * A reveal into a page does not end at the page (ADR 0028): a hit whose words are in a table's cell
  * lands on the page that holds the table, and the table is the only thing that can go the last step.
  * The card it is mounted in belongs to the host's view, so it is keyed under it — `<hostKey>/<id>`,
  * and deeper for an embed inside an embed, which is why this matches on the prefix rather than

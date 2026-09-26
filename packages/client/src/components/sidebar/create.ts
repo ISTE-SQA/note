@@ -25,7 +25,7 @@ import { requestRename } from "./state";
  * ago is the tree repeating itself, and because the next thing that happens is the person typing its
  * name into the row.
  *
- * Opened `exact` (ADR 0087). Something just made in a place **is** that thing; a container created
+ * Opened `exact` (ADR 0028). Something just made in a place **is** that thing; a container created
  * inside a subtree that captures would otherwise open the application above it and be handed itself.
  */
 

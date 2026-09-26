@@ -1,14 +1,14 @@
 import type { Logger } from "../logger.js";
 
 /**
- * What a reconnect asks about access, because nothing pushed it (ADR 0195).
+ * What a reconnect asks about access, because nothing pushed it (ADR 0103).
  *
  * ### The gap
  *
  * A move or a withdrawn share is pushed to the readers who lose the container as `unreadable`, and
  * `PermissionRefresh.withdraw` forgets it. That reaches a machine that is **listening**. One that was
  * closed, asleep or offline when the share was withdrawn is never told: the change feed reports only
- * what was destroyed (ADR 0125), and a revoke destroys nothing. The walk's share reconcile noticed a
+ * what was destroyed (ADR 0103), and a revoke destroys nothing. The walk's share reconcile noticed a
  * withdrawn share, but only by its id — never a document moved out of a shared folder — and only in
  * "Everything", at most every six hours.
  *

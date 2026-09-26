@@ -17,7 +17,7 @@ import type { NotificationEmission } from "../src/shell/notifications.js";
  *
  * Two things are worth proving here and neither is CRUD. A **layout** arrives as `jsonb` from a
  * browser, so the tree invariants have to be checked before it is stored rather than survived on the
- * way out. And a **notification** is sent as the workflow it came from (ADR 0167), so a mute is per
+ * way out. And a **notification** is sent as the workflow it came from (ADR 0053), so a mute is per
  * workflow — and nothing on the wire can send one at all.
  */
 const prefix = `shell-${Date.now()}`;
@@ -229,7 +229,7 @@ describe("view groups", () => {
     });
 
     /**
-     * The saved workspaces are a launch read the desktop copy answers without asking (ADR 0220), so
+     * The saved workspaces are a launch read the desktop copy answers without asking (ADR 0135), so
      * every write has to say so to this person's other windows — and only for a write that happened.
      */
     it("says the listing moved to its owner on every write, and not on a refused one", async () => {
@@ -389,7 +389,7 @@ describe("view groups", () => {
 
 describe("who may notify whom", () => {
     /**
-     * ADR 0167. The route used to take a plugin service token or a user token, and nothing in the
+     * ADR 0053. The route used to take a plugin service token or a user token, and nothing in the
      * product called it — so all it did was attribute every notification to `shell` and leave the
      * per-plugin mute switches matching nothing. For any credential, it is simply not there.
      */

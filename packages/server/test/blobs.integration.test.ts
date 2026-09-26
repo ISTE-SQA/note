@@ -129,7 +129,7 @@ async function requestTicket(
 
 /**
  * The PUT the browser would do — to the platform, which is the only thing that ever addresses the
- * store (ADR 0007). `inject` rather than `fetch`, like every other request in this suite.
+ * store (ADR 0005). `inject` rather than `fetch`, like every other request in this suite.
  */
 async function putBytes(ticket: UploadTicket, containerId: string, token: string, bytes: Uint8Array) {
     const upload = ticket.upload!;
@@ -184,7 +184,7 @@ beforeAll(async () => {
         // Nothing listens here, so `BullJobs.connect` falls back to in-process jobs immediately.
         REDIS_URL: "redis://127.0.0.1:6399",
         // Off by default, because a server of the previous version cannot read a compacted object
-        // and a rollout runs both at once (ADR 0181). This suite is the thing that tests it.
+        // and a rollout runs both at once (ADR 0005). This suite is the thing that tests it.
         BLOB_COMPACTION_ENABLED: "true",
         S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
         S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
@@ -277,7 +277,7 @@ describe("the two steps of an upload", () => {
         expect(ticket.blob.status).toBe("pending");
         expect(ticket.upload).not.toBeNull();
         expect(ticket.upload!.method).toBe("PUT");
-        // A path on this origin, never a bucket URL (ADR 0007).
+        // A path on this origin, never a bucket URL (ADR 0005).
         expect(ticket.upload!.url).toBe(`/api/blobs/${ticket.blob.id}/content`);
 
         const stored = await putBytes(ticket, folderA, owner.token, bytes);
@@ -729,7 +729,7 @@ describe("the safety override (§7.2)", () => {
         expect((patched.json() as Blob).safety).toBe("unsafe");
     });
 
-    it("moves every container that lists the file, so each listing is sent again (ADR 0158)", async () => {
+    it("moves every container that lists the file, so each listing is sent again (ADR 0103)", async () => {
         /*
          * The flag is on the `Blob` DTO, so it is inside every listing that names the bytes — and a
          * listing is only pushed again for a container whose `rev` moved. Updating the blob row alone
@@ -798,7 +798,7 @@ describe("the orphan collector", () => {
 });
 
 /**
- * Compaction (ADR 0181).
+ * Compaction (ADR 0005).
  *
  * The whole of the risk here is **silence**: a blob served without being decompressed is a corrupt
  * download rather than an error, and `size` drifting to mean the object rather than the file would be
@@ -1090,7 +1090,7 @@ describe("compaction", () => {
 });
 
 /**
- * The switch that makes the release introducing compaction safe to roll out (ADR 0181).
+ * The switch that makes the release introducing compaction safe to roll out (ADR 0005).
  *
  * A server from before this existed serves `storage_key` and has never heard of `encoding`, so a
  * compacted row reaches it as a zstd frame it will answer as though it were the file — a corrupt
@@ -1138,7 +1138,7 @@ describe("an instance that has not been told to compact", () => {
 });
 
 /**
- * The way back (ADR 0181, `docs/runbooks/enable-blob-compression.md`).
+ * The way back (ADR 0005, `docs/runbooks/enable-blob-compression.md`).
  *
  * `uncompact` is what an operator runs before returning to a release that cannot read `encoding`, so
  * "it restored the rows" is not the property that matters — "every object is once again exactly the

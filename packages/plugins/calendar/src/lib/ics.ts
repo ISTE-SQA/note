@@ -18,7 +18,7 @@ import {
  * does not know what an event is, and because the next caller (a document, a chat message) will want
  * exactly the same reading of exactly the same formats.
  *
- * **Time zones are read** (2026-08-26, ADR 0071). `DTSTART;TZID=Europe/Berlin:20260820T140000` used
+ * **Time zones are read** (2026-08-26, ADR 0029). `DTSTART;TZID=Europe/Berlin:20260820T140000` used
  * to be taken as 14:00 *local*, which is wrong by an hour or two whenever the invitation and the
  * person reading it are not in the same zone. It said the fix meant shipping a zone database into a
  * plugin bundle — and it does not: the runtime already has one, and `Intl.DateTimeFormat` will name
@@ -36,7 +36,7 @@ export interface ParsedEvent {
      * What the sender is *doing* — `REQUEST`, `REPLY`, `CANCEL` (RFC 5546) — from the calendar's own
      * `METHOD`, upper-cased, or empty for a plain `.ics` file with no method in it.
      *
-     * The whole of two-way invitations hangs off this (ADR 0071): a `REQUEST` is somebody asking, a
+     * The whole of two-way invitations hangs off this (ADR 0029): a `REQUEST` is somebody asking, a
      * `REPLY` is somebody answering one of ours, and a `CANCEL` is the organizer calling it off.
      */
     method: string;
@@ -303,7 +303,7 @@ interface WallClock {
 }
 
 /**
- * A wall-clock time in a named zone, as an instant (ADR 0071).
+ * A wall-clock time in a named zone, as an instant (ADR 0029).
  *
  * No zone database is shipped: `Intl.DateTimeFormat` will format any instant in any IANA zone, and
  * the offset at an instant is the difference between what it says and the same instant read as UTC.
@@ -543,7 +543,7 @@ export function writeIcs(input: {
      */
     method?: "REQUEST" | "REPLY" | "CANCEL" | "PUBLISH";
     /**
-     * How many times this event has been sent (ADR 0071).
+     * How many times this event has been sent (ADR 0029).
      *
      * The one number that decides whether a client treats an arriving `REQUEST` as an update or as a
      * duplicate to ignore, so a re-send after a change has to carry a higher one than the send before
@@ -552,7 +552,7 @@ export function writeIcs(input: {
     sequence?: number;
     /**
      * The occurrences of this series that happen differently — one extra `VEVENT` each, same `UID`,
-     * with a `RECURRENCE-ID` naming the occurrence it replaces (ADR 0119).
+     * with a `RECURRENCE-ID` naming the occurrence it replaces (ADR 0029).
      *
      * This is what makes an exported or invited series **true**. Without them a meeting moved from the
      * Thursday to the Friday goes out as a rule that still says Thursday, and the reader's calendar is
@@ -687,7 +687,7 @@ function eventBlock(
         lines.push(`ORGANIZER;CN=${escapeParam(input.organizer.name)}:mailto:${input.organizer.address}`);
     }
     for (const attendee of input.attendees ?? []) {
-        // What they have actually said, which since ADR 0071 is something this plugin knows: a reply
+        // What they have actually said, which since ADR 0029 is something this plugin knows: a reply
         // that came back through the mirror is stored against the invitee, and an invitation re-sent
         // after a change carries the guest list as it now stands rather than resetting everybody to
         // "no answer". `NEEDS-ACTION` is still the default, because it is still the truth for

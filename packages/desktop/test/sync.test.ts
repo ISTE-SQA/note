@@ -719,7 +719,7 @@ describe("talking to the server", () => {
         }
     });
 
-    it("passes a pushed batch to the windows only once the copy has it, without its documents (ADR 0219)", async () => {
+    it("passes a pushed batch to the windows only once the copy has it, without its documents (ADR 0135)", async () => {
         /*
          * The copy answers a window's reads now, connected or not, so a window that heard of a change
          * before the copy had it would read the state from before the change and draw it as current.
@@ -769,7 +769,7 @@ describe("talking to the server", () => {
         }
     });
 
-    it("tells the windows once when a document changes on this machine (ADR 0219)", async () => {
+    it("tells the windows once when a document changes on this machine (ADR 0135)", async () => {
         const socket = await openWindow();
         const notice = nextJson(
             socket,
@@ -807,7 +807,7 @@ describe("talking to the server", () => {
 });
 
 /**
- * The launch reads (ADR 0220): the registry, the container types, the saved workspaces and the
+ * The launch reads (ADR 0135): the registry, the container types, the saved workspaces and the
  * shares, which the copy answers for its windows and this process keeps level.
  */
 describe("keeping the launch reads level", () => {
@@ -855,7 +855,7 @@ describe("keeping the launch reads level", () => {
 
     /**
      * The copy answers the re-read a frame provokes, so a window told before the copy had the new
-     * answer would ask and be given the old one — the order ADR 0219 set for rows, for these four.
+     * answer would ask and be given the old one — the order ADR 0135 set for rows, for these four.
      */
     it("passes a frame on only once the reads it names are refreshed in the copy", async () => {
         const refreshed: string[] = [];

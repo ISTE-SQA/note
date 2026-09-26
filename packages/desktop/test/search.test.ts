@@ -16,14 +16,14 @@ import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * Finding something with no server (ADR 0044, as amended by ADR 0061).
+ * Finding something with no server (ADR 0041).
  *
  * The index is fed from two places and it matters which: the containers the copy has seen — mostly
  * from listings, not from fetching each one — and the text of the documents this peer holds. A
  * container whose text lives somewhere this machine has never been is findable by its **title** and
  * no further, and that is a stated limit rather than a surprise.
  *
- * What ADR 0061 changed is the rest of it. This used to be SQLite FTS5 in a `:memory:` database,
+ * What ADR 0041 changed is the rest of it. This used to be SQLite FTS5 in a `:memory:` database,
  * rebuilt on the first search of every launch, unable to answer a subtree filter or a date range at
  * all. It is Postgres now, over a projection that survives a launch — so the assertions below are
  * about a search that answers the *same questions as the server's*, with the same ranking.
@@ -197,7 +197,7 @@ describe("searching with no server", () => {
     /**
      * Prefixes, and the fact that they are the **platform's** prefixes.
      *
-     * ADR 0061 gave this up once: FTS5 had a trailing `*`, `simple` matches whole tokens, and offline
+     * ADR 0041 gave this up once: FTS5 had a trailing `*`, `simple` matches whole tokens, and offline
      * being quietly the more forgiving of the two was worse than losing the leniency. The platform has
      * since put prefixing back on purpose — for the word the caret is in — and this test is the half of
      * that decision that keeps the two indexes saying the same thing.
@@ -224,7 +224,7 @@ describe("searching with no server", () => {
     });
 
     /**
-     * The **spelling correction**, and the fact that it is here at all (ADR 0067).
+     * The **spelling correction**, and the fact that it is here at all (ADR 0066).
      *
      * `pg_trgm` is compiled into PGlite at construction rather than created in SQL, so this test is
      * also the one that proves the offline database has the extension: without it the query raises
@@ -274,7 +274,7 @@ describe("searching with no server", () => {
     });
 
     /**
-     * The question ADR 0044 declined outright, and the whole of what the container search panel asks
+     * The question ADR 0041 declined outright, and the whole of what the container search panel asks
      * (ADR 0059). A filter silently ignored would make the results look like a smaller answer rather
      * than a different question, which is why the panel refused to run at all offline until now.
      */
@@ -355,9 +355,9 @@ describe("searching with no server", () => {
 /**
  * The point of the whole phase: an index that is **alive at launch**.
  *
- * Under ADR 0044 this was impossible in principle — the index lived in a `:memory:` SQLite database
+ * Under ADR 0041 this was impossible in principle — the index lived in a `:memory:` SQLite database
  * built on the first search of every launch, because an FTS index over sealed values is not an index.
- * The database is a directory of sealed blocks now (ADR 0182), so the second launch opens it rather
+ * The database is a directory of sealed blocks now (ADR 0041), so the second launch opens it rather
  * than rebuilding.
  */
 describe("across a restart", () => {

@@ -112,7 +112,7 @@ export const sendInvitation: Capability = {
         }
 
         // What the far end's client will call this, and what a person reading the subject will
-        // (ADR 0071). A reply that arrives titled "Invitation:" reads as a second invitation.
+        // (ADR 0029). A reply that arrives titled "Invitation:" reads as a second invitation.
         const method = input.invitation.method ?? "REQUEST";
         const subject = {
             REQUEST: `Invitation: ${input.invitation.title}`,

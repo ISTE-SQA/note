@@ -469,7 +469,7 @@ function placementFor(): { at: { x: number; y: number }; anchor?: { x: number; y
 }
 
 /**
- * Dropping a container onto the canvas (ADR 0056).
+ * Dropping a container onto the canvas (ADR 0037).
  *
  * The same gesture as dropping one into a document, and deliberately so: everything in the product
  * that can be picked up carries one flavour (`CONTAINER_DRAG_TYPE`), and what a drop *means* is

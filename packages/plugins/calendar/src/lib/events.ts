@@ -23,7 +23,7 @@ export interface CalendarEntry {
     fields: EventFields;
     /**
      * Which occurrence of a repeating event this row is — the occurrence's own start, as
-     * `occurrenceStamp` writes it — and absent for an event that happens once (ADR 0071).
+     * `occurrenceStamp` writes it — and absent for an event that happens once (ADR 0029).
      *
      * The container is the *series*, so this is what tells two chips on two Thursdays apart: it keys
      * the render, and it is what "skip this one" writes into `EXDATE`.
@@ -31,7 +31,7 @@ export interface CalendarEntry {
     occurrence?: string;
     /**
      * For a **series**: the `RECURRENCE-ID` of every occurrence somebody has changed, so the rule does
-     * not also produce them (ADR 0119).
+     * not also produce them (ADR 0029).
      *
      * The replacements are entries of their own in the same list — containers filed under the series
      * — so this is one half of a pair, and the half that has to travel with the series is this one:
@@ -138,7 +138,7 @@ export async function loadEntries(
  *
  * A series that has none — every series, until somebody moves an occurrence — costs one request that
  * answers with an empty page. That is the price of the exceptions being *under* the series, which is
- * what makes a grant on the series reach them (ADR 0118), and it is the right trade: the alternative
+ * what makes a grant on the series reach them (ADR 0112), and it is the right trade: the alternative
  * puts the replacement outside the thing that was shared.
  */
 async function withOverrides(
@@ -178,7 +178,7 @@ async function withOverrides(
 }
 
 /**
- * Repeating entries, as one entry per occurrence in the window (ADR 0071).
+ * Repeating entries, as one entry per occurrence in the window (ADR 0029).
  *
  * Done here, once, rather than in each of the three grids: everything below this line — the lanes,
  * the placement, the ordering, `entriesOn` — works on an entry with a start and an end, and by
@@ -233,7 +233,7 @@ function covers(wanted: { first: Period; last: Period }, month: Period): boolean
 }
 
 /**
- * What Vue keys a chip by, and what tells two occurrences of one series apart (ADR 0071).
+ * What Vue keys a chip by, and what tells two occurrences of one series apart (ADR 0029).
  *
  * Not `data-entry`, which stays the container id: that is what `reveal` looks a chip up by, and
  * revealing "the meeting" means the first chip of it on screen. This is the render key, where two
@@ -276,7 +276,7 @@ export function calendarToText(
     const lines = entries
         // A repeating event is expanded here too, and for the same reason the grids expand it: "what
         // is in my calendar" answered with one line for a standup that happens forty times in the
-        // window is the wrong half of the appointment (ADR 0071).
+        // window is the wrong half of the appointment (ADR 0029).
         .flatMap((entry) =>
             entry.fields.recurrence
                 ? occurrencesIn(entry.fields, from, to, entry.exceptions).map((fields) => ({ ...entry, fields }))

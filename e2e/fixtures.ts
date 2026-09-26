@@ -66,7 +66,7 @@ export function accountName(index: number): string {
 }
 
 /**
- * The **other** account this worker shares with (ADR 0116).
+ * The **other** account this worker shares with (ADR 0112).
  *
  * Sharing is the one feature that cannot be tested by one account: a grant is a fact about two of
  * them, and every assertion worth making — who sees what, who may change it, what a recipient's
@@ -174,7 +174,7 @@ export interface NotifyStep {
 /**
  * Makes a workflow that is a manual trigger wired to one `notify` step per entry, and returns its id.
  *
- * The one way a spec can make a notification (ADR 0167): a notify step is the only emitter, and there
+ * The one way a spec can make a notification (ADR 0053): a notify step is the only emitter, and there
  * is no route to call instead. Nor is there an HTTP write for a workflow's graph — `PUT /crdt` is a
  * plugin service's, for its own types, and `workflow` is the platform's — so the graph goes in the
  * way the canvas puts it in, as a Loro update on the sync socket.
@@ -325,7 +325,7 @@ export async function waitUntilFindable({ api, token }: Admin, query: string, co
  * instance of the same plugin makes its markers ambiguous rather than wrong.
  */
 /**
- * Turns this instance's upstream search on or off, and answers with what it was (ADR 0065).
+ * Turns this instance's upstream search on or off, and answers with what it was (ADR 0062).
  *
  * A **singleton**: unlike everything else a spec makes, this cannot hide behind a per-worker account,
  * so a file that changes it changes it for every worker and for whatever development instance the

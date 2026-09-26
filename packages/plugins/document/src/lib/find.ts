@@ -57,7 +57,7 @@ export function* findInSource(
             containerId: container.id,
             type: container.type,
             /**
-             * **Nothing** (ADR 0064).
+             * **Nothing** (ADR 0059).
              *
              * A row's first line is where the hit is, and the rows in this list are all in the
              * document the reader is looking at — whose name is in the tab strip and whose path is the
@@ -97,7 +97,7 @@ export async function* searchDocument(
     }
     const container = ctx.container.value;
     // Not the title: these hits are all inside the container the panel is attached to, and a row here
-    // draws no name for it (ADR 0064).
+    // draws no name for it (ADR 0059).
     yield* findInSource(source, request.query, {
         id: ctx.containerId,
         type: container.type,

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The update nobody presses (ADR 0104).
+ * The update nobody presses (ADR 0101).
  *
  * The sibling file, `updater.test.ts`, covers the refusals — every state this class reaches *without*
  * touching electron-updater. This one is the other side: what it asks the library for once it has a
@@ -73,7 +73,7 @@ describe("an update that installs itself", () => {
         const updater = updaterWith(() => "a-bearer");
         await updater.check();
 
-        // The whole of ADR 0104, as two booleans. `autoDownload` is what makes a check that finds
+        // The whole of ADR 0101, as two booleans. `autoDownload` is what makes a check that finds
         // something fetch it; `autoInstallOnAppQuit` is what makes electron-updater register a quit
         // handler that runs the installer with `/S` — silently — as the process exits.
         expect(fake.autoDownload).toBe(true);

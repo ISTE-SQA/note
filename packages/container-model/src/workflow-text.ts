@@ -38,10 +38,10 @@ export function nodeDetail(node: WorkflowNode): string {
         case "analyze":
             return str(node.config.prompt);
         // The task, which is the most searchable sentence in a graph that has one: what an agent step
-        // does is written in prose and nowhere else (ADR 0055).
+        // does is written in prose and nowhere else (ADR 0037).
         case "agent":
             return str(node.config.task);
-        // The type rather than the title — the title is already the node's label (ADR 0056).
+        // The type rather than the title — the title is already the node's label (ADR 0037).
         case "container":
             return str(node.config.containerType);
         case "branch":

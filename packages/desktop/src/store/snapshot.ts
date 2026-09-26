@@ -9,7 +9,7 @@ import type { LocalDocuments } from "../sync/documents.js";
 import type { Session } from "../session.js";
 
 /**
- * Writing the local copy out, and checking that it is worth having (ADR 0045, amended by ADR 0120).
+ * Writing the local copy out, and checking that it is worth having (ADR 0045).
  *
  * The "everything" setting is not a trash can — a deletion on the server is a deletion here — it is
  * for two situations that have nothing to do with mistakes: the server being down for days, and the
@@ -21,7 +21,7 @@ import type { Session } from "../session.js";
  *
  * - `containers.json` — every container the copy knows about, **as it is**: its id, its place, and
  *   the `config` that says what it is *for*. A wiki with no address and an appointment with no date
- *   are rows, not containers (ADR 0120).
+ *   are rows, not containers (ADR 0045).
  * - `documents/<id>.loro` — the exact CRDT bytes. What restores, and what {@link Snapshots.absorb}
  *   reads back in.
  * - `documents/<id>.md` — the same document as text. **What survives if this software does not**,
@@ -40,7 +40,7 @@ import type { Session } from "../session.js";
 /**
  * The format {@link Snapshots.write} produces, and the only one {@link Snapshots.read} accepts.
  *
- * **One, not two.** What ADR 0120 replaced had never been used — the buttons are desktop-only and
+ * **One, not two.** What ADR 0045 replaced had never been used — the buttons are desktop-only and
  * gated on an OS keyring, and the restore those directories fed could carry neither a document nor a
  * file nor a wiki's address — so there is no older shape to be compatible with and this is the first
  * format there has been.
@@ -87,7 +87,7 @@ export interface StoredContainer {
     sourceUpdatedAt?: string | null;
     /**
      * What the container is *for* — a wiki's address, an appointment's start and end, a mirrored
-     * page's upstream id (ADR 0120). `null` where the type has none.
+     * page's upstream id (ADR 0045). `null` where the type has none.
      *
      * The platform strips every credential out of it before it is ever answered to anybody
      * (ADR 0010), so what is here is the half a person would otherwise have to remember and never
@@ -164,7 +164,7 @@ export class Snapshots {
     }
 
     /**
-     * The files the copy holds, per container that references them (ADR 0120).
+     * The files the copy holds, per container that references them (ADR 0045).
      *
      * Both halves come out of the response cache under the URLs a client would have asked with: the
      * listing says which blobs a container has, and the walk fetched each one's bytes. A blob nobody
@@ -273,7 +273,7 @@ export class Snapshots {
                     // snapshot written by a test is reproducible.
                     server: this.session.serverUrl() ?? null,
                     // Which account this is a copy of, so a restore can tell what was this person's
-                    // from what somebody had shared with them (ADR 0120). An id from the old server,
+                    // from what somebody had shared with them (ADR 0045). An id from the old server,
                     // which is why it is only ever compared against `ownerId` out of the same copy.
                     account: this.session.user()?.id ?? null,
                     containers: containers.length,
@@ -291,7 +291,7 @@ export class Snapshots {
     }
 
     /**
-     * Takes a snapshot's documents into this machine's peer (ADR 0120).
+     * Takes a snapshot's documents into this machine's peer (ADR 0045).
      *
      * **This is what makes a restore carry words rather than titles.** The push itself has no second
      * write path for content — a container's document goes up the way every other edit does, because

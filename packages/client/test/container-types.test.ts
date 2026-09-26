@@ -198,7 +198,7 @@ describe("the registry itself", () => {
 
 describe("search capture", () => {
     /**
-     * Which ancestor a search hit opens (ADR 0060). The walk is `captureFor` in
+     * Which ancestor a search hit opens (ADR 0028). The walk is `captureFor` in
      * `components/search/navigate.ts`; what these hold is the rule it walks by, because that rule is
      * the whole decision and it is one line of code either way round.
      */

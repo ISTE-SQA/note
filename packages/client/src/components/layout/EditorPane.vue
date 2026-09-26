@@ -341,7 +341,7 @@ function zoneFor(event: DragEvent): DropZone {
  * agent's button does not land on top of a Send button; the strip is the same kind of shell chrome
  * over the same kind of box, and steps aside for the same reason.
  *
- * The reservation is the box and not the bar around it (ADR 0017), so the margins either side of a
+ * The reservation is the box and not the bar around it (ADR 0016), so the margins either side of a
  * capped composer are border still, and a pane can be split by aiming at them.
  */
 function overReserved(event: DragEvent): boolean {

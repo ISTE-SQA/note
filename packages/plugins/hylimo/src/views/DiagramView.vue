@@ -104,7 +104,7 @@ const uri = documentUri(props.ctx.containerId);
 /**
  * How much of the width the source gets, remembered by the *view* rather than by this component.
  *
- * Splitting a pane rebuilds every instance in it (ADR 0013), and a split you had dragged to a width
+ * Splitting a pane rebuilds every instance in it (ADR 0008), and a split you had dragged to a width
  * that suits your diagram should not come back at the default.
  */
 const sourceShare = props.ctx.view.ref("sourceShare", 42);

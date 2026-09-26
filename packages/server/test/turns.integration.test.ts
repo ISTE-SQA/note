@@ -20,7 +20,7 @@ import { buildApp, type App } from "../src/http/app.js";
 import { InlineJobs } from "../src/jobs/queue.js";
 
 /**
- * A turn that survives the process it started in (ADR 0049).
+ * A turn that survives the process it started in (ADR 0009).
  *
  * The interesting cases are all about **interruption**, and none of them can be tested by watching a
  * turn work: what has to be true is that a turn picked up by something that never started it carries
@@ -57,7 +57,7 @@ const guest = { id: uuidv7(), email: `${prefix}-guest@example.test`, token: "" }
  *
  * A round can carry **both**, because that is what a real one usually does: the model says what it
  * has found and asks for the next tool in the same breath, and where that sentence ends up is the
- * whole of ADR 0095.
+ * whole of ADR 0074.
  */
 type Script = { calls?: LlmToolCall[]; text?: string }[];
 
@@ -228,7 +228,7 @@ describe("a turn is durable", () => {
     });
 
     it("writes no settlement at the end of a turn that changed something", async () => {
-        // ADR 0092 withdrew ADR 0074: the turn ends with the answer. The point of asserting it rather
+        // ADR 0074: the turn ends with the answer. The point of asserting it rather
         // than deleting the test is the last expectation — the settlement was a *second provider
         // call*, and "we stopped drawing it" and "we stopped making it" are different claims.
         const chat = await chats.create(owner.id, {});
@@ -273,7 +273,7 @@ describe("a turn is durable", () => {
 
     it("keeps what a round said as a row, not as part of the answer", async () => {
         /*
-         * ADR 0095. The reported failure: "the answers the agent does in between are all rendered at
+         * ADR 0074. The reported failure: "the answers the agent does in between are all rendered at
          * the end, which looks completely wrong." A round that ends in a tool call has not finished
          * answering, so what it said was narration — it belongs on the rail at the point it was said,
          * and the answer is what the *last* round wrote.
@@ -315,7 +315,7 @@ describe("a turn is durable", () => {
     });
 
     it("makes exactly one provider call for a turn that only answered", async () => {
-        // One round in, one answer out, and nothing after it (ADR 0092).
+        // One round in, one answer out, and nothing after it (ADR 0074).
         const chat = await chats.create(owner.id, {});
         const provider = new ScriptedProvider([{ text: "forty-two" }]);
         const { turns, jobs } = instance(provider);
@@ -376,7 +376,7 @@ describe("a turn is durable", () => {
         const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
         expect(children.items.filter((child) => child.title === `${prefix} once`)).toHaveLength(1);
         // One *conversation* call, and it was given the tool's result — the round was finished, not
-        // repeated. Every provider call in a chat turn is a round again since ADR 0092; the filter on
+        // repeated. Every provider call in a chat turn is a round again since ADR 0074; the filter on
         // `responseFormat` was there to exclude the settlement, which no longer exists.
         const rounds = provider.seen;
         expect(rounds).toHaveLength(1);

@@ -48,7 +48,7 @@ export function registerServiceWorker(): void {
      *
      * The main process already answers from `ShellSource` and `LocalStore` — the shell cache-first by
      * build stamp, plugin assets cache-first because they are content-hashed, and a whole offline
-     * copy of the API underneath (ADR 0039, 0041). A worker here would be a second cache in front of
+     * copy of the API underneath (ADR 0002, 0041). A worker here would be a second cache in front of
      * that one, filled from it, agreeing with it.
      *
      * And it would not even be one cache. The loopback origin takes a **fresh port every launch**, so

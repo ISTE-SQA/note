@@ -1,5 +1,5 @@
 /**
- * **Whether a message has reached its final height**, asked of the DOM (ADR 0186).
+ * **Whether a message has reached its final height**, asked of the DOM (ADR 0179).
  *
  * A message row is not finished when Vue has rendered it: its attachments are listed a request later,
  * a picture decodes, and an embedded container is mounted by the shell into a shadow root two async

@@ -1,5 +1,5 @@
 /*
- * The package entry (ADR 0026). Every component is also reachable on its own subpath —
+ * The package entry (ADR 0004). Every component is also reachable on its own subpath —
  * `@note/ui/select` — which is what the shell and the plugins use; this barrel exists so the
  * whole library can be published as one namespace on `globalThis.__noteRuntime` (ADR 0004).
  *
@@ -7,7 +7,7 @@
  */
 export { cn } from "@note/ui/lib/utils";
 // Ours rather than the CLI's, and the two places that draw a form, a listing or a timestamp — the
-// shell and a plugin inside a shadow root — are why they are here at all (ADR 0026).
+// shell and a plugin inside a shadow root — are why they are here at all (ADR 0004).
 export * from "@note/ui/container-list";
 export * from "@note/ui/number-input";
 export * from "@note/ui/sheet";

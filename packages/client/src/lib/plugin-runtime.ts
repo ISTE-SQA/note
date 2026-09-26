@@ -18,7 +18,7 @@ import * as vue from "vue";
  * copy would disagree about peer identity and corrupt a document rather than fail to mount, which
  * makes it strictly worse than a second Vue.
  *
- * `reka-ui` is shared for the same shape of reason (ADR 0026). It tracks open dismissable layers in a
+ * `reka-ui` is shared for the same shape of reason (ADR 0004). It tracks open dismissable layers in a
  * module-level `Set`, so two copies would each think theirs was on top: a select opened inside a
  * plugin would stop dismissing in the right order against a dialog opened by the shell. Sharing it is
  * also what makes `@note/ui` cheap for a plugin to import — the primitives are already in the page.

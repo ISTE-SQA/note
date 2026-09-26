@@ -177,7 +177,7 @@
  * it to stand in. In a pane wider than the measure the centring provides it; in a **narrow** one the
  * content filled the scroller edge to edge, the grip landed at a negative offset, and the scroller
  * clipped it. Every heading, table and embed in a document read in a split pane or mounted in a
- * record's prose field (ADR 0024) therefore had no grip at all — the drag was implemented, but the
+ * record's prose field (ADR 0021) therefore had no grip at all — the drag was implemented, but the
  * only thing that starts it was invisible.
  *
  * `min()` keeps the measure where there is room for it and reserves the gutter where there is not, in
@@ -2263,7 +2263,7 @@ a.cm-note-format-button {
 }
 
 /*
- * The text caret, silenced while a **block** is being offered a home (ADR 0081).
+ * The text caret, silenced while a **block** is being offered a home (ADR 0012).
  *
  * CodeMirror's `dropCursor` asks nothing about what is being dragged, so without this it draws its
  * thin bar between two characters at the same moment `cm-note-block-drop-before` draws the rule

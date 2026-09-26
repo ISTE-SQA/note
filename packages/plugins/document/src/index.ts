@@ -73,7 +73,7 @@ const document: ContainerTypeImpl = {
      * this matches the markdown **source** rather than the rendered text.
      */
     /**
-     * **This document, and then what it embeds** (ADR 0113).
+     * **This document, and then what it embeds** (ADR 0059).
      *
      * Two scopes over the same container, and they are two genuinely different questions. The first is
      * the source, answered here, which is every occurrence of the word in the page's own markdown. The
@@ -104,7 +104,7 @@ const document: ContainerTypeImpl = {
     },
 
     /**
-     * Going to a place in this document — a match, or a **block of it** (ADR 0059, ADR 0087).
+     * Going to a place in this document — a match, or a **block of it** (ADR 0059, ADR 0028).
      *
      * Two shapes, and the second is what capture asks for.
      *
@@ -116,7 +116,7 @@ const document: ContainerTypeImpl = {
      * **A block** is a section, a code fence, a table, an embedded page: a container in its own right
      * (ADR 0084) whose content is a *range of this document's markdown*. Opening one on its own used
      * to give a read-only slice with an "Open the whole document" link under it, which is a paragraph
-     * with no page around it — the exact shape ADR 0060 described for a chat message and left for
+     * with no page around it — the exact shape ADR 0028 described for a chat message and left for
      * search alone to fix. The document now captures its subtree, so the page opens and this scrolls
      * to the block.
      *

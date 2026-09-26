@@ -2,7 +2,7 @@ import type { Container } from "@note/protocol";
 import type { PluginContext } from "./context.js";
 
 /**
- * The prose of a record, as a **document underneath it** (ADR 0024).
+ * The prose of a record, as a **document underneath it** (ADR 0021).
  *
  * A calendar event and a literature source are configuration — a start, an end, a citation key —
  * and ADR 0021 is still right about that. But each of them has exactly one field that is not: the

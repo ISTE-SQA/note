@@ -81,7 +81,7 @@ const htmlBlobId = computed(() => text(props.container, "htmlBlobId"));
  * The second half of the fold: a mail with HTML has its trail folded inside the frame, where the
  * markup is, and a plain-text one has it folded here, where the markdown is. Same reason in both — a
  * reply carries the whole exchange at the bottom, and the exchange is already on the page above it,
- * as the thread (ADR 0090).
+ * as the thread (ADR 0027).
  *
  * A second `MarkdownView` rather than one view over the whole body: the quoted half has to be
  * *removable*, and removing it from the DOM is what keeps it out of the panel's `Ctrl+F` as well as
@@ -140,7 +140,7 @@ async function drawEvent(containerId: string | undefined): Promise<void> {
     disposeEvent = undefined;
     await nextTick();
     // The body may already carry a link to it, which the *markdown* renderer draws as the event — an
-    // invitation written before ADR 0030 has one — and drawing it again would be the same appointment
+    // invitation written before ADR 0025 has one — and drawing it again would be the same appointment
     // twice in one mail. Only when the markdown is what is on screen, though: a mail with HTML is
     // shown as its HTML (`MailHtmlView`), where a link is a link, so deferring to a renderer that is
     // not running left the event drawn by nobody. `htmlBlobId` and not `html`, because which of the
@@ -178,7 +178,7 @@ async function detect(): Promise<void> {
     const found = await detectEvent(props.ctx, props.container, children.value);
     detected.value = found;
     if (found) {
-        // A reply or a cancellation is recorded rather than offered (ADR 0071): it is a statement the
+        // A reply or a cancellation is recorded rather than offered (ADR 0029): it is a statement the
         // sender is entitled to make about an event that already exists here, not a guess about a
         // date. Nothing happens for an ordinary invitation.
         recorded.value = (await applyResponse(props.ctx, found)) ?? "";
@@ -227,7 +227,7 @@ async function load(): Promise<void> {
     try {
         const [handle, page] = await Promise.all([
             props.ctx.document(props.container.id),
-            // From this machine where it holds the listing (ADR 0219): without that the body — already
+            // From this machine where it holds the listing (ADR 0135): without that the body — already
             // on disk — waited on the network for a listing that is nearly always "no files".
             props.ctx.containers.children(props.container.id, { limit: 50 })
         ]);
@@ -284,7 +284,7 @@ onMounted(() => {
     // on the next visit, because the frame is told about them through this list.
     unsubscribe = props.ctx.containers.onChanged((event) => {
         // Files and sections under this mail, not the text of one: the body is followed live above,
-        // and a heading's section being retyped is no reason to open the document again (ADR 0219).
+        // and a heading's section being retyped is no reason to open the document again (ADR 0135).
         if (event.parentId === props.container.id && event.change !== "content") {
             void load();
         }

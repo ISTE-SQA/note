@@ -3,7 +3,7 @@ import { findInMail, isPlaceInMail, markMail, registerBody } from "../src/lib/fi
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * `Ctrl+F` in the mail on screen (ADR 0113).
+ * `Ctrl+F` in the mail on screen (ADR 0059).
  *
  * The index says one thing about a mail — that it matched — because it holds one row per container.
  * What the reader means with a mail open in front of them is *where in this one*, and only the view

@@ -24,7 +24,7 @@ describe("finding in a document's source", () => {
 
     it("names no position, because there is no name for a character offset", () => {
         // A row's first line is where the hit is, and every hit here is in the document already on
-        // screen (ADR 0064). These used to be headed "Match 1", "Match 2" — a heading that says a
+        // screen (ADR 0059). These used to be headed "Match 1", "Match 2" — a heading that says a
         // list is a list, above the one thing on the row worth reading.
         expect(hits("a cat, a dog, a cat again", "cat").map((hit) => hit.title)).toEqual(["", ""]);
     });

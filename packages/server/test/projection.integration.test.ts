@@ -392,12 +392,12 @@ describe("GET /api/containers/:id/can-embed", () => {
 });
 
 /**
- * **The parts a page holds** (ADR 0202): a container filed inside a document, named by its text, goes
+ * **The parts a page holds** (ADR 0011): a container filed inside a document, named by its text, goes
  * to the trash when the text stops naming it and comes back when the text names it again.
  *
  * Every test here is about a condition that keeps something *out* of the trash, because deleting
  * what somebody meant to keep is the only outcome this must not have. Nothing calls a route: the
- * settle is the whole trigger, which is the point of ADR 0202 over ADR 0201.
+ * settle is the whole trigger, which is the point of ADR 0011.
  */
 describe("collecting the parts of a page", () => {
     async function newFile(parentId: string, contentType: string, title = "Pasted image.png"): Promise<string> {
@@ -601,7 +601,7 @@ describe("section derivation", () => {
 
     /**
      * A section is not a thing to share, and the platform says so rather than letting somebody find
-     * out (ADR 0116).
+     * out (ADR 0112).
      *
      * A grant on one would be honoured by the guard and useless to the person holding it: the text is
      * in the document's CRDT, so the view opens *that* — and is refused. The sidebar hides the item;
@@ -788,7 +788,7 @@ describe("section derivation", () => {
 });
 
 /**
- * What a section *holds* (ADR 0020). ADR 0011 gave a heading an id; this is the half that puts the
+ * What a section *holds* (ADR 0011). A heading has an id; this is the half that puts the
  * table written under that heading inside it, so the tree says what the page says.
  */
 describe("sections hold what is written under them", () => {
@@ -890,7 +890,7 @@ describe("sections hold what is written under them", () => {
 
 /**
  * The other half of the two tests above: a section is a container, and a container's placement lives
- * in its root's tree document (ADR 0040) rather than in `parent_id` alone.
+ * in its root's tree document (ADR 0003) rather than in `parent_id` alone.
  *
  * This is the bug they were written without. The projection filed an embedded picture under the
  * heading it was written below — in SQL, and nowhere else — so the tree document went on saying the

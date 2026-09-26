@@ -5,7 +5,7 @@ import type { Container } from "@note/protocol";
 import { onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * The one field of a record that is prose, drawn as the document it is (ADR 0024).
+ * The one field of a record that is prose, drawn as the document it is (ADR 0021).
  *
  * A calendar event's notes and a literature source's comment are the same thing in two plugins: a
  * page about the record, written by the person who keeps it, and the only part of either container

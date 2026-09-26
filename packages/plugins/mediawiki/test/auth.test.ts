@@ -3,7 +3,7 @@ import { MAX_SCAN, readSettings } from "../service/source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Signing in to a wiki (ADR 0033), against a fake `api.php`.
+ * Signing in to a wiki (ADR 0010), against a fake `api.php`.
  *
  * The properties worth holding are the ones that were expensive to learn from the real thing: that
  * the API is *found* rather than configured, that a wiki with no local passwords is told about

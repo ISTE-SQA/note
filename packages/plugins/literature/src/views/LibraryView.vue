@@ -41,7 +41,7 @@ const loading = ref(true);
 const failure = ref("");
 const copying = ref(false);
 
-/** What this view is *doing*, kept in the view so splitting a pane does not reset it (ADR 0013). */
+/** What this view is *doing*, kept in the view so splitting a pane does not reset it (ADR 0008). */
 const query = props.ctx.view.ref("query", "");
 const sort = props.ctx.view.ref<SortKey>("sort", "author");
 const onlyType = props.ctx.view.ref<string | undefined>("onlyType", undefined);
@@ -389,7 +389,7 @@ onMounted(() => {
     void load();
 
     const stop = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
             return;
         }

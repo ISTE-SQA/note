@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
  *
  * - the upload is a real browser computing a real SHA-256 and PUTting real bytes to the platform,
  *   which hashes them on their way into rustfs and refuses them if the digest does not match what was
- *   promised (ADR 0005, ADR 0007);
+ *   promised (ADR 0005);
  * - the text comes out of the PDF on the server, with no browser involved;
  * - the search runs through the palette, over the index, filtered by the ACL;
  * - and the export is rendered by the render service's own Chromium, in its own process, from a queue.
@@ -108,7 +108,7 @@ test.describe("files, search and export", () => {
 
         // The viewer replacing the drop zone means the whole of ADR 0005 happened: the browser hashed
         // the bytes, PUT them to this origin, and the platform hashed them again on their way into the
-        // bucket and agreed the digest was the one it had been promised (ADR 0007).
+        // bucket and agreed the digest was the one it had been promised (ADR 0005).
         await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
         await expect(page.getByTestId("file-pdf")).toBeVisible();
         // pdf.js paints into a canvas, so "it rendered" is a canvas with a non-zero area.
@@ -117,7 +117,7 @@ test.describe("files, search and export", () => {
         expect((await canvas.boundingBox())?.width ?? 0).toBeGreaterThan(50);
 
         // The download link is an ordinary `<a href>` on this origin, and what makes that work is the
-        // media cookie (ADR 0007): this request carries the browser's cookies and no `Authorization`
+        // media cookie (ADR 0005): this request carries the browser's cookies and no `Authorization`
         // header at all, exactly as a click would.
         const href = await page.getByTestId("file-download").getAttribute("href");
         expect(href).toMatch(/^\/api\/blobs\/[0-9a-f-]+\/content\?/);
@@ -220,7 +220,7 @@ test.describe("files, search and export", () => {
         expect(finished.blobId).not.toBeNull();
 
         // And the bytes are a PDF, streamed out of the platform — there is no other way to reach
-        // them, and nothing in this test ever learns that object storage exists (ADR 0007).
+        // them, and nothing in this test ever learns that object storage exists (ADR 0005).
         const bytes = await api.get(`/api/blobs/${finished.blobId}/content?containerId=${document.id}`, { headers });
         expect(bytes.ok()).toBeTruthy();
         expect(bytes.headers()["content-type"]).toBe("application/pdf");

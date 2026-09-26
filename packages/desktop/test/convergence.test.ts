@@ -10,7 +10,7 @@ import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * Does the offline half **converge** (ADR 0042, 0046)?
+ * Does the offline half **converge** (ADR 0042)?
  *
  * `sync.test.ts` asks whether an offline edit reaches a server that comes back, which it does. This
  * file asks the harder question the same design makes: after any interruption at all — a network
@@ -188,7 +188,7 @@ describe("what a reconnect puts on the wire", () => {
  *
  * So: type on a train, close the laptop, land, open the app, and unless somebody opens *that
  * document* again the edit sits in the copy for ever. The tree document is the worse half, because
- * no window ever subscribes to one: a move and a delete made offline (ADR 0046 writes both there and
+ * no window ever subscribes to one: a move and a delete made offline (ADR 0042 writes both there and
  * queues neither) had no path back to the server at all across a restart.
  */
 describe("work that outlives the process", () => {
@@ -371,7 +371,7 @@ describe("what the size limit may throw away", () => {
 });
 
 /**
- * The outbox across a crash (ADR 0043).
+ * The outbox across a crash (ADR 0042).
  *
  * The queue is durable and the key is generated once, so a replay interrupted half way is a replay
  * rather than a second send. This is that claim with the interruption actually applied.

@@ -79,7 +79,7 @@ object Push {
         when (message.optString("type")) {
             "notification" -> {
                 // In front of somebody, the shell decides — it knows whether the centre is open, and
-                // announces through the same tag if it is not (ADR 0151).
+                // announces through the same tag if it is not (ADR 0053).
                 if (MainActivity.visible) {
                     Log.i("NotePush", "the app is in front; the shell announces it")
                     return

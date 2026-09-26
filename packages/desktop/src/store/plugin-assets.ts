@@ -3,7 +3,7 @@ import type { Logger } from "../logger.js";
 import type { WarmedResponse } from "../origin.js";
 
 /**
- * The plugins' own code, copied before anything needs it (ADR 0041, ADR 0105).
+ * The plugins' own code, copied before anything needs it (ADR 0041, ADR 0102).
  *
  * The local copy is a cache of requests that were actually made, and that model has one hole that
  * matters more than the rest: **a plugin's bundle is loaded lazily, in pieces, by the browser.** The
@@ -17,7 +17,7 @@ import type { WarmedResponse } from "../origin.js";
  * manifest's `assets` is a prefix — so the bundler declares what it emitted and the platform answers
  * with it, at `GET /api/plugins/bundles`.
  *
- * ### It asks what changed, not what it has (ADR 0131)
+ * ### It asks what changed, not what it has (ADR 0102)
  *
  * A pass used to read the whole registry and then ask the store, once per file, whether it held that
  * file: about a thousand questions whose answer was yes, every five minutes, to find out that nothing
@@ -83,7 +83,7 @@ export interface PluginCopyProgress {
      */
     phase?: "asking" | "comparing" | "fetching" | "pruning";
     /**
-     * The pass's own arithmetic, which is the whole of ADR 0131 made visible: how many bundles it
+     * The pass's own arithmetic, which is the whole of ADR 0102 made visible: how many bundles it
      * asked about, and how many of them had actually moved. "Checked 15, none had changed" is the
      * sentence that says the cheap path worked.
      */

@@ -9,7 +9,7 @@ import { ImapMailProvider } from "./imap.js";
 // two answers for the same message depending on when it landed.
 import { previewOf } from "../src/lib/preview.js";
 // Shared with the browser half for the same reason: the row a conversation draws is stored on the
-// conversation (ADR 0090), and the list has to read exactly what the mirror wrote.
+// conversation (ADR 0027), and the list has to read exactly what the mirror wrote.
 import {
     FILED_VERSION,
     isFiled,
@@ -30,7 +30,7 @@ const onlyTheOwnerExpunges = "Only the account's owner can delete mail for good"
  * Mirroring a mailbox into the tree (§7.6): account → folder → conversation → message, all of them
  * containers created through the platform's API like anything else.
  *
- * **A mail is a conversation from the first one** (ADR 0090). A thread used to be built only when
+ * **A mail is a conversation from the first one** (ADR 0027). A thread used to be built only when
  * somebody replied, on the grounds that a receipt is not a conversation and a level of tree holding
  * exactly one thing forever is noise. That argument is about how mail is *drawn*, and answering it
  * here made the identity of a conversation retroactive: everything that pointed at a mail before the
@@ -116,7 +116,7 @@ export interface MailMessageConfig {
 }
 
 /**
- * How many uids one flag check asks about on a server with no `CONDSTORE` (ADR 0070).
+ * How many uids one flag check asks about on a server with no `CONDSTORE` (ADR 0027).
  *
  * Not "how much mail is watched": with `CONDSTORE` — which is what nearly every server answers with —
  * the whole mailbox is watched for the cost of one empty response. This is the fallback's bound, and
@@ -130,7 +130,7 @@ const flagWindow = 200;
  *
  * Bodies, with attachments — an order of magnitude heavier than a page of chat — so this is smaller
  * than the chat mirror's fifty and paced further apart. At the default pace it is about seven hundred
- * mails a minute, which is slower than a person scrolling and is the point (ADR 0070).
+ * mails a minute, which is slower than a person scrolling and is the point (ADR 0027).
  */
 const importPage = 25;
 
@@ -431,7 +431,7 @@ export interface MirrorDeps {
  * — a mail that starts a conversation in `INBOX` is the conversation the reply lands in ten lines
  * later, and re-reading the folder to discover that would be a listing per message.
  */
-/** What one whole-history import did, for the line the service logs when it ends (ADR 0070). */
+/** What one whole-history import did, for the line the service logs when it ends (ADR 0027). */
 export interface ImportReport {
     stored: number;
     folders: number;
@@ -448,7 +448,7 @@ interface AccountIndex {
     /** Conversations in Trash and Junk, per folder: the ones {@link isolatedRoles} keeps out of `threads`. */
     isolated: Map<string, Map<string, Container>>;
     /**
-     * Every mirrored message by the mailbox and uid it came *from*, `path:uid` (ADR 0070) — built on
+     * Every mirrored message by the mailbox and uid it came *from*, `path:uid` (ADR 0027) — built on
      * the first call and kept, or never built at all.
      *
      * The key is the upstream identity rather than the container's parent, because a conversation is
@@ -457,7 +457,7 @@ interface AccountIndex {
      * **A function, and that is the whole of what makes it affordable.** Only the flag pass needs it,
      * and only when a flag has actually moved; filing new mail needs the conversations above and
      * never this. It used to be built by listing the children of every thread in the account, which
-     * with a mail per conversation (ADR 0090) is a listing per mail — so it is one paged scan of the
+     * with a mail per conversation (ADR 0027) is a listing per mail — so it is one paged scan of the
      * platform's messages instead, filtered to the conversations this account holds.
      */
     messages: () => Promise<Map<string, Container>>;
@@ -617,7 +617,7 @@ export class MailMirror {
              * One index for the whole account, because a conversation is account-wide: the reply in
              * `Sent` belongs to the thread in `INBOX`, and neither folder can answer that on its own.
              *
-             * **Built on demand, once** (ADR 0070). It used to be built at the top of every pass, and
+             * **Built on demand, once** (ADR 0027). It used to be built at the top of every pass, and
              * that was affordable while a mailbox held fifty mails per folder. With the whole history
              * imported it is tens of thousands of containers listed every minute to discover that
              * nothing has arrived. Now a pass that finds no new mail and no changed flag lists
@@ -754,7 +754,7 @@ export class MailMirror {
     }
 
     /**
-     * Read state, inbound (ADR 0070).
+     * Read state, inbound (ADR 0027).
      *
      * `markSeen` pushes ours up; this is the other direction, and without it a mail read in
      * Thunderbird stayed bold here for ever — the pass never revisits what is below the high-water
@@ -812,7 +812,7 @@ export class MailMirror {
             // mark is dropped and re-learned; `syncFolder` has already done the same for its own.
             const usable = uidValidity === undefined || read.uidValidity === uidValidity;
             /**
-             * What the answer *was* last time, in sixteen characters (ADR 0070).
+             * What the answer *was* last time, in sixteen characters (ADR 0027).
              *
              * The `CONDSTORE` path answers with nothing when nothing has changed, and needs none of
              * this. A server without it answers with the whole window every pass, and comparing that
@@ -1081,7 +1081,7 @@ export class MailMirror {
         const existing = conversations.get(key);
         /**
          * The conversation this mail belongs to — the one that already exists somewhere in the
-         * account, or the one this mail starts (ADR 0090).
+         * account, or the one this mail starts (ADR 0027).
          *
          * A new conversation takes **this** message's subject, which is the only subject there is
          * when it is the only message. A history import walking backwards will therefore sometimes
@@ -1107,7 +1107,7 @@ export class MailMirror {
     }
 
     /**
-     * The whole of an account's past, oldest-ward, paced (ADR 0070).
+     * The whole of an account's past, oldest-ward, paced (ADR 0027).
      *
      * The deliberate exception to "nothing bulk-loads", and the shape of the exception is what keeps
      * the risk register's line honest: it walks **backwards** from what is already here, a page every
@@ -1187,7 +1187,7 @@ export class MailMirror {
     }
 
     /**
-     * One folder, from its oldest mirrored mail back to its first (ADR 0070).
+     * One folder, from its oldest mirrored mail back to its first (ADR 0027).
      *
      * The listing is asked for **once** and walked from the end. `SEARCH ALL` answers with uids —
      * numbers, so even an enormous mailbox is a few hundred kilobytes — and every page after that is
@@ -1451,7 +1451,7 @@ export class MailMirror {
 
     /** A connection to the account's server, or nothing for an account that is not configured yet. */
     /**
-     * Whether the person a call runs for owns the account (ADR 0196).
+     * Whether the person a call runs for owns the account (ADR 0164).
      *
      * The owner is read from the platform rather than from anything the caller sent, and a call that
      * names nobody is not the owner: the safe reading of a caller this cannot identify.
@@ -1522,7 +1522,7 @@ export class MailMirror {
      * Delete in Trash, or in an account whose server has no Trash, deletes for good. Not junk moves only
      * what is in Junk, back to the Inbox.
      *
-     * **Deleting for good is the account owner's alone** (ADR 0196). Every call runs on the owner's IMAP
+     * **Deleting for good is the account owner's alone** (ADR 0164). Every call runs on the owner's IMAP
      * credential whoever asked for it, and a mail expunged upstream is past every trash there is — the
      * server's and this platform's. So `actingUserId`, the person the platform named in the envelope,
      * has to be the account's owner for that branch, and the whole call is refused before anything
@@ -1593,7 +1593,7 @@ export class MailMirror {
      * Empty Trash, or Junk (ADR 0164): every mail in the mailbox deleted for good, there and here.
      *
      * The account owner's alone, for the reason {@link moveMail} gives for deleting one mail for good
-     * (ADR 0196).
+     * (ADR 0164).
      */
     async emptyMailbox(accountId: string, folder: Container, actingUserId?: string): Promise<number> {
         const path = textAt(folder, "path");
@@ -2046,7 +2046,7 @@ export class MailMirror {
      * Every conversation dated by the mail in it, and whether that was all of them.
      *
      * The dates come off the row that is already in hand: a conversation's summary says when its
-     * first and last message were sent (ADR 0090), which is exactly what {@link threadDates} writes.
+     * first and last message were sent (ADR 0027), which is exactly what {@link threadDates} writes.
      * So the common case costs no reads at all — a write per conversation whose dates disagree with
      * its own summary, and nothing for one that has been filed since ADR 0184.
      *
@@ -2574,7 +2574,7 @@ export class MailMirror {
      * not in `Sent` at all, and the row that was drew the other person's latest answer.
      *
      * **And the conversation is written on the link**, in the link's own config. A row drawn from one
-     * of these is opened as its conversation and *referenced* as its conversation (ADR 0090), and
+     * of these is opened as its conversation and *referenced* as its conversation (ADR 0027), and
      * without this the list would have to read the message's parent to find out which — one request
      * per link row, on every listing, which is the cost this whole shape exists to avoid.
      */
@@ -2620,7 +2620,7 @@ export class MailMirror {
     }
 
     /**
-     * The conversation's stored row, with one more message counted into it (ADR 0090).
+     * The conversation's stored row, with one more message counted into it (ADR 0027).
      *
      * Counted forward rather than recomputed, because the message is in hand and listing the
      * conversation to discover what was just written into it is the cost this whole mechanism exists

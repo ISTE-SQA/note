@@ -3,14 +3,14 @@ import plugin from "../src/index";
 import { describe, expect, it } from "vitest";
 
 /**
- * The promise `openCapture` makes (ADR 0060), checked against the code that has to keep it.
+ * The promise `openCapture` makes (ADR 0028), checked against the code that has to keep it.
  *
  * **A type that captures must implement `reveal`.** Capture without it is strictly worse than no
  * capture: a search hit opens the client and the container the person actually clicked on is thrown
  * away, so they end up somewhere related to what they asked for, with no indication that anything
  * was dropped.
  *
- * ADR 0060 said this check belonged in `packages/server/test/manifests.test.ts`, beside the one that
+ * ADR 0028 said this check belonged in `packages/server/test/manifests.test.ts`, beside the one that
  * fails an unclassified capability. That was wrong, and the reason is worth keeping: the server holds
  * the manifest but has never seen a `ContainerTypeImpl` — the implementations are browser code, in
  * this package. The check can only live where both halves are in scope, which is here.

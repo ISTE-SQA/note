@@ -5,7 +5,7 @@ import { proseText, type ContainerContext } from "@note/plugin-api";
 
 /**
  * What a page reads an event's parts through: its own container API and its own documents. The
- * service hands `export.ts` a reader built on its platform client instead (ADR 0171).
+ * service hands `export.ts` a reader built on its platform client instead (ADR 0006).
  */
 export function readerOf(ctx: ContainerContext): ExportReader {
     return {

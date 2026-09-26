@@ -13,7 +13,7 @@ import type { LlmMessage } from "./provider.js";
 import type { AgentRuntime, TurnQuestion, TurnRequest, TurnState } from "./runtime.js";
 
 /**
- * A turn's durable half (ADR 0049): the row, the job, and the park.
+ * A turn's durable half (ADR 0009): the row, the job, and the park.
  *
  * `runtime.ts` knows how to have a conversation and nothing about how it survives one; this knows
  * nothing about models. The seam between them is {@link TurnState}, which is written down at every

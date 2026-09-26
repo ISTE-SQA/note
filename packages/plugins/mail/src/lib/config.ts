@@ -79,7 +79,7 @@ export function senderLabel(info: MessageInfo): string {
  * party is whatever is left once our own address is struck out.
  *
  * It takes a list rather than a `MessageInfo` because the recipients are not always where the answer
- * is. A conversation that started here collects the replies to it as well (ADR 0090), so the newest
+ * is. A conversation that started here collects the replies to it as well (ADR 0027), so the newest
  * message in one is routinely **inbound**: its `to` is us, and the person the row is about is its
  * sender. Handing the recipients in first and the sender behind them makes both directions come out
  * the same way round.

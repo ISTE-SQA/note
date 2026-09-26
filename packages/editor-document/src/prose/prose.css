@@ -1,5 +1,5 @@
 /**
- * The prose field of a record (ADR 0024) — the box a calendar event's notes and a literature
+ * The prose field of a record (ADR 0021) — the box a calendar event's notes and a literature
  * source's comment are drawn in.
  *
  * Almost nothing: what is inside the host is the document plugin, in its own shadow root, and it

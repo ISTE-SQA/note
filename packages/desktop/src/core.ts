@@ -32,7 +32,7 @@ import { VpnRoute } from "./vpn/tunnel.js";
 import type { VpnMode, VpnSettings } from "./vpn/settings.js";
 
 /**
- * The half of the native app that is not about windows (ADR 0039, 0041, 0048, 0211).
+ * The half of the native app that is not about windows (ADR 0002, 0041, 0048, 0211).
  *
  * The session, the loopback origin, the local copy and everything that lives on it, the VPN, and the
  * answers to the bridge's questions about them. It used to be the middle of `main.ts`, and it moved
@@ -51,7 +51,7 @@ export interface Host {
     readonly userData: string;
     /** A shipped build rather than a checkout; decides whether plugin files are checked one by one. */
     readonly isPackaged: boolean;
-    /** The shell the installer carries, which is the floor under the cached one (ADR 0039). */
+    /** The shell the installer carries, which is the floor under the cached one (ADR 0002). */
     readonly bundledShell: string;
     /** The VPN helper, where this build has one (ADR 0048). */
     readonly tunnelBinary: string | undefined;
@@ -338,10 +338,10 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
     enforcing.unref?.();
 
     /*
-     * The tunnel, if the settings ask for one — **beside the origin, not ahead of it** (ADR 0215).
+     * The tunnel, if the settings ask for one — **beside the origin, not ahead of it** (ADR 0041).
      *
      * It used to be awaited here so that the shell check would go through it, and the check has run
-     * behind the window since ADR 0174: {@link refreshShellBehindTheWindow} waits for this instead.
+     * behind the window since ADR 0002: {@link refreshShellBehindTheWindow} waits for this instead.
      * Awaited here, it was the window waiting for the network. With no network at all, `auto` spent
      * four seconds asking whether the server answers directly and then failed to find the gateway's
      * name, and the origin started serving at 16.6 s — on the one launch where the copy was all there
@@ -360,7 +360,7 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
 }
 
 /**
- * **The check runs behind the window** (ADR 0174): the window opens on what this machine has, and a
+ * **The check runs behind the window** (ADR 0002): the window opens on what this machine has, and a
  * shell that has really moved is a reload a moment later.
  */
 export function refreshShellBehindTheWindow(): void {
@@ -479,7 +479,7 @@ export function stopCore(): Promise<void> | undefined {
  * until the database has closed, for at most `ms`, and answers whether it did.
  *
  * Everything `closeCopy` closes is synchronous but the database, and the database is on its own thread
- * (ADR 0215), so it can finish while this one waits. See `LocalDatabase.waitClosed` and `main.ts`.
+ * (ADR 0041), so it can finish while this one waits. See `LocalDatabase.waitClosed` and `main.ts`.
  */
 export function stopCoreNow(ms: number): boolean {
     const closing = database;
@@ -495,7 +495,7 @@ function forgetContainer(containerId: string): void {
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let backfill: Backfill | undefined;
-/** The reconnect's access sweep (ADR 0195). Built with the copy, and asked at every welcome. */
+/** The reconnect's access sweep (ADR 0103). Built with the copy, and asked at every welcome. */
 let accessSweep: AccessSweep | undefined;
 let backfilling: ReturnType<typeof setInterval> | undefined;
 let pluginAssets: PluginAssets | undefined;
@@ -509,7 +509,7 @@ let enforcing: ReturnType<typeof setInterval> | undefined;
 let sealer: Sealer | undefined;
 /** Whose copy is open (ADR 0112). Undefined while nobody is signed in, or there is no keyring. */
 let copyAccount: { id: string; email: string } | undefined;
-/** What a restore that is running has done so far, so the settings panel can draw a bar (ADR 0120). */
+/** What a restore that is running has done so far, so the settings panel can draw a bar (ADR 0045). */
 let restoring: RestoreProgress | undefined;
 /** Where one account's copy lives: its own directory, so that opening one never touches another. */
 /**
@@ -597,7 +597,7 @@ function otherCopies(userData: string): number {
 }
 
 /**
- * Opens one account's copy and everything that lives on it (ADR 0041, 0042, 0043, 0046, 0061),
+ * Opens one account's copy and everything that lives on it (ADRs 0041 and 0042),
  * and attaches it to the origin. The mirror of {@link closeCopy}.
  */
 function openCopy(account: { id: string; email: string }): void {
@@ -622,15 +622,15 @@ function openCopy(account: { id: string; email: string }): void {
     // is exactly as offline-capable as a browser tab, which is what "nothing" means.
     documents = new LocalDocuments(store, log);
     /**
-     * The local copy's database (ADR 0061), and the index that lives in it.
+     * The local copy's database (ADR 0041), and the index that lives in it.
      *
-     * Started here and **not awaited**, and on **a thread of its own** (ADR 0215). Not awaiting it
+     * Started here and **not awaited**, and on **a thread of its own** (ADR 0041). Not awaiting it
      * was never enough: PGlite runs where it is constructed, and an open that replays a log after an
      * unclean exit is seconds of Postgres on whatever thread that is — which here was the one serving
      * the window its shell. Nothing on the launch path searches, and every query waits for the open.
      */
     // The copy's directory, not a file: the database is a Postgres datadir whose blocks are sealed
-    // (ADR 0182), and it knows the two names inside it — the one it uses and the one it imports from.
+    // (ADR 0041), and it knows the two names inside it — the one it uses and the one it imports from.
     database = new LocalDatabase(dir, key, log, { thread: true });
     projection = new Projection(database, store, documents, log);
     model = new ContainerModel(database);
@@ -656,7 +656,7 @@ function openCopy(account: { id: string; email: string }): void {
     snapshots = new Snapshots(store, documents, held, log, model);
     const openedStore = store;
     /*
-     * A share changed above rows this copy holds (ADR 0158). The server re-sends the one container the
+     * A share changed above rows this copy holds (ADR 0103). The server re-sends the one container the
      * grant is on; this notices its level moved and reads again what is beneath it.
      */
     const permissionRefresh = new PermissionRefresh({
@@ -664,13 +664,13 @@ function openCopy(account: { id: string; email: string }): void {
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [],
         fetch: async (path) => origin?.peek(path),
         apply: async (rows) => projection?.apply(rows),
-        // What a batch answer leaves out is not readable any more (ADR 0146, 0195), and a row this
+        // What a batch answer leaves out is not readable any more (ADR 0132, 0103), and a row this
         // copy holds that is not readable any more is one it must not keep.
         forget: forgetContainer,
         log
     });
     /*
-     * The files half of the read path (ADR 0140). It writes through the proxy's own `keep`, which is
+     * The files half of the read path (ADR 0103). It writes through the proxy's own `keep`, which is
      * what puts a listing in front of the projection and a body under the URL the shell asks at —
      * `origin` is attached below and exists by the time anything arrives, because nothing arrives
      * before a socket is welcomed.
@@ -698,7 +698,7 @@ function openCopy(account: { id: string; email: string }): void {
             if (online) {
                 /*
                  * A welcome is the one moment this machine knows it has been away, and a revoke or a
-                 * move made while it was away is pushed to nobody (ADR 0195). Not awaited, and bounded
+                 * move made while it was away is pushed to nobody (ADR 0103). Not awaited, and bounded
                  * inside — see `store/access-sweep.ts` for what it costs.
                  */
                 void accessSweep?.connected().catch((error: unknown) => {
@@ -706,11 +706,11 @@ function openCopy(account: { id: string; email: string }): void {
                 });
             }
         },
-        // The live half of ADR 0124: a container deleted while this app is running leaves the copy
+        // The live half of ADR 0103: a container deleted while this app is running leaves the copy
         // now, rather than at whatever full pass next happens to notice it is gone.
         onContainerGone: (containerId) => forgetContainer(containerId),
         /*
-         * The container read path (ADR 0137): one frame out per connection, batches in.
+         * The container read path (ADR 0103): one frame out per connection, batches in.
          *
          * The push resumes from its **own** mark, floored by the walk's — see `store/watermarks.ts`
          * for why those are two questions rather than one. A machine that filled its copy over HTTP
@@ -745,7 +745,7 @@ function openCopy(account: { id: string; email: string }): void {
                 }
                 /*
                  * Containers a move or a withdrawn share took out of what this account reads
-                 * (ADR 0195). Not `removed`: they still exist, and something beneath one may still be
+                 * (ADR 0103). Not `removed`: they still exist, and something beneath one may still be
                  * readable through another grant — so the id is forgotten and what was held beneath it
                  * is asked about again, through the ACL. Ids this copy never held cost nothing.
                  *
@@ -761,7 +761,7 @@ function openCopy(account: { id: string; email: string }): void {
                 }
                 /*
                  * **A live frame is somebody's change, and says nothing about where this copy stands**
-                 * (ADR 0195). It is sent to every connected reader the moment a container changes,
+                 * (ADR 0103). It is sent to every connected reader the moment a container changes,
                  * with `watermark: 0` and `complete: true` for the installed apps that read those two
                  * fields unconditionally — so taking them at face value reset this copy's mark to
                  * zero, which cost a full ACL-scoped copy on every reconnect, and marked every level
@@ -788,7 +788,7 @@ function openCopy(account: { id: string; email: string }): void {
                     /*
                      * Level with the server, so every level this copy holds is known in full — the
                      * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
-                     * 0136). It is true because the set is closed: the copy holds every container
+                     * 0103). It is true because the set is closed: the copy holds every container
                      * this account can read, so it holds every child of every one of them.
                      *
                      * **The whole copy, not this frame's rows** — `complete` rides the last frame of
@@ -799,7 +799,7 @@ function openCopy(account: { id: string; email: string }): void {
                 }
             }
         },
-        // What those containers hold, over the same socket (ADR 0140). Its presence is what asks
+        // What those containers hold, over the same socket (ADR 0103). Its presence is what asks
         // for the files at all — an installation with no copy passes nothing here and is sent
         // nothing, which is what a browser tab already is.
         blobs: blobCopy,
@@ -819,7 +819,7 @@ function openCopy(account: { id: string; email: string }): void {
                 void pluginAssets?.run();
             }
         },
-        // The launch reads the origin answers from the copy, kept level by the socket (ADR 0220).
+        // The launch reads the origin answers from the copy, kept level by the socket (ADR 0135).
         // Through the origin because the store is keyed by the URL a window asks with.
         launchReads: {
             refresh: (read) => origin?.refreshLaunchRead(read) ?? Promise.resolve(false)
@@ -900,7 +900,7 @@ function openCopy(account: { id: string; email: string }): void {
     });
     /*
      * And what no frame can carry: a share withdrawn, or a container moved out of one, while this
-     * machine was not connected (ADR 0195). In every mode that keeps rows, because every one of them
+     * machine was not connected (ADR 0103). In every mode that keeps rows, because every one of them
      * now keeps pushed rows — "Everything" is about bodies, not about who may read what.
      */
     accessSweep = new AccessSweep({
@@ -945,7 +945,7 @@ function openCopy(account: { id: string; email: string }): void {
     backfilling.unref?.();
 
     /*
-     * The plugins' own code (ADR 0105).
+     * The plugins' own code (ADR 0102).
      *
      * On **every** setting that keeps anything, not only "Everything": the walk above copies
      * content, and this copies the machinery that draws it. A document copied without the
@@ -953,7 +953,7 @@ function openCopy(account: { id: string; email: string }): void {
      * having copied it.
      *
      * Its own timer, and a slow one. A pass that finds the registry where it left it asks nothing
-     * of anything (ADR 0131), and one that finds it moved asks for fifteen fingerprints — so the
+     * of anything (ADR 0102), and one that finds it moved asks for fifteen fingerprints — so the
      * cost of asking often is nearly zero, and the answer only changes when a plugin is installed
      * or upgraded, so there is no reason to ask often either. Five minutes picks up an upgrade
      * while somebody is still at the machine.
@@ -1126,7 +1126,7 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
     // Plaintext is refused unless the server is on this machine. An address anything on the path
     // can rewrite is an address that can replace the application, because the shell, the plugins
     // and the installer all come from it — and the update is downloaded and installed without
-    // anybody watching (ADR 0104). The development instance is `http://localhost:4242`, which is
+    // anybody watching (ADR 0101). The development instance is `http://localhost:4242`, which is
     // why loopback stays allowed and why this is not simply "https only".
     if (plaintextRefused(url)) {
         return { ok: false, message: "A Note server has to be reached over https." };
@@ -1198,7 +1198,7 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
         // search hit pointing at another instance's container.
         void database?.clear();
         // Including the generation a database that would not open left beside the live one
-        // (ADR 0189), which is the previous instance's rows kept against a bug of ours.
+        // (ADR 0041), which is the previous instance's rows kept against a bug of ours.
         database?.forgetSetAside();
         /*
          * **And the queue**, which is the one piece of the old copy that does something by itself.
@@ -1306,7 +1306,7 @@ export async function survival(command: unknown): Promise<unknown> {
             };
         }
         /*
-         * The documents, into this machine's peer, **before** anything is pushed (ADR 0120).
+         * The documents, into this machine's peer, **before** anything is pushed (ADR 0045).
          *
          * `onRestored` below hands each container to the peer and the peer sends what the server
          * is missing — so what is not in the peer is not restored. On the machine that wrote the
@@ -1456,7 +1456,7 @@ export async function offline(next: unknown): Promise<unknown> {
         // asked for everything is watching the settings line to see it start.
         if (policy.mode === "all" && backgroundAllowed()) {
             backfill?.start();
-            // And the files, which are the socket's half of the same immediacy (ADR 0140). The
+            // And the files, which are the socket's half of the same immediacy (ADR 0103). The
             // listings arrive with the rows, and the rows are asked for once per connection — so
             // a copy switched on mid-connection has to ask again or wait for a reconnection that
             // may be days away.
@@ -1484,13 +1484,13 @@ export async function offline(next: unknown): Promise<unknown> {
         // rather than a checkbox that goes quiet.
         backfill: backfill ? withTotal(backfill.progress(), backfill.completedAt()) : null,
         // And the plugins' own code, which is the half that decides whether what was copied can
-        // be *opened* with no server (ADR 0105).
+        // be *opened* with no server (ADR 0102).
         plugins: pluginAssets ? pluginAssets.progress() : null,
         // A restore in flight, if there is one. A field added to an IPC answer after 1.0.0 is
         // optional for ever — an older shell simply does not draw it (CLAUDE.md, "Releasing") —
         // and the fields here are 1.0.0's own, which every shell that can load at all expects.
         restore: restoring ? { ...restoring } : null,
-        // The files, which are a different question from the rows (ADR 0140): a copy holding
+        // The files, which are a different question from the rows (ADR 0103): a copy holding
         // every container and none of their images is one that looks finished and cannot draw a
         // thing. Absent in an app older than the field, and the panel says so rather than zero.
         files: blobCopy?.progress(),
@@ -1518,7 +1518,7 @@ export async function offline(next: unknown): Promise<unknown> {
  *
  * The runtime view, and not the administrative `/api/plugins`, which is what this read until 1.0.0:
  * that route answers 403 to a member, so their copy never held it and nothing they did was ever
- * deferrable (ADR 0131). Both carry `deferrable`; only one of them is theirs to read.
+ * deferrable (ADR 0102). Both carry `deferrable`; only one of them is theirs to read.
  */
 function deferrableActions(pluginId: string): string[] {
     const cached = store?.get(url("pluginRuntime"));

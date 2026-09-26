@@ -3,7 +3,7 @@ import { readSettings } from "../service/source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * How a chat account signs in (ADR 0033).
+ * How a chat account signs in (ADR 0010).
  *
  * The manifest offered "password or personal access token" long before anything sent a token: pasted
  * into the password box, a token went to `/api/v1/login` as a password and was refused. These hold

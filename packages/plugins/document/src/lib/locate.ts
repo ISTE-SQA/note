@@ -2,7 +2,7 @@ import { documentCodeBlocks, documentSections, findEmbeds, type DocumentSection 
 import type { RevealTarget } from "@note/plugin-api";
 
 /**
- * **Where in this document's source another container is** (ADR 0087, ADR 0084).
+ * **Where in this document's source another container is** (ADR 0028, ADR 0084).
  *
  * A document captures its subtree, so opening a section, a code block, a table or an embedded page
  * opens the **document** and hands it the thing that was asked for. This is the half that then has to

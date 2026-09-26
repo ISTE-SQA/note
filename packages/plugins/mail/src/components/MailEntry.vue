@@ -77,7 +77,7 @@ function toggleOnPaper(): void {
 }
 
 /**
- * This mail's body, for the panel's own `Ctrl+F` (ADR 0113).
+ * This mail's body, for the panel's own `Ctrl+F` (ADR 0059).
  *
  * The words are on the screen and the markdown they were rendered from is not, so what answers "where
  * in this mail" is the tree — and only the instance drawing it has one. Registered here rather than in
@@ -92,7 +92,7 @@ onBeforeUnmount(
     registerBody({
         messageId: props.container.id,
         // A conversation is what a message hangs off; a mail nobody replied to hangs off the folder
-        // (ADR 0090) and is its own scope, which the registry answers by keying on the message too.
+        // (ADR 0027) and is its own scope, which the registry answers by keying on the message too.
         ...(props.container.parentId ? { threadId: props.container.parentId } : {}),
         label: () => `${senderLabel(props.info)} · ${whenLabel(props.info.date)}`,
         drawn() {

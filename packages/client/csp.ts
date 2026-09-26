@@ -29,7 +29,7 @@ import type { Plugin } from "vite";
  * - **`img-src data: blob:`** — `data:` for inlined icons (Vite inlines assets under 4 kB), `blob:`
  *   for object URLs, which is how the file plugin shows a blob it has read through the platform.
  *   Object *storage* is deliberately absent: no byte ever travels between the browser and the bucket,
- *   in either direction, so there is no origin here to name (ADR 0007).
+ *   in either direction, so there is no origin here to name (ADR 0005).
  *
  * - **`font-src data:`** — the same Vite inlining threshold applies to fonts in a plugin's bundle,
  *   and the plugin's build is not ours to configure per plugin.

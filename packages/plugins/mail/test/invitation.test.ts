@@ -46,7 +46,7 @@ describe("choosing a calendar for an invitation", () => {
 
     it("asks when the account has none, and writes the answer onto the account", async () => {
         // The question is asked once *ever*, not once per browser session: the answer goes into the
-        // same field the account dialog offers (ADR 0070).
+        // same field the account dialog offers (ADR 0027).
         const pickContainer = vi.fn().mockResolvedValue("cal-picked");
         const update = vi.fn().mockResolvedValue(undefined);
         const account = container({ id: "acc", type: "mail-account", config: {} });

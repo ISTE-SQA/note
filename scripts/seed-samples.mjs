@@ -403,13 +403,13 @@ const summariseMail = {
 };
 
 /**
- * A reaction files a message, and an agent step decides where (ADR 0055, and the
+ * A reaction files a message, and an agent step decides where (ADR 0037, and the
  * `rocketchat.reaction` trigger).
  *
  * This is the worked example for the agent node, and it was chosen because it is the shape that
  * **cannot be drawn**. "File this under the right project" depends on what the message says and on
  * which projects exist, so there is no arrangement of `search` and `branch` that expresses it — which
- * is exactly the gap ADR 0055 says the node is for. Everything around it is still drawn, which is the
+ * is exactly the gap ADR 0037 says the node is for. Everything around it is still drawn, which is the
  * other half of the point: the trigger, the read, and the notification are ordinary nodes, and the one
  * step nobody can specify is one box with a bound on it.
  *
@@ -450,7 +450,7 @@ const fileOnReaction = {
                 reach: "container"
             }
         },
-        // The folder it is confined to, as a box (ADR 0056). Its `container` field is filled in below,
+        // The folder it is confined to, as a box (ADR 0037). Its `container` field is filled in below,
         // once the seed knows the Projects folder's id.
         { id: "05-projects", kind: "container", x: 300, y: 460, config: { containerType: "directory" } },
         { id: "04-notify", kind: "notify", x: 920, y: 120, label: "Say where it went", config: {} }

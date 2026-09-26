@@ -21,7 +21,7 @@ import type { HTMLAttributes } from "vue";
  * Everything that is fiddly about a surface over the page is already in `DialogRoot`: the focus trap,
  * Escape, the click outside, `aria-modal`, and restoring focus to whatever opened it. A hand-rolled
  * panel gets all of that wrong in the same order every time. It also portals — and `ContainerHost`
- * points reka's `teleportTo` at the plugin's own mount element (ADR 0026), so a sheet opened from
+ * points reka's `teleportTo` at the plugin's own mount element (ADR 0004), so a sheet opened from
  * inside a plugin lands inside that plugin's shadow root and the adopted stylesheet reaches it.
  *
  * ### The parts that are about a finger

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 /**
  * Which two editors count as being **on the same page**, which is the whole of what decides whether a
- * dragged block moves or is embedded a second time (ADR 0082).
+ * dragged block moves or is embedded a second time (ADR 0012).
  *
  * Every container the shell mounts is a shadow root, so this is a question about shadow roots and can
  * be asked of a handful of divs. The case that was wrong is the last one but two: **two cells of one

@@ -14,7 +14,7 @@ import { computed, onMounted, ref } from "vue";
  * Reply, reply all, forward — the three buttons, and nothing else.
  *
  * They used to open a box. They now make a **container**: answering a mail creates a `mail-draft`
- * inside the conversation the mail is in, which since ADR 0090 is every mail. Nothing is created or
+ * inside the conversation the mail is in, which since ADR 0027 is every mail. Nothing is created or
  * moved to make room for it (`draft.ts`), and so nothing navigates — the reader is already looking at
  * the conversation the composer has just appeared in.
  *

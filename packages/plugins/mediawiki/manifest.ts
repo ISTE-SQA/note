@@ -14,7 +14,7 @@ import type { PluginManifestInput } from "@note/protocol";
  * the credential is optional because a wiki that allows anonymous read needs none. What a reader
  * cannot do, a bug cannot do either.
  *
- * **Signing in is a choice, and "no" is one of the choices** (ADR 0033). The site says *how* it
+ * **Signing in is a choice, and "no" is one of the choices** (ADR 0010). The site says *how* it
  * authenticates and is then asked only for what that method needs; the methods that exist are the
  * ones a wiki actually accepts from a program. A wiki behind SSO — PluggableAuth, Shibboleth, OIDC —
  * has no password this can send, and its way in is a bot password, which is why that one is spelled
@@ -49,7 +49,7 @@ export const manifest = {
         events: ["container.changed"]
     },
     /**
-     * Reading a wiki that is only half here (ADR 0093).
+     * Reading a wiki that is only half here (ADR 0057).
      *
      * The fact worth a page is the one this manifest states twice without ever putting the two halves
      * together: `refresh` mirrors the page **list** and no text, and `fetchAllPages` — which mirrors
@@ -106,7 +106,7 @@ mode, and not through any action here.`
             configSchema: {
                 type: "object",
                 // Every credential is listed, and the dialog asks for the ones the chosen method
-                // shows (ADR 0033) — a hidden field is neither drawn nor required.
+                // shows (ADR 0010) — a hidden field is neither drawn nor required.
                 required: ["url", "auth", "username", "password", "token"],
                 properties: {
                     url: {
@@ -118,7 +118,7 @@ mode, and not through any action here.`
                     },
                     /**
                      * How this site signs in, and therefore which of the boxes below it asks for
-                     * (ADR 0033). `none` is first and is the default, because a wiki that lets its
+                     * (ADR 0010). `none` is first and is the default, because a wiki that lets its
                      * readers read is the common case and should cost nobody a decision.
                      */
                     auth: {
@@ -263,7 +263,7 @@ mode, and not through any action here.`
              * The two the page view already calls — declared, and declared at `view`.
              *
              * They were neither, and that was a bug with one symptom: a wiki **shared** with somebody
-             * (ADR 0116) said "This requires edit permission" on every page. An action a manifest does
+             * (ADR 0112) said "This requires edit permission" on every page. An action a manifest does
              * not name is checked at `edit` by the platform, which is the right default and the wrong
              * answer here, because the ordinary state of a mirrored wiki is a row with no text in it
              * (see the skill above) and opening one is what fetches it. The owner never noticed: they

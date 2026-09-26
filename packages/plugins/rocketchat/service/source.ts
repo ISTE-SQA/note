@@ -287,7 +287,7 @@ export interface ChatSource {
      * Somebody's profile picture, as the server has it.
      *
      * Fetched here rather than in the browser because the browser cannot: plugin code is held to
-     * `img-src 'self'` (D4, ADR 0007), so an avatar from a chat server on another host is not a
+     * `img-src 'self'` (D4, ADR 0005), so an avatar from a chat server on another host is not a
      * request it is able to make. Mirrored to a blob, it is same-origin like every other image.
      */
     fetchAvatar(username: string): Promise<ChatAttachment | undefined>;
@@ -396,7 +396,7 @@ export interface ChatSource {
      * It exists because half the plugin needs to know which messages are yours — the composer's ↑
      * correction, the "you" beside your own name in People — and the account's own username is not
      * something the settings can be relied on for: an account that signs in with a personal access
-     * token never types one (ADR 0033), and the box is not even drawn for it.
+     * token never types one (ADR 0010), and the box is not even drawn for it.
      *
      * Empty when the server will not say, which costs those two things and nothing else.
      */
@@ -405,7 +405,7 @@ export interface ChatSource {
 }
 
 /**
- * How an account signs in (ADR 0033).
+ * How an account signs in (ADR 0010).
  *
  * `password` is `/api/v1/login` with the two things a person types. `token` is a **personal access
  * token**, which the same endpoint takes as `resume` — the route RocketChat's own clients use to come

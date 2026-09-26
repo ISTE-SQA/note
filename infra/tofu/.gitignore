@@ -22,7 +22,7 @@ pass.txt
 # The Firebase service account the server sends pushes with (2026-09-22). A private key.
 fcm-service-account.json
 
-# The Android signing key and its passphrase (2026-09-22, ADR 0212). Lose these and no installed
+# The Android signing key and its passphrase (2026-09-22, ADR 0101). Lose these and no installed
 # copy of the app can ever be upgraded again; this directory is the one that is backed up.
 android-signing.jks
 android-signing.properties

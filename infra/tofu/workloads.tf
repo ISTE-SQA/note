@@ -460,7 +460,7 @@ resource "kubernetes_deployment" "render" {
               API_ORIGIN = local.server_url
 
               # The export page is loaded from a loopback origin inside the renderer that joins this
-              # and API_ORIGIN, never from `public_origin` (ADR 0161). A pod cannot count on resolving
+              # and API_ORIGIN, never from `public_origin` (ADR 0006). A pod cannot count on resolving
               # the public name — cluster6's lives in a hosts file — nor on trusting the certificate
               # behind it, and before this every export on a private CA failed before it drew.
               RENDER_SHELL_ORIGIN = "http://${kubernetes_service.client.metadata[0].name}.${local.namespace}.svc.cluster.local"

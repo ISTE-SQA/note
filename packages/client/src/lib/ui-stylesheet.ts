@@ -1,7 +1,7 @@
 import uiCss from "@note/ui/styles.css?inline";
 
 /**
- * The shared stylesheet adopted into every plugin shadow root (ADR 0026).
+ * The shared stylesheet adopted into every plugin shadow root (ADR 0004).
  *
  * This is the *whole* of `@note/ui` compiled ahead of time, not the shell's own output: it carries
  * Tailwind's preflight, the `@property` registrations, the theme and the utilities those components

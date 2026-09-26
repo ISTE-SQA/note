@@ -100,7 +100,7 @@ export class DocumentProjection {
     ) {}
 
     /**
-     * The tree documents (ADR 0040), which the sections this derives are placed in like everything
+     * The tree documents (ADR 0003), which the sections this derives are placed in like everything
      * else. Attached rather than injected for the reason `ContainerService` attaches it: the tree
      * service needs a sync hub to publish through, and that is built after this.
      */
@@ -371,10 +371,10 @@ export class DocumentProjection {
     }
 
     /**
-     * **A part of a page goes with the text that held it** (ADR 0202, superseding ADR 0201).
+     * **A part of a page goes with the text that held it** (ADR 0011).
      *
      * A picture pasted into a document, a file dropped into it, a table made on it: each is a
-     * container filed inside the page and drawn as part of it (ADR 0084, ADR 0200). Take it out of
+     * container filed inside the page and drawn as part of it (ADR 0084, ADR 0011). Take it out of
      * the text and the container stayed — a row in the sidebar for something that is on no page, one
      * per paste, for ever. Reported 2026-09-21: *"a pasted image remains in the tree even after I
      * delete it again from the document"*.
@@ -578,7 +578,7 @@ export class DocumentProjection {
     /**
      * Says in the tree document what the text decided, and writes back the keys it answers with.
      *
-     * A container's placement lives in that document (ADR 0040) and `parent_id`/`sort_key` are the
+     * A container's placement lives in that document (ADR 0003) and `parent_id`/`sort_key` are the
      * denormalisation of it. Everything above this works in the columns alone, which is invisible to
      * every peer and undone by the next settle of the tree: a reconciler comparing the two has no way
      * of telling a stale node from a correct one, so it believes the node and moves the row back.
@@ -779,7 +779,7 @@ export class DocumentProjection {
             const current = embedded.inside.get(slot.embed!)!;
             const key = keys[position]!;
             if (current.parentId !== parentId) {
-                // The section it is written under is the section that holds it (ADR 0020).
+                // The section it is written under is the section that holds it (ADR 0011).
                 await tx
                     .update(containers)
                     .set({ parentId, sortKey: key, updatedAt: new Date() })

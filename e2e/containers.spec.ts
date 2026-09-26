@@ -135,26 +135,26 @@ async function createDirectoryIn(page: Page, parent: string, name: string): Prom
 
 test.describe("the container tree", () => {
     /**
-     * **A level is listed when it is opened, and not before** (ADR 0170).
+     * **A level is listed when it is opened, and not before** (ADR 0135).
      *
      * This assertion has now been turned over twice, which is worth the paragraph, because each
      * version was right about the shell it was written against and silently wrong about the next one.
      *
      * Originally: a level was `GET /api/containers/:id/children`, fetched when its chevron was
-     * pressed, and the proof was which ids appeared in the request log. ADR 0141 then moved every
+     * pressed, and the proof was which ids appeared in the request log. ADR 0135 then moved every
      * container read onto a copy the socket fills, the request stopped being made, and the test
      * passed only when something else on the page happened to ask for a level inside the window it
      * was watching. It was rewritten to assert the opposite — that opening a level costs no request
      * at all.
      *
-     * ADR 0170 superseded ADR 0141 for the shell: a full copy was 11 MB and four seconds on a real
+     * ADR 0135 took the complete copy back out of the shell: a full copy was 11 MB and four seconds on a real
      * account, so the browser loads on demand again — roots and the one level under this account's
      * root when the sidebar mounts, every other level when it is opened, 500 at a time. So the "no
      * request at all" claim became false the day that landed, and this is the claim that replaces it.
      *
      * It is deliberately two-sided. That a level is listed when opened is the cheap half; that a
      * level nobody opened is **not** listed is the half that fails if the shell ever goes back to
-     * walking the tree eagerly, which is the cost ADR 0170 exists to avoid.
+     * walking the tree eagerly, which is the cost ADR 0135 exists to avoid.
      */
     test("lists a level when it is opened, and not before", async ({ page }) => {
         const admin = await adminApi();
@@ -195,7 +195,7 @@ test.describe("the container tree", () => {
         await expect.poll(() => listed.filter((id) => id === branchId).length).toBe(1);
 
         // The leaf's chevron was never pressed, so its level is nobody's business: a shell that walks
-        // ahead is the 11 MB ADR 0170 removed, and it would read here as one extra id.
+        // ahead is the 11 MB ADR 0135 removed, and it would read here as one extra id.
         expect(listed, "a level nobody opened is never listed").not.toContain(leafId);
     });
 

@@ -12,7 +12,7 @@ import { boxOnScreen, revealIn } from "@note/ui/lib/reveal";
 import { snippetAround } from "@note/ui/lib/snippet";
 
 /**
- * `Ctrl+F` **in the mail you are reading**, answered by the mail that is drawn (ADR 0113).
+ * `Ctrl+F` **in the mail you are reading**, answered by the mail that is drawn (ADR 0059).
  *
  * The account's panel searches four thousand mails and used to say the same thing about the one on
  * screen as about any of them — *this mail matched*, once, because the index holds one
@@ -41,7 +41,7 @@ export interface MailBodyFinder {
      *
      * A thread is a container holding messages, so a search of "this conversation" is a search of
      * every message it has drawn; a mail nobody replied to is a message hanging off the folder
-     * (ADR 0090) and is its own scope.
+     * (ADR 0027) and is its own scope.
      */
     threadId?: string;
     /** Who sent it and when, for a row in a conversation of several. */
@@ -168,7 +168,7 @@ function drawnFor(scope: string): DrawnRoot[] {
  *
  * A hit says which message it is in only when the answer covers more than one — "Anna Meier, 14:03" is
  * the only thing telling one row of a conversation from another, and a single mail's name is in the
- * pane behind the panel already (ADR 0064).
+ * pane behind the panel already (ADR 0059).
  */
 export function findInMail(scope: string, query: string): ContainerSearchHit[] {
     const hits: ContainerSearchHit[] = [];

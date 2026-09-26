@@ -18,7 +18,7 @@ import { CONTENT } from "@note/editor-document";
  * also what makes it the **one thing the agent may do with mail** (§8, CLAUDE.md §4.5) — it creates
  * and edits containers, and there is no send tool anywhere for it to reach.
  *
- * **A reply goes into the conversation the mail is already in** (ADR 0090). Every mirrored message is
+ * **A reply goes into the conversation the mail is already in** (ADR 0027). Every mirrored message is
  * inside one, so there is nothing to create and nothing to move: the draft is a child of the mail's
  * own parent.
  */
@@ -128,7 +128,7 @@ export async function ownAddress(ctx: ContainerContext, from: Container): Promis
 }
 
 /**
- * The conversation a reply to `message` belongs in, which is the container holding it (ADR 0090).
+ * The conversation a reply to `message` belongs in, which is the container holding it (ADR 0027).
  *
  * A read, not a creation: a message's parent **is** its conversation, enforced by the registry
  * (`creatableIn: ["mail-thread"]`). Anything else is a mail this plugin did not file, and refusing is

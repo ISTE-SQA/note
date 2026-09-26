@@ -155,7 +155,7 @@ export function readAvatars(server: Container | undefined): Record<string, strin
  *
  * `selfUsername` is what the mirror asked the server (`whoami`); `username` is what somebody typed
  * into the account dialog, and is the fallback for a server whose mirror has not run since it was
- * added. It is empty for every account signing in with a personal access token (ADR 0033), which is
+ * added. It is empty for every account signing in with a personal access token (ADR 0010), which is
  * why the mirrored answer had to exist at all.
  *
  * Read in three places — whose messages may be corrected, whose reactions show as pressed, and who

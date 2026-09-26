@@ -20,7 +20,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
  * view with it.
  *
  * Discarding used to be able to take the conversation with it as well, and this had somewhere to send
- * the reader. Since ADR 0090 it cannot: a thread holding one message is a mail, and throwing away a
+ * the reader. Since ADR 0027 it cannot: a thread holding one message is a mail, and throwing away a
  * reply written in it leaves it standing. So a thrown-away draft leaves the reader where the shell
  * puts them, which for a mail nobody wanted is the honest answer.
  */
@@ -56,7 +56,7 @@ const inbox = inboxFor(props.ctx, props.ctx.container.value).catch(() => undefin
  *
  * So the embedded case asks the mounted clients to move ({@link showFolder}) and only falls through to
  * a tab when none of them can — which is every case where this composer is the whole screen. `exact`
- * (ADR 0087), because the folder is another container and not something to capture inside this one.
+ * (ADR 0028), because the folder is another container and not something to capture inside this one.
  *
  * Nothing happens at all for an account whose inbox cannot be named ({@link inboxFor}): the mail still
  * went and the toast still said so, and refusing to guess at a folder beats opening the wrong one on

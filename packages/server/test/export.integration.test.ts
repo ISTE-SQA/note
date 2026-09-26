@@ -532,7 +532,7 @@ describe("the render token", () => {
 });
 
 /**
- * **An export made without a browser** (ADR 0171): the stored blob, or the plugin's service — and the
+ * **An export made without a browser** (ADR 0006): the stored blob, or the plugin's service — and the
  * render service only for the rest, or when the service does not answer.
  *
  * Both seams are stubbed on the running app. The type registry is told what two invented types

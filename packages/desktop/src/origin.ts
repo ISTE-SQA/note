@@ -26,7 +26,7 @@ import type { ContainerModel } from "./store/model.js";
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 
 /**
- * The desktop app's own origin (ADR 0039).
+ * The desktop app's own origin (ADR 0002).
  *
  * The window does not load the remote server and does not load a file. It loads **this**: an HTTP
  * server on the loopback interface that serves the shell and answers `/api` by proxying to whichever
@@ -37,7 +37,7 @@ import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup
  *
  * - `connect-src 'self'` (D4) stays literally true, so plugin isolation in the desktop app is the
  *   same claim it is in a browser, verified by the same CSP.
- * - Blobs and plugin assets are already same-origin (ADR 0007), so they come through here too and
+ * - Blobs and plugin assets are already same-origin (ADR 0005), so they come through here too and
  *   there is exactly one place to add a cache.
  * - **The refresh cookie never reaches the renderer.** It is stripped from responses on the way in
  *   and injected on the way out, which is what lets the main process hold the session — and a
@@ -99,7 +99,7 @@ export interface OriginOptions {
         readonly online?: boolean;
     };
     /**
-     * What is waiting to be sent (ADR 0043), and which actions may wait at all.
+     * What is waiting to be sent (ADR 0042), and which actions may wait at all.
      *
      * The second half is a question only the plugin can answer, so it is answered in its manifest and
      * read from the registry — which the local copy already has, because the shell asks for it on
@@ -109,7 +109,7 @@ export interface OriginOptions {
         queue: Outbox;
         deferrable(pluginId: string, action: string): boolean;
     };
-    /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0044). */
+    /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0041). */
     search?: LocalSearch;
     /**
      * What the first-run page starts out knowing, from the build that made this installer.
@@ -122,7 +122,7 @@ export interface OriginOptions {
      */
     setup?: SetupDefaults | (() => SetupDefaults);
     /**
-     * Where a stored response is turned into rows (ADR 0061).
+     * Where a stored response is turned into rows (ADR 0041).
      *
      * Handed the same bytes the store keeps, at the same moment, so the index is current rather than
      * as current as the last sweep. It queues and writes on a timer of its own — nothing here waits
@@ -135,7 +135,7 @@ export interface OriginOptions {
      * a level the model declines is a level the cache may still hold under the URL it arrived on.
      */
     model?: ContainerModel;
-    /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
+    /** Makes, renames, moves and deletes containers with no server (ADR 0042). */
     containers?: OfflineContainers;
     /**
      * How to reach the server (ADR 0048).
@@ -161,7 +161,7 @@ const storableBytes = 64 * 1024 * 1024;
 export const offlineHeader = "x-note-offline";
 
 /**
- * A read the window will draw from the copy at once and then ask the server again (ADR 0172, 0173).
+ * A read the window will draw from the copy at once and then ask the server again (ADR 0135).
  * Sent by the shell on roots, children, by-id, batch and the two body reads; a server ignores it.
  */
 export const copyFirstHeader = "x-note-copy-first";
@@ -171,7 +171,7 @@ export const fromCopyHeader = "x-note-from-copy";
 
 /**
  * The reads {@link copyFirstHeader} may be answered for: what the sidebar and a lookup ask (ADR
- * 0172), plus the two a plugin view drawing a list of mirrored text asks (ADR 0173) — a RocketChat
+ * 0135), plus the two a plugin view drawing a list of mirrored text asks (ADR 0135) — a RocketChat
  * transcript is a level of children and then the bodies of everything on it.
  */
 const copyFirstRoutes = new Set<RouteName>([
@@ -184,7 +184,7 @@ const copyFirstRoutes = new Set<RouteName>([
 ]);
 
 /**
- * The reads answered early out of the **response cache** rather than from rows (ADR 0174).
+ * The reads answered early out of the **response cache** rather than from rows (ADR 0002).
  *
  * Every one of them is a route whose URL is the whole question — no ids in a query string, nothing
  * assembled at render time — so the body the last online launch stored under that URL answers the
@@ -195,7 +195,7 @@ const copyFirstRoutes = new Set<RouteName>([
  * without the plugin registry, and the pane area is a skeleton until the workspaces land.
  */
 /**
- * The launch reads' paths (ADR 0220), which the copy answers once and the gateway keeps level. Exact
+ * The launch reads' paths (ADR 0135), which the copy answers once and the gateway keeps level. Exact
  * paths rather than routes: `/api/container-types?parentType=…` is the same route and a different
  * question, and one nobody refreshes.
  */
@@ -225,7 +225,7 @@ const storedCopyFirstRoutes = new Set<RouteName>([
  * origin that is worse than on the server's: the loopback origin is the one with the preload's
  * bridge on it, and the launch secret is a `SameSite=Strict` cookie by the time any page can
  * navigate anywhere, so it rides along. It went unnoticed while the copy was filled by a
- * rate-limited HTTP walk into a bounded store; ADR 0140 made it every file the account can read,
+ * rate-limited HTTP walk into a bounded store; ADR 0103 made it every file the account can read,
  * every attachment the mail mirror has ever fetched from a stranger included.
  *
  * So the policy is reattached here rather than stored: it is a fact about what these bytes *are*,
@@ -366,7 +366,7 @@ export interface RunningOrigin {
 }
 
 /**
- * The two path prefixes the platform's navigation cookies are scoped to: blob reads (ADR 0007) and
+ * The two path prefixes the platform's navigation cookies are scoped to: blob reads (ADR 0005) and
  * desktop releases (ADR 0101). Nothing else is ever fetched by the browser as a navigation, and
  * widening this would mean handing the session to requests the page meant to make without one.
  */
@@ -459,7 +459,7 @@ export class LocalOrigin {
          * nobody has to find, and wrong for one whose address a browser uses as an identity. The
          * window loads `http://127.0.0.1:<port>`, so a new port every launch is a **new origin every
          * launch**, and everything a browser keys by origin starts empty: `localStorage` above all,
-         * which under ADR 0019 is where the shell keeps the arrangement you are working in, which
+         * which under ADR 0008 is where the shell keeps the arrangement you are working in, which
          * workspaces the rail has open, and which plugin updates you have already seen. The web
          * version at a fixed address keeps all of it. See {@link Session.originPort} for what the
          * randomness was buying and why the launch secret is what actually guards this.
@@ -656,7 +656,7 @@ export class LocalOrigin {
      * `/api/*`, forwarded to the configured server.
      *
      * The body is streamed rather than buffered: an attachment is a `PUT` of arbitrary size through
-     * this process (ADR 0007 put every byte through the platform, and the desktop app adds one more
+     * this process (ADR 0005 put every byte through the platform, and the desktop app adds one more
      * hop), and buffering one would mean holding a 200 MB file in memory to hand it straight on.
      */
     /** The refresh in flight, which the next one waits behind. See {@link proxy}. */
@@ -670,7 +670,7 @@ export class LocalOrigin {
      * can the Android app's background pass beside its window (ADR 0211). Waiting behind the first is
      * what makes the second carry the cookie the first was answered with.
      *
-     * **The session this machine remembers does not queue** (ADR 0175). It presents no cookie and
+     * **The session this machine remembers does not queue** (ADR 0002). It presents no cookie and
      * rotates nothing, so it has nothing to wait for — and it waited anyway: a reload while the last
      * refresh was stuck on a network that neither answers nor refuses (a captive portal, Wi-Fi with
      * no VPN) was a blank window for as long as that refresh took to time out, measured at 5 s,
@@ -736,7 +736,7 @@ export class LocalOrigin {
          * The credential a navigation cannot carry, put back.
          *
          * An `<img src>`, an `<a download>` and a `<video>` send cookies and nothing else, which is
-         * the whole reason the platform issues the media cookie (ADR 0007) and the download cookie
+         * the whole reason the platform issues the media cookie (ADR 0005) and the download cookie
          * (ADR 0101). Neither can ever reach this page: the class comment above says every
          * `Set-Cookie` is taken here and never passed on, because the session lives in this process.
          *
@@ -776,7 +776,7 @@ export class LocalOrigin {
         // or not there is a network — the same rule `packages/client/public/sw.js` follows, and the
         // reason a plugin bundle is not re-fetched on every launch.
         //
-        // **A blob's bytes are the same kind of thing** (ADR 0174). A blob is content-addressed — its
+        // **A blob's bytes are the same kind of thing** (ADR 0002). A blob is content-addressed — its
         // id names a sha256, and the platform deduplicates by it — so the bytes behind an id cannot
         // become different bytes. They were fetched over the network on every launch anyway, which is
         // every face in a chat rail and every picture in a document waiting for a round trip to be
@@ -801,7 +801,7 @@ export class LocalOrigin {
         }
 
         /*
-         * **The copy first, while connected, when the window asks for it** (ADR 0172, 0173).
+         * **The copy first, while connected, when the window asks for it** (ADR 0135).
          *
          * On a slow connection a folder that waits for the server is a folder that does not open, on a
          * machine holding every row in it. The shell asks for these reads this way, draws what comes
@@ -814,7 +814,7 @@ export class LocalOrigin {
          * messages this machine holds, whose text it also holds, and both of them behind the network.
          */
         /*
-         * **The copy answers, connected or not, whatever it can answer in full** (ADR 0219).
+         * **The copy answers, connected or not, whatever it can answer in full** (ADR 0135).
          *
          * It is kept level by the push — rows as they change, documents as they settle, a catch-up on
          * every connection — and a window is told of every change once the copy has it (the
@@ -823,7 +823,7 @@ export class LocalOrigin {
          * cannot answer whole — a level never listed, an id it does not hold, a document it has
          * never had — goes to the server, and what comes back is written down for next time.
          *
-         * A shell from before ADR 0219 still sends {@link copyFirstHeader}, and is answered below the
+         * A shell from before ADR 0135 still sends {@link copyFirstHeader}, and is answered below the
          * way it expects: marked, so it asks again, and partial where the offline answer is partial.
          */
         if (
@@ -841,7 +841,7 @@ export class LocalOrigin {
                 return;
             }
             /*
-             * **The launch reads, the same way** (ADR 0220). The registry, the container types, the
+             * **The launch reads, the same way** (ADR 0135). The registry, the container types, the
              * saved workspaces and the shares, out of what was stored under their URLs. The gateway
              * keeps those level: it checks each on every connection, and refreshes one before it
              * passes on the frame that says it moved (`refreshLaunchRead`). One that was never stored
@@ -860,7 +860,7 @@ export class LocalOrigin {
 
         if (request.headers[copyFirstHeader] === "1") {
             /*
-             * **The session this machine remembers, ahead of the server** (ADR 0175).
+             * **The session this machine remembers, ahead of the server** (ADR 0002).
              *
              * Everything above is a read the window makes *after* it is let in, and it is not let in
              * until this answers: the router awaits the refresh before it renders a route, so a slow
@@ -890,7 +890,7 @@ export class LocalOrigin {
                 return;
             }
             /*
-             * **The launch reads, out of the response cache** (ADR 0174).
+             * **The launch reads, out of the response cache** (ADR 0002).
              *
              * These are the handful whose URL *is* the question — the plugin registry, the saved
              * workspaces, the container types, the shares, the notifications — so what the last
@@ -899,7 +899,7 @@ export class LocalOrigin {
              * fetched over the network on every launch, and between them they are the difference
              * between a window that is drawn and a window that is a skeleton with no panes in it.
              *
-             * Only a shell from before ADR 0220 asks this way now; a newer one asks once, without the
+             * Only a shell from before ADR 0135 asks this way now; a newer one asks once, without the
              * header, and is answered whole above.
              */
             if (storedCopyFirstRoutes.has(route as RouteName)) {
@@ -913,7 +913,7 @@ export class LocalOrigin {
         }
 
         /*
-         * **A token this process invented never leaves this machine** (ADR 0175).
+         * **A token this process invented never leaves this machine** (ADR 0002).
          *
          * The window holds one whenever it was let in without a server — offline, or in the moment
          * before the real refresh comes back. Forwarding it would be authenticating with a string we
@@ -942,7 +942,7 @@ export class LocalOrigin {
          * `answerWithoutServer`, which holds the read paths only, so the three write paths below were
          * never reached with an invented token: a page made or a message sent in a window that had
          * been let in offline was a 503 saying it had been queued, with nothing in the outbox (ADR
-         * 0043 and 0046 not holding). They are run here with the network attempt switched off rather
+         * 0042 not holding). They are run here with the network attempt switched off rather
          * than forwarded, because forwarding is exactly what the rule above forbids.
          */
         if (url.pathname !== probePath && isOfflineToken(bearerOf(request))) {
@@ -958,20 +958,20 @@ export class LocalOrigin {
         }
 
         // A send with nowhere to send it. Written down and answered as accepted, because it has
-        // been — by this machine, which will finish the job (ADR 0043).
+        // been — by this machine, which will finish the job (ADR 0042).
         const deferred = await this.deferIfSend(request, url, response, true);
         if (deferred) {
             return;
         }
 
-        // Structure with no server (ADR 0046): making, renaming, moving and deleting a container.
+        // Structure with no server (ADR 0042): making, renaming, moving and deleting a container.
         // Same shape as the send above — tried against the network first, and answered here only
         // when there is nothing to try.
         if (await this.structureOffline(request, url, response, true)) {
             return;
         }
 
-        // A saved workspace opened, closed, renamed or refiled with no server (ADR 0008, 0043). Same
+        // A saved workspace opened, closed, renamed or refiled with no server (ADR 0008, 0042). Same
         // shape again: the network first, then this machine's own copy plus the queue.
         if (await this.layoutOffline(request, url, response, true)) {
             return;
@@ -998,7 +998,7 @@ export class LocalOrigin {
          * **"Has this changed?", when this machine holds the answer.**
          *
          * A read the copy already holds was fetched whole every time: the shell's second, server-side
-         * read behind a copy-first answer (ADR 0173) is exactly that, on every room opened and every
+         * read behind a copy-first answer (ADR 0135) is exactly that, on every room opened and every
          * level expanded, so the copy saved the window the wait and saved the network nothing. The
          * stored answer's entity tag goes up instead, and a 304 is answered out of the store.
          *
@@ -1122,7 +1122,7 @@ export class LocalOrigin {
          */
         const learning = upstream.status === 200 && sessionAnswer(url);
         /*
-         * **A blob's flag, changed — read in passing and never stored** (ADR 0158).
+         * **A blob's flag, changed — read in passing and never stored** (ADR 0103).
          *
          * A `PATCH` is not a response to keep: replayed, it would be this machine answering a write.
          * But its answer is the blob's row as it now is, and the copy answers `GET /api/blobs/:id`
@@ -1226,7 +1226,7 @@ export class LocalOrigin {
         error?: unknown
     ): Promise<void> {
         // Search is the one thing the copy cannot answer from a stored response — a query it has
-        // never seen has no cached answer — so it has an index of its own (ADR 0044).
+        // never seen has no cached answer — so it has an index of its own (ADR 0041).
         if (this.options.search && url.pathname === "/api/search") {
             await this.answerSearch(url, response);
             return;
@@ -1303,7 +1303,7 @@ export class LocalOrigin {
         }
 
         /*
-         * **Which of the three this is** (ADR 0108).
+         * **Which of the three this is** (ADR 0107).
          *
          * One 503 used to mean all of: this route has no offline implementation and should have one;
          * this route has one and this URL was never copied; and this route can never be answered here.
@@ -1349,7 +1349,7 @@ export class LocalOrigin {
         url: URL,
         response: ServerResponse,
         ahead = false,
-        /** Only an answer that is the whole of what the server would say (ADR 0219). */
+        /** Only an answer that is the whole of what the server would say (ADR 0135). */
         whole = false
     ): Promise<boolean> {
         const model = this.options.model;
@@ -1412,7 +1412,7 @@ export class LocalOrigin {
              */
             const owner = this.options.session.user()?.id;
             const roots = await model.roots(owner);
-            // A copy without this account's own root is a young one, or somebody else's (ADR 0172).
+            // A copy without this account's own root is a young one, or somebody else's (ADR 0135).
             if (whole && !roots.some((root) => root.ownerId === owner)) {
                 return false;
             }
@@ -1498,7 +1498,7 @@ export class LocalOrigin {
     }
 
     /**
-     * The three reads whose answer is assembled here rather than replayed (ADR 0059, 0108).
+     * The three reads whose answer is assembled here rather than replayed (ADR 0059, 0107).
      *
      * `batch` and `contents` name their subjects in the query string, so the URL a view asks with is
      * decided at render time and no walk can have fetched it. `content` is the single-container form
@@ -1514,7 +1514,7 @@ export class LocalOrigin {
         url: URL,
         response: ServerResponse,
         ahead = false,
-        /** Only an answer holding every id asked about (ADR 0219). See {@link answerFromModel}. */
+        /** Only an answer holding every id asked about (ADR 0135). See {@link answerFromModel}. */
         whole = false
     ): boolean {
         const containers = this.options.containers;
@@ -1564,8 +1564,8 @@ export class LocalOrigin {
     }
 
     /**
-     * The session this machine remembers, handed over without a server (ADR 0043) — or ahead of one
-     * (ADR 0175).
+     * The session this machine remembers, handed over without a server (ADR 0042) — or ahead of one
+     * (ADR 0002).
      *
      * `early` is the second case: the window has just opened and is asking to be let in, and the real
      * refresh is a round trip away on a connection that may be dreadful. Answering it from here puts
@@ -1609,8 +1609,8 @@ export class LocalOrigin {
     /**
      * A search over what is here, in the platform's own answer shape so the shell needs no branch.
      *
-     * **Every filter the platform's query has**, since ADR 0061: `container` walks a subtree, and the
-     * date range and the type list are `where` clauses. Under ADR 0044 the last three were dropped
+     * **Every filter the platform's query has**, since ADR 0041: `container` walks a subtree, and the
+     * date range and the type list are `where` clauses. Under ADR 0041 the last three were dropped
      * silently and `container` was declined outright, which is what the container search panel had to
      * refuse offline — a filter quietly ignored makes results look like a smaller answer rather than
      * a different question.
@@ -1685,7 +1685,7 @@ export class LocalOrigin {
         // Is the server there? Asked by trying, because there is no other way to know and because a
         // reachable server must never end up with a send sitting in a queue instead.
         // Not asked at all when the window holds a token this process invented: that token must never
-        // leave this machine, and a request carrying one is offline by definition (ADR 0175).
+        // leave this machine, and a request carrying one is offline by definition (ADR 0002).
         const server = tryServer ? this.options.session.serverUrl() : undefined;
         if (server) {
             try {
@@ -1828,7 +1828,7 @@ export class LocalOrigin {
     }
 
     /**
-     * A change to a **saved workspace** with no server (ADR 0008, 0019, 0043).
+     * A change to a **saved workspace** with no server (ADRs 0008 and 0042).
      *
      * `PATCH /api/view-groups/:id` and nothing else here, because it is the only one of the layout
      * writes whose subject already exists on this machine. Opening a workspace, closing it, renaming
@@ -2048,9 +2048,9 @@ export class LocalOrigin {
         response.writeHead(held.status, {
             "content-type": held.contentType,
             // Said out loud, so the shell can tell the difference between "the server says this" and
-            // "this is what this machine remembers", and show it. Early is not offline (ADR 0174):
+            // "this is what this machine remembers", and show it. Early is not offline (ADR 0002):
             // the server is there and is being asked, so the window must not conclude it has gone.
-            // A whole answer says only what this process believes about the server (ADR 0219).
+            // A whole answer says only what this process believes about the server (ADR 0135).
             ...(ahead === "whole"
                 ? this.seemsOffline() && { [offlineHeader]: "1" }
                 : ahead
@@ -2208,7 +2208,7 @@ export class LocalOrigin {
     }
 
     /**
-     * Asks the server for one launch read and keeps the answer (ADR 0220), saying whether it moved.
+     * Asks the server for one launch read and keeps the answer (ADR 0135), saying whether it moved.
      *
      * Conditional on what is held, so the check the gateway makes on every connection is a `304` of a
      * few hundred bytes per read when nothing has changed — which is nearly always. `false` for an
@@ -2406,7 +2406,7 @@ export class LocalOrigin {
     private levelCheckedAt = 0;
 
     /**
-     * **The copy answered; make sure it is being kept level** (ADR 0219).
+     * **The copy answered; make sure it is being kept level** (ADR 0135).
      *
      * A whole answer is only as fresh as the push, and the push flows only while the sync socket is up.
      * That socket reconnects on a backoff of up to thirty seconds — and what used to cut the backoff
@@ -2440,7 +2440,7 @@ export class LocalOrigin {
 
     /**
      * Whether a read carries **the session this copy belongs to** — the only one it may answer for
-     * without asking (ADR 0219).
+     * without asking (ADR 0135).
      *
      * Not a security boundary: that is the launch secret, and anything past it is this app's own
      * window. It is about being right. The copy holds what the signed-in account may read, so a
@@ -2455,7 +2455,7 @@ export class LocalOrigin {
             return false;
         }
         const token = header.slice("Bearer ".length);
-        // Invented here while there was no server (ADR 0175), for this very session.
+        // Invented here while there was no server (ADR 0002), for this very session.
         if (isOfflineToken(token)) {
             return true;
         }
@@ -2586,7 +2586,7 @@ function immutableAsset(url: URL): boolean {
 }
 
 /**
- * A blob's bytes, which are the same bytes for ever (ADR 0007, ADR 0174).
+ * A blob's bytes, which are the same bytes for ever (ADR 0005, ADR 0002).
  *
  * The id names a sha256 and the platform deduplicates by it, so "the content of blob X" is a question
  * with one answer for the life of the instance. What can change is whether this reader may still have

@@ -54,7 +54,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 /**
  * A calendar (`Note.md` §7.9): month, week and day over the entries that are its children.
  *
- * **Which view you were on belongs to the view, not to the container** (ADR 0013): two people, or
+ * **Which view you were on belongs to the view, not to the container** (ADR 0008): two people, or
  * two panes, looking at the same calendar are not obliged to look at the same week, and a pane
  * rebuilt by a split must come back where it was. So the mode and the anchor date live in
  * `ctx.view`, which survives exactly that and nothing more.
@@ -95,7 +95,7 @@ const clock = setInterval(() => (now.value = new Date()), 60_000);
 onBeforeUnmount(() => clearInterval(clock));
 
 /**
- * Showing the entry somebody was sent to (ADR 0059, ADR 0087).
+ * Showing the entry somebody was sent to (ADR 0059, ADR 0028).
  *
  * The day has already moved by the time this runs — `reveal` writes the anchor, and the grid redraws
  * from it — so this is the "which one", and then the answer: a week has thirty chips on it, and
@@ -333,7 +333,7 @@ void load();
  */
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 const unsubscribe = props.ctx.containers.onChanged((event) => {
-    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
     if (event.change === "content") {
         return;
     }
@@ -642,7 +642,7 @@ function openEntry(containerId: string, at: Anchor): void {
     draft.value = null;
     menu.value = null;
     /**
-     * **Embedded, the click is a way out rather than a card** (ADR 0087).
+     * **Embedded, the click is a way out rather than a card** (ADR 0028).
      *
      * An agenda in the margin of a document is a reminder of what is coming, and a popover the width
      * of the event's whole form opened over the paragraph somebody is reading is the opposite of
@@ -706,7 +706,7 @@ function titleOf(containerId: string): string {
 }
 
 /** The tab, from the card. `exact` because the calendar is the application this was clicked in
- * (ADR 0087): without it the event resolves back to this calendar, which is the view that asked. */
+ * (ADR 0028): without it the event resolves back to this calendar, which is the view that asked. */
 function openInTab(containerId: string): void {
     closeCard("opened in a tab");
     props.ctx.ui.open(containerId, { exact: true, permanent: true });
@@ -742,7 +742,7 @@ function draftFromBar(event: MouseEvent): void {
  */
 async function fileInto(fields: EventFields): Promise<string> {
     if (fields.recurrence) {
-        // Loose in the calendar, like `refile`: a repeating event belongs to no one month (ADR 0071).
+        // Loose in the calendar, like `refile`: a repeating event belongs to no one month (ADR 0029).
         return props.ctx.containerId;
     }
     try {
@@ -757,7 +757,7 @@ async function fileInto(fields: EventFields): Promise<string> {
  * Writes the draft: Save is the only thing in the popup that creates anything — **and, when there are
  * guests on it, the thing that invites them.**
  *
- * ADR 0080's rule is "notice on change, send on a click", and the reason it could not be "send on
+ * ADR 0029's rule is "notice on change, send on a click", and the reason it could not be "send on
  * change" is that the event *editor* has no save button: it writes on a 400 ms debounce, so a send
  * driven by the write would post half a typed title to everybody. This popup is the other case. It
  * has an explicit Save, the button says what it is about to do before it is pressed, and a person who
@@ -852,7 +852,7 @@ const menuItems = computed<MenuItem[]>(() => {
         const entry = request.target.entry;
 
         /*
-         * A chip that **is** a changed occurrence (ADR 0119): a container of its own, filed under the
+         * A chip that **is** a changed occurrence (ADR 0029): a container of its own, filed under the
          * series. Its items are about the pair — this one, and the series it came out of — because
          * every one of them is otherwise ambiguous. "Delete" in particular: deleting the container
          * alone puts the occurrence back at the rule's time, which is a restore and not a delete, so
@@ -867,7 +867,7 @@ const menuItems = computed<MenuItem[]>(() => {
             ];
         }
 
-        // A chip for one occurrence of a repeating event is a chip for a *series* (ADR 0071), and
+        // A chip for one occurrence of a repeating event is a chip for a *series* (ADR 0029), and
         // three of these items would otherwise quietly mean something else: "delete" would take the
         // whole series, "move to today" would move all of it, and "duplicate" would make a second
         // series. So the series says so, and gains the things only an occurrence can be asked: to
@@ -889,7 +889,7 @@ const menuItems = computed<MenuItem[]>(() => {
                 { id: "delete", label: "Delete the series", danger: true, disabled: !canEdit.value }
             ];
         }
-        // An event people were actually invited to is **cancelled**, not deleted (ADR 0080). The item
+        // An event people were actually invited to is **cancelled**, not deleted (ADR 0029). The item
         // says so rather than deleting quietly and leaving everybody holding a meeting that no longer
         // exists — which is what this menu did, and it is the one place a calendar can lie to other
         // people's calendars. Deleting is still what happens to an event nobody was told about.
@@ -933,7 +933,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
         if (target.kind === "event") {
             const entry = target.entry;
             if (id === "open") {
-                // `exact` (ADR 0087): "Open" on a chip means the appointment's own view. This calendar
+                // `exact` (ADR 0028): "Open" on a chip means the appointment's own view. This calendar
                 // captures it, and capture would hand it straight back here to be flashed where it
                 // already is — a menu item that appears to do nothing.
                 props.ctx.ui.open(entry.container.id, { exact: true, permanent: true });
@@ -976,7 +976,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
             } else if (id === "today") {
                 // Stamped as a change to the appointment, exactly as dragging the fields in the editor
                 // would be: this is the one gesture out here that moves a meeting, and without the
-                // stamp the guests' invitations would silently stop matching (ADR 0080).
+                // stamp the guests' invitations would silently stop matching (ADR 0029).
                 const moved = { ...movedToToday(entry.fields, new Date()), changedAt: new Date().toISOString() };
                 await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
                 // Today is very often a different month from wherever it was, and an entry that keeps
@@ -1019,7 +1019,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
 }
 
 /**
- * "Change just this one": mints the exception and opens it (ADR 0119).
+ * "Change just this one": mints the exception and opens it (ADR 0029).
  *
  * The exception is created rather than the editor being opened on a copy, because there is no editor
  * that could hold an unsaved one — `EventView` writes as you type. So the gesture is the whole
@@ -1049,7 +1049,7 @@ async function changeOne(entry: CalendarEntry): Promise<void> {
 
 /**
  * "Change this and all following": the series is stopped before this occurrence and a second one
- * begins at it (ADR 0119).
+ * begins at it (ADR 0029).
  *
  * **Written in the order that is safe to interrupt.** The tail is created first, then the exceptions
  * after the seam are moved under it, and only then is the master truncated. A failure anywhere leaves
@@ -1083,7 +1083,7 @@ async function changeFollowing(entry: CalendarEntry): Promise<void> {
 
     // The exceptions after the seam belong to the new series now. They keep their stamps — a
     // `RECURRENCE-ID` is a moment, not a position — so all that changes is which series they hang
-    // under, which is also what keeps them inside the grant that covers it (ADR 0118).
+    // under, which is also what keeps them inside the grant that covers it (ADR 0112).
     for (const stamp of plan.moved) {
         const override = overrideAt(entry.container.id, stamp);
         if (override) {
@@ -1127,7 +1127,7 @@ function overrideAt(seriesId: string, stamp: string): CalendarEntry | undefined 
 }
 
 /**
- * Offers to tell the guests that a meeting has moved, from out here (ADR 0080).
+ * Offers to tell the guests that a meeting has moved, from out here (ADR 0029).
  *
  * A `confirm` rather than the event screen's bar, because there is no screen to put a bar on: the
  * chip is half a line high and the gesture that moved it is already over. Declining is safe — the
@@ -1168,7 +1168,7 @@ async function offerUpdate(entry: CalendarEntry, moved: EventFields): Promise<vo
 
 /**
  * Calls a meeting off from the grid: the same `METHOD:CANCEL` the event screen sends, and the event
- * kept and marked rather than deleted (ADR 0071).
+ * kept and marked rather than deleted (ADR 0029).
  */
 async function cancelEntry(entry: CalendarEntry): Promise<void> {
     const recipients = entry.fields.organizer ? [] : invitedAlready(entry.fields);
@@ -1210,7 +1210,7 @@ async function cancelEntry(entry: CalendarEntry): Promise<void> {
 
 /**
  * Takes the mark back. Guests who were told it was off are not mailed from a menu: the change is
- * stamped, so the event's own "send update" bar offers to tell them it is on again (ADR 0080).
+ * stamped, so the event's own "send update" bar offers to tell them it is on again (ADR 0029).
  */
 async function uncancelEntry(entry: CalendarEntry): Promise<void> {
     const fields = readEvent(entry.container.config);

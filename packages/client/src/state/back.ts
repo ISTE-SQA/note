@@ -20,7 +20,7 @@ import type { Layout } from "@note/protocol";
 import { computed, nextTick, watch } from "vue";
 
 /**
- * **The phone's back gesture** (ADR 0214). Android asks the shell first (`note.onBack`), and only
+ * **The phone's back gesture** (ADR 0210). Android asks the shell first (`note.onBack`), and only
  * when this answers "nothing to go back from" does the app go to the background.
  *
  * Back undoes the newest of, in order:
@@ -31,7 +31,7 @@ import { computed, nextTick, watch } from "vue";
  * 4. a move between tabs ({@link Move}): an opened tab closed, a switch switched back.
  *
  * The trail of moves is recorded wherever the shell runs, because it costs one watcher, but only the
- * Android app has a back button that reaches it. The desktop keeps no tab history (ADR 0209).
+ * Android app has a back button that reaches it. The desktop keeps no tab history (ADR 0028).
  */
 
 let trail: Move[] = [];
@@ -79,7 +79,7 @@ function layoutOf(groupId: string | undefined): Layout | undefined {
 
 /**
  * Anything drawn over the page that Escape would close: every reka layer carries
- * `data-dismissable-layer`. A plugin's own sheets and menus are drawn in its shadow root (ADR 0026),
+ * `data-dismissable-layer`. A plugin's own sheets and menus are drawn in its shadow root (ADR 0004),
  * and a plugin embedded in another in a second one, so the search goes down through open roots. One
  * walk of the page per press of back, which is cheap next to what a press does.
  */

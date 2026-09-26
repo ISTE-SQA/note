@@ -47,7 +47,7 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
     );
 
     /**
-     * What each enabled plugin's bundle is made of (ADR 0131). `requireUser`, not `requireAdmin`:
+     * What each enabled plugin's bundle is made of (ADR 0102). `requireUser`, not `requireAdmin`:
      * this is the route the desktop app's copy asks before deciding whether to look at its files, and
      * it used to ask `GET /api/plugins` — the administrative list — which answered `403` to everybody
      * who is not an administrator. Their copy then held no plugin code at all and the settings panel

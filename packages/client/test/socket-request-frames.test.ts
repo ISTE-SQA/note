@@ -239,7 +239,7 @@ describe("a token that changes under an open socket", () => {
     it("announces a token that changed while the socket was still being welcomed", async () => {
         /*
          * The launch this was measured on: the desktop window says hello with the session the machine
-         * remembers (ADR 0175), and the real one lands from the server while the app is still
+         * remembers (ADR 0002), and the real one lands from the server while the app is still
          * answering. The announcement above waits for `welcome`, so it said nothing — and nothing
          * else did either until the real token expired and was refreshed, a quarter of an hour
          * later, with the app sitting on "reconnecting" the whole time.

@@ -3,7 +3,7 @@ import { describeRule, expand, parseRule, writeRule } from "../src/lib/recurrenc
 import { occurrencesIn, readEvent } from "../src/lib/model.js";
 
 /**
- * Repeating events (ADR 0071).
+ * Repeating events (ADR 0029).
  *
  * The cases are the ones a calendar is actually made of — a weekly meeting, a fortnightly one, the
  * third Thursday, the last Friday, a series that ends — plus the three that break naive

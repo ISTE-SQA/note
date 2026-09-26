@@ -91,7 +91,7 @@ const templates: WorkflowNodeTemplate[] = [
 const ctx: NodeContext = { templates };
 
 /**
- * The types, as the catalogue ships them since ADR 0056 — a directory takes anything, a document
+ * The types, as the catalogue ships them since ADR 0037 — a directory takes anything, a document
  * takes documents and tables, and a calendar event goes only in a calendar.
  */
 const containerTypes = [
@@ -175,7 +175,7 @@ describe("what may be wired to what", () => {
 });
 
 describe("a container is a node, not a box in a panel", () => {
-    /** ADR 0056: it is a value, so it waits for nothing and finishes at no particular moment. */
+    /** ADR 0037: it is a value, so it waits for nothing and finishes at no particular moment. */
     it("has no `after` and no `done`", () => {
         const shape = shapeOf(node("c", "container", { container: "c1", containerType: "directory" }), ctx);
         expect(shape.inputs).toEqual([]);
@@ -223,7 +223,7 @@ describe("a node's shape follows its configuration", () => {
     });
 
     it("gives both model steps a failure port, and no other step one", () => {
-        // ADR 0166: a model failing is ordinary, so it gets a path; anything else failing is a bug.
+        // ADR 0149: a model failing is ordinary, so it gets a path; anything else failing is a bug.
         const analyze = shapeOf(node("n", "analyze", { schema: { type: "object", properties: { failed: {} } } }), ctx);
         expect(analyze.outputs.filter((entry) => entry.id === "failed")).toHaveLength(1);
         expect(analyze.outputs.find((entry) => entry.id === "failed")?.type).toBe("text");
@@ -400,7 +400,7 @@ describe("planning a graph", () => {
     });
 
     /**
-     * Placements the canvas can be certain about before anything runs (ADR 0056).
+     * Placements the canvas can be certain about before anything runs (ADR 0037).
      *
      * Every case here needs *both* ends to be knowable: the type comes from the create step's own
      * configuration, and the parent from a container node, which is a container somebody dropped and

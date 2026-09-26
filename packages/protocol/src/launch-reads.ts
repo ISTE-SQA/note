@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * The launch reads (ADR 0174, ADR 0220): what a window asks for once before it can draw anything but
+ * The launch reads (ADR 0002, ADR 0135): what a window asks for once before it can draw anything but
  * the tree — the plugin registry, the container types, the saved workspaces and the shares.
  *
  * Each is one URL with no query, and the URL *is* the question, so a copy holding the last answer to
@@ -21,7 +21,7 @@ export type LaunchRead = keyof typeof launchReads;
 export const launchReadSchema = z.enum(["plugins", "containerTypes", "viewGroups", "shares"]);
 
 /**
- * One launch read has a new answer: ask it again (ADR 0220).
+ * One launch read has a new answer: ask it again (ADR 0135).
  *
  * Addressed to one person, so it travels on `notify`. The server sends it when a write moves an
  * answer that no other frame speaks for — a saved workspace, or this person's own settings for a

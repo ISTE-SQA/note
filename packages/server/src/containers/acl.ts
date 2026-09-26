@@ -34,7 +34,7 @@ const adminRank = 3;
  * - `admin`, if they own the container or any ancestor;
  * - the strongest grant naming them on the container or on any ancestor.
  *
- * **Inheritance does not break** (ADR 0118). A grant reaches everything under the container it is
+ * **Inheritance does not break** (ADR 0112). A grant reaches everything under the container it is
  * attached to, all the way down, and the walk below climbs to the root every time. Something that
  * should not be shared is not put in a shared folder — that is the whole of the model, and the tree
  * is therefore the honest picture of who sees what.
@@ -687,7 +687,7 @@ export class AclService {
      * How strongly this reader may read each of a list of containers — the guard's verdict, for many
      * ids at once.
      *
-     * The change feed needs it: a feed carries whole container rows (ADR 0134) and `permission` is a
+     * The change feed needs it: a feed carries whole container rows (ADR 0103) and `permission` is a
      * field of the DTO that belongs to the reader rather than to the container, so a page of a
      * thousand rows is a thousand permission walks unless they are done together. An id absent from
      * the map is one this user may not read — the same meaning {@link filterReadable}'s absence has.
@@ -698,7 +698,7 @@ export class AclService {
      *
      * It was one — {@link resolve}'s recursion with an `origin` column threaded through it, so a
      * single walk climbed every chain at once — and it had the same fault the copy's descent had
-     * before ADR 0139 took it apart, for the same reason. **A recursive CTE's cardinality is a guess
+     * before ADR 0103 took it apart, for the same reason. **A recursive CTE's cardinality is a guess
      * at ten times the seed**, and the seed here is a whole page: a thousand candidates are estimated
      * to produce ten thousand ancestors when the true number is a few dozen, and against an estimate
      * like that the planner stops believing in the index and reads `container` sequentially instead.
@@ -842,7 +842,7 @@ function levelFromRank(rank: number | null): PermissionLevel | undefined {
 }
 
 /**
- * Moves a container's `rev` because who may read it changed (ADR 0158).
+ * Moves a container's `rev` because who may read it changed (ADR 0103).
  *
  * `permission` is on every container DTO and belongs to the reader, and a grant is not a container
  * row — so a share given, widened, narrowed or left moved nothing on the change feed. A copy that was

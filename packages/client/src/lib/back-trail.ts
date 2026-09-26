@@ -1,5 +1,5 @@
 /**
- * **Where the reader was**, for a phone's back gesture (ADR 0214).
+ * **Where the reader was**, for a phone's back gesture (ADR 0210).
  *
  * Every move from one tab to another — opening a new one, switching to one that was already open,
  * another workspace, a view replaced in its tab — is one {@link Move}, and back undoes the newest.

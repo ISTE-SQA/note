@@ -27,11 +27,11 @@ import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * Making, renaming, moving and deleting a container with no server (ADR 0046).
+ * Making, renaming, moving and deleting a container with no server (ADR 0042).
  *
  * The hole this closes is a specific one: before it, somebody offline could write *in* a note and
  * could not make one. What makes it possible is two things built for other reasons — the tree is a
- * CRDT (ADR 0040) and a caller may choose a container's id (ADR 0045) — so what is queued is not an
+ * CRDT (ADR 0003) and a caller may choose a container's id (ADR 0045) — so what is queued is not an
  * intent but the call itself, with the id already decided.
  */
 
@@ -138,7 +138,7 @@ beforeEach(async () => {
         store,
         projection,
         model,
-        // The rows as well as the cache: since ADR 0141 the shell no longer fetches a container, so
+        // The rows as well as the cache: since ADR 0135 the shell no longer fetches a container, so
         // for anything this machine did not itself make, the cache holds nothing to read a parent from.
         containers: new OfflineContainers(store, documents, outbox, log, projection, model)
     });
@@ -390,7 +390,7 @@ describe("changing one with no server", () => {
 
     /**
      * A move is written to the tree document and **not** queued: the document is what decides where a
-     * container sits (ADR 0040), and the server's mirror writes the columns from it on reconnect.
+     * container sits (ADR 0003), and the server's mirror writes the columns from it on reconnect.
      * Queueing a move as well would be the same change made twice by two mechanisms that can disagree.
      */
     it("moves it in the document, and queues nothing", async () => {
@@ -442,7 +442,7 @@ describe("when there is a server", () => {
 });
 
 /**
- * A window let in without a server holds a token this process invented (ADR 0175), and that token
+ * A window let in without a server holds a token this process invented (ADR 0002), and that token
  * must never be forwarded. The writes were answered like the reads — out of the copy or a 503 — so a
  * page made in such a window was refused with a sentence saying it had been queued, while nothing
  * was. The server here is up and would answer, which is the point: the token alone must keep the
@@ -589,7 +589,7 @@ describe("reading many at once with no server", () => {
     });
 
     /**
-     * The same bodies, with a server that is perfectly reachable (ADR 0173).
+     * The same bodies, with a server that is perfectly reachable (ADR 0135).
      *
      * A transcript is a level of children and then the text of everything on it, and the text is the
      * half that is not rows: it is composed from the content documents this peer holds. Behind a slow
@@ -626,7 +626,7 @@ describe("reading many at once with no server", () => {
             expect(made).toEqual([]);
         });
 
-        it("answers the same read without the header from the copy, and asks nobody (ADR 0219)", async () => {
+        it("answers the same read without the header from the copy, and asks nobody (ADR 0135)", async () => {
             const response = await fetch(`http://127.0.0.1:${running.port}/api/containers/contents?ids=${one},${two}`, {
                 headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
             });

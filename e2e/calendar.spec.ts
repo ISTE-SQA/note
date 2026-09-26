@@ -195,7 +195,7 @@ test.describe("an event opens as a card", () => {
     });
 
     /**
-     * **An appointment clicked anywhere but the week goes to the week** (ADR 0087).
+     * **An appointment clicked anywhere but the week goes to the week** (ADR 0028).
      *
      * This card is the width of the event's whole form. Drawn over the document — or the chat message
      * — somebody is reading, it covers what they were reading in order to answer a question they
@@ -240,7 +240,7 @@ test.describe("an event opens as a card", () => {
      * in: an agenda in the margin of a document is a reminder of what is coming, and a popover the
      * width of the event's whole form opened over the paragraph being read covers the page to answer
      * a question asked about the page. So a row there opens the entry the ordinary way, this calendar
-     * captures it (ADR 0087), and the card is drawn on the week where there is room for it.
+     * captures it (ADR 0028), and the card is drawn on the week where there is room for it.
      *
      * The calendar is deliberately **not** open in a tab first. That is the case the whole path turns
      * on: capture has to wait for a tab that is still mounting, while an instance of the very same
@@ -306,7 +306,7 @@ test.describe("an event opens as a card", () => {
 });
 
 /**
- * One occurrence of a series, changed (ADR 0119).
+ * One occurrence of a series, changed (ADR 0029).
  *
  * Here rather than in a unit test because the whole feature is a **gesture on a chip that does not
  * exist as a container**: a right-click on one of the dates a rule produced, an item that mints a
@@ -429,7 +429,7 @@ test.describe("a repeating event, one occurrence at a time", () => {
 
         /*
          * **Filed under the series**, which is the decision this feature turns on: a grant reaches
-         * everything under the container it is attached to (ADR 0118), so an exception filed as a
+         * everything under the container it is attached to (ADR 0112), so an exception filed as a
          * sibling would be outside a share of the meeting it belongs to.
          */
         const { api, token } = await adminApi();

@@ -9,7 +9,7 @@ import type { Container } from "@note/protocol";
 import { shallowRef, triggerRef } from "vue";
 
 /**
- * Messages that have been sent and are not messages yet (ADR 0190).
+ * Messages that have been sent and are not messages yet (ADR 0025).
  *
  * Pressing Send used to hold the box shut while every embed was rendered, uploaded and posted, and
  * only then clear it — seconds for a message with a table in it, with nothing in the conversation to
@@ -199,7 +199,7 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
             }
         })) as { queued?: boolean } | null;
         if (answer?.queued) {
-            // The desktop app has it and will send it when there is a network (ADR 0043).
+            // The desktop app has it and will send it when there is a network (ADR 0042).
             const queued = patch(target.roomId, entry.draft.id, { sending: { ...sending, state: "queued" } });
             if (queued) {
                 await persist(ctx, queued);
@@ -250,7 +250,7 @@ export async function asQuotes(ctx: ContainerContext, siteUrl: string | undefine
 }
 
 /**
- * What an edit of a message sent from Note says to RocketChat (ADR 0190).
+ * What an edit of a message sent from Note says to RocketChat (ADR 0025).
  *
  * An edit rewrites text and cannot attach anything, so the pictures that went with the message stay
  * as they were upstream. What must not happen is the embed's own syntax arriving as words: an embedded

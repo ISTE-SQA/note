@@ -1,7 +1,7 @@
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
- * Opt-in tracing for the path from "open this entry" to the card on the week (ADR 0087).
+ * Opt-in tracing for the path from "open this entry" to the card on the week (ADR 0028).
  *
  * Silent unless `localStorage["note.debug.reveal"]` is `"1"`, because it is chatty and nobody but a
  * person chasing a card that closes by itself wants it. Written through `ctx.log.warn` because the

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chatSession } from "../src/lib/state.js";
 
 /**
- * What a window draws while a turn is parked on a question, and after it is answered (ADR 0094).
+ * What a window draws while a turn is parked on a question, and after it is answered (ADR 0035).
  *
  * The reported failure: "when I answer any of these permission things in the chat, afterwards it
  * still shows the waiting for permission in chat and does not show further steps until that step is
@@ -130,7 +130,7 @@ describe("a turn that stopped on a question", () => {
 });
 
 /**
- * Where a round's *text* goes, which is not where its answer goes (ADR 0095).
+ * Where a round's *text* goes, which is not where its answer goes (ADR 0074).
  *
  * The reported failure: "the answers the agent does in between are all rendered at the end, which
  * looks completely wrong." A turn that takes six rounds narrates most of them, that narration arrives

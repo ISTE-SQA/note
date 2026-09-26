@@ -15,7 +15,7 @@ import { computed, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * Who a container is shared with, and — for its owner — the one place that is changed (ADR 0116).
+ * Who a container is shared with, and — for its owner — the one place that is changed (ADR 0112).
  *
  * **One dialog for both audiences.** An owner edits the list; everybody else reads it. It could have
  * been two components and the second would be the first with the controls removed, which is how two

@@ -56,7 +56,7 @@ import { ChatMessageProjection } from "./message-projection.js";
  *
  * It was two SQL tables, and §3.2 recorded them as the one deliberate exception to "content lives in
  * a Loro document". ADR 0009 gave two reasons and neither survived: streaming would have been a write
- * per token — but ADR 0049 already moved the durable write to the **round boundary**, which is the
+ * per token — but ADR 0009 already moved the durable write to the **round boundary**, which is the
  * cadence this document has — and the shapes a transcript needs would have been modelled inside a
  * CRDT with no opinion about them, which `workflow@1` has since done for a server-authored pointer
  * graph. So a chat is now a container whose content is `chat@1`, like everything else.
@@ -97,7 +97,7 @@ export interface AppendAgentNode {
     content: string;
     steps: ChatStep[];
     /**
-     * `running` and `awaiting` are what an unfinished turn is stored as (ADR 0049): the node is
+     * `running` and `awaiting` are what an unfinished turn is stored as (ADR 0009): the node is
      * written when the turn starts and updated at every round, so a reload mid-answer shows what
      * there is so far rather than a prompt with nothing under it.
      */
@@ -126,7 +126,7 @@ export class ChatService {
     }
 
     /**
-     * What was said, written into documents (ADR 0051). Constructed here rather than injected: it
+     * What was said, written into documents (ADR 0009). Constructed here rather than injected: it
      * needs exactly what this service already holds, and every call site is in this file.
      */
     private readonly messages: ChatMessageProjection;
@@ -202,7 +202,7 @@ export class ChatService {
 
     /**
      * Where a chat with no place of its own goes: the user's chosen folder, or one made on first use.
-     * The memory document is made here too (ADR 0165), which is why this is not private.
+     * The memory document is made here too (ADR 0050), which is why this is not private.
      *
      * The pointer is checked rather than trusted on every use. A folder can be trashed, handed to
      * somebody else, or stop being a folder, and each of those turns "the default" into an id that
@@ -462,7 +462,7 @@ export class ChatService {
         // A prompt is a message too, and this is where it lands as a document. Re-read afterwards
         // rather than returning what was written: the projection has just put `containerId` on it, and
         // a node that reaches the browser without it is a message with no page — which is what the
-        // transcript renders, and what the table import needs (ADR 0051).
+        // transcript renders, and what the table import needs (ADR 0009).
         await this.project(containerId);
         return (await this.node(containerId, node.id))!;
     }
@@ -487,7 +487,7 @@ export class ChatService {
             this.pointAt(doc, node.parentId, node.id);
         });
         await this.touch(containerId);
-        // Only once the turn has settled. This is called at every round of a running turn (ADR 0049),
+        // Only once the turn has settled. This is called at every round of a running turn (ADR 0009),
         // and a projection that ran on each of them would go looking for work it cannot do yet — on
         // the path a person is waiting on.
         if (node.status !== "running" && node.status !== "awaiting") {

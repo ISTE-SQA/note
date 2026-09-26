@@ -257,7 +257,7 @@ export class TextProjectionService {
      *
      * ### Why this exists
      *
-     * ADR 0133 batched the wire and left the work alone: the route took a hundred ids and called
+     * ADR 0132 batched the wire and left the work alone: the route took a hundred ids and called
      * {@link project} a hundred times, in series. Each of those is an ACL walk to the root, a row
      * read and — for the two exactly-keyed layouts — a CRDT log position, all before the cache can
      * even be consulted, because the key is made of the last two.
@@ -272,7 +272,7 @@ export class TextProjectionService {
      *
      * `resolveMany` for the whole batch — the same verdict as {@link project}'s `require`, from the
      * one place that rule lives, and a level-at-a-time frontier walk rather than a recursive CTE per
-     * container (ADR 0139). Then one row read, and one log-position read for the ids whose key names
+     * container (ADR 0103). Then one row read, and one log-position read for the ids whose key names
      * one. The derivations are then {@link batchConcurrency} at a time, each with its own budget and
      * its own `seen` — a batch is many projections, not one big one, and one container's text must
      * never be cut short by its neighbour's length.
@@ -404,7 +404,7 @@ export class TextProjectionService {
         // rather than in `derive` so that the budget is spent once, by whichever call actually
         // produces the characters.
         //
-        // **Followed with the reader's eyes, not the link-maker's** (ADR 0117). `linkTarget` checks
+        // **Followed with the reader's eyes, not the link-maker's** (ADR 0112). `linkTarget` checks
         // that whoever *creates* a link may read its target, once, and that was the only check this
         // walk had: a collaborator with `edit` on a shared folder could plant in it a link to a page a
         // third person had shared with them alone, and the folder's owner read that page's text

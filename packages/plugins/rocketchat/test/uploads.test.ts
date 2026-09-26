@@ -4,7 +4,7 @@ import { acceptableExport } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
- * What this server will take as an attachment (ADR 0114).
+ * What this server will take as an attachment (ADR 0006).
  *
  * It exists because of one delivered failure: a diagram's best export is an SVG, the composer said it
  * accepted `image/*`, and `rooms.upload` answered `400 error-invalid-file-type` — `image/svg+xml` is

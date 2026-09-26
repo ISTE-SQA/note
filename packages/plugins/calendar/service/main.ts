@@ -64,7 +64,7 @@ const service: TextProjectionService = serveTextProjection({
     logger,
     handlers: {
         /**
-         * An event as iCalendar (ADR 0171), written here rather than on a page in the render service's
+         * An event as iCalendar (ADR 0006), written here rather than on a page in the render service's
          * browser. `eventAsIcs` is the page's own function; what this supplies is how a service reads
          * an event's parts — its children through the platform, its notes as their text projection.
          */
@@ -104,7 +104,7 @@ const service: TextProjectionService = serveTextProjection({
             if (!fields.notesId) {
                 return text;
             }
-            // The notes are a `document` container of their own since ADR 0024, owned by a plugin
+            // The notes are a `document` container of their own since ADR 0021, owned by a plugin
             // this one may not import (§2.5). Asking the platform is how the two meet: whoever owns
             // `document` answers, this service never learns who that is, and the ticket keeps the
             // whole thing inside one bounded walk.

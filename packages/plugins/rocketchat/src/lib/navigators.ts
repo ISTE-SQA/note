@@ -2,7 +2,7 @@ import type { ContainerContext, SearchScope } from "@note/plugin-api";
 
 /**
  * The chat view mounted for one container context, so that a search hit can be shown *in the client*
- * (ADR 0060).
+ * (ADR 0028).
  *
  * A mirrored message opened on its own is a message with no room around it, no history above it and
  * no composer below it. What knows how to show one is the RocketChat client — the room list, the
@@ -33,7 +33,7 @@ export interface ChatNavigator {
      */
     reveal(roomId: string | undefined, messageId: string | undefined): Promise<boolean>;
     /**
-     * Which containers a search in this view should ask about, nearest first (ADR 0113).
+     * Which containers a search in this view should ask about, nearest first (ADR 0059).
      *
      * Answered by the **view** rather than by the container type, for the same reason `reveal` is: the
      * room on screen is this component's state, and so is the room's name — the type has a container

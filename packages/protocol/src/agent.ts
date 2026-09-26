@@ -126,7 +126,7 @@ export type ChatStep = z.infer<typeof chatStepSchema>;
  *
  * The store already knew this. `chat-document.ts`'s `stepsByNode` has always parsed each row on its
  * own and skipped what did not fit, so reading a transcript out of the CRDT was never at risk — and
- * that is why removing the withdrawn `settled` kind (ADR 0074, withdrawn by ADR 0091) needed no
+ * that is why removing the withdrawn `settled` kind (ADR 0074, withdrawn by ADR 0035) needed no
  * migration over stored turns, despite the comment that sat on that union member for a fortnight
  * saying it did.
  *
@@ -156,7 +156,7 @@ export const chatStepsSchema = z.codec(z.array(z.unknown()).default([]), z.array
 });
 
 /**
- * `running` and `awaiting` are states of a turn that has not settled yet (ADR 0049).
+ * `running` and `awaiting` are states of a turn that has not settled yet (ADR 0009).
  *
  * They are on the *node* because the node is what a reload reads: an answer being written is in the
  * transcript from its first round, so a browser that arrives in the middle of a turn — or after a
@@ -186,7 +186,7 @@ export const chatNodeSchema = z.object({
     /** Containers this turn was given as context (the view group's open tabs, §8.1). */
     context: z.array(idSchema).default([]),
     /**
-     * The **document** this message was written into (ADR 0051), once it has settled.
+     * The **document** this message was written into (ADR 0009), once it has settled.
      *
      * A message is a row here and a page in the tree, and this is the link between them. The client
      * needs it for more than a link: what the transcript renders is the document, so an embed written
@@ -410,7 +410,7 @@ export const approvalRequestSchema = z.object({
      */
     stickable: z.boolean(),
     /**
-     * Whether saying yes also says yes to what goes **inside** what this call makes (ADR 0094).
+     * Whether saying yes also says yes to what goes **inside** what this call makes (ADR 0035).
      *
      * True for the calls that create a container. The person is approving a folder, and the next
      * three calls put pages in it; asking again for each of those is asking the same question in
@@ -483,7 +483,7 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
      */
     z.object({ kind: z.literal("summarised"), summary: z.string(), through: idSchema }),
     /**
-     * The turn stopped on a person and gave its worker back (ADR 0049).
+     * The turn stopped on a person and gave its worker back (ADR 0009).
      *
      * The dialog is announced separately, as an approval addressed to the *user* — this says what
      * happened to the *turn*, so a second window can stop showing a spinner for something that is

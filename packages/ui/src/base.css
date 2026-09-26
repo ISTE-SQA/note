@@ -309,7 +309,7 @@
 
 /**
  * The same words **where they actually are** — a container's own `Ctrl+F`, painted in the view it is
- * searching (ADR 0113, `@note/ui/lib/find-text`).
+ * searching (ADR 0059, `@note/ui/lib/find-text`).
  *
  * The Custom Highlight API rather than a wrapper element, because these trees belong to a renderer: a
  * `<mark>` inserted into rendered markdown survives into the next patch as a stray element, or takes a
@@ -647,7 +647,7 @@
  *
  * **Two selectors for every rule, and the second is not redundant.** In the document the marked
  * element is `<html>` and the menu is a descendant of it. In a plugin the marked element is the
- * **shadow host** — the same element reka teleports the plugin's menus into (ADR 0026) — and from
+ * **shadow host** — the same element reka teleports the plugin's menus into (ADR 0004) — and from
  * inside a shadow tree the host is not an ancestor a combinator can walk to: it is outside the tree,
  * and `:host()` is the only way to ask about it. The sheet is adopted into both trees, so both forms
  * are written and exactly one of them ever matches. Without the second, a plugin's menus kept their

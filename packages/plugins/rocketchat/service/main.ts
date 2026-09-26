@@ -270,7 +270,7 @@ const ATTACHMENT_DEPTH = 8;
  * stranger's file here would once have posted it into a channel of the caller's choosing (security
  * audit 2026-09-07, M2).
  *
- * Two ways to be allowed: the person owns it, which by ADR 0116 is the whole of their own space and
+ * Two ways to be allowed: the person owns it, which by ADR 0112 is the whole of their own space and
  * covers both a file already in their tree and an export the composer just made for them; or it is
  * already inside the channel being posted to, which whoever may act on that channel can read. A
  * parent that cannot be read ends the walk as a refusal — the question is whether the file is
@@ -294,7 +294,7 @@ async function mayPost(container: Container, envelope: PluginRpcEnvelope): Promi
     return false;
 }
 
-/** What the composer sends. `draftId` and `written` are the as-written half (ADR 0190). */
+/** What the composer sends. `draftId` and `written` are the as-written half (ADR 0025). */
 interface SendPayload {
     markdown?: string;
     threadId?: string;
@@ -388,7 +388,7 @@ async function sendNow(envelope: PluginRpcEnvelope, payload: SendPayload): Promi
 }
 
 /**
- * A draft sent: posted, and then **the draft becomes the message** (ADR 0190).
+ * A draft sent: posted, and then **the draft becomes the message** (ADR 0025).
  *
  * RocketChat is sent a translation — the text in its dialect and every embed as a picture — and the
  * mirror would draw that translation back: a table as a PNG under a message that no longer says what
@@ -696,7 +696,7 @@ const rpc = serveRpc({
 
         /**
          * Posts a message to a channel — see {@link post} for the sending, and {@link sendDraft} for
-         * what happens to the draft it was written in (ADR 0190).
+         * what happens to the draft it was written in (ADR 0025).
          */
         send: async (envelope: PluginRpcEnvelope) => {
             const payload = (envelope.payload ?? {}) as SendPayload;
@@ -888,7 +888,7 @@ const rpc = serveRpc({
          * rule about somebody else's system is not one this end should be paraphrasing.
          */
         edit: async (envelope: PluginRpcEnvelope) => {
-            // `written` is the corrected text as written, for a message sent from Note (ADR 0190).
+            // `written` is the corrected text as written, for a message sent from Note (ADR 0025).
             const payload = (envelope.payload ?? {}) as { markdown?: string; written?: string };
             const message = await service.client.getContainer(envelope.containerId);
             if (message.type !== "rocketchat-message") {
@@ -937,7 +937,7 @@ const rpc = serveRpc({
          *
          * Called by the conversation when it is opened on a room nothing has been mirrored for. It is
          * **not** what scrolling to the top does any more, and it no longer fetches "the page above
-         * what is here": since ADR 0178 a room is imported in one ordered pass, and there is no
+         * what is here": since ADR 0069 a room is imported in one ordered pass, and there is no
          * operation that inserts an older message beside a newer one.
          *
          * Idempotent to the point of being a no-op on a room that already holds messages, which is
@@ -963,7 +963,7 @@ const rpc = serveRpc({
         },
 
         /**
-         * This room again, from RocketChat, in the order it was said (ADR 0178).
+         * This room again, from RocketChat, in the order it was said (ADR 0069).
          *
          * What "import more history" is: the mirrored messages are dropped and the room is written
          * again, oldest first. `full` walks back to the room's first message, paced and stoppable;
@@ -1082,7 +1082,7 @@ const rpc = serveRpc({
         },
 
         /**
-         * Whether this room is being imported, and how far it has got (ADR 0185).
+         * Whether this room is being imported, and how far it has got (ADR 0179).
          *
          * What the conversation asks, every couple of seconds while an import runs, so that it can
          * say so instead of taking every message the import writes as a change to draw. Answered from

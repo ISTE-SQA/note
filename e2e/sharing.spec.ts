@@ -20,7 +20,7 @@ import {
 } from "./fixtures.js";
 
 /**
- * Sharing in the browser (ADR 0116): the Shared section, the marks in the tree, the dialog, and the
+ * Sharing in the browser (ADR 0112): the Shared section, the marks in the tree, the dialog, and the
  * three rules that are easiest to break by accident — a recipient cannot re-share, what a
  * collaborator makes in a shared folder belongs to the folder's owner, and dragging somebody else's
  * container into your own tree leaves a **link** rather than moving it.
@@ -293,7 +293,7 @@ test.describe("sharing something of mine", () => {
     });
 
     /**
-     * The one row in the tree that has no Share of its own (ADR 0116).
+     * The one row in the tree that has no Share of its own (ADR 0112).
      *
      * A section's text is a range of its document's, so a grant on it would let somebody through to a
      * page they still cannot open — a share that looks like it worked and shows nothing. The platform

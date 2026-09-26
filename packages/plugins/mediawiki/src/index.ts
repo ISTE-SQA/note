@@ -189,7 +189,7 @@ const page: ContainerTypeImpl = {
      */
     searchUpstream,
     /**
-     * **This page, and then the wiki** (ADR 0113).
+     * **This page, and then the wiki** (ADR 0059).
      *
      * One scope, which is the page itself, claimed and upstream at once — and that combination is the
      * whole of what `Ctrl+F` in a page should mean. The index cannot answer the first half at all: it

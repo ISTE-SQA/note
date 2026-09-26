@@ -575,7 +575,7 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
     }
 
     if (name === "URL" && spelledOut(node)) {
-        // **A URL that is its own text stays on screen** (ADR 0177). `HIDDEN_MARKS` hides the `URL` of
+        // **A URL that is its own text stays on screen** (ADR 0176). `HIDDEN_MARKS` hides the `URL` of
         // a `[label](…)`, where the label is what the reader sees instead — but a bare
         // `https://example.com/x`, which GFM linkifies into a lone `URL` node under the paragraph, has
         // no label to fall back to, so hiding it left a gap: `Bare https://example.com/x here.` drew
@@ -724,7 +724,7 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
 }
 
 /**
- * A markdown link to a container in this instance, drawn as the **badge** it names (ADR 0177).
+ * A markdown link to a container in this instance, drawn as the **badge** it names (ADR 0176).
  *
  * `[Trip plan](/c/019ff…)` is a reference written in markdown's spelling rather than the product's.
  * It reaches a page by every road that does not go through the editor's own gestures: a `/c/` URL

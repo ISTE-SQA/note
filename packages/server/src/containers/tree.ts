@@ -9,7 +9,7 @@ import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent } from "./service.js";
 
 /**
- * The containment tree, as the thing that decides it (ADR 0040, superseding ADR 0003).
+ * The containment tree, as the thing that decides it (ADR 0003).
  *
  * `container.parent_id` and `container.sort_key` are still columns and are still what the sidebar,
  * every ACL walk and every subtree query read — they were always described as denormalisations, and
@@ -20,7 +20,7 @@ import type { ContainerChangeEvent } from "./service.js";
  *
  * A tree document is named after a **root** — a container with no parent — and holds exactly the
  * containers under it. That is what makes it safe to hand to a client: grants inherit all the way
- * down and nothing breaks the chain (ADR 0118), so everything in one document is governed by one set
+ * down and nothing breaks the chain (ADR 0112), so everything in one document is governed by one set
  * of grants, and subscribing is one permission question about one container, answered by the one
  * guard.
  *
@@ -90,7 +90,7 @@ export class TreeService {
     /**
      * The root of the tree this container is in — the document everything in that tree shares.
      *
-     * One document per root, and a root is a container with no parent (ADR 0040, as ADR 0118 left
+     * One document per root, and a root is a container with no parent (ADR 0003, as ADR 0112 left
      * it): grants inherit all the way down and nothing breaks the chain, so every container a root
      * governs is one the same grants govern, which is what makes handing the whole document to a
      * subscriber a single permission question.
@@ -130,7 +130,7 @@ export class TreeService {
      * one; across two it is a detach and a re-place, with the subtree rebuilt on the far side.
      *
      * Two documents can only differ when the two containers are in different trees, which
-     * `ContainerService.assertMayReparent` refuses outright (ADR 0116) — so the far branch is the
+     * `ContainerService.assertMayReparent` refuses outright (ADR 0112) — so the far branch is the
      * mechanism rather than a case a caller can reach today.
      */
     async relocate(containerId: string, newParentId: string, index?: number): Promise<string> {
@@ -225,10 +225,10 @@ export class TreeService {
     /**
      * Records the structure a document's **text** decides: the sections its headings stand for, the
      * fenced blocks, and the containers whose embeds say which heading holds them (ADR 0011, ADR
-     * 0020). Called by `DocumentProjection` once a settle has worked all of that out.
+     * 0011). Called by `DocumentProjection` once a settle has worked all of that out.
      *
      * The projection wrote those rows in SQL and nowhere else, which left the document knowing
-     * nothing about any of it — and this document is the authority on placement (ADR 0040). So the
+     * nothing about any of it — and this document is the authority on placement (ADR 0003). So the
      * next settle compared the two, found a picture whose row said "under the second heading" and
      * whose node said "under the page", believed the node, and moved the picture back out. The text
      * won whenever somebody typed and the document won whenever anybody's peer settled, which is a

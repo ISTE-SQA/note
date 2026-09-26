@@ -5,7 +5,7 @@ import type { PluginContext } from "@note/plugin-api";
 import { computed, ref, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
 
 /**
- * The questions a turn in *this* conversation has stopped on (ADR 0035, ADR 0091).
+ * The questions a turn in *this* conversation has stopped on (ADR 0035).
  *
  * ### Why the chat holds these at all
  *
@@ -15,7 +15,7 @@ import { computed, ref, toValue, type ComputedRef, type MaybeRefOrGetter, type R
  * could be sure of reaching the person, because there was no other place the question was guaranteed
  * to fit.
  *
- * ADR 0091 took the other half of that away. A `confirm` step in a graph now runs — it was approved
+ * ADR 0035 took the other half of that away. A `confirm` step in a graph now runs — it was approved
  * by being drawn — so the only thing that still asks with no chat behind it is the `ask` node, which
  * is somebody having explicitly drawn "put this to me". Everything else that asks is a tool call in a
  * turn somebody is watching, and for those the modal was the wrong shape twice over: it covered the

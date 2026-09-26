@@ -81,7 +81,7 @@ describe("a peer that asks to be caught up more than once", () => {
 
     it("takes the next one normally once the last has finished", async () => {
         // The bound must not be a latch: a copy that ends leaves the connection able to ask again,
-        // which is what a desktop does when its offline setting changes mid-connection (ADR 0140).
+        // which is what a desktop does when its offline setting changes mid-connection (ADR 0103).
         const asked: string[] = [];
         const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), rooted, {} as never, log);
         const peer = connection();
@@ -94,7 +94,7 @@ describe("a peer that asks to be caught up more than once", () => {
 });
 
 /**
- * **What a catch-up held back is sent once it has settled** (ADR 0219).
+ * **What a catch-up held back is sent once it has settled** (ADR 0135).
  *
  * The feed stops short of revisions younger than the settle window, so a catch-up ends `complete`
  * behind the newest changes. What changed while the socket is up is pushed live; what changed just
@@ -172,7 +172,7 @@ describe("a grant that changed somewhere on the instance", () => {
 
     it("leaves them alone for a change that cannot narrow what anybody reads", async () => {
         // A rename, and every other ordinary change. The sets are what keeps a copy proportional to
-        // what a reader can see (ADR 0139); dropping them on anything that moves would be paying the
+        // what a reader can see (ADR 0103); dropping them on anything that moves would be paying the
         // descent again for a title.
         const drops = { count: 0 };
         const pushing = push(drops);
@@ -184,10 +184,10 @@ describe("a grant that changed somewhere on the instance", () => {
 });
 
 /**
- * The copy's two halves overlap (ADR 0141).
+ * The copy's two halves overlap (ADR 0135).
  *
  * A page is a recursive ACL scan — about 245 ms of server time for a thousand rows on the development
- * instance (ADR 0139) — and sending one is a socket waiting for the peer to acknowledge each frame.
+ * instance (ADR 0103) — and sending one is a socket waiting for the peer to acknowledge each frame.
  * Neither needs the other, because the cursor for the next page is in the page that just arrived. Run
  * one after the other they added up; this is what stops them.
  */
@@ -222,7 +222,7 @@ describe("a first copy", () => {
 
     it("makes the reader's private root before it reads anything", async () => {
         /*
-         * The root is created on first use, and since ADR 0141 the copy is the only first use a
+         * The root is created on first use, and since ADR 0135 the copy is the only first use a
          * person's shell makes. Without this a fresh account — the seed admin of a new instance —
          * was sent a complete copy with no root in it, and its sidebar drew a skeleton for ever.
          * Before the read rather than after, so the root is in the very copy that asked.
@@ -257,7 +257,7 @@ describe("a first copy", () => {
 });
 
 /**
- * The top of every tree, ahead of the scan (ADR 0169).
+ * The top of every tree, ahead of the scan (ADR 0103).
  *
  * The scan is in id order, which is creation order, so a top-level folder made last month arrives at
  * the end of a twenty-thousand-row copy — and the sidebar cannot draw its top level until it has.
@@ -323,7 +323,7 @@ describe("a first copy, before its scan", () => {
 
 /**
  * What an announce says to a reader who cannot read the container (M7, the 2026-09-17 review; ADR
- * 0195), and that every announce is marked live (L5). The socket-level half, with a real share and a
+ * 0103), and that every announce is marked live (L5). The socket-level half, with a real share and a
  * real move, is in `container-push.integration.test.ts`.
  */
 describe("an announce to readers", () => {

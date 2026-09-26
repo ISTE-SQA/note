@@ -473,7 +473,7 @@ describe("what the shell source reports", () => {
 });
 
 /**
- * The window opens before the server has been asked anything (ADR 0174).
+ * The window opens before the server has been asked anything (ADR 0002).
  *
  * The check used to be awaited in front of the first paint, which on a slow-but-reachable server is
  * four seconds of nothing on screen — in front of an app that is holding the whole shell on disk. So

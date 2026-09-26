@@ -3,7 +3,7 @@
 /**
  * Puts everything the APK carries beside the Gradle project (ADR 0211). Run after `npm run build`;
  * `npm run android:package` does both and then Gradle, and `npm run android:build` does it in a
- * container (ADR 0212).
+ * container (ADR 0101).
  *
  * Three things, all of them generated and none of them committed:
  *

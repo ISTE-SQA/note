@@ -14,7 +14,7 @@ import { Courier } from "../src/sync/courier.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * Opening and closing a **saved workspace** with no server (ADR 0008, 0019, 0043).
+ * Opening and closing a **saved workspace** with no server (ADRs 0008 and 0042).
  *
  * The bug this is for was visible and quiet at the same time. `state/layout.ts` applies every change
  * to a workspace locally before it sends — a rail that waits for a round trip before it redraws is a

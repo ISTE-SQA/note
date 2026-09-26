@@ -30,7 +30,7 @@ import type { LocalDatabase } from "./database.js";
  *
  * ### Fidelity
  *
- * This is Postgres (ADR 0061), so the listing below is the server's own query rather than an
+ * This is Postgres (ADR 0041), so the listing below is the server's own query rather than an
  * approximation of it: the same displayed-title CASE that reads a link's title through its target,
  * the same `ilike … escape`, the same keyset comparison on `(sorted value, id)` with the id as the
  * tie-break in the same direction, the same `limit + 1` to decide whether there is a next page. A
@@ -166,7 +166,7 @@ function likePattern(query: string): string {
 }
 
 /**
- * `hasChildren`, read off the rows rather than out of the column (ADR 0158).
+ * `hasChildren`, read off the rows rather than out of the column (ADR 0103).
  *
  * The column is what the server said when it last sent the row, and the server does not re-send a
  * parent when a child is made or removed under it — so a folder that gained its first page kept
@@ -221,7 +221,7 @@ export class ContainerModel {
     }
 
     /**
-     * The tops of the trees this account can see (ADR 0135, 0136).
+     * The tops of the trees this account can see (ADR 0135, 0103).
      *
      * The last container read that was still keyed by the URL it arrived on, and the odd one out for
      * no better reason than that its URL has no query string — so the single stale body it kept
@@ -230,13 +230,13 @@ export class ContainerModel {
      *
      * Reproduces `ContainerService.roots`: the account's **home** first — `ensureUserRoot`'s answer,
      * the oldest top-level directory it owns — then every other root, owned or shared, by sort key. A
-     * first copy holds every container the account can read (ADR 0136), and a shared folder *inside*
+     * first copy holds every container the account can read (ADR 0103), and a shared folder *inside*
      * somebody else's tree keeps the real `parent_id` it was given — which is not null even when the
      * parent itself is unreadable and absent here. So "no parent" is exactly the set the route
      * returns, without needing to know anything about the ACL.
      *
      * It used to put *every* owned root first, which is not the server's order for an account with
-     * more than one (ADR 0158). With nobody remembered there is no home to find, and the order is the
+     * more than one (ADR 0103). With nobody remembered there is no home to find, and the order is the
      * sort key alone.
      */
     async roots(ownerId: string | undefined): Promise<Container[]> {
@@ -276,7 +276,7 @@ export class ContainerModel {
     }
 
     /**
-     * Every container this copy holds that this account does not own, for the reconnect sweep (ADR 0195).
+     * Every container this copy holds that this account does not own, for the reconnect sweep (ADR 0103).
      *
      * Rows held only as a mention are included: a search hit on a withdrawn share is a title this
      * account may no longer read, and offline search would go on offering it. Rows this account owns
@@ -292,7 +292,7 @@ export class ContainerModel {
     }
 
     /**
-     * Every container this copy holds in full, for a snapshot (ADR 0120).
+     * Every container this copy holds in full, for a snapshot (ADR 0045).
      *
      * `complete` is doing real work here and not only avoiding a null column: a snapshot is *pushed
      * into a fresh instance*, so a row that came from a search hit — an id, a type and a title, with
@@ -323,9 +323,9 @@ export class ContainerModel {
         /*
          * **The trash is not in the copy**, so a listing that asks for it cannot be answered here.
          *
-         * The copy forgets a container the moment it is deleted (ADR 0124, and `main.ts` on a pushed
+         * The copy forgets a container the moment it is deleted (ADR 0103, and `main.ts` on a pushed
          * row with `deletedAt`), so `includeDeleted` over these rows is the live listing wearing a
-         * flag that says it is more — a restore dialog drawn empty. Falling through says so (ADR 0158).
+         * flag that says it is more — a restore dialog drawn empty. Falling through says so (ADR 0103).
          */
         if (options.includeDeleted) {
             return undefined;
@@ -339,7 +339,7 @@ export class ContainerModel {
         /*
          * **A cursor from somewhere else is not a first page.** The server answers 400 for one that is
          * not a child of this parent; this used to ignore it and start again from the top, so a pager
-         * that handed back a stale cursor got page one again and drew every row twice (ADR 0158). Not
+         * that handed back a stale cursor got page one again and drew every row twice (ADR 0103). Not
          * a 400 here either — falling through is the model's only way to decline.
          */
         if (options.after) {
@@ -455,7 +455,7 @@ export class ContainerModel {
      * "Seen" is `container_blob_listed`, and not whether the container's row is here. It used to be
      * the row, and the row arrives in every copy mode while a pushed listing is kept only under
      * "Everything" — so under "What you have opened" every container answered `[]`, the exact
-     * assertion this comment forbids (ADR 0158). A copy made before the table existed has no marks
+     * assertion this comment forbids (ADR 0103). A copy made before the table existed has no marks
      * yet; those fall through to the response cache, which holds the same listing.
      */
     async blobs(containerId: string): Promise<unknown[] | undefined> {
@@ -475,7 +475,7 @@ export class ContainerModel {
 
     /**
      * Every blob this machine has been *told about*, so the file push can work out what it still
-     * lacks (ADR 0140).
+     * lacks (ADR 0103).
      *
      * The queue of wanted files lives in memory and dies with the process, and the server only
      * re-announces the listings of containers that have **changed** — so after a launch, or after a

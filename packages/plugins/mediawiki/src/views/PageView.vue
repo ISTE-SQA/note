@@ -105,7 +105,7 @@ async function loadNeighbours(): Promise<void> {
     }
     try {
         // The site is asked for through `maybeContainer`, and the siblings only once it answers.
-        // A page can be shared on its own (ADR 0116), and then the site above it is not this
+        // A page can be shared on its own (ADR 0112), and then the site above it is not this
         // reader's to see: two 404s in the console for a view that is working, and the second of
         // them for a listing there was never any point asking for.
         const parent = await maybeContainer(props.ctx.containers, parentId);
@@ -185,7 +185,7 @@ async function syncWithWiki(): Promise<void> {
 }
 
 /**
- * The drawn page, for the panel's own `Ctrl+F` (ADR 0113).
+ * The drawn page, for the panel's own `Ctrl+F` (ADR 0059).
  *
  * The words are on the screen and the markdown they were rendered from is not, so what answers "where
  * in this page" is the tree — and only this instance has it. Registered the way the mail and chat

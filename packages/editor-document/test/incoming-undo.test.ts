@@ -7,7 +7,7 @@ import { LoroDoc, type LoroText } from "loro-crdt";
 import { afterEach, describe, expect, it } from "vitest";
 
 /**
- * **Taking back what the assistant wrote into a document you have open** (ADR 0204).
+ * **Taking back what the assistant wrote into a document you have open** (ADR 0084).
  *
  * Loro's own undo cannot do this one: an `UndoManager` is per peer and the assistant writes as the
  * server's peer, so its edit is somebody else's as far as that manager is concerned. The step is

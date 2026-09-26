@@ -39,7 +39,7 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
         version: z.string()
     }),
     /**
-     * A piece of a file's bytes (ADR 0140), on its way to a machine that keeps an offline copy.
+     * A piece of a file's bytes (ADR 0103), on its way to a machine that keeps an offline copy.
      *
      * Here for the same reason a CRDT update is: these are bytes, and base64 inside JSON would add a
      * third to the size of every image on the instance. The alternative was to leave them on HTTP,
@@ -77,7 +77,7 @@ export type BinaryHeader = z.infer<typeof binaryHeaderSchema>;
  * It was `server:<instanceId>` and nothing more, for one reason: a browser must not mistake relayed
  * bytes for the echo of its own. That is still all a client needs to keep its version vectors honest.
  *
- * `assistantFor` is the second reason, and it exists for undo (ADR 0204). A window may take back a
+ * `assistantFor` is the second reason, and it exists for undo (ADR 0084). A window may take back a
  * write the assistant made into a document it has open, and it may take back **only** that: a mail
  * mirror filling a message, a wiki sync, a colleague's assistant working in the same document are all
  * somebody else's edits, and Ctrl-Z that reaches them is the one thing per-peer undo exists to

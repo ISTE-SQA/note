@@ -73,9 +73,9 @@ const calendar: ContainerTypeImpl = {
      * week around it, and the week is most of what somebody searching a calendar is looking for.
      *
      * Reached from a hit anywhere in the instance, because the manifest declares `openCapture` on
-     * this type (ADR 0060) — the palette, the start page, a folder's own panel.
+     * this type (ADR 0028) — the palette, the start page, a folder's own panel.
      *
-     * The anchor is a view ref (ADR 0013), so this writes the same value the toolbar's own arrows do
+     * The anchor is a view ref (ADR 0008), so this writes the same value the toolbar's own arrows do
      * and the grid redraws from it — there is no second path for "which day is on screen".
      */
     async reveal(ctx, hit) {
@@ -127,7 +127,7 @@ const calendar: ContainerTypeImpl = {
              */
             async run(ctx: ContainerContext) {
                 /*
-                 * A **repeating** event is deliberately loose (ADR 0071): `loadEntries` reads only the
+                 * A **repeating** event is deliberately loose (ADR 0029): `loadEntries` reads only the
                  * months a view asks for, so a weekly meeting filed under the month it began in
                  * disappears from every month after that one. This action used to file them anyway —
                  * it read every loose event and moved it — which is the one gesture in the product
@@ -217,7 +217,7 @@ const calendar: ContainerTypeImpl = {
                         // Read through `readEvent`, which drops anything that could not be delivered
                         // to. A caller writing a guest list is not a caller sending to it (§7.9).
                         invitees: Array.isArray(input.invitees) ? input.invitees : [],
-                        // What an invitation carries beyond the appointment (ADR 0071): the rule it
+                        // What an invitation carries beyond the appointment (ADR 0029): the rule it
                         // repeats by, the identity it keeps, and who called it. Without these an
                         // event made from somebody else's `REQUEST` is a copy of the first
                         // occurrence with nobody to answer — which is what it used to be.
@@ -267,7 +267,7 @@ const calendar: ContainerTypeImpl = {
             argsSchema: applyResponseArgs,
 
             /**
-             * The inbound half of two-way invitations (ADR 0071).
+             * The inbound half of two-way invitations (ADR 0029).
              *
              * A `METHOD:REPLY` is somebody answering an invitation *we* sent, and a `METHOD:CANCEL`
              * is an organizer calling off one we accepted. Both name the event by `UID`, both are
@@ -304,7 +304,7 @@ const calendar: ContainerTypeImpl = {
                     ctx.log.warn("a RANGE=THISANDFUTURE was applied to one occurrence only", { uid: parsed.uid });
                 }
                 /*
-                 * **Which component the message is about** (ADR 0119). A `REPLY` or a `CANCEL` that
+                 * **Which component the message is about** (ADR 0029). A `REPLY` or a `CANCEL` that
                  * carries a `RECURRENCE-ID` is about one occurrence, and applying it to the series is
                  * the difference between "Tuesday the 12th is off" and "the standup is off" — which
                  * is what this did until an exception was a thing that could exist.
@@ -432,7 +432,7 @@ const calendar: ContainerTypeImpl = {
 };
 
 /**
- * The container a `REPLY` or `CANCEL` is about: the series, or the one occurrence it names (ADR 0119).
+ * The container a `REPLY` or `CANCEL` is about: the series, or the one occurrence it names (ADR 0029).
  *
  * **It may have to make one.** "The organizer has cancelled the 12th" arrives as a `CANCEL` with a
  * `RECURRENCE-ID` and nothing of ours to hang it on, and the only way to record it is an exception
@@ -575,7 +575,7 @@ const event: ContainerTypeImpl = {
     },
 
     /**
-     * A search result for an appointment says **when it is** (ADR 0064).
+     * A search result for an appointment says **when it is** (ADR 0059).
      *
      * The shell's own row is right for anything whose hit is a container with a name, and an event is
      * the case that is not: its name is half the answer, and the half that decides whether the reader
@@ -598,7 +598,7 @@ const event: ContainerTypeImpl = {
     embedSize: "natural",
 
     /**
-     * The event, and the page under it if somebody has written one (ADR 0024).
+     * The event, and the page under it if somebody has written one (ADR 0021).
      *
      * The notes are the half of an event the agent is usually being asked about — "what did we agree
      * for this meeting" — so a projection that stopped at the location would be a projection of the
@@ -654,13 +654,13 @@ const event: ContainerTypeImpl = {
      * is the same pair `invitationFor` sends and the same disclosure inviting anybody already makes.
      *
      * **`SEQUENCE` is the event's, not zero.** It is the number every other client uses to tell an
-     * update from a duplicate (ADR 0071), so a meeting that has been re-sent twice is at 2 — and an
+     * update from a duplicate (ADR 0029), so a meeting that has been re-sent twice is at 2 — and an
      * export that said 0 was announcing a *revision older than the one the recipient already holds*
      * under the same `UID`. Best case their client ignores it; worst case it overwrites the meeting
      * they were invited to with a published copy that has no `ATTENDEE` line and therefore no them.
      */
     async toExportBytes(ctx): Promise<Blob> {
-        // The page's copy of an export the calendar service normally writes (ADR 0171): it runs on the
+        // The page's copy of an export the calendar service normally writes (ADR 0006): it runs on the
         // render service's export page only when that service did not answer. One function for both
         // (`lib/export.ts`), so the two cannot disagree about a series or an organiser.
         const ics = await eventAsIcs(ctx.container.value, readerOf(ctx), ctx.platform.user);
@@ -678,7 +678,7 @@ const event: ContainerTypeImpl = {
             icon: "calendar-clock",
             requires: "edit",
             async run(ctx: ContainerContext) {
-                // Stamped as a change to the appointment (ADR 0080). This action moves a meeting
+                // Stamped as a change to the appointment (ADR 0029). This action moves a meeting
                 // without ever drawing the event screen — and the agent may run it, which is the case
                 // the stamp is really for: it may move the meeting and it may not tell anybody (§8,
                 // D14), so what it leaves behind is the offer, waiting on the event for a person.

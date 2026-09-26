@@ -1,7 +1,7 @@
 # Note for Android
 
 The desktop app's core (`packages/desktop/src/core.ts`) in a Node the APK carries, with a WebView on
-its loopback origin. [ADR 0211](../../docs/adr/0211-the-phone-runs-the-desktops-core.md) is the design.
+its loopback origin. [ADR 0211](../../docs/adr/0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md) is the design.
 
 ```
 app/src/main/java/org/note/android/
@@ -26,7 +26,7 @@ npm run android:package -- --release   # signed with app/signing.properties
 ```
 
 The two mirror the desktop app's `desktop:build` and `desktop:package`, and mean the same thing:
-`:build` is `infra/docker/Dockerfile.android` (ADR 0212) and `:package` is the local toolchain. Both
+`:build` is `infra/docker/Dockerfile.android` (ADR 0101) and `:package` is the local toolchain. Both
 leave the APK in `dist/android/`; the local one also copies it to **`note.apk` beside the checkout**
 (`~/workspace/note.apk` on the devbox; `NOTE_APK_OUT` to change it).
 
@@ -86,7 +86,7 @@ adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
    the app closed; reading it on the desktop takes it off the phone.
 
 7. **Sharing into Note.** Share a link, a picture or a few files from another app and pick Note:
-   the "Save to Note" panel asks where it goes (ADR 0218). A share can also be sent from adb:
+   the "Save to Note" panel asks where it goes (ADR 0211). A share can also be sent from adb:
    `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "hello" org.note.android/.MainActivity`.
 
 The Node's own log is inside the app's data:

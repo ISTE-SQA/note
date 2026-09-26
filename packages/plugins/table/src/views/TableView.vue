@@ -280,7 +280,7 @@ function onCellDragOver(rowIndex: number, columnIndex: number, event: DragEvent)
             event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
         }
         // And the same *rule*, drawn by the cell's own editor, so the dead space answers where the
-        // text does instead of going quiet two pixels below the last line (ADR 0082).
+        // text does instead of going quiet two pixels below the last line (ADR 0012).
         offerBlockDrop(view, event);
         return;
     }
@@ -330,7 +330,7 @@ async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEven
         // Where the rule was, not the end of the cell: a drop aimed between two blocks in a cell used
         // to land under both of them.
         await placeEmbedInEditor(props.ctx, view, dropped.containerId, dropped.mode, takeBlockDrop(view), here);
-        // A block that came from this page leaves the place it came from (ADR 0082). The cell answers
+        // A block that came from this page leaves the place it came from (ADR 0012). The cell answers
         // for the space around its editor, so it has to say this itself — the editor never saw the
         // drop, which is the whole reason these three handlers exist. After the insert, never before:
         // the source obeys synchronously, and a page that re-renders takes this cell's editor with it.

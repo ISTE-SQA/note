@@ -91,7 +91,7 @@ const bindings = computed<Record<string, unknown>>(() => {
  * of the installed types is offering two answers to one question, and the box is the wrong one — it
  * takes `calendar-evemt` without complaint and the step fails at run time.
  *
- * Minus containers, since ADR 0056. A container reached this panel as a modal picker: a button
+ * Minus containers, since ADR 0037. A container reached this panel as a modal picker: a button
  * reading "Choose…" that opened the tree over the canvas, and afterwards a box with a title in it.
  * Nothing on the canvas said which folder a step wrote to — you had to select the box and read the
  * side panel, one step at a time — and the same fact was expressed two ways depending on where it
@@ -271,7 +271,7 @@ function pickModel(value: unknown): void {
 }
 
 /**
- * The `create_container` step, guided (ADR 0055).
+ * The `create_container` step, guided (ADR 0037).
  *
  * `create_container` is one operation with a `type` and a free-form `fields` object, and for the
  * **agent** that is exactly right — the type list is appended to its description, and `fields.ts`
@@ -291,7 +291,7 @@ const creating = computed(() => props.node.kind === "operate" && props.node.conf
 /**
  * The types this form may offer, which is not every type the catalogue ships.
  *
- * The list carries all of them since ADR 0056, because the planner has to answer "may this live in
+ * The list carries all of them since ADR 0037, because the planner has to answer "may this live in
  * that" about types nobody creates by hand — a mirrored message, a section of a page. `offered` is
  * the registry's own answer to the different question this form asks, and it is the same filter the
  * sidebar's "New…" menu applies.
@@ -387,7 +387,7 @@ async function chooseIcon(): Promise<void> {
     }
 }
 
-/** The two halves of an agent node's authority (ADR 0055). Both are drawn on the card. */
+/** The two halves of an agent node's authority (ADR 0037). Both are drawn on the card. */
 const authority = computed(() => (props.node.config.authority === "write" ? "write" : "read"));
 const reach = computed(() => (props.node.config.reach === "container" ? "container" : "everything"));
 </script>
@@ -423,7 +423,7 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
             <p v-for="problem in problems" :key="problem" class="text-destructive text-xs">{{ problem }}</p>
 
             <!--
-                A container node (ADR 0056). There is nothing to configure: it is the container that
+                A container node (ADR 0037). There is nothing to configure: it is the container that
                 was dropped, and pointing it somewhere else means dropping a different one. What the
                 panel is for here is saying *which* container, exactly, and getting you to it.
             -->
@@ -509,7 +509,7 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 </p>
             </section>
 
-            <!-- The agent step: a task, and the authority it may do it with (ADR 0055). -->
+            <!-- The agent step: a task, and the authority it may do it with (ADR 0037). -->
             <section v-if="node.kind === 'agent'" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">The task</h3>
                 <Textarea
@@ -828,7 +828,7 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
             </section>
 
             <!--
-                Container inputs (ADR 0056). Not editable here by design: a container is a box on the
+                Container inputs (ADR 0037). Not editable here by design: a container is a box on the
                 canvas, so this section says which one — or, when nothing is wired, says where to get
                 one.
             -->

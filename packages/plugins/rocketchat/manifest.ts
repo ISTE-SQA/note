@@ -27,7 +27,7 @@ export const manifest = {
         baseUrl: process.env.ROCKETCHAT_SERVICE_URL ?? "http://127.0.0.1:4312",
         events: ["container.changed"],
         /**
-         * Posting a message, and nothing else (ADR 0043). A message written offline and posted on
+         * Posting a message, and nothing else (ADR 0042). A message written offline and posted on
          * reconnect is the same message. A **reaction** is not on this list on purpose: it is cheap,
          * it is ambiguous three days later, and ADR 0035 already treats it as a push.
          */
@@ -75,7 +75,7 @@ export const manifest = {
                     fromName: { type: "string", description: "Who sent it, as their display name." },
                     text: { type: "string", description: "What it says." },
                     /**
-                     * Whether this is a one-to-one conversation (ADR 0180).
+                     * Whether this is a one-to-one conversation (ADR 0057).
                      *
                      * The mirror has always known — a room's `kind` is `d`, and the room container's
                      * config says so — and the platform did not: a graph could reach it only by
@@ -94,7 +94,7 @@ export const manifest = {
         },
         {
             /**
-             * Somebody reacted to a message (ADR 0037, ADR 0055's sample workflow).
+             * Somebody reacted to a message (ADR 0037's sample workflow).
              *
              * A reaction is the cheapest signal a person can send, which is exactly what makes it a
              * good door into a workflow: 📌 on a message to file it, ✅ to mark it dealt with. It says
@@ -106,7 +106,7 @@ export const manifest = {
              * a room a year old would otherwise run somebody's workflow a thousand times.
              *
              * There is no loop to worry about here, and it is worth saying why: this plugin cannot
-             * react. ADR 0043 lists `send` as the one deferrable action and calls a reaction a push,
+             * react. ADR 0042 lists `send` as the one deferrable action and calls a reaction a push,
              * so nothing a workflow does can produce the event that started it.
              */
             id: "rocketchat.reaction",
@@ -134,7 +134,7 @@ export const manifest = {
                      * reaction, for ever.
                      */
                     authorName: { type: "string", description: "Who wrote the message, as their display name." },
-                    /** Whether this is a one-to-one conversation. See `rocketchat.message` (ADR 0180). */
+                    /** Whether this is a one-to-one conversation. See `rocketchat.message` (ADR 0057). */
                     direct: { type: "boolean", description: "Whether this is a one-to-one conversation." },
                     reactedAt: { type: "string", description: "An ISO instant." }
                 }
@@ -156,7 +156,7 @@ export const manifest = {
             // use as one. Its sections are still in the tree, and still expand there.
             structural: false,
             /**
-             * **This server is the application over everything under it** (ADR 0087).
+             * **This server is the application over everything under it** (ADR 0028).
              *
              * A message opened from anywhere — the palette, a folder's own panel, an embed in a
              * document, a reference, a notification — opens *this*, with the room selected and the
@@ -187,7 +187,7 @@ export const manifest = {
                         description: "For example https://chat.example.com — no trailing path."
                     },
                     /**
-                     * How this account signs in (ADR 0033). A personal access token is the better
+                     * How this account signs in (ADR 0010). A personal access token is the better
                      * answer where the server allows one — it is revocable on its own, it survives a
                      * password change, and it is the only one of the two that gets past two-factor
                      * authentication.
@@ -330,7 +330,7 @@ export const manifest = {
                     description: "Reads this room back to its first message and imports it in order.",
                     confirm:
                         "This reads the entire room from RocketChat, a page every second or so, and " +
-                        "then replaces the messages mirrored here with it (ADR 0178). A busy room can " +
+                        "then replaces the messages mirrored here with it (ADR 0069). A busy room can " +
                         "take a long time; it runs in the background and you can stop it while it is " +
                         "still reading."
                 },
@@ -430,7 +430,7 @@ export const manifest = {
             icon: "message-square",
             creatableIn: ["rocketchat-channel"],
             // An uploaded file, kept locally because RocketChat's retention will not keep it (§7.7) —
-            // and whatever a draft holds, because a message sent from Note *is* its draft (ADR 0190):
+            // and whatever a draft holds, because a message sent from Note *is* its draft (ADR 0025):
             // the table made in the box moves under the message it was written in.
             contains: ["file", "table"],
             offered: false,

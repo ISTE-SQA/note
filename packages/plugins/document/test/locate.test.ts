@@ -5,7 +5,7 @@ import type { RevealTarget } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
 
 /**
- * **Where a block of a document is, in the document** (ADR 0087, ADR 0084).
+ * **Where a block of a document is, in the document** (ADR 0028, ADR 0084).
  *
  * A document captures its subtree, so opening a section, a fence, a table or an embedded page opens
  * the page and hands it what was asked for. This is the arithmetic that then has to find it, and it

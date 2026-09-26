@@ -44,7 +44,7 @@ export async function everyChild(
  * {@link ContainerApi.get} is the right call when the id came from somewhere that has already
  * established the caller may read it — a child listing, a search hit. It is the wrong one for
  * everything a plugin resolves *speculatively*: the room a message is in, the thread a link points
- * at, the document a quote came from. Since sharing (ADR 0116) any of those can belong to somebody
+ * at, the document a quote came from. Since sharing (ADR 0112) any of those can belong to somebody
  * who shared the row and not what is around it, and the platform answers "not yours" and "not there"
  * identically, with a **404** — on purpose, because telling them apart tells whoever is guessing ids
  * which guesses were real.

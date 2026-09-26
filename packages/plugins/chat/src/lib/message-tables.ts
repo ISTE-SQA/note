@@ -5,7 +5,7 @@ import { encodeEmbed, findMarkdownTables, tableCells } from "@note/editor-model"
 
 /**
  * Turns the markdown tables a model wrote into real tables, in the document a message was written
- * into (ADR 0051, ADR 0001).
+ * into (ADR 0009, ADR 0001).
  *
  * A table is a container in this product, and `| a | b |` is an import format — the thing that arrives
  * when somebody pastes from a browser, or when a language model answers "compare these three". The

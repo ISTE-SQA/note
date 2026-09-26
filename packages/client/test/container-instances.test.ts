@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 /**
- * The registry of mounted plugin instances (ADR 0059), and the queue capture needs (ADR 0060).
+ * The registry of mounted plugin instances (ADR 0059), and the queue capture needs (ADR 0028).
  *
  * This is the first thing in the shell that holds a reference to a live plugin instance, so what is
  * worth asserting is mostly about *letting go*: a leaked entry pins a whole Vue application and a CRDT
@@ -123,7 +123,7 @@ describe("waiting for a container", () => {
     });
 
     /**
-     * **The tab, never an embed of the same container** (ADR 0087).
+     * **The tab, never an embed of the same container** (ADR 0028).
      *
      * Capture opens a container *in a tab* and then asks it to show a descendant. A second instance of
      * that container embedded in some other view — `UiApi.embed` registers one, keyed under its host —
@@ -151,7 +151,7 @@ describe("waiting for a container", () => {
 });
 
 /**
- * The other half of a reveal into a page (ADR 0087): the container the page **embeds** is asked too,
+ * The other half of a reveal into a page (ADR 0028): the container the page **embeds** is asked too,
  * and it has to be waited for, because a card is empty at the moment the page opens.
  */
 describe("waiting for an embedded container", () => {

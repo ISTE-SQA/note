@@ -1,9 +1,9 @@
 /**
- * Every route the platform serves, declared once (ADR 0108).
+ * Every route the platform serves, declared once (ADR 0107).
  *
  * ### Why this exists
  *
- * ADR 0039 put an abstraction layer between the shell and the platform and gave it two backends: the
+ * ADR 0002 put an abstraction layer between the shell and the platform and gave it two backends: the
  * real server, and the desktop app's `LocalOrigin`. What the layer never had was a **declared
  * surface**, so both backends implemented it by convention, and the convention was kept in prose.
  *
@@ -32,7 +32,7 @@
  * **Not the registration.** The server still registers its own routes with its own schemas; this
  * describes them. `packages/server/test/routes.test.ts` asserts the description and the registrations
  * are the same set, with the same methods and the same guards, which is what keeps a description
- * honest at a fraction of what generating one from the other would cost (ADR 0108, stage 4).
+ * honest at a fraction of what generating one from the other would cost (ADR 0107, stage 4).
  *
  * **Not the schemas, yet.** Request and response shapes stay where they are — many are declared
  * inside the route file that uses them, and hoisting 111 of them is a separate job with its own
@@ -177,7 +177,7 @@ export const routes = {
     pluginAssets: { method: "GET", pattern: "/api/plugins/:id/assets/*", actor: "public" },
     /**
      * What each enabled plugin's bundle is made of. `?files=<id>,<id>` adds the paths for those
-     * plugins and nothing else — see `pluginBundleSchema`, and ADR 0131 for why a cache asks this
+     * plugins and nothing else — see `pluginBundleSchema`, and ADR 0102 for why a cache asks this
      * rather than asking about every file it holds.
      */
     pluginBundles: { method: "GET", pattern: "/api/plugins/bundles", actor: "user" },
@@ -342,7 +342,7 @@ function byMethod(method: string): Prepared[] {
  * Which route a request belongs to, or nothing if the platform has no such route.
  *
  * The inverse of {@link url}, and the reason the desktop app can look a request up in a table
- * instead of asking a growing list of `pathname === "…"` questions (ADR 0108).
+ * instead of asking a growing list of `pathname === "…"` questions (ADR 0107).
  *
  * **A literal beats a parameter.** `/api/containers/roots` and `/api/containers/:id` both match the
  * path `/api/containers/roots`, and only one of them is right; Fastify's own router resolves that the

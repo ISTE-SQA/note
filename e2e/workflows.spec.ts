@@ -230,7 +230,7 @@ test.describe("the workflow canvas", () => {
         await expect(page.locator('[data-testid^="workflow-node-"]').nth(notify)).toContainText("Tell me");
 
         /*
-         * How the notification will look (ADR 0099), set from inside the plugin.
+         * How the notification will look (ADR 0053), set from inside the plugin.
          *
          * Two things only a browser can answer. The swatches are the shell's eight palette *names*
          * drawn against `--note-label-*` tokens defined on `:root` — inherited across the shadow
@@ -347,7 +347,7 @@ test.describe("the workflow canvas", () => {
     });
 
     /**
-     * A container dropped onto the canvas, and what it makes knowable (ADR 0056).
+     * A container dropped onto the canvas, and what it makes knowable (ADR 0037).
      *
      * Two things only a browser can answer. First that the **drop lands on the canvas at all**: the
      * pane takes container drops before whatever is under it, to open them in a tab, and it only
@@ -646,7 +646,7 @@ test.describe("the workflow canvas", () => {
         await expect(remove).toBeVisible();
         await remove.click();
         // A `confirm` operation says so on the box, because ADR 0037's promise is that a graph's
-        // authority is readable without running it — and since ADR 0091 what it says is that it will
+        // authority is readable without running it — and since ADR 0035 what it says is that it will
         // go ahead, which is the fact somebody drawing a graph most needs off the picture.
         await expect(page.locator('[data-node-kind="operate"]')).toContainText("runs without asking");
     });

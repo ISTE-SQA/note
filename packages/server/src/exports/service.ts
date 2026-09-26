@@ -21,7 +21,7 @@ import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 
 /**
- * Exports (Note.md D13, ADR 0006, ADR 0171). The platform records the request, answers the permission
+ * Exports (Note.md D13, ADR 0006). The platform records the request, answers the permission
  * question once, and then has the file made by **the cheapest thing that can make it**:
  *
  * 1. **The bytes already stored.** A type that declares `{ from: "blob" }` — a `file` — is exported

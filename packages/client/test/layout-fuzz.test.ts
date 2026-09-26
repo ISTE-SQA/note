@@ -33,7 +33,7 @@ import { describe, expect, it } from "vitest";
  * - A **parent comes before its children** in the flat list. `prune` collapses a split by putting the
  *   survivor at the split's own index, which is the right slot only while that holds.
  * - Splitting and moving a tab neither lose one nor invent one.
- * - `normalize` is a fixed point, or a saved workspace can never be equal to itself (ADR 0019).
+ * - `normalize` is a fixed point, or a saved workspace can never be equal to itself (ADR 0008).
  *
  * Seeded, so a failure is reproducible: the message carries the seed and the history that produced it.
  */

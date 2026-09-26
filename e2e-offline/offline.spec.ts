@@ -3,7 +3,7 @@ import { revealRow } from "../e2e/fixtures.js";
 import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type Harness } from "./harness.js";
 
 /**
- * Making, naming and reading containers with no server, in the real shell (ADR 0046).
+ * Making, naming and reading containers with no server, in the real shell (ADR 0042).
  *
  * Everything here goes through the client bundle `npm run dev` is serving, over the desktop app's own
  * `LocalOrigin`. That is the whole point: the unit suites drive the origin with `fetch`, and a copy
@@ -324,8 +324,8 @@ test("says whether it can reach the server, and changes when it cannot", async (
 /**
  * Saying that the thing on screen is not the thing that was on screen last time.
  *
- * The app installs on the way out (ADR 0104), and the shell and the plugins are fetched from whichever
- * server this is pointed at and cached (ADR 0039) — so all three update themselves, deliberately
+ * The app installs on the way out (ADR 0101), and the shell and the plugins are fetched from whichever
+ * server this is pointed at and cached (ADR 0002) — so all three update themselves, deliberately
  * without anybody reinstalling anything, and until now without anybody being told. The failure that
  * causes is not a crash: it is somebody deciding they misremembered where a button was.
  *
@@ -363,7 +363,7 @@ test("says what was updated since this machine last looked", async ({ page }) =>
                 ...seen,
                 app: "9.9.8",
                 // One plugin this machine had not seen, and one whose build moved. Only the first is
-                // news: a plugin's version is a digest of its build (ADR 0152), and a rebuild the
+                // news: a plugin's version is a digest of its build (ADR 0102), and a rebuild the
                 // platform adopted on its own is not something to tell anybody about.
                 plugins: {
                     ...Object.fromEntries(Object.entries(seen.plugins).filter(([id]) => id !== firstPlugin)),
@@ -672,7 +672,7 @@ async function makeChat(): Promise<{ id: string; title: string; token: string }>
  *
  * **This replaced a version that greyed the button out**, which was the wrong answer to the right
  * observation: the agent cannot answer offline, but a prompt is worth writing down and doing late —
- * exactly the rule the outbox already applies to a mail (ADR 0043). What is asserted is therefore the
+ * exactly the rule the outbox already applies to a mail (ADR 0042). What is asserted is therefore the
  * whole round trip: it can be written, it is visibly *not sent*, no spinner claims the agent is
  * thinking about it, and it goes on its own when the connection comes back.
  *
@@ -1251,7 +1251,7 @@ test("copies a container made after the last pass, and opens it with no server",
          * The change feed will not let a watermark past anything younger than
          * `CHANGE_SETTLE_SECONDS` — two on the dev stack, sixty in production — because a transaction
          * can take a lower sequence number than one that commits before it, and without that margin a
-         * reader could step over a change nothing would mention again (ADR 0125). A test that writes
+         * reader could step over a change nothing would mention again (ADR 0103). A test that writes
          * and syncs in the same second is simply faster than the server is willing to be sure, and the
          * only honest fix is to be slower than it. Not a `waitForTimeout` on a hunch: this number is
          * the setting, plus room.
@@ -1259,7 +1259,7 @@ test("copies a container made after the last pass, and opens it with no server",
         await page.waitForTimeout(4_000);
 
         /*
-         * The next pass, which since ADR 0125 reads the change feed rather than walking the tree.
+         * The next pass, which since ADR 0103 reads the change feed rather than walking the tree.
          *
          * So `containers` is no longer a count of this fixture: the feed is instance-wide and
          * ACL-filtered, and this account can read a development instance's worth of other things that
@@ -1276,7 +1276,7 @@ test("copies a container made after the last pass, and opens it with no server",
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
 
-        // The fixture is the copy's only root, so its level is the one the sidebar draws (ADR 0170).
+        // The fixture is the copy's only root, so its level is the one the sidebar draws (ADR 0135).
         await expect(row(page, later)).toBeVisible({ timeout: 30_000 });
         await row(page, later).click();
         await expect(page.getByText(words, { exact: false }).first()).toBeVisible({ timeout: 30_000 });
@@ -1332,7 +1332,7 @@ test("opens a document it has never opened, with no server, and the words are th
          * No chevron to expand first. `copyEverything` made the fixture the copy's only **root**, and
          * the sidebar draws a root as the section it hangs its tree under rather than as a row in it —
          * so the document is already on screen, and the fixture's own title is not a `treeitem` at all.
-         * True again since the shell asks for roots rather than drawing the whole copy (ADR 0170).
+         * True again since the shell asks for roots rather than drawing the whole copy (ADR 0135).
          */
         await expect(row(page, fixture.child)).toBeVisible({ timeout: 30_000 });
         await row(page, fixture.child).click();

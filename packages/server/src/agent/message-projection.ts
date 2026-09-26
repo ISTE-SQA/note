@@ -10,7 +10,7 @@ import { containers } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Every message of a chat, written into a **document** (ADR 0051).
+ * Every message of a chat, written into a **document** (ADR 0009).
  *
  * A conversation has been a container since ADR 0009 and its messages have been rows in SQL, which
  * left them as the one thing in the product that could not be pointed at: no row in the tree, no id
@@ -156,7 +156,7 @@ export class ChatMessageProjection {
         // in the tree document while the key is worked out, which is the half this used to skip. A
         // key of its own from `fractional-indexing` was not wrong so much as unplaced: the document
         // never learnt about the row, so the first container created *inside* a message — the table a
-        // markdown table becomes (ADR 0051) — found a parent the document had never heard of and
+        // markdown table becomes (ADR 0009) — found a parent the document had never heard of and
         // rebuilt the whole tree to recover. Correct, and far longer than the create could wait.
         const sortKey = await this.containers.placeOnInsert(id, chatContainerId);
         // The insert is the claim. A second server that got here first owns the document and this one
@@ -192,7 +192,7 @@ export class ChatMessageProjection {
         this.log.debug({ chatId: chatContainerId, nodeId: message.nodeId, containerId: id }, "wrote a message");
     }
 
-    /** Records the document on the node, which is what the transcript renders from (ADR 0051). */
+    /** Records the document on the node, which is what the transcript renders from (ADR 0009). */
     private async claim(chatContainerId: string, nodeId: string, containerId: string): Promise<void> {
         const applied = await this.crdt.mutate(chatContainerId, "content", (doc) => {
             const node = readChatTranscript(doc, chatContainerId).nodes.find((entry) => entry.id === nodeId);
@@ -222,7 +222,7 @@ export class ChatMessageProjection {
      * The settled messages of the active conversation that have no document yet, oldest first.
      *
      * A turn that is still running is skipped: the node is written when it starts and updated at every
-     * round (ADR 0049), so writing then would file the model's first sentence and leave it there. An
+     * round (ADR 0009), so writing then would file the model's first sentence and leave it there. An
      * `error` or `aborted` turn does get its document if it said anything — what an answer got as far
      * as saying is still what happened.
      */

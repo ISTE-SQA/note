@@ -4,7 +4,7 @@ import type { Logger } from "../logger.js";
 import type { StoredBlob, StoredContainer } from "../store/snapshot.js";
 
 /**
- * Seeding a fresh installation from a local copy (ADR 0045, ADR 0120).
+ * Seeding a fresh installation from a local copy (ADR 0045).
  *
  * The server is not coming back. There is a new one, empty, with an admin account on it, and this
  * machine has everything this person could read. What follows is a push, through the **ordinary API**
@@ -19,7 +19,7 @@ import type { StoredBlob, StoredContainer } from "../store/snapshot.js";
  *   address, an appointment's start and end, a mirrored page's upstream id — and so does what it
  *   links to and what colour it was. Without that half a restored instance is a tree of names: an
  *   appointment with no date, and a wiki whose next mirror pass makes a second copy of every page
- *   because it cannot recognise the first (ADR 0120). Credentials are **not** in it and never were
+ *   because it cannot recognise the first (ADR 0045). Credentials are **not** in it and never were
  *   (ADR 0010); a password is the one thing a person has to type again.
  * - **Structure first, then documents, then files.** A container has to exist before anything can be
  *   written into it, and a parent has to exist before its children. Once the rows are there, the
@@ -47,7 +47,7 @@ export interface RestoreProgress {
      * How many of the containers pushed were **somebody else's** on the old server.
      *
      * A copy holds what the account could read, which includes what other people shared with it, and
-     * ownership follows the tree (ADR 0116) — so those containers are now this person's. That is the
+     * ownership follows the tree (ADR 0112) — so those containers are now this person's. That is the
      * right answer when the server is gone and this is the only copy left, and it is not a thing to
      * discover later, so it is counted and said out loud.
      */
@@ -236,7 +236,7 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
 }
 
 /**
- * The two-step upload a browser makes, with the bytes from the snapshot (ADR 0120).
+ * The two-step upload a browser makes, with the bytes from the snapshot (ADR 0045).
  *
  * Every ticket names somewhere to send the bytes, including for a digest the instance already holds:
  * a reference is recorded on the strength of the bytes, which have to arrive and be compared, and
@@ -306,7 +306,7 @@ async function refusal(response: Response): Promise<string> {
 }
 
 /**
- * The pace, which is the server's and not this file's (ADR 0120).
+ * The pace, which is the server's and not this file's (ADR 0045).
  *
  * `API_RATE_LIMIT` is a per-account budget for writes — six hundred a minute by default — and a
  * restore of anything real is larger than that. Every response says what is left and when the window

@@ -4,7 +4,7 @@
  * Every mail client quotes what it answers, at the bottom, in full — so the third message of a thread
  * carries the second inside it, which carries the first. A reading pane that draws all of it draws the
  * same exchange `n(n+1)/2` times, and the two lines somebody actually wrote sit on top of a page and a
- * half of what the reader has already read immediately above, in the thread (ADR 0090). The words are
+ * half of what the reader has already read immediately above, in the thread (ADR 0027). The words are
  * not wrong, they are simply already on screen.
  *
  * So the trail is hidden and a control is left where it starts, which is what every mail client does.

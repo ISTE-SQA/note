@@ -25,7 +25,7 @@ let store: LocalStore;
 /**
  * `randomBytes` and not `Buffer.alloc`, which is the difference between a fixture and a filler.
  *
- * Since ADR 0181 the store compresses a body when that is smaller, so a kilobyte of zeroes is a row
+ * Since ADR 0005 the store compresses a body when that is smaller, so a kilobyte of zeroes is a row
  * of about twenty bytes — and every number below is about how much the copy is *holding*. Random
  * bytes are what a file of this size actually costs.
  */

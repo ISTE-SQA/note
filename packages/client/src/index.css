@@ -3,7 +3,7 @@
 
 /*
  * The token → utility mapping and the `dark` variant now live in `@note/ui`, because the stylesheet
- * adopted into every plugin shadow root has to compile against exactly the same ones (ADR 0026).
+ * adopted into every plugin shadow root has to compile against exactly the same ones (ADR 0004).
  * The token *values* stay below: they belong to the document, and they reach the plugins by
  * inheritance rather than by being compiled into their sheet.
  */

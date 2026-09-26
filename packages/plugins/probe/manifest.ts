@@ -88,7 +88,7 @@ export const manifest = {
         },
         {
             /**
-             * The capture fixture (ADR 0087). See `src/views/ProbeNest.vue` for what it is for.
+             * The capture fixture (ADR 0028). See `src/views/ProbeNest.vue` for what it is for.
              *
              * The two types that capture in earnest — a RocketChat server and a mail account — both
              * need somebody else's server to exist at all, so neither can be stood up by the

@@ -10,10 +10,10 @@ import { Sealer } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
 
 /**
- * Moving a copy off the checkpoint it was written as, and onto the disk (ADR 0182).
+ * Moving a copy off the checkpoint it was written as, and onto the disk (ADR 0041).
  *
  * Every installation in the wild holds `index.pglite`: the whole database, gzipped and sealed as one
- * value. It **cannot** simply be dropped — since ADR 0137 the push writes rows straight into this
+ * value. It **cannot** simply be dropped — since ADR 0103 the push writes rows straight into this
  * database and nothing re-fetches them, so discarding it silently loses the copy of everything the
  * socket delivered. So the first launch after the upgrade loads that dump onto the sealing filesystem
  * and deletes it only once the result has opened and answered.
@@ -56,7 +56,7 @@ async function currentSchema(): Promise<string> {
  * copy** — `bringUp` treats a database it cannot bring up to date as unusable and starts again, which
  * is right for a real installation and silently turns this test into one about an empty database. So
  * the columns those statements name are here, minimal but present, exactly as a real checkpoint has
- * them (ADR 0184 added the source dates to that list, and ADR 0193 the vector it rebuilds with the path,
+ * them (ADR 0184 added the source dates to that list, and ADR 0066 the vector it rebuilds with the path,
  * which needs the parent and the old vector to be there to walk and drop).
  */
 async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer> {

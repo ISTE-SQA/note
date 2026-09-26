@@ -5,7 +5,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
 
 /**
- * The back half of an invitation (ADR 0080): telling the people who already have one that the
+ * The back half of an invitation (ADR 0029): telling the people who already have one that the
  * appointment has moved, or that it is off.
  *
  * What these pin down is the part that is invisible until it is wrong — a `SEQUENCE` that did not

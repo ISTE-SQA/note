@@ -9,7 +9,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 /**
- * The operating system's notifications (ADR 0151, 0211).
+ * The operating system's notifications (ADR 0053, 0211).
  *
  * Keyed by the notification's own id, as the desktop app keys its toasts: the id is the **tag**, so a
  * re-raise replaces its own entry, and the same notification arriving twice — pushed by Google while

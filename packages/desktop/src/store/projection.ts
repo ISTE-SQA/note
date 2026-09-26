@@ -6,7 +6,7 @@ import type { LocalDocuments } from "../sync/documents.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Turning what the server said into rows (ADR 0061).
+ * Turning what the server said into rows (ADR 0041).
  *
  * The copy is a cache of **responses** — every `GET /api/…` that succeeded, sealed, keyed by its path
  * (ADR 0041). That is the whole offline read path and it stays exactly as it was: this does not
@@ -34,7 +34,7 @@ import type { Logger } from "../logger.js";
  * The title is in the listing; the text is not. A container's text lives in its CRDT, and this peer
  * holds the documents it is a peer *of* (ADR 0042) — so a container whose document has never been
  * opened on this machine is findable by its title and no further. That is the stated limit of an
- * offline index and the honest half of ADR 0044 that ADR 0061 does not change.
+ * offline index and the honest half of ADR 0041.
  */
 
 /**
@@ -136,7 +136,7 @@ export class Projection {
     /** Parents whose children this machine has now seen to the end. See `database.ts` on `listed`. */
     private readonly levels = new Set<string>();
     /**
-     * A blob's own row as `GET` or `PATCH /api/blobs/:id` last answered it, by blob id (ADR 0158).
+     * A blob's own row as `GET` or `PATCH /api/blobs/:id` last answered it, by blob id (ADR 0103).
      *
      * `container_blob.body` is each listing's copy of the same object, and it is what answers
      * `GET /api/blobs/:id` offline — ahead of the response cache. A listing is only re-sent when a
@@ -292,7 +292,7 @@ export class Projection {
      * an unseal, a decompress and a JSON parse each, all synchronous, and it ran as one block before
      * the first statement: measured at 24,000 containers on this machine, a **1.09 s** stall of the
      * main process — every window's requests and the sync socket waiting behind it — on a launch that
-     * already had to rebuild. The writes after it yield per statement already (ADR 0188). Sliced, the
+     * already had to rebuild. The writes after it yield per statement already (ADR 0041). Sliced, the
      * longest stall of the whole rebuild is ~50–70 ms and it is no slower, because the reads no longer
      * mark every row used (see `LocalStore.get`), which was a write per row and a commit per slice.
      */
@@ -330,7 +330,7 @@ export class Projection {
      * Containers this machine is **asserting**, rather than ones it read out of an answer.
      *
      * Two callers, and a third coming. `OfflineContainers` uses it for the four structural edits made
-     * with no server (ADR 0046) — a container created offline has to appear in its parent's listing
+     * with no server (ADR 0042) — a container created offline has to appear in its parent's listing
      * at once, or the gesture looks like it failed. The change feed uses it for rows the server has
      * pushed. Neither goes through {@link absorb}, because neither is a response.
      *
@@ -445,7 +445,7 @@ export class Projection {
      * Every level this copy holds is known in full.
      *
      * The claim {@link markManyListed} makes about a list of ids, made about the copy — which is what
-     * the push's `complete` says (ADR 0137): the rows delivered since the watermark are every
+     * the push's `complete` says (ADR 0103): the rows delivered since the watermark are every
      * container this account can read, so every level in the copy is complete, including the ones
      * whose rows arrived in an earlier frame.
      *
@@ -453,7 +453,7 @@ export class Projection {
      * no other, so marking *that frame's rows* — which is what this did — left a copy of a hundred
      * thousand containers with a few hundred levels the model would answer for and every other one
      * refusing. Nothing in the app could see it while the shell read listings over HTTP; since
-     * ADR 0141 the shell answers them from its own rows, so what was left asking was a plugin's
+     * ADR 0135 the shell answers them from its own rows, so what was left asking was a plugin's
      * `children` call, offline, getting a 503 for a folder the copy holds in full.
      *
      * `where not listed` because this runs again on every later "level with the server": after the
@@ -505,7 +505,7 @@ export class Projection {
     /**
      * One container and everything under it, as this copy understands the tree.
      *
-     * For the one thing the change feed cannot say: a share that was withdrawn (ADR 0125). The server
+     * For the one thing the change feed cannot say: a share that was withdrawn (ADR 0103). The server
      * reports a *removal* when a row is destroyed, but a subtree that merely stopped being readable is
      * still there — so the copy is told the root of it and has to work out the rest from what it holds.
      *
@@ -530,7 +530,7 @@ export class Projection {
     /**
      * Forgets one container: the row and its searchable body.
      *
-     * **This existed, was correct, and was called by nothing** until ADR 0124 — which is why the copy
+     * **This existed, was correct, and was called by nothing** until ADR 0103 — which is why the copy
      * only ever grew. Rows arrive by being harvested out of any stored answer, mostly listings, and a
      * container that has been deleted simply stops appearing in one; nothing ever revisited the row it
      * had already left behind. Offline search went on offering things that were gone.
@@ -560,7 +560,7 @@ export class Projection {
      * container — **and off the turn that asked**.
      *
      * The main process is every window's thread, and PGlite runs each statement synchronously inside
-     * it. A change feed reporting thousands of removals at once (a re-imported chat room, ADR 0178)
+     * it. A change feed reporting thousands of removals at once (a re-imported chat room, ADR 0069)
      * was five queued statements per container, chained through microtasks that never let the event
      * loop in between: measured, 8,000 forgets froze the process for 2.6 s. Gathered for one
      * `setImmediate`, and yielding between batches, the same burst is a handful of short statements.

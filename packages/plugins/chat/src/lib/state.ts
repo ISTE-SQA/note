@@ -273,7 +273,7 @@ function createChatSession(chatId: string): ChatSession {
             const versions = childrenOf(parentId);
             const unfinishedNode = node.status === "running" || node.status === "awaiting";
             list.push({
-                // The stored node is a **round** old at worst (ADR 0049): the server writes it at
+                // The stored node is a **round** old at worst (ADR 0009): the server writes it at
                 // every round boundary, and the tokens between those boundaries only exist on the
                 // socket. So when this window is watching the same turn, what it has seen is laid
                 // over what was stored — and "laid over" means the longer of the two, because a
@@ -834,7 +834,7 @@ function createChatSession(chatId: string): ChatSession {
                 }
                 break;
             case "parked":
-                // The turn stopped on a question (ADR 0049). The node is authoritative and carries
+                // The turn stopped on a question (ADR 0009). The node is authoritative and carries
                 // everything the timeline needs, including the step that says what is being asked;
                 // the live turn goes away because nothing is streaming any more. The composer stays
                 // shut, because the node's own `awaiting` status is what `streaming` reads.
@@ -858,7 +858,7 @@ function createChatSession(chatId: string): ChatSession {
                 if (event.kind === "error") {
                     logger.warn("the agent turn failed", event.message);
                 }
-                // The answer is a page now (ADR 0051), and a model answers "compare these three" with
+                // The answer is a page now (ADR 0009), and a model answers "compare these three" with
                 // pipe syntax — which is an import format in this product, not a table. Converted here
                 // rather than by every window that sees the answer: this is the one that asked, and two
                 // of them rewriting the same range would make two tables and an unreadable merge.
@@ -894,7 +894,7 @@ function createChatSession(chatId: string): ChatSession {
         /**
          * Whether this conversation is in the middle of a turn.
          *
-         * Not only "is a stream arriving": since ADR 0049 the answer is in the transcript from its
+         * Not only "is a stream arriving": since ADR 0009 the answer is in the transcript from its
          * first round, so a window that reloaded mid-turn — or one that never saw the stream at all —
          * finds an agent node with `running` or `awaiting` on it and must keep the composer shut for
          * the same reason the streaming one does.
@@ -934,7 +934,7 @@ function report(message: string, error: unknown): void {
 /**
  * A prompt written with no server, kept until there is one.
  *
- * **Why this is not the outbox.** The desktop app's outbox (ADR 0043) replays *HTTP requests*, and a
+ * **Why this is not the outbox.** The desktop app's outbox (ADR 0042) replays *HTTP requests*, and a
  * prompt is not one: `agentSend` is a socket frame, because a turn has to stream and a request that
  * returns once cannot. So the queue for this lives here, in the plugin that owns the conversation.
  *

@@ -2,7 +2,7 @@ import { manifestOf, type PluginRegistry } from "../../plugins/registry.js";
 import { platformSkills } from "./platform.js";
 
 /**
- * What the agent can look up how to do (ADR 0093).
+ * What the agent can look up how to do (ADR 0057).
  *
  * A **skill** is one page of procedural knowledge — the order to do something in, the choice that is
  * easy to get wrong, one worked example — written by whoever owns the thing it is about. The platform

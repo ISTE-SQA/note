@@ -31,7 +31,7 @@ export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Con
 }
 
 /**
- * Which calendar an entry is in, out of the location the shell worked out for the row (ADR 0064).
+ * Which calendar an entry is in, out of the location the shell worked out for the row (ADR 0059).
  *
  * **The calendar, and not the year and the month between it and the entry.** A calendar accumulates
  * for ever and its entries are its children, so this plugin files them under folders it makes itself

@@ -22,7 +22,7 @@ export interface JobPayloads {
     /** Sweep unreferenced blobs. Enqueued on a repeating schedule, and by hand from tests. */
     gc: Record<string, never>;
     /**
-     * Store a batch of blobs more cheaply than they arrived (ADR 0181). Keyed, like `gc` and for the
+     * Store a batch of blobs more cheaply than they arrived (ADR 0005). Keyed, like `gc` and for the
      * same reason: several instances ticking should produce one sweep rather than one each, and a
      * sweep already queued does not need a second.
      */
@@ -30,7 +30,7 @@ export interface JobPayloads {
     /** Render an export. Consumed by the render service, never by the API process. */
     export: { exportJobId: string };
     /**
-     * Have the owning plugin's service write an export (ADR 0171). Consumed by the API, which hands the
+     * Have the owning plugin's service write an export (ADR 0006). Consumed by the API, which hands the
      * job on to `export` — the render service — when the service does not answer.
      */
     "export.service": { exportJobId: string };
@@ -44,7 +44,7 @@ export interface JobPayloads {
     /** The periodic sweep: due schedules, expired parks, old delivery keys. */
     "workflow.tick": Record<string, never>;
     /**
-     * Carry one chat turn as far as it goes (ADR 0049).
+     * Carry one chat turn as far as it goes (ADR 0009).
      *
      * Not keyed, for the same reason a workflow run is not: a turn is enqueued when it starts and
      * again on every answer that unparks it, and dropping the second because the first is still in
@@ -112,7 +112,7 @@ export interface Jobs {
      *
      * False for {@link InlineJobs}, and the difference matters to exactly one caller: work that has
      * to be picked up again after a restart asks the queue to redeliver it, and when there is no
-     * queue to remember, somebody has to go and look for what was dropped (ADR 0049).
+     * queue to remember, somebody has to go and look for what was dropped (ADR 0009).
      */
     readonly durable: boolean;
     enqueue<K extends JobName>(name: K, data: JobPayloads[K], options?: EnqueueOptions): Promise<void>;

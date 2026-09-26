@@ -1,7 +1,7 @@
 import type { RouteName } from "@note/protocol";
 
 /**
- * What this app does with each of the platform's routes when there is no server (ADR 0108).
+ * What this app does with each of the platform's routes when there is no server (ADR 0107).
  *
  * ### Why a table
  *
@@ -40,7 +40,7 @@ export type OfflineAnswer =
      */
     | "copy"
     /**
-     * From the local database, as **rows** rather than as a remembered answer (ADR 0061).
+     * From the local database, as **rows** rather than as a remembered answer (ADR 0041).
      *
      * The distinction from `copy` is not where the bytes live, it is whether the question has to have
      * been asked before. A stored response answers exactly the URL it arrived on; a table answers any
@@ -54,7 +54,7 @@ export type OfflineAnswer =
     | "model"
     /** The app answers it itself, out of something other than the response cache. */
     | "app"
-    /** Written into the copy now and sent when there is a server again (ADR 0043). */
+    /** Written into the copy now and sent when there is a server again (ADR 0042). */
     | "outbox"
     /**
      * Needs the server, on purpose. Everything that changes what other people see, everything
@@ -80,7 +80,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // --- accounts and sessions ----------------------------------------------------------------
     // The session is the exception, and it is the line that keeps somebody signed in through a
     // tunnel that answers 401 to everything: this process is holding the refresh token, so it can
-    // answer a refresh out of what it has (ADR 0046). Everything else here changes a credential,
+    // answer a refresh out of what it has (ADR 0042). Everything else here changes a credential,
     // and a credential changed on a machine that cannot tell the server is a credential in two
     // states — so they all wait.
     authRefreshCreate: "app",
@@ -163,7 +163,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     chatUpdate: needsServer,
 
     // --- containers ---------------------------------------------------------------------------
-    // The heart of it (ADR 0135, 0043, 0046). Reading comes from rows; the four structural
+    // The heart of it (ADRs 0135 and 0042). Reading comes from rows; the four structural
     // edits are written into the copy and queued; everything else is a computation the server owns.
     container: "model",
     /**
@@ -200,7 +200,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      */
     containerChildren: "model",
     /*
-     * The batched reads the walk fills the copy *with* (ADR 0133), and `server` is the right answer
+     * The batched reads the walk fills the copy *with* (ADR 0132), and `server` is the right answer
      * for all four.
      *
      * They exist so that one pass costs two thousand requests instead of two hundred thousand, and
@@ -214,7 +214,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * copyable that nothing writes is an unconditional 503 wearing the words "not copied yet".
      */
     /**
-     * The first copy (ADR 0136). `server` for the same reason the feed is: it is how the copy is
+     * The first copy (ADR 0103). `server` for the same reason the feed is: it is how the copy is
      * *filled*, and a machine with no server has nothing to fill it from.
      */
     containerFirstCopy: needsServer,
@@ -230,7 +230,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerRoots: "model",
     /**
      * **Stored, and as fresh as the last time the server composed it** — a limit, stated rather than
-     * fixed (ADR 0158).
+     * fixed (ADR 0103).
      *
      * The server computes this live on every request; the copy holds the answer it was last given,
      * refreshed only by an online `GET` or the "Everything" walk. So a document edited since — here,
@@ -300,7 +300,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerSecretsStatus: needsServer,
     containerByType: needsServer,
     /*
-     * The change feed (ADR 0124), and `server` is the only answer that means anything: it is a
+     * The change feed (ADR 0103), and `server` is the only answer that means anything: it is a
      * question *about* the server — what has happened there since this machine last looked — so a copy
      * of yesterday's answer is not a stale version of it, it is a different question. The walk asks
      * this one when there is a server and skips it entirely when there is not.
@@ -318,7 +318,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     users: needsServer,
 
     // --- the desktop app's own updates --------------------------------------------------------
-    // There is no point pretending: an update is bytes from the server (ADR 0101, 0104).
+    // There is no point pretending: an update is bytes from the server (ADR 0101).
     desktopReleases: needsServer,
     desktopReleaseArtifactSet: needsServer,
     desktopReleasesCreate: needsServer,
@@ -366,7 +366,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     pushDeviceDelete: needsServer,
 
     // --- plugins ------------------------------------------------------------------------------
-    // The registry and the code, which are what make a copied container openable at all (ADR 0105):
+    // The registry and the code, which are what make a copied container openable at all (ADR 0102):
     // a document whose bytes are here and whose plugin is not opens exactly as blank as one with no
     // bytes. The runtime registry is the one a window reads; `plugins` is the administrative list.
     pluginRuntime: "copy",
@@ -390,7 +390,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
 
     // --- search -------------------------------------------------------------------------------
     // The one route the copy could never answer from a stored response, because a query nobody has
-    // typed before has no cached answer. It has an index of its own instead (ADR 0044).
+    // typed before has no cached answer. It has an index of its own instead (ADR 0041).
     search: "app",
 
     // --- storage ------------------------------------------------------------------------------
@@ -419,7 +419,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * The toast was the visible half. The invisible half was that the patch went nowhere: a relaunch
      * still offline drew the listing out of the copy and found the workspace that had been closed
      * open again, because nothing had written the change down. `LocalOrigin.layoutOffline` patches
-     * the held listing and queues the request, which is what `outbox` has meant since ADR 0046 —
+     * the held listing and queues the request, which is what `outbox` has meant since ADR 0042 —
      * this is the same arrangement the four structural container edits have.
      */
     viewGroupUpdate: "outbox",

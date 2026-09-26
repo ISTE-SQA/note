@@ -67,7 +67,7 @@ describe("what the app says reaches the panel", () => {
         expect(status?.bars.map((bar) => bar.kind)).toContain("files");
     });
 
-    /** An app older than ADR 0140 sends no `files`, and that absence still has to mean "cannot say". */
+    /** An app older than ADR 0103 sends no `files`, and that absence still has to mean "cannot say". */
     it("leaves files absent when the app did not send any", async () => {
         const { files, ...older } = answer;
         void files;

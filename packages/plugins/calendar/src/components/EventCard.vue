@@ -24,7 +24,7 @@ import type { ContainerContext } from "@note/plugin-api";
  *
  * **It only ever opens on the week.** An appointment clicked anywhere else — embedded in a page, in a
  * chat message, in an agenda, in a search result — goes to the calendar first, and this opens there
- * (ADR 0087). A card of this size drawn over the document somebody is reading covers what they were
+ * (ADR 0028). A card of this size drawn over the document somebody is reading covers what they were
  * reading to answer a question they asked about it; on the week the days either side of the meeting
  * are the rest of the answer. That also leaves one route in, so the loop guard this used to have to
  * dodge — a container may not embed itself, and an event's own embed rendering the card ran back

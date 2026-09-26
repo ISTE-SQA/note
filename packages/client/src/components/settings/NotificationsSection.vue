@@ -14,7 +14,7 @@ import { workflowIdOfSource, workflowNotificationSource } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 
 /**
- * Which workflows may notify this person (Note.md §9, ADR 0167).
+ * Which workflows may notify this person (Note.md §9, ADR 0053).
  *
  * A workflow's `notify` step is the only thing that sends a notification, and each workflow is its own
  * source, so there is one switch per workflow. It reads as "notifications from this workflow: on", and

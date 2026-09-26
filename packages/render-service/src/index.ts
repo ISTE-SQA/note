@@ -31,7 +31,7 @@ async function main(): Promise<void> {
     const platform = new PlatformClient(config);
 
     // The job's page names the public address, which a pod may not be able to resolve or trust
-    // (ADR 0161). With a shell address on this network, pages load from loopback instead.
+    // (ADR 0006). With a shell address on this network, pages load from loopback instead.
     const shellProxy = config.RENDER_SHELL_ORIGIN
         ? new ShellProxy({ api: config.API_ORIGIN, shell: config.RENDER_SHELL_ORIGIN }, log)
         : undefined;

@@ -3,7 +3,7 @@ import { elementOfHit, findInFlow, rangeOfHit, readTextFlow } from "../src/lib/f
 import { describe, expect, it } from "vitest";
 
 /**
- * Finding words in text that has been drawn (ADR 0113).
+ * Finding words in text that has been drawn (ADR 0059).
  *
  * The cases worth holding are the ones where the flow and the DOM disagree about what a character is:
  * a paragraph break that is not a character at all, a line break inside a paragraph that the reader

@@ -123,7 +123,7 @@ export interface ExportOptions {
      */
     asFiles?: boolean;
     /**
-     * **Write containers into the body where the type can** (ADR 0165), and report it as
+     * **Write containers into the body where the type can** (ADR 0050), and report it as
      * {@link Outbound.html}.
      *
      * Mail says yes: its body is HTML, and a table is a `<table>` and a picture an `<img>` — so those

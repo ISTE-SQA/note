@@ -93,7 +93,7 @@ const rpc = serveRpc({
             return { text: comment.trim() ? `${record}\n\nComment:\n${comment.trim()}` : record };
         },
         /**
-         * A source as BibTeX (ADR 0171) — the `toBibtex` the page's `toExportBytes` calls, from the
+         * A source as BibTeX (ADR 0006) — the `toBibtex` the page's `toExportBytes` calls, from the
          * container's own config, with no browser in between.
          */
         [exportAction]: async (envelope: PluginRpcEnvelope) => {

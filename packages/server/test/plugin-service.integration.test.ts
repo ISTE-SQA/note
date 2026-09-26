@@ -529,7 +529,7 @@ describe("the user path through the same routes", () => {
 });
 
 /**
- * ADR 0178. A mirror that is about to write a room's messages again has to get the old ones out of
+ * ADR 0069. A mirror that is about to write a room's messages again has to get the old ones out of
  * the way, and a soft delete is the wrong instrument: it would leave a second copy of the room in
  * somebody's trash for a week. What is being proved here is that the rows are *gone* — not trashed,
  * not orphaned — and that the capability stops at the calling plugin's own types.
@@ -589,7 +589,7 @@ describe("a service discarding the children it is about to import again", () => 
             expect(await rowCount(id)).toBe(0);
         }
 
-        // ADR 0125: the only place a row is destroyed is also the place that records it going, or a
+        // ADR 0103: the only place a row is destroyed is also the place that records it going, or a
         // copy that has read the log would never learn these ids are gone.
         const tombstones = await db
             .select({ containerId: containerRemovals.containerId })

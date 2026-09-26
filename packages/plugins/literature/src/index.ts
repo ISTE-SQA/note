@@ -51,7 +51,7 @@ const literature: ContainerTypeImpl = {
     embedSize: "page",
 
     /**
-     * The record, and then what we wrote about it (ADR 0024).
+     * The record, and then what we wrote about it (ADR 0021).
      *
      * "What did I think of this paper" is a question about the comment and not about the citation, so
      * a projection that stopped at the abstract would answer with the publisher's words and never

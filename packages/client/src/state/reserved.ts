@@ -14,7 +14,7 @@ import { computed, ref, type ComputedRef } from "vue";
  * button occupies one corner and nothing else. What the shell needs to know is the box, so that is
  * what it asks for and what it measures.
  *
- * **The box you drew, not the strip that positions it** (ADR 0017). A reservation names the thing that
+ * **The box you drew, not the strip that positions it** (ADR 0016). A reservation names the thing that
  * can be seen and clicked — the card, the row, the island — never the full-width bar around it. Two
  * things follow, and both were wrong before it was written down: the corner of a wide pane stays free,
  * because a capped composer really does leave it free; and the gap kept above every reservation is one

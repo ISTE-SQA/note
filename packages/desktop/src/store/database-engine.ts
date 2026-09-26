@@ -9,21 +9,21 @@ import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
 /**
- * The local copy's **database** (ADR 0061, widened by ADR 0135, moved onto disk by ADR 0182):
+ * The local copy's **database** (ADR 0041, and the reads it answers, ADR 0135):
  * Postgres, compiled to WebAssembly, reading and writing a directory whose every block is sealed.
  *
  * ### Why this exists at all
  *
- * [ADR 0041](../../../../docs/adr/0041-the-local-copy.md) chose a sealed cache of *responses*, and
+ * [ADR 0041](../../../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) chose a sealed cache of *responses*, and
  * one paragraph in it decided everything downstream: every SQLite binding but `node:sqlite` is a
  * native module, a native module in Electron must be rebuilt per ABI and per platform, and the
  * Windows build runs on Linux. That ruled out SQLCipher, which forced per-value encryption, which
  * made a full-text index unwritable — an index over sealed text is not an index — which is why
- * [ADR 0044](../../../../docs/adr/0044-offline-search-is-over-what-you-have.md) built one in memory
+ * [ADR 0041](../../../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) built one in memory
  * on the first search of every launch and threw it away with the process.
  *
  * PGlite has no ABI, no `node-gyp` and no per-platform rebuild, so that whole chain comes apart. The
- * copy can be a real database again, and the questions 0044 declined — a subtree filter, a date
+ * copy can be a real database again, and the questions the first offline search declined — a subtree filter, a date
  * range, paging that works — become `where` clauses.
  *
  * ### What is in it, and the rule that keeps it honest
@@ -36,7 +36,7 @@ import type { Logger } from "../logger.js";
  *
  * ### Why a directory, and not the sealed dump it used to be
  *
- * Until ADR 0182 this ran on `memoryfs` and was written out as one sealed, gzipped file every thirty
+ * Until ADR 0041 this ran on `memoryfs` and was written out as one sealed, gzipped file every thirty
  * seconds. That shape had three costs and all of them grew with the copy: the whole datadir sat in
  * the WebAssembly heap, so memory tracked the size of the instance rather than what was being looked
  * at; a checkpoint re-encrypted and rewrote the **entire** database because one row had arrived; and
@@ -62,7 +62,7 @@ import type { Logger } from "../logger.js";
  * to walk it, and a migration path for a cache is a second schema history to keep correct for no gain.
  */
 /**
- * Bumped to 4 by the trigram index (ADR 0067): a checkpoint written by version 3 has no `pg_trgm` in
+ * Bumped to 4 by the trigram index (ADR 0066): a checkpoint written by version 3 has no `pg_trgm` in
  * it, so the correction pass would raise rather than answer. A mismatch throws the dump away and
  * rebuilds, which is what this number is for.
  *
@@ -75,14 +75,14 @@ const schemaVersion = 6;
 /**
  * Tables added **without** bumping {@link schemaVersion}, run on every open, a checkpoint included.
  *
- * A bump discards the checkpoint and rebuilds from the response cache, and since ADR 0137 that is no
+ * A bump discards the checkpoint and rebuilds from the response cache, and since ADR 0103 that is no
  * longer a rebuild: the push writes rows straight into this database and never into the cache, and
  * the push's watermark lives in the store, so a copy filled over the socket would come back empty and
  * never be sent its rows again. So a new table that starts empty and means "not known yet" when it is
  * empty is added here, idempotently, and the checkpoint is kept.
  *
  * `container_blob_listed` is which containers' blob listings this machine has actually been given
- * (ADR 0158). `container_blob` has no row for a container that references nothing, so without this
+ * (ADR 0103). `container_blob` has no row for a container that references nothing, so without this
  * "no files" and "never told" were the same empty result — and the model answered `[]` for both.
  *
  * **Run last, in both paths.** A statement here may reach a table the schema creates — the source
@@ -326,7 +326,7 @@ const setAsideSuffix = ".unopened";
 /**
  * What a datadir looks like from outside, for the log line that says it would not open.
  *
- * Sizes and names only — they are in the clear on disk anyway (ADR 0182). A `postmaster.pid` means
+ * Sizes and names only — they are in the clear on disk anyway (ADR 0041). A `postmaster.pid` means
  * the last session never shut down; a control file that is not 64 + 8228 bytes is a torn one; and the
  * WAL's size is how much replay a start had in front of it.
  */
@@ -391,7 +391,7 @@ export class DatabaseEngine {
     private opening: Promise<{ loaded: boolean }> | undefined;
     /** The directory Postgres lives in, under the copy's own. */
     private readonly data: string;
-    /** The sealed dump an installation before ADR 0182 left behind. Imported once, then deleted. */
+    /** The sealed dump an installation before ADR 0041 left behind. Imported once, then deleted. */
     private readonly dump: string;
     /** Which blocks the last open read, for the next one to warm. See `warm.ts`. */
     private readonly warmList: string;
@@ -499,7 +499,7 @@ export class DatabaseEngine {
                 rmSync(this.dump, { force: true });
             } catch (error) {
                 // A database that will not open was written by a different key, a different build, a
-                // half-finished write — or, until ADR 0189, by this very build on Windows, every launch.
+                // half-finished write — or, until ADR 0041, by this very build on Windows, every launch.
                 // **The reason is what Postgres printed**, not the error: a PANIC reaches JavaScript
                 // as `RuntimeError: Aborted()` and nothing else, which is all 1.0.12's log could say.
                 this.log.warn(
@@ -544,7 +544,7 @@ export class DatabaseEngine {
     }
 
     /**
-     * Moves a database that would not open **out of the way instead of deleting it** (ADR 0189).
+     * Moves a database that would not open **out of the way instead of deleting it** (ADR 0041).
      *
      * Deleting was the rule while "would not open" meant a different key or a torn write. It stopped
      * being safe the day it also meant a bug of ours: 1.0.12 on Windows deleted a perfectly good
@@ -615,7 +615,7 @@ export class DatabaseEngine {
      * A write.
      *
      * Identical to {@link query}, and kept apart from it because the two say different things at the
-     * call site. It used to arm the next checkpoint as well; since ADR 0182 a write is on disk by the
+     * call site. It used to arm the next checkpoint as well; since ADR 0041 a write is on disk by the
      * time it returns, in the WAL, the way Postgres has always done it.
      */
     async write(text: string, params: unknown[] = []): Promise<void> {
@@ -676,7 +676,7 @@ export class DatabaseEngine {
 
     // --- internals --------------------------------------------------------------------------------
 
-    /** The sealed dump of an installation older than ADR 0182, for the one launch that imports it. */
+    /** The sealed dump of an installation older than ADR 0041, for the one launch that imports it. */
     private readDump(): Buffer | undefined {
         try {
             return this.sealer.open(readFileSync(this.dump));

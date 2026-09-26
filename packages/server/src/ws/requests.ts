@@ -8,7 +8,7 @@ import { socketWrites } from "./writes.js";
  *
  * ### Why the socket carries writes at all
  *
- * Reads stopped being requests when the client grew a store of its own (ADR 0135, 0137), which left
+ * Reads stopped being requests when the client grew a store of its own (ADR 0135, 0103), which left
  * the shell holding two transports for one conversation: a socket that carries everything the server
  * says, and a fetch for everything the person does. One connection, one credential and one place
  * where "is there a server" is answered is the whole of the argument.

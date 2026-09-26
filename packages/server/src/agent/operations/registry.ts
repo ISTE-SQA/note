@@ -173,7 +173,7 @@ export interface Operation {
     risk: Risk;
     /**
      * **Nothing of the owner's is read or written**, so there is no container this call could be
-     * confined to (ADR 0093).
+     * confined to (ADR 0057).
      *
      * Read by `workflows/scope.ts` and by nothing else. Its rule for a confined agent step is that an
      * operation with no container-valued argument is dropped, because there would be nothing to check
@@ -187,10 +187,10 @@ export interface Operation {
      */
     platformOnly?: boolean;
     /**
-     * This call **makes** a container, and adds it to {@link OperationContext.own} (ADR 0094).
+     * This call **makes** a container, and adds it to {@link OperationContext.own} (ADR 0035).
      *
      * Read by two things that have to agree. The gate treats a person's yes to one of these as a yes
-     * to what goes inside the thing they approved — that is the whole of ADR 0094 — and the approval
+     * to what goes inside the thing they approved — that is the whole of ADR 0035 — and the approval
      * itself says so in the question, because a consent that widens silently is not one.
      *
      * Declared rather than derived from "does it call `own.add`", so the sentence a person reads and
@@ -217,8 +217,8 @@ export interface Operation {
  * product — `container-model`'s `containerNames` is the closed list, and it is shared so that the
  * canvas draws a container port exactly where the gates check a container id.
  *
- * Two of those gates now: a confined workflow step (ADR 0055) and the agent's own "is this call
- * inside what the person already approved" (ADR 0094).
+ * Two of those gates now: a confined workflow step (ADR 0037) and the agent's own "is this call
+ * inside what the person already approved" (ADR 0035).
  */
 export function containerArgsOf(operation: Operation): string[] {
     const properties = (operation.args?.properties ?? {}) as Record<string, unknown>;

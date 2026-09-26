@@ -5,7 +5,7 @@ import { LoroDoc } from "loro-crdt";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * Landing on the words, when the hit that opened the page carries them (ADR 0059, ADR 0087).
+ * Landing on the words, when the hit that opened the page carries them (ADR 0059, ADR 0028).
  *
  * The platform's index holds one row per container, so a hit on a document says *that* it matched and
  * never where: the page opened at the top with the reader to find by eye the word they had searched

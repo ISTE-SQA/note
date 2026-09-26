@@ -29,7 +29,7 @@ export const manifest = {
         // stop being polled, and an account reconfigured should be reconnected.
         events: ["container.changed"],
         /**
-         * Sending is the one thing here worth doing late (ADR 0043). A reply written on a train and
+         * Sending is the one thing here worth doing late (ADR 0042). A reply written on a train and
          * sent when the train arrives is the same reply; the `Date` it carries is when it went, which
          * is SMTP's semantics rather than ours, and the outbox shows when it was written.
          *
@@ -77,7 +77,7 @@ export const manifest = {
         }
     ],
     /**
-     * How a mailbox is actually used (ADR 0093).
+     * How a mailbox is actually used (ADR 0057).
      *
      * All of this was already written down in this file, in the doc comments — that a mail is a
      * conversation from the first one, that a draft is where recipients live, that `text` is the
@@ -233,7 +233,7 @@ run: there is no such operation, in a graph or anywhere else.`
             referencable: true,
             /**
              * Opening anything beneath an account opens the **client**, not the mail on its own
-             * (ADR 0087).
+             * (ADR 0028).
              *
              * A mirrored mail has a container of its own and is findable and embeddable by it, which
              * is right — and opening one used to put a message on screen with no folder around it,
@@ -317,7 +317,7 @@ run: there is no such operation, in a graph or anywhere else.`
                      * an unset value means invitations are filed nowhere.
                      */
                     /**
-                     * Whether this account's whole past belongs here (ADR 0070).
+                     * Whether this account's whole past belongs here (ADR 0027).
                      *
                      * **On by default**, which is the one place mail departs from "nothing
                      * bulk-loads" (§7.6). The distinction that makes it safe is between the *poll*
@@ -366,7 +366,7 @@ run: there is no such operation, in a graph or anywhere else.`
             },
             secrets: ["password"],
             /**
-             * The account's own actions (ADR 0070).
+             * The account's own actions (ADR 0027).
              *
              * Both are about the history import, and they are here rather than on a folder because
              * "import my mail" is not a question about `INBOX`: the walk covers every mailbox the
@@ -458,7 +458,7 @@ run: there is no such operation, in a graph or anywhere else.`
             // off, because folders arrive from the server rather than from a menu.
             creatableIn: ["mail-account", "mail-folder"],
             // A folder holds **conversations** and no loose messages: a mail is a conversation from
-            // the first one (ADR 0090), and this list is what enforces it — the registry refuses a
+            // the first one (ADR 0027), and this list is what enforces it — the registry refuses a
             // message filed anywhere but in a thread, which is the check doing exactly what it is for.
             //
             // A `mail-draft` is a mail that has not gone yet, and a new one written to somebody who is
@@ -496,7 +496,7 @@ run: there is no such operation, in a graph or anywhere else.`
             derived: true,
             name: "Mail message",
             icon: "mail",
-            // A conversation and nothing else (ADR 0090). A message's parent *is* the conversation
+            // A conversation and nothing else (ADR 0027). A message's parent *is* the conversation
             // holding it, which is what lets a folder's list resolve one without a request, and what
             // makes a reference somebody files keep working as the exchange grows.
             creatableIn: ["mail-thread"],

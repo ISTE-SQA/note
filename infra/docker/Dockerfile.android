@@ -1,4 +1,4 @@
-# The Android APK, from a machine with only Docker (ADR 0212).
+# The Android APK, from a machine with only Docker (ADR 0101).
 #
 # The devbox builds it with `npm run android:package`, which needs the Android SDK, a JDK, Gradle and
 # `patchelf` on the machine. This image is the other half of the arrangement `Dockerfile.desktop`

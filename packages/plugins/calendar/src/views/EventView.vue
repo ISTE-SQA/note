@@ -143,7 +143,7 @@ props.ctx.onDispose(() => {
     }
 });
 
-// --- the notes, which are a page (ADR 0024) -------------------------------------------------------
+// --- the notes, which are a page (ADR 0021) -------------------------------------------------------
 
 /**
  * Carrying the old inline notes into the document.
@@ -228,7 +228,7 @@ function gather(): void {
  *
  * Bound to the when, the where, the title and the repeat rule — and deliberately not to the notes,
  * the guest list or an answer coming back, which all write the event without moving the appointment.
- * The stamp is what raises the "these people have the old time" bar (ADR 0080); putting it on every
+ * The stamp is what raises the "these people have the old time" bar (ADR 0029); putting it on every
  * write would raise that bar over adding a guest, which is not a change anybody needs telling about.
  *
  * It does not send anything. The editor saves on a debounce, so a send from here would be a send from
@@ -288,7 +288,7 @@ function removeInvitee(invitee: Invitee): void {
  * Sends to everybody who has not been invited yet.
  *
  * The loop, the per-person write and the wording all live in `sendPending` now, because the
- * quick-create popup's Save does the same thing (ADR 0080's "send on a click", with the click being
+ * quick-create popup's Save does the same thing (ADR 0029's "send on a click", with the click being
  * the one that files the event). What stays here is what is local: this screen's `fields` ref and its
  * debounced writer.
  *
@@ -325,7 +325,7 @@ async function sendInvitations(): Promise<void> {
     }
 }
 
-// --- answering somebody else's invitation, and calling off one of ours (ADR 0071) -----------------
+// --- answering somebody else's invitation, and calling off one of ours (ADR 0029) -----------------
 
 /**
  * Whether this event is somebody else's meeting.
@@ -340,7 +340,7 @@ const cancelled = computed(() => isCancelled(fields.value));
 const answering = ref(false);
 
 /**
- * The people holding an invitation that no longer matches the appointment (ADR 0080).
+ * The people holding an invitation that no longer matches the appointment (ADR 0029).
  *
  * Only ever a question about a meeting of *ours*: an event somebody else called is theirs to move,
  * and a cancelled one is not going to be updated, it is over.
@@ -594,7 +594,7 @@ function openSeries(): void {
 
             <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
 
-            <!-- One occurrence of a series, changed (ADR 0119). Said here because everything below is
+            <!-- One occurrence of a series, changed (ADR 0029). Said here because everything below is
              about this occurrence alone and nothing about it says so: the fields look exactly like an
              ordinary appointment's, and somebody editing the time of a standup has a right to know
              whether they are moving one of them or all of them. -->
@@ -628,7 +628,7 @@ function openSeries(): void {
             </div>
 
             <!-- The appointment moved after it was sent out, and the people holding it do not know
-             (ADR 0080). Above the fields rather than beside the guest list, because it is a fact about
+             (ADR 0029). Above the fields rather than beside the guest list, because it is a fact about
              the meeting and not about any one row: what is on screen below is no longer what those
              people have. The button is the whole point of the bar — it is offered, not done, because
              the editor saves on a timer and a send must be a person. -->
@@ -653,7 +653,7 @@ function openSeries(): void {
                 </Button>
             </div>
 
-            <!-- Somebody else's meeting: the question is whether you are coming (ADR 0071). -->
+            <!-- Somebody else's meeting: the question is whether you are coming (ADR 0029). -->
             <div v-if="invited && !cancelled" class="flex flex-wrap items-center gap-2">
                 <span class="text-[0.8125rem] text-muted-foreground select-none">
                     <template v-if="organizerName">Invited by {{ organizerName }}.</template>
@@ -733,8 +733,8 @@ function openSeries(): void {
                 </div>
 
                 <!-- How often, which is a property of the event rather than of any one occurrence:
-                 editing this edits the series (ADR 0071). Absent on an exception, which *is* one
-                 occurrence (ADR 0119): a rule written here would make a series inside a series, and
+                 editing this edits the series (ADR 0029). Absent on an exception, which *is* one
+                 occurrence (ADR 0029): a rule written here would make a series inside a series, and
                  every occurrence it produced would be an appointment nothing else in the product can
                  explain. -->
                 <Field v-if="!override" class="flex flex-col gap-1 text-[0.75rem]">
@@ -797,7 +797,7 @@ function openSeries(): void {
                 </Field>
 
                 <!-- The one field of an appointment that is prose, and therefore a page of its own
-                 (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
+                 (ADR 0021): an agenda, a list of what to bring, the paper being discussed embedded
                  where it is being discussed. It appears in the tree once there is something on it. -->
                 <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel>Notes</FieldLabel>

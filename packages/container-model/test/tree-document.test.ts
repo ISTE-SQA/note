@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ContainerTree } from "../src/tree-document.js";
 
 /**
- * These tests are as much about Loro's movable tree as about the wrapper: the whole point of ADR 0040
+ * These tests are as much about Loro's movable tree as about the wrapper: the whole point of ADR 0003
  * is that concurrent structural edits have an answer nobody has to be asked about, and this file is
  * where that claim is checked rather than assumed.
  */
@@ -192,7 +192,7 @@ describe("the tree document", () => {
 });
 
 /**
- * That a view lets go of the document it was built over (ADR 0183).
+ * That a view lets go of the document it was built over (ADR 0041).
  *
  * Every node this class touches is a WebAssembly handle holding a reference into Rust, and a handle
  * that is left to the collector **pins the whole document**: freeing the `LoroDoc` then returns

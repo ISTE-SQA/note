@@ -4,7 +4,7 @@ import { idempotencyRecords } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 
 /**
- * `Idempotency-Key`, finally honoured (ADR 0043; PLAN open work item 6).
+ * `Idempotency-Key`, finally honoured (ADR 0042; PLAN open work item 6).
  *
  * The header has been in the SDK's vocabulary since Milestone 4 and the platform ignored it, which is
  * why `plugin-sdk-server` says in a comment that it cannot retry a `POST` on a 5xx. The desktop app's

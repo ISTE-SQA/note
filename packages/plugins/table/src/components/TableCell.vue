@@ -32,7 +32,7 @@ import { computed } from "vue";
  * **No presence.** A cell has no colleague's caret in it, which is what it had before as well — the
  * host does not pass one down. The reason it *could* not used to be that the remote-cursor plugin
  * published under one key per document, so a grid of cells would have been a hundred publishers
- * overwriting each other; since ADR 0126 only the focused editor publishes, so that objection is
+ * overwriting each other; since ADR 0075 only the focused editor publishes, so that objection is
  * gone and what is left is that nobody has wired it up or looked at it.
  */
 const props = defineProps<{

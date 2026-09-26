@@ -12,7 +12,7 @@ import { computed, onMounted } from "vue";
 /**
  * One hit, as all three result lists draw it when the type has nothing better (ADR 0059).
  *
- * **Two lines, and the first one is optional** (ADR 0064). The top line is *where this is* — the
+ * **Two lines, and the first one is optional** (ADR 0059). The top line is *where this is* — the
  * container's own name, then the path to it, muted and trimmed — and the bottom line is *what
  * matched*. The top line is computed relative to whatever is being searched, so it says less the more
  * the reader can already see, and when there is nothing left to say it is not drawn: a find-in-view
@@ -49,7 +49,7 @@ const props = defineProps<{
      * place inside it, which is a row with no location at all.
      */
     scope?: string;
-    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
+    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0059). */
     claimed?: boolean;
     /** What was searched for, so the words can be marked in the name and the path as well as the snippet. */
     query?: string;

@@ -6,7 +6,7 @@ import { createApp, h, type Component } from "vue";
  *
  * For code that has no component tree to render into — a CodeMirror command, a widget — and still
  * wants `@note/ui`'s popovers. A plain `createApp` loses the `ConfigProvider` the platform wraps every
- * plugin in (ADR 0026), so a popover inside it portals into `body`: outside the shadow root and the
+ * plugin in (ADR 0004), so a popover inside it portals into `body`: outside the shadow root and the
  * sheet adopted into it, drawn as unstyled text in the corner of the page. `teleportTo` should be the
  * plugin's mount element (`.note-plugin-root`) when there is one.
  *

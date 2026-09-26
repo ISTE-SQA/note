@@ -80,7 +80,7 @@ describe("the session store", () => {
 
     /**
      * What a sign-in actually sets, which is three cookies and not one: the refresh token, then the
-     * media cookie (ADR 0007) and the download cookie (ADR 0101), both short-lived access tokens.
+     * media cookie (ADR 0005) and the download cookie (ADR 0101), both short-lived access tokens.
      *
      * Every other test in this file hands over a single header, and that is exactly how this went
      * wrong: the loop kept whichever came last, so an installation sealed `note_download` where its

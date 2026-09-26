@@ -8,7 +8,7 @@ import { sealedHeaderBytes } from "../src/store/sealed-fs.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * A local database that will not open (ADR 0189).
+ * A local database that will not open (ADR 0041).
  *
  * 1.0.12 on Windows could not reopen any database it had written, logged only
  * `RuntimeError: Aborted()`, and **deleted** the datadir on every launch — the one copy of everything

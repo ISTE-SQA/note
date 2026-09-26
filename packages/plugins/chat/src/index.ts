@@ -44,7 +44,7 @@ const chat: ContainerTypeImpl = {
 
     /**
      * No `toText`. A chat's transcript is rows in the platform's database — it answers
-     * `GET /containers/:id/text` from them, with no browser (ADR 0036, ADR 0051) — which is the same
+     * `GET /containers/:id/text` from them, with no browser (ADR 0036, ADR 0009) — which is the same
      * reason the type is not declared here.
      */
 };
@@ -67,7 +67,7 @@ const plugin: NotePlugin = {
         bindChat(ctx);
         void ensureAgentModelsLoaded();
         listenForTurns(ctx);
-        // Approvals that name a chat are drawn in it (ADR 0091). The shell keeps the ones that do not.
+        // Approvals that name a chat are drawn in it (ADR 0035). The shell keeps the ones that do not.
         listenForApprovals(ctx);
 
         ctx.ui.corner({

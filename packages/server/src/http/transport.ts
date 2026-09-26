@@ -13,7 +13,7 @@ import { matchesEtag } from "./etag.js";
  *
  * **Validators first.** Most of what a window reads is what it read a minute ago — the plugin
  * registry and the container types on every load, a rail of rooms re-listed on every nudge, a copy
- * of the desktop app re-reading behind its own answer (ADR 0173). A weak `ETag` over the body makes
+ * of the desktop app re-reading behind its own answer (ADR 0135). A weak `ETag` over the body makes
  * each of those a `304` of a few hundred bytes when nothing changed, and costs a hash. The body is
  * still made — this saves the wire, not the database — and `private, no-cache` makes the browser
  * keep the body and ask every time, so nothing is ever answered without the server agreeing.

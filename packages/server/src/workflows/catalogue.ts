@@ -167,7 +167,7 @@ export async function buildCatalogue(
     });
 
     /**
-     * The agent step (ADR 0055).
+     * The agent step (ADR 0037).
      *
      * Its config is the whole of what a person configures — the task, the model, and the two halves of
      * the authority — and it is *not* a `configSchema`, because `reach` decides whether the node has a
@@ -265,7 +265,7 @@ export async function buildCatalogue(
 }
 
 /**
- * The container types, as a canvas needs them (ADR 0055 for the form, ADR 0056 for the check).
+ * The container types, as a canvas needs them (ADR 0037).
  *
  * **Not filtered to the offered ones**, which it was until the canvas had to answer a question about
  * a type nobody may create. A container node can name a container of *any* type — a conversation, a

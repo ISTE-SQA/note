@@ -24,7 +24,7 @@ export const api = new ApiClient({
      *
      * **Not in the desktop app**, and the reason is not caution. There, a window's `/api` request
      * already ends at this machine's `LocalOrigin` — which is what applies a write to the copy and
-     * queues it in the outbox when there is no server (ADR 0043, 0046). Routing the same write over
+     * queues it in the outbox when there is no server (ADR 0042). Routing the same write over
      * a socket that ends in the same process, to be handed back to that origin, is a longer path to
      * the same place, and one that would have to grow its own copy of the offline write path to get
      * there. The origin *is* the desktop's local write transport; the socket is for the case where a
@@ -108,7 +108,7 @@ export function adoptSession(result: AuthResult): void {
 export async function restoreSession(): Promise<void> {
     restoring ??= (async () => {
         /*
-         * **The desktop app lets the window in on the session it remembers** (ADR 0175).
+         * **The desktop app lets the window in on the session it remembers** (ADR 0002).
          *
          * Nothing renders until this resolves — the router awaits it before the first route — so on a
          * slow connection the window is blank for as long as one round trip takes, in front of an app

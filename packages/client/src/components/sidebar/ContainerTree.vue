@@ -61,7 +61,7 @@ import { clearMarks, markedCount } from "./selection";
  *
  * **Only this account's own things.** Shared roots used to be rows at the bottom of this list, on the
  * argument that somebody else's tree is a place you enter — which was true and is now the Shared
- * section's job (ADR 0116). Leaving them here as well would list the same container twice in one
+ * section's job (ADR 0112). Leaving them here as well would list the same container twice in one
  * sidebar, once under a heading saying whose it is and once under nothing at all.
  *
  * There is no chrome above the rows at all. The one button that used to live there — a `+` for "new
@@ -340,7 +340,7 @@ function outcomeFor(dragged: string, linkOnly: boolean): { link: boolean } | und
         return canContain(homeContainer.value?.type, "link") ? { link: true } : undefined;
     }
     // Somebody else's container is a link here too, for the reason `ContainerRow.dropInto` gives at
-    // length: ownership follows the tree and never moves (ADR 0116). This is the gesture the Shared
+    // length: ownership follows the tree and never moves (ADR 0112). This is the gesture the Shared
     // section exists to make — drag what somebody shared into your own sidebar and keep a name for it.
     const foreign = source !== undefined && source.ownerId !== homeContainer.value?.ownerId;
     if (!foreign && canContain(homeContainer.value?.type, source?.type)) {

@@ -61,7 +61,7 @@ import { computed, onMounted, onUnmounted } from "vue";
 /** One class for every non-view-group tile, so the rail reads as one column and not six buttons. */
 /**
  * What the local copy is doing, on the one tile that already stands for "this session and this
- * machine" (ADR 0124).
+ * machine" (ADR 0103).
  *
  * The copy's progress used to exist only inside Settings → Offline, so a walk making a hundred
  * thousand requests was invisible unless that one tab happened to be open — and the line the app *did*

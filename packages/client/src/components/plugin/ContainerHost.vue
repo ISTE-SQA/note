@@ -280,7 +280,7 @@ function mountInstance(): void {
                 return false;
             });
             /**
-             * `teleportTo` is what makes a `@note/ui` popover work in here at all (ADR 0026).
+             * `teleportTo` is what makes a `@note/ui` popover work in here at all (ADR 0004).
              *
              * reka-ui portals a select's list, a dropdown's menu and a dialog's content out of the
              * component and into `body` by default — which is outside this shadow root, where the
@@ -459,7 +459,7 @@ watch(theme, () => {
 
             `data-phone` is the same problem once more, for the menus a plugin opens. They are
             restyled into a panel at the bottom edge on a phone by a rule in `@note/ui/base.css`, and
-            reka teleports them *into this element* (ADR 0026) — so a selector rooted at the document
+            reka teleports them *into this element* (ADR 0004) — so a selector rooted at the document
             never reaches them, and the shell's own `data-phone` on `<html>` is on the far side of a
             shadow boundary. The attribute is put where the menus land.
         -->

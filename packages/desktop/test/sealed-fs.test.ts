@@ -18,7 +18,7 @@ import { Sealer } from "../src/store/crypto.js";
 import { SealedFilesystem, sealedHeaderBytes, sealedSlotBytes } from "../src/store/sealed-fs.js";
 
 /**
- * The filesystem the local database sits on (ADR 0182).
+ * The filesystem the local database sits on (ADR 0041).
  *
  * Two of the things that can go wrong here are **silent** — nothing throws, every read returns the
  * right bytes, and the copy is simply not protected — so they get a test each and those two are the

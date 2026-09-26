@@ -9,7 +9,7 @@ import type {
 import { sha256Hex } from "@note/ui/lib/sha256";
 
 /**
- * The client half of the upload protocol (ADR 0005, ADR 0007, Note.md §3.4).
+ * The client half of the upload protocol (ADR 0005, Note.md §3.4).
  *
  * Two steps, both to this origin:
  *
@@ -77,7 +77,7 @@ export { sha256Hex };
  * outside the server, so this origin is the whole of it.
  *
  * Safe to put straight into an `<img src>` or an `<a href download>`: those send the media cookie,
- * which the platform accepts for blob reads and for nothing else (ADR 0007).
+ * which the platform accepts for blob reads and for nothing else (ADR 0005).
  */
 export function blobContentUrl(blobId: string, containerId: string, options: { download?: boolean } = {}): string {
     return url("blobContent", { id: blobId }, { containerId, ...(options.download && { download: "1" }) });

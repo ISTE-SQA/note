@@ -9,7 +9,7 @@ import { LocalDocuments, residentDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * How many documents this peer keeps in memory (ADR 0183).
+ * How many documents this peer keeps in memory (ADR 0041).
  *
  * `LocalDocuments` was a cache that never dropped anything, so it held every document the process had
  * ever touched — and the first copy touches all of them. What is under test here is not that the

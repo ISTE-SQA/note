@@ -201,7 +201,7 @@ describe("memory is a document in the user's own tree", () => {
         expect(container.type).toBe("document");
         expect(container.title).toBe("Memory");
         // In the folder their chats go in, where they will find it — not in a table they cannot see
-        // (ADR 0165; it was the private root until then).
+        // (ADR 0050; it was the private root until then).
         expect(container.parentId).toBe((await chats.home(owner.id)).id);
         expect(container.parentId).not.toBe(rootId);
         expect((await auth.settingsOf(owner.id)).memoryContainerId).toBe(first.containerId);

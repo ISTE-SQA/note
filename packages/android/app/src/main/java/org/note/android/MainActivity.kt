@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // The shell first (ADR 0214): a dialog, one of the phone's screens, a tab it opened.
+                // The shell first (ADR 0210): a dialog, one of the phone's screens, a tab it opened.
                 // A shell too old to answer, or not loaded yet, says nothing and is treated as "no".
                 if (web.visibility != View.VISIBLE) {
                     leave()

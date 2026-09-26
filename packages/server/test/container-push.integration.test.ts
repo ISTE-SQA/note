@@ -13,7 +13,7 @@ import { identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * Containers, pushed over the socket (ADR 0137).
+ * Containers, pushed over the socket (ADR 0103).
  *
  * The claim being tested is that a client asks **once** and is then kept level without asking again:
  * one `containersSince` per connection, batches of whole rows back, and every later change arriving
@@ -98,7 +98,7 @@ afterAll(async () => {
 
 interface Client {
     batches: SyncContainers[];
-    /** Blob listings the server sent unasked, and the refusals it sent when asked (ADR 0140). */
+    /** Blob listings the server sent unasked, and the refusals it sent when asked (ADR 0103). */
     listings: SyncBlobs["items"];
     refused: { channel: string; type: string; blobId: string; containerId: string }[];
     /** `system` errors — how a frame this session may not send is answered (ADR 0006). */
@@ -109,7 +109,7 @@ interface Client {
     subscribed: string[];
     /**
      * Every `containers` row and every `containerChanged` nudge, in the order the socket read them
-     * (ADR 0148). One list rather than two, because the claim is about their **interleaving**.
+     * (ADR 0103). One list rather than two, because the claim is about their **interleaving**.
      */
     arrivals: { kind: "row" | "nudge"; containerId: string }[];
     /** Binary `blob` frames, decoded, in the order they arrived. */
@@ -148,7 +148,7 @@ async function connect(token: string): Promise<Client> {
         });
         socket.addEventListener("message", (event: MessageEvent) => {
             if (typeof event.data !== "string") {
-                // The bytes of a file (ADR 0140), in the same binary framing a CRDT update uses.
+                // The bytes of a file (ADR 0103), in the same binary framing a CRDT update uses.
                 const decoded = decodeBinaryFrame(new Uint8Array(event.data as ArrayBuffer));
                 if (decoded?.header.type === "blob") {
                     pieces.push({ header: decoded.header, bytes: Buffer.from(decoded.payload) });
@@ -226,7 +226,7 @@ async function copied(client: Client): Promise<void> {
 describe("containers pushed over the socket", () => {
     it("waits for the peer to acknowledge each frame before sending the next", async () => {
         /*
-         * **The bound on what a copy can put in front of a keystroke** (ADR 0137), and the reason it
+         * **The bound on what a copy can put in front of a keystroke** (ADR 0103), and the reason it
          * is a ping rather than a number: this shipped watching `bufferedAmount`, and measured on a
          * 100 KB/s link that value never left zero while a ping on the same socket took 35 seconds to
          * come back. The kernel's send buffer holds the megabytes and no API here can see it.
@@ -338,7 +338,7 @@ describe("containers pushed over the socket", () => {
         try {
             await copied(client);
             // The sidebar draws nothing until a root owned by the reader has arrived. By id: the top of
-            // the tree is sent ahead of the scan and again inside it (ADR 0169), and a receiver upserts.
+            // the tree is sent ahead of the scan and again inside it (ADR 0103), and a receiver upserts.
             const held = [...new Map(client.rows().map((row) => [row.id, row])).values()];
             expect(held.filter((row) => row.parentId === null && row.ownerId === fresh.id)).toEqual([
                 expect.objectContaining({ type: "directory", title: "Home", permission: "admin" })
@@ -397,7 +397,7 @@ describe("containers pushed over the socket", () => {
         }
     });
 
-    it("tells a reader that a document's content changed, without it subscribing (ADR 0219)", async () => {
+    it("tells a reader that a document's content changed, without it subscribing (ADR 0135)", async () => {
         /*
          * The live half of the feed's `documents`. A service writing a mail body or a chat message
          * reached only the sockets subscribed to that document, so a view drawing the *text* of
@@ -446,10 +446,10 @@ describe("containers pushed over the socket", () => {
 
     it("sends the row before the nudge about it", async () => {
         /*
-         * **The nudge must not overtake the row it is about** (ADR 0148).
+         * **The nudge must not overtake the row it is about** (ADR 0103).
          *
          * The nudge is the plugin API's published contract and says only that *something* changed, so
-         * a plugin answers one by re-reading — and since ADR 0141 what it re-reads is the copy these
+         * a plugin answers one by re-reading — and since ADR 0135 what it re-reads is the copy these
          * rows fill. Sent side by side, the two raced one ACL resolve against a row read and the
          * nudge won by two to four milliseconds every time, so every plugin that refreshed on a
          * change read the state that change had just replaced. It reached a user as a chat room whose
@@ -619,7 +619,7 @@ describe("containers pushed over the socket", () => {
 });
 
 /**
- * A reader who loses a container without it being destroyed (M7, the 2026-09-17 review; ADR 0195).
+ * A reader who loses a container without it being destroyed (M7, the 2026-09-17 review; ADR 0103).
  *
  * A delete has a tombstone, and `removed` carries it. A withdrawn share, or a document moved out of
  * the shared folder, destroys nothing: every row is still in the owner's tree, so no feed page and no
@@ -734,10 +734,10 @@ describe("a container taken out of what somebody reads", () => {
 });
 
 /**
- * Files, pushed down the same socket (ADR 0140).
+ * Files, pushed down the same socket (ADR 0103).
  *
  * The gap this closes was invisible for as long as both halves were slow. Rows moved onto the socket
- * with ADR 0137 and their **contents** stayed on the desktop's rate-limited HTTP walk, so a copy
+ * with ADR 0103 and their **contents** stayed on the desktop's rate-limited HTTP walk, so a copy
  * filled in a minute and then spent hours fetching images — and for those hours it was a copy that
  * looked complete and could not draw a thing. Reported as "all containers were downloaded correctly,
  * but not the blob storage files needed for them to work".
@@ -862,7 +862,7 @@ describe("the files those containers hold", () => {
         const client = await connect(owner.token);
         client.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
         await client.waitFor((batches) => batches.some((batch) => batch.complete), "the copy to complete");
-        // Told that it holds nothing, rather than told nothing (ADR 0158): an empty listing is how a
+        // Told that it holds nothing, rather than told nothing (ADR 0103): an empty listing is how a
         // copy learns that a last attachment went, and how it tells "no files" from "never told".
         // Waited for rather than read at `complete`: a page's listings go out *behind* its rows
         // (`pushCopy` announces after the frame that says complete), so reading them the moment the

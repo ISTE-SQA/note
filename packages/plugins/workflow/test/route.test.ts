@@ -3,7 +3,7 @@ import type { WorkflowWaypoint } from "@note/protocol";
 import { defaultRoute, freeAxis, orthogonal, pointsOf, runsOf, simplify, slideSegment } from "../src/lib/route.js";
 
 /**
- * Bending a wire (ADR 0054).
+ * Bending a wire (ADR 0037).
  *
  * The whole point of putting the handles on the segments rather than on the corners is that a segment
  * has one legal direction, so a route stays orthogonal however much it is dragged. That is a claim

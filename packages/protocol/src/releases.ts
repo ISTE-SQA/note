@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Desktop releases, served by the instance the app is pointed at (ADR 0101).
  *
- * The desktop app already takes its *shell* from its server (ADR 0039), so upgrading a server
+ * The desktop app already takes its *shell* from its server (ADR 0002), so upgrading a server
  * upgrades every desktop client without anybody reinstalling. What that cannot carry is the native
  * half: a new preload method, a new `nativeContract`, a Chromium security release. Those need a new
  * installer, and until now the answer was "somebody emails you one".
@@ -115,7 +115,7 @@ export type PublishReleaseRequest = z.infer<typeof publishReleaseSchema>;
  *
  * The artefact and the metadata cannot travel together without multipart, and multipart for one file
  * and five fields is a parser, a dependency and a new failure surface. So this is the same shape the
- * blob upload already uses (ADR 0007): describe it, get a ticket, stream the bytes against it. The
+ * blob upload already uses (ADR 0005): describe it, get a ticket, stream the bytes against it. The
  * channel file rides along because it is a few hundred bytes of YAML and it is what the digest is
  * checked against.
  */

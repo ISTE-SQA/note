@@ -24,7 +24,7 @@ import type { Logger } from "./logger.js";
 export const appUserModelId = "org.note.desktop";
 
 /**
- * The COM class Windows activates when a toast is clicked (ADR 0214). Fixed, and never to be changed:
+ * The COM class Windows activates when a toast is clicked (ADR 0210). Fixed, and never to be changed:
  * a toast in Action Center names the one that was current when it was shown.
  */
 export const toastActivatorClsid = "{6F0B7C8E-2D4A-4E9B-9C1F-5A3E8D7B2C41}";

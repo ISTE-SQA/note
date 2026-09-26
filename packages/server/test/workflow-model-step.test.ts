@@ -3,7 +3,7 @@ import { ProviderError, type LlmProvider, type LlmRequest, type ProviderEvent } 
 import { duration, ModelTimeout, streamWatched, worthRetrying } from "../src/workflows/model-step.js";
 
 /**
- * The limits a workflow's model step waits under (ADR 0166), with a provider that does exactly what
+ * The limits a workflow's model step waits under (ADR 0149), with a provider that does exactly what
  * each case needs and milliseconds where production has minutes.
  *
  * The production failure was a model step cut off at a fixed two minutes with "This operation was

@@ -12,7 +12,7 @@ import type { Logger } from "../logger.js";
  * ### What it is
  *
  * A durable cache of what the platform answered, in front of the proxy the whole desktop app is built
- * around (ADR 0039). Every `GET /api/…` that succeeds is written here; every one that fails because
+ * around (ADR 0002). Every `GET /api/…` that succeeds is written here; every one that fails because
  * the network did is answered from here. That is the whole offline read path, and it is one mechanism
  * rather than a second implementation of the server's semantics — there is no local copy of the ACL,
  * no local container service, and nothing that can disagree with the server about what a container is.
@@ -203,11 +203,11 @@ const evictPage = 5_000;
  * Columns added to {@link schema} after copies of it existed in the wild.
  *
  * There is no version number here and there should not be one: unlike the projection database next
- * door, this file **cannot be rebuilt** — since ADR 0137 the push writes rows nothing re-fetches —
+ * door, this file **cannot be rebuilt** — since ADR 0103 the push writes rows nothing re-fetches —
  * so a schema change is an `alter table` and not a discard. `pragma table_info` is how it is made
  * idempotent; `alter table … add column` is not conditional in SQLite.
  *
- * `encoding` says how a row's body is stored (ADR 0181). Every row written before it existed is
+ * `encoding` says how a row's body is stored (ADR 0005). Every row written before it existed is
  * `identity`, which is the default and is also what it actually is.
  *
  * `etag` is the server's validator for the body, sealed like the content type. A row without one is
@@ -385,7 +385,7 @@ export class LocalStore {
     }
 
     /**
-     * Writes one answer, compressed when that is smaller (ADR 0181).
+     * Writes one answer, compressed when that is smaller (ADR 0005).
      *
      * **Compressed, then sealed, in that order.** AES-GCM output is indistinguishable from random, so
      * sealing first would leave nothing for the compressor to find — the two steps commute in neither
@@ -504,7 +504,7 @@ export class LocalStore {
          * **Asked of `held` first, which is keyed by exactly this**, because the scan below is a pass
          * over every file this copy holds — the range bounds it to blobs, and `instr` then reads each
          * one. `forgetContainer` asks it once per container gone, so a change feed reporting a few
-         * thousand removals (a re-imported chat room, ADR 0178) was thousands of passes over the files
+         * thousand removals (a re-imported chat room, ADR 0069) was thousands of passes over the files
          * on the main process, which is every window's thread: measured, 1,000 forgets against 20,000
          * stored files held the event loop for 1.9 s. Nearly every container holds no file at all, and
          * for those this is one primary-key lookup.
@@ -707,7 +707,7 @@ export class LocalStore {
 
     /**
      * Which of these paths the copy holds — **one question about five hundred, not five hundred
-     * questions** (ADR 0140 amended).
+     * questions** (ADR 0103 amended).
      *
      * `BlobCopy.sweep` is the caller that made this necessary. It works out which files are still
      * missing by walking every blob the listings mention and asking {@link has} about each, and it

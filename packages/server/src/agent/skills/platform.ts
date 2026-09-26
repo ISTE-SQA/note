@@ -1,7 +1,7 @@
 import type { PluginSkillInput } from "@note/protocol";
 
 /**
- * The platform's own skills (ADR 0093).
+ * The platform's own skills (ADR 0057).
  *
  * These are the two that used to be paragraphs inside `instructions` in `prompt.ts` — a workflow
  * recipe and a note about the memory — sent to every conversation, whether it was about a workflow or

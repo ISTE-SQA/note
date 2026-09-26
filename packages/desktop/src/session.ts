@@ -7,7 +7,7 @@ import { defaultPolicy, type OfflinePolicy } from "./store/store.js";
 import { emptyVpnSettings, type VpnMode, type VpnSettings } from "./vpn/settings.js";
 
 /**
- * What server this installation talks to, and what proves who we are (ADR 0039).
+ * What server this installation talks to, and what proves who we are (ADR 0002).
  *
  * The **main process owns the session**. Two things follow from that, and both are the reason it is
  * here rather than in the renderer:
@@ -38,7 +38,7 @@ import { emptyVpnSettings, type VpnMode, type VpnSettings } from "./vpn/settings
  * — checks for this and treats it as not being signed in, which is what it is.
  *
  * Re-exported from `@note/protocol`, where it moved when the **shell** started needing to recognise
- * one too (ADR 0175): a window holding one knows it is running on this machine's own session and
+ * one too (ADR 0002): a window holding one knows it is running on this machine's own session and
  * asks for the real thing behind it.
  */
 export { isOfflineToken, offlineTokenPrefix } from "@note/protocol";
@@ -242,7 +242,7 @@ export class Session {
      *
      * **Only the one named {@link refreshCookieName}**, and the name is the whole of the fix: a
      * session response carries three cookies, not one. The refresh token comes first, then the media
-     * cookie (ADR 0007) and the download cookie (ADR 0101), which are short-lived access tokens for
+     * cookie (ADR 0005) and the download cookie (ADR 0101), which are short-lived access tokens for
      * the two things a browser fetches as a navigation. This used to keep whichever came last, so
      * every installation sealed `note_download=<access token>` where its refresh token belonged and
      * sent that to `/api/auth/refresh` on the next launch — answered 401, which reads as being signed
@@ -334,7 +334,7 @@ export class Session {
      * `LocalOrigin` bound port 0 and took whatever the operating system handed over, which is the
      * right instinct for a server nobody has to find and the wrong one here: the window's URL is
      * `http://127.0.0.1:<port>`, and that string is the **origin**. Everything a browser keys by
-     * origin therefore died with each launch — `localStorage` above all, which under ADR 0019 is
+     * origin therefore died with each launch — `localStorage` above all, which under ADR 0008 is
      * where the shell keeps the arrangement you are actually working in, which workspaces are open in
      * the rail, and which plugin updates you have already seen. The web version at a fixed address
      * remembers all of it; the desktop app started every launch as a stranger, and the report was

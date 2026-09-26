@@ -10,7 +10,7 @@ import { computed, nextTick, ref, watchEffect } from "vue";
  * `data-export-ready` is the render service's signal to take the picture
  * (`ExportView.whenProjectionReady`); without it every export of an event spent the readiness
  * timeout and failed. This view never had one — it had nothing to wait for — and now it does, because
- * the notes are a document under the event (ADR 0024) and have to be fetched.
+ * the notes are a document under the event (ADR 0021) and have to be fetched.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -18,7 +18,7 @@ const fields = computed(() => readEvent(props.ctx.container.value.config));
 const locale = props.ctx.platform.locale;
 
 /**
- * The notes, which are a page now (ADR 0024) and so have to be fetched rather than read off the row.
+ * The notes, which are a page now (ADR 0021) and so have to be fetched rather than read off the row.
  *
  * Rendered rather than printed as characters: what is in there is markdown, and an export that shows
  * a heading as `## Agenda` is an export of the source rather than of the note. The old inline field

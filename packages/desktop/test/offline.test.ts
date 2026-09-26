@@ -407,7 +407,7 @@ describe("warming a path for the walk", () => {
 });
 
 /**
- * Staying signed in with no server (ADR 0039, ADR 0045).
+ * Staying signed in with no server (ADR 0002, ADR 0045).
  *
  * The shell trades a cookie it cannot see for a session on every cold load. With no server that
  * exchange fails, and a browser is right to call that being signed out — but this is not a browser:
@@ -481,7 +481,7 @@ describe("the session with no server", () => {
  *
  * The copy kept a status, a content type and bytes, and replayed exactly those — on the origin that
  * has the preload's bridge on it, carrying a `SameSite=Strict` launch cookie. It went unnoticed
- * while a rate-limited HTTP walk filled a bounded store; ADR 0140 made it every file the account can
+ * while a rate-limited HTTP walk filled a bounded store; ADR 0103 made it every file the account can
  * read, every attachment the mail mirror ever fetched from a stranger included.
  */
 describe("the policy on a file this machine kept", () => {
@@ -493,7 +493,7 @@ describe("the policy on a file this machine kept", () => {
         expect(online.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
 
         disconnect();
-        // Something has to *find out* the server has gone, and since ADR 0174 it is never a blob: the
+        // Something has to *find out* the server has gone, and since ADR 0002 it is never a blob: the
         // bytes behind an id cannot change, so they are answered off the disk without the network
         // being touched. Until another request fails, this proxy has no evidence and says "early".
         expect((await ask(drawing)).headers.get(fromCopyHeader)).toBe("1");
@@ -523,7 +523,7 @@ describe("the policy on a file this machine kept", () => {
 });
 
 /**
- * Letting the window in on the session this machine remembers, ahead of the server (ADR 0175).
+ * Letting the window in on the session this machine remembers, ahead of the server (ADR 0002).
  *
  * The router will not render a route until the refresh answers, so a slow one is a blank window in
  * front of a complete copy. Answered from here the app is up at once and behaves **exactly as it does
@@ -628,7 +628,7 @@ describe("the session, asked of this machine first", () => {
 });
 
 /**
- * The launch reads, answered out of the store while the server is there (ADR 0174).
+ * The launch reads, answered out of the store while the server is there (ADR 0002).
  *
  * Between them these are the difference between a window that is drawn and a window that is chrome
  * around a skeleton: no pane can mount without the plugin registry, and the pane area is a
@@ -668,7 +668,7 @@ describe("a launch read asked for copy-first while connected", () => {
     }
 
     /**
-     * **Asked once** (ADR 0220). The gateway keeps these level — a check on every connection, and a
+     * **Asked once** (ADR 0135). The gateway keeps these level — a check on every connection, and a
      * refresh before any frame that says one moved reaches a window — so the copy's answer is the
      * answer, and the shell no longer asks again behind it.
      */

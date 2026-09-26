@@ -4,7 +4,7 @@ import type { Database } from "../src/db/index.js";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * The instance's own policy, and the one place it is enforced (ADR 0065).
+ * The instance's own policy, and the one place it is enforced (ADR 0062).
  *
  * Unit rather than integration, deliberately. `instance_settings` holds **one row for the whole
  * deployment**, which is exactly the shape the integration suites are built to avoid: they run in

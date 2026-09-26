@@ -333,7 +333,7 @@ describe("indexing", () => {
         /**
          * Not `toEqual([])` any more, and the reason is worth writing down rather than editing away.
          *
-         * With nothing left matching the text, the spelling correction runs (ADR 0067) — and this
+         * With nothing left matching the text, the spelling correction runs (ADR 0066) — and this
          * file's nonce is a thirteen-character string that other tests here put in *titles*, so
          * `<nonce> marmoset` is genuinely similar to `Folder <nonce> coypu` and it is offered. That is
          * the feature working: nothing matched, here is the closest thing.
@@ -440,7 +440,7 @@ describe("querying", () => {
     });
 
     /**
-     * **The spelling correction** (ADR 0067): trigram similarity against the title, and only where the
+     * **The spelling correction** (ADR 0066): trigram similarity against the title, and only where the
      * text query answered nothing at all.
      *
      * `Ravneous…` is a transposition of a title in this fixture and matches no text anywhere, so the

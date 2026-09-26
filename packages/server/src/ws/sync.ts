@@ -39,7 +39,7 @@ const topics = {
 const containerChangedEvent = "container.changed";
 
 /**
- * A subscription is to a **document**, and since ADR 0040 a container has more than one: its content
+ * A subscription is to a **document**, and since ADR 0003 a container has more than one: its content
  * and, when it is a root, the containment tree the same grants govern. Everything the hub tracks
  * is therefore keyed by the pair, and the few things that are genuinely about the container rather
  * than about one of its documents — presence, and the ACL revalidation — say so by naming the kind
@@ -101,7 +101,7 @@ export class SyncHub {
     onPluginChanged: (() => void) | undefined;
     /**
      * Called when **another instance** reports a container change, so this one pushes the row to its
-     * own sockets (ADR 0137).
+     * own sockets (ADR 0103).
      *
      * The nudge below crosses the bus and the row did not, which was invisible while
      * `server_replicas` was 1 and would not have been at 2: the shell and the desktop copy are fed
@@ -113,7 +113,7 @@ export class SyncHub {
     onContainerChanged: ((event: ContainerChangeEvent) => Promise<void> | void) | undefined;
     /**
      * Called when **another instance** reports that a document settled, so this one tells its own
-     * readers (ADR 0219). A settle fires only on the instance that accepted the update, which is the
+     * readers (ADR 0135). A settle fires only on the instance that accepted the update, which is the
      * same gap {@link onContainerChanged} closes for rows.
      */
     onDocumentSettled: ((containerId: string, kind: DocKind) => Promise<void> | void) | undefined;
@@ -187,7 +187,7 @@ export class SyncHub {
                         header.change === "created" && typeof parentId === "string" ? parentId : containerId;
                     // The row itself, on the same terms — and in the same order — as the instance
                     // that made the change sends it locally: the row first, the nudge behind it
-                    // (ADR 0148). A plugin re-reads its copy when it is nudged, so a nudge that
+                    // (ADR 0103). A plugin re-reads its copy when it is nudged, so a nudge that
                     // arrives first is a plugin reading the state the change replaced.
                     //
                     // Started here rather than inside the fan-out below, so the event still reaches
@@ -702,7 +702,7 @@ export class SyncHub {
      * browser from mistaking the bytes for its own echo and skipping them.
      *
      * `assistantFor` names the person whose assistant wrote it, when one did, and is how a window
-     * knows it may take this edit back with Ctrl-Z (ADR 0204). It is the only thing the server does
+     * knows it may take this edit back with Ctrl-Z (ADR 0084). It is the only thing the server does
      * for undo and it is a label on a frame: nothing is stored, nothing is remembered between calls,
      * and a window that never asks is unaffected.
      */

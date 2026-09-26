@@ -60,7 +60,7 @@ const probe: ContainerTypeImpl = {
 };
 
 /**
- * The capture fixture (ADR 0060), and the smallest possible implementation of one.
+ * The capture fixture (ADR 0028), and the smallest possible implementation of one.
  *
  * `openCapture` on this type means a hit on a probe **inside** a nest opens the nest rather than
  * the probe, and the shell then hands the hit here to be shown in place. What "in place" means for a

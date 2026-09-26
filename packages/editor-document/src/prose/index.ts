@@ -1,7 +1,7 @@
 import "./prose.css";
 
 /**
- * The prose field, on its own entry point (ADR 0024).
+ * The prose field, on its own entry point (ADR 0021).
  *
  * Separate from the package index because its callers are not editors: the calendar and the
  * literature plugin want one document mounted in a form, and importing it through `.` would pull

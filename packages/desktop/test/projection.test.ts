@@ -12,7 +12,7 @@ import { Session } from "../src/session.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * What the projection keeps, and **how completely** (ADR 0061, as widened for the read path).
+ * What the projection keeps, and **how completely** (ADR 0041, as widened for the read path).
  *
  * The table used to hold seven columns because it only had to make a container findable. It answers
  * reads now, which turns a question that never mattered into the central one: a listing describes a
@@ -398,7 +398,7 @@ describe("the projection", () => {
     });
 
     /**
-     * **The rebuild's read of the cache yields too** (ADR 0189). Before a single statement, it unseals,
+     * **The rebuild's read of the cache yields too** (ADR 0041). Before a single statement, it unseals,
      * decompresses and parses every stored answer — synchronously, measured as one 1.09 s stall at
      * 24,000 containers — and on Windows 1.0.12 ran it on every launch. A turn taken mid-sweep shows
      * up as the loop having moved between the first read and the last.
@@ -458,7 +458,7 @@ describe("the projection", () => {
     });
 
     /**
-     * **A burst of forgets is a few statements, not five per container** (ADR 0185). The change feed
+     * **A burst of forgets is a few statements, not five per container** (ADR 0179). The change feed
      * reports a re-imported chat room as thousands of removals at once, and five queued deletes per
      * container froze the main process for seconds. Gathered, they must still all go — and a row
      * written again inside the same burst must survive it, as it did when each forget was its own

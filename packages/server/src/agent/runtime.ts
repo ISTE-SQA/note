@@ -39,7 +39,7 @@ import { ProviderError, type LlmMessage, type LlmProvider, type LlmToolCall, typ
  * What it never does is act on its own: a turn exists because somebody sent a message, and nothing
  * here runs on a timer.
  *
- * Since ADR 0049 the loop is also **resumable**. It does not own the turn: it is handed the state —
+ * Since ADR 0009 the loop is also **resumable**. It does not own the turn: it is handed the state —
  * the messages so far, the steps the timeline has been shown, the round it is on — advances it, and
  * asks its caller to write it down at every round boundary. A turn that stops on a person returns
  * `awaiting` rather than blocking, and the same call arrives again when the answer does. That is what
@@ -153,7 +153,7 @@ export interface TurnQuestion {
     risk: Risk;
     question: string;
     args: Record<string, unknown>;
-    /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+    /** Whether yes also covers what goes inside what this call makes (ADR 0035). */
     grantsContents: boolean;
 }
 
@@ -162,7 +162,7 @@ export type TurnOutcome =
     | { state: "error"; message: string }
     | { state: "awaiting"; question: TurnQuestion };
 
-/** Called at every round boundary. The turn's durable spine (ADR 0049) is written here and nowhere else. */
+/** Called at every round boundary. The turn's durable spine (ADR 0009) is written here and nowhere else. */
 export type TurnSave = (state: TurnState) => Promise<void>;
 
 /** The two out-of-band controls a running turn listens to. */
@@ -286,7 +286,7 @@ export class AgentRuntime {
         // (so the ninth fetch asks). A per-call context would reset both and mean neither — and both
         // are columns, so a turn that parks for an hour still knows them when it comes back.
         /*
-         * What the conversation has already made, from before this turn (ADR 0094).
+         * What the conversation has already made, from before this turn (ADR 0035).
          *
          * `state.created` is this turn's half and is all there used to be — which meant the set was
          * empty again at the start of every message, and "the folder you just approved" stopped
@@ -801,7 +801,7 @@ export class AgentRuntime {
                         question,
                         args,
                         // Said in the question, because this is the one answer that reaches past the
-                        // call it is about (ADR 0094).
+                        // call it is about (ADR 0035).
                         grantsContents: operation.creates === true
                     }
                 };
@@ -848,7 +848,7 @@ export class AgentRuntime {
 }
 
 /**
- * Whether this call happens entirely **inside what the person has already approved** (ADR 0094).
+ * Whether this call happens entirely **inside what the person has already approved** (ADR 0035).
  *
  * `own` is what the assistant has made in this conversation, and in ask mode nothing gets into it
  * without a yes: the call that made it was a `write`, so it asked, and only a yes let it run. So a

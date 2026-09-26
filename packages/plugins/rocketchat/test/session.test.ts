@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 /**
  * One sign-in per account, not one per gesture.
  *
- * ADR 0154 taught every REST call to wait out a 429, and it worked: in the production log that
+ * ADR 0069 taught every REST call to wait out a 429, and it worked: in the production log that
  * produced this file, not one refusal came from `chat.syncMessages`. All 31 came from
  * `/api/v1/login` — the one call that cannot go through `request`, because `request` begins by
  * awaiting it, and so the one call that was never behind the limiter.

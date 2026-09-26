@@ -3,14 +3,14 @@ import { containerArgsOf, scopeCheck, scopedOperations, type AgentScope } from "
 import { OperationRegistry, PullBudget, type Operation, type OperationContext } from "../src/agent/operations/index.js";
 
 /**
- * The bound an agent step runs inside (ADR 0055).
+ * The bound an agent step runs inside (ADR 0037).
  *
  * This is the security-critical half of the feature and it is tested here rather than through the
  * runner on purpose: what matters is the *decision*, and a decision is a pure function of an
  * operation, its arguments and a declared scope. Driving a model to produce a call that reaches
  * outside a folder in order to watch it be refused would be a slower test of a weaker claim.
  *
- * The claim being tested is the one ADR 0055 makes: the bound is enforced by **filtering and
+ * The claim being tested is the one ADR 0037 makes: the bound is enforced by **filtering and
  * checking**, not by asking. So every case below is either "was it offered" or "was the call
  * refused", and none of them involve a prompt.
  */
@@ -79,7 +79,7 @@ describe("which operations an agent step is offered", () => {
     });
 
     /**
-     * The one exemption (ADR 0093), and the reason it is narrow.
+     * The one exemption (ADR 0057), and the reason it is narrow.
      *
      * `read_skill` and `list_workflow_steps` answer about the *instance* — what steps exist, and how
      * to use them — and reach nothing of anybody's. Refusing them was the confinement rule doing

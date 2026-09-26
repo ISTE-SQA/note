@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
 /**
- * The instance's own settings (ADR 0065): read by everybody, written by an administrator.
+ * The instance's own settings (ADR 0062): read by everybody, written by an administrator.
  *
  * The asymmetry is the point. A policy that decides whether a search reaches somebody else's server
  * has to be **readable** by the shell that draws that search, or the panel can only find out by

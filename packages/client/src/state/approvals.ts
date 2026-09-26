@@ -7,12 +7,12 @@ import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 /**
  * What is waiting for a person to say yes (ADR 0035, ADR 0037).
  *
- * **The questions with no conversation to draw them in**, and since ADR 0091 that is all this is for.
+ * **The questions with no conversation to draw them in**, and since ADR 0035 that is all this is for.
  *
  * ADR 0035 gave every approval to the shell, on the argument that one is addressed to the *person*
  * rather than to a chat: the job behind it is blocked wherever they happen to be looking, and a
  * workflow raised one with no chat anywhere near it. Both halves were true and only one still is.
- * ADR 0091 stopped a graph's operate steps from asking — a step somebody drew, wired and switched on
+ * ADR 0035 stopped a graph's operate steps from asking — a step somebody drew, wired and switched on
  * is approved in advance — so what is left asking is a tool call in a turn somebody is watching, and
  * the chat plugin draws those on the turn's own rail, over the transcript that explains them
  * (`plugins/chat/src/lib/approvals.ts`).

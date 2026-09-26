@@ -18,7 +18,7 @@ import { loadChildPage } from "../lib/children";
  * which is right for a single click and was taken to mean a place could never be looked at. It can;
  * a folder is a thing you point at, and this is what is behind it.
  *
- * **The listing itself is `@note/ui`'s** (ADR 0026). The platform draws the same screen for a
+ * **The listing itself is `@note/ui`'s** (ADR 0004). The platform draws the same screen for a
  * structural container whose plugin has no view of its own — a wiki category, a calendar's month —
  * and one of the two was going to be a copy of the other. What is left here is the part that is
  * genuinely this plugin's: which door it reaches the platform through, and what a row opens.
@@ -78,7 +78,7 @@ function affectsThisDirectory(event: { containerId: string; parentId: string | n
 }
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
-    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
     if (event.change === "content") {
         return;
     }

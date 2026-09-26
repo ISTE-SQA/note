@@ -18,7 +18,7 @@ import type { SearchHit, SearchResponse } from "@note/protocol";
 import type { LocalDatabase } from "./database.js";
 
 /**
- * Searching what this machine has, when there is no server (ADR 0044, as amended by ADR 0061).
+ * Searching what this machine has, when there is no server (ADR 0041).
  *
  * The description that was true before, and still is: **"find it in what you have"**. The copy holds
  * the containers this account has looked at and the text of the documents this peer is a peer of, and
@@ -267,7 +267,7 @@ export class LocalSearch {
 
         /**
          * The text answer, and — only when there is none at all — what the reader might have meant
-         * (ADR 0067). The server's order, for the server's reason: a correction is a guess about
+         * (ADR 0066). The server's order, for the server's reason: a correction is a guess about
          * somebody's spelling, so it runs where the alternative is an empty list and nowhere else.
          */
         let rows = await attempt(strict(parsed));

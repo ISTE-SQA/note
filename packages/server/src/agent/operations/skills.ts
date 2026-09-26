@@ -2,7 +2,7 @@ import { allSkills, findSkill, nearestSkills } from "../skills/index.js";
 import type { Operation, OperationDeps } from "./registry.js";
 
 /**
- * Reading a page of instructions (ADR 0093).
+ * Reading a page of instructions (ADR 0057).
  *
  * One operation, not two. The list is already in the system message — a `list_skills` would spend a
  * round fetching something the model was handed before it was asked anything, which is the trade

@@ -5,7 +5,7 @@ import type { Outbox, OutboxItem } from "../store/outbox.js";
 import type { LocalStore } from "../store/store.js";
 
 /**
- * Sends what the outbox is holding, once there is somewhere to send it (ADR 0043).
+ * Sends what the outbox is holding, once there is somewhere to send it (ADR 0042).
  *
  * It runs in the main process, on a timer and on demand, and it is the only thing that ever drains
  * the queue — the window is not involved and does not have to be open. That is the point: somebody

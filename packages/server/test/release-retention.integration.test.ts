@@ -11,7 +11,7 @@ import pino from "pino";
 import { ReleaseService, releaseKey } from "../src/releases/service.js";
 
 /**
- * Only the newest installer per platform is kept (ADR 0181).
+ * Only the newest installer per platform is kept (ADR 0005).
  *
  * Against the real bucket, because the whole of what this does is delete objects out of one and a
  * double would prove only that the code calls a method. The development instance reached 5.06 GiB of

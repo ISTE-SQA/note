@@ -218,7 +218,7 @@ const file: ContainerTypeImpl = {
     },
 
     /**
-     * A picture is shown where it was embedded, in a mail, rather than attached below it (ADR 0165).
+     * A picture is shown where it was embedded, in a mail, rather than attached below it (ADR 0050).
      *
      * Only the raster types every mail client draws. An SVG is a document that can carry script and
      * half the clients refuse it; a PDF or a zip is not a picture. Those answer nothing and are

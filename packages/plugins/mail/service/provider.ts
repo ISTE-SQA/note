@@ -105,7 +105,7 @@ export interface OutgoingMail {
     markdown: string;
     /**
      * The HTML body, when the sender already has one — a draft whose tables and pictures were written
-     * into it (ADR 0165). The provider wraps it; omitted means it is rendered from `markdown`.
+     * into it (ADR 0025). The provider wraps it; omitted means it is rendered from `markdown`.
      */
     html?: string | undefined;
     /**
@@ -171,7 +171,7 @@ export interface FolderRead {
  * One `SEARCH ALL` — a few hundred kilobytes for a mailbox of a hundred thousand, and the only way to
  * page *backwards* through one exactly. Asked once at the start of a whole-history import and then
  * walked from the end, so the import costs one of these and a paced fetch per page rather than a
- * search per page (ADR 0070).
+ * search per page (ADR 0027).
  */
 export interface FolderUids {
     /** Ascending. Sparse: a uid is not an index, and mail is deleted. */
@@ -182,7 +182,7 @@ export interface FolderUids {
 /**
  * What the server says about the `\Seen` flag of the mail this mirror already holds.
  *
- * The inbound half of read state (ADR 0070). `seen` carries only what was asked about — or, where the
+ * The inbound half of read state (ADR 0027). `seen` carries only what was asked about — or, where the
  * server has `CONDSTORE`, only what has changed since `modseq`, which is the difference between one
  * cheap request per folder per pass and one that grows with the mailbox.
  */
@@ -212,7 +212,7 @@ export interface MailProvider {
      */
     fetchRecent(path: string, limit: number, cursor?: FolderCursor): Promise<FolderRead>;
     /**
-     * Every uid in a mailbox, for walking it backwards (ADR 0070).
+     * Every uid in a mailbox, for walking it backwards (ADR 0027).
      *
      * The one call in this interface that is deliberately unbounded, and it is bounded in what it
      * *costs*: uids are numbers, so the answer for a mailbox nobody could read in a lifetime is a few
@@ -229,7 +229,7 @@ export interface MailProvider {
      */
     fetchUids(path: string, uids: number[]): Promise<MailMessage[]>;
     /**
-     * The `\Seen` flags of mail this mirror already has (ADR 0070).
+     * The `\Seen` flags of mail this mirror already has (ADR 0027).
      *
      * `sinceModseq` is the mailbox's `HIGHESTMODSEQ` at the last pass. Where the server has
      * `CONDSTORE` the answer is only what has changed since — usually nothing, in one round trip that

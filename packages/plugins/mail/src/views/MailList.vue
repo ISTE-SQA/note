@@ -35,7 +35,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 /**
  * A folder, as the searchable list §7.6 asks for: one row per conversation, newest activity first.
  *
- * A row is a conversation, because that is what a folder holds (`mirror.ts`, ADR 0090). One line of
+ * A row is a conversation, because that is what a folder holds (`mirror.ts`, ADR 0027). One line of
  * who, what and when, whether the conversation is one mail or fifteen — the only difference the
  * reader sees is the count badge, which is the honest one: it appears exactly when there is more than
  * one message.
@@ -69,7 +69,7 @@ interface Row {
     /** The container this row is about: a conversation, or what a link in this folder points at. */
     container: Container;
     /**
-     * What a **reference** to this row points at — the conversation, not the message (ADR 0090).
+     * What a **reference** to this row points at — the conversation, not the message (ADR 0027).
      *
      * Dragging a mail into a project folder is a request to keep an eye on the exchange, and a
      * pointer at one message of it stops being that the moment somebody answers. It is the same
@@ -237,7 +237,7 @@ const scrollTop = props.ctx.view.ref(scope("scrollTop"), 0);
 /** How wide the list is with a conversation open beside it, in pixels — dragged by the separator. */
 const listWidth = props.ctx.view.ref("listWidth", 384);
 /**
- * A row somebody asked to see, written from **outside** this component (ADR 0060).
+ * A row somebody asked to see, written from **outside** this component (ADR 0028).
  *
  * A search hit under a mail account opens the client and is resolved to a folder and a row there; the
  * account view writes it here and switches the rail, and this list — which may be one it has only
@@ -423,7 +423,7 @@ async function describeLink(link: Container): Promise<Row | undefined> {
         //
         // Asked for with `maybeContainer`, because a link is the one row here that points *out* of
         // what the reader was given: a Drafts folder is full of links to conversations in other
-        // folders, and somebody who was shared the folder alone (ADR 0116) may read none of them.
+        // folders, and somebody who was shared the folder alone (ADR 0112) may read none of them.
         // The row is dropped either way; this drops it without a 404 in the console.
         //
         // The conversation is read beside it for one number: the row is drawn as the mail that
@@ -521,7 +521,7 @@ function describeMessage(container: Container): Row {
 /**
  * A conversation, summarised by its most recent message.
  *
- * **From the conversation's own `config` when it has one** (ADR 0090). Every mail is a thread now, so
+ * **From the conversation's own `config` when it has one** (ADR 0027). Every mail is a thread now, so
  * listing each one to find out who it is from would be a request per row — a hundred and one for a
  * hundred mails, which is exactly the cost the mirror stores a message's `preview` and `seen` to
  * avoid. The mirror keeps the same answer one level up as it files each mail.
@@ -694,7 +694,7 @@ async function fetchPage(cursor: string | undefined): Promise<{ rows: Row[]; aft
     const page = await props.ctx.containers.children(folderId.value, {
         limit: pageSize,
         // Newest first, as a mailbox is read — and the same order the local copy answers in, so the
-        // desktop app lists a folder from disk exactly as the platform would (ADR 0173).
+        // desktop app lists a folder from disk exactly as the platform would (ADR 0135).
         sort: "updated",
         dir: "desc",
         ...(needle ? { query: needle } : {}),
@@ -1380,7 +1380,7 @@ onMounted(() => {
             registerNavigator(props.ctx, {
                 reveal: revealHere,
                 /**
-                 * The mail on screen, then this folder (ADR 0113).
+                 * The mail on screen, then this folder (ADR 0059).
                  *
                  * The same two questions the account view asks, one level in and with no account above
                  * them: a folder opened from the tree is a pane whose subject *is* the mailbox.
@@ -1414,7 +1414,7 @@ onMounted(() => {
      * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
      *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
      *    about them and drew a row that stayed bold after it had been read.
-     * 2. **a row's own container**, renamed or re-summarised: which since ADR 0090 is how most of
+     * 2. **a row's own container**, renamed or re-summarised: which since ADR 0027 is how most of
      *    the first kind arrives as well, because the row a conversation draws is written on it.
      * 3. **anything else in the folder** — a mail arriving, a conversation deleted. Only then is the
      *    folder listed again.
@@ -1452,7 +1452,7 @@ onMounted(() => {
 
     const stop = props.ctx.containers.onChanged((event) => {
         // A row is drawn from containers, never from a mail's text, so a body arriving changes nothing
-        // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0219).
+        // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0135).
         if (event.change === "content") {
             return;
         }
@@ -1919,7 +1919,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
  * gets to living next to the markup it describes. What could not come along is the reach into
  * CodeMirror and the `[data-mode]` contract, which are about other components; those stay.
  *
- * **The grid is still CSS, and ADR 0026 is why.** Rewriting a named-area grid and its container query
+ * **The grid is still CSS, and ADR 0004 is why.** Rewriting a named-area grid and its container query
  * as utilities makes it worse, not better: `grid-template-areas` has no utility, and the states are
  * descendant rules whose Tailwind form would be four `group-data-*` variants competing for one
  * property — resolved by Tailwind's emission order, which is the trap `chip.ts` records.

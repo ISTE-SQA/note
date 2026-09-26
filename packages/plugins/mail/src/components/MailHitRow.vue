@@ -30,7 +30,7 @@ const props = defineProps<{
     hit: ContainerSearchHit;
     ctx: HitRowContext;
     /**
-     * Which account and which mailbox, already relative to where the reader is standing (ADR 0064).
+     * Which account and which mailbox, already relative to where the reader is standing (ADR 0059).
      * The shell works it out; this row picks the levels a person would say out loud.
      */
     location: HitLocation;
@@ -77,7 +77,7 @@ const info = computed<MessageInfo | undefined>(() => stored.value ?? senderOf(up
 const sender = computed(() => info.value?.fromName || info.value?.from || "");
 const when = computed(() => stored.value?.date || upstream.value?.at || "");
 /**
- * The mailbox this view is showing, which the shell cannot know (ADR 0064).
+ * The mailbox this view is showing, which the shell cannot know (ADR 0059).
  *
  * An account is **one container** holding every folder, so a panel attached to it is scoped to all of
  * them however little of that is on screen. `folder` is the key `MailAccount` keeps the open mailbox
@@ -91,9 +91,9 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 
 <template>
     <!--
-        A place **inside the mail on screen** (ADR 0113): the face, the sender, the mailbox and the date
+        A place **inside the mail on screen** (ADR 0059): the face, the sender, the mailbox and the date
         are all in the pane behind the panel, and drawing them again — five times, once per match in the
-        same message — is the panel answering a question nobody asked (ADR 0064). What is left is the
+        same message — is the panel answering a question nobody asked (ADR 0059). What is left is the
         words that matched, and, in a conversation with more than one message open, which of them this
         is; `findInMail` puts that in the title and leaves it empty when there is only one.
     -->
@@ -116,12 +116,12 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
         <span class="flex min-w-0 flex-1 flex-col gap-[0.05rem]">
             <!--
                 Who, and where — and "where" shrinks to nothing as the reader gets closer to it
-                (ADR 0064): "Personal / INBOX" in the palette, "INBOX" in the account, nothing inside
+                (ADR 0059): "Personal / INBOX" in the palette, "INBOX" in the account, nothing inside
                 the folder itself. The date goes to the far edge, where a mail client puts it.
             -->
             <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
                 <MarkedText v-if="sender" :text="markWords(sender, words)" class="truncate font-semibold" />
-                <!-- Which account and which mailbox is the line's first thing to go (ADR 0064): it is
+                <!-- Which account and which mailbox is the line's first thing to go (ADR 0059): it is
                      context beside a name that is the answer, so it ellipses rather than pushing the
                      sender out of the panel. -->
                 <MarkedText

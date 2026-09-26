@@ -17,7 +17,7 @@ import type { WorkflowPort, WorkflowPortType } from "@note/protocol";
 /**
  * Properties whose name means "a container", whatever their JSON Schema type says.
  *
- * Exported since ADR 0055, because it decides two things that must agree: which port the editor draws
+ * Exported since ADR 0037, because it decides two things that must agree: which port the editor draws
  * as a container, and which argument the agent node's confinement checks. Two copies of this set
  * would be a canvas that types a port one way and a gate that confines a different one — and the
  * disagreement would only ever surface as a write landing outside the folder somebody confined it to.
@@ -134,7 +134,7 @@ export const donePort: WorkflowPort = {
 };
 
 /**
- * The port a model step fires **instead of** its others when it has failed for good (ADR 0166).
+ * The port a model step fires **instead of** its others when it has failed for good (ADR 0149).
  *
  * A model is the one step whose failure is ordinary rather than a bug — a deployment loading, a
  * gateway busy — and before this a failed model step ended the run, so "notify me about this mail

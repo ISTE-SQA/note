@@ -29,7 +29,7 @@ import type { Logger } from "../logger.js";
  *   and has no reason to offer anybody the week of typing on its disk. {@link unsent} is that reason:
  *   a document with local operations the server has never acknowledged says so, durably, until a
  *   reconcile proves otherwise.
- * - **A local write is not always an `apply`.** Structural changes offline (ADR 0046) mutate a tree
+ * - **A local write is not always an `apply`.** Structural changes offline (ADR 0042) mutate a tree
  *   document in place, and did so through {@link open} — which this class never hears about, so the
  *   change was neither saved nor marked. {@link edit} is the door for those.
  */
@@ -40,14 +40,14 @@ const snapshotAfterUpdates = 25;
 const snapshotAfterMs = 5_000;
 
 /**
- * How many documents stay in memory (ADR 0183).
+ * How many documents stay in memory (ADR 0041).
  *
  * {@link LocalDocuments.entries} is a cache — every entry is rebuilt from the store's snapshot and
  * the log behind it — but for a long time it was a cache that never dropped anything, so it held
  * every document this process had ever touched. The first copy touches all of them: `backfill`
  * applies a snapshot per container, and the projection opens every content document to index its
  * text. Memory therefore tracked the size of the instance rather than what anybody was reading,
- * which is the same complaint ADR 0182 answered for the database.
+ * which is the same complaint ADR 0041 answered for the database.
  *
  * Measured on this machine with `loro-crdt` as installed, resident bytes per document held: 7.6 KB
  * empty, 11.6 KB for a chat message, 33 KB for a five-kilobyte note, 120 KB for a thirty-kilobyte
@@ -102,7 +102,7 @@ export function beyond(doc: LoroDoc, base: VersionVector): boolean {
  * memory stays. Measured on this machine, 4,000 documents of 2 KB opened, read and dropped one at a
  * time: 22 KB apiece resident for the life of the process with the handle left to the collector,
  * and nothing measurable with it freed. That is the difference between a bounded cache and a cache
- * that bounds nothing, which is how this was found (ADR 0183).
+ * that bounds nothing, which is how this was found (ADR 0041).
  */
 function free<H extends { free: () => void }, T>(handle: H, use: (handle: H) => T): T {
     try {
@@ -144,7 +144,7 @@ export class LocalDocuments {
     private readonly entries = new Map<string, Entry>();
     /**
      * Told whenever a container's **text** actually moves, so the offline index can read it again
-     * (ADR 0061).
+     * (ADR 0041).
      *
      * `content` only: the tree document describes the hierarchy and holds no indexed text, which is
      * the same filter the server's indexer applies to its own settle hook. And only when something
@@ -156,7 +156,7 @@ export class LocalDocuments {
      * Told when this process changes a document **itself**, with the bytes to send.
      *
      * A window's update arrives at the gateway, which applies it and forwards it in the same breath.
-     * A structural change (ADR 0046) has no such carrier: it is made here, in the main process, by
+     * A structural change (ADR 0042) has no such carrier: it is made here, in the main process, by
      * code that has never heard of a socket — so the only thing that ever put a move or a trashing on
      * the wire was the reconcile that follows a *subscribe*, and the only thing that subscribes is a
      * reconnection.
@@ -179,7 +179,7 @@ export class LocalDocuments {
      * Hears every change to a content document on this machine, whoever made it.
      *
      * Two listeners: the projection, which re-indexes the text, and the gateway, which tells the
-     * windows that a document they may be drawing the text of has changed (ADR 0219).
+     * windows that a document they may be drawing the text of has changed (ADR 0135).
      */
     onChanged(watcher: (containerId: string) => void): () => void {
         this.watchers.add(watcher);
@@ -200,7 +200,7 @@ export class LocalDocuments {
     /**
      * The document, loaded from the store the first time it is asked for.
      *
-     * **Good until the next call into this class.** Since ADR 0183 the cache evicts, and eviction
+     * **Good until the next call into this class.** Since ADR 0041 the cache evicts, and eviction
      * frees the WebAssembly object behind the document — so a caller that keeps one across another
      * `documents.*` call is holding something that may have been freed under it. Read what is wanted
      * and let go; {@link edit} is the door for changing one.
@@ -250,7 +250,7 @@ export class LocalDocuments {
     /**
      * Changes a document in place, here, and records that it happened.
      *
-     * The structural writes (ADR 0046) are the callers: a move and a trashing are a mutation of a
+     * The structural writes (ADR 0042) are the callers: a move and a trashing are a mutation of a
      * tree document rather than bytes arriving from anywhere. They used to reach for {@link open} and
      * commit on the document directly, which this class never heard about — so the change was not
      * written down, was not offered to the server, and did not survive `flush()` on quit, because
@@ -353,7 +353,7 @@ export class LocalDocuments {
      * are built by windows subscribing, so after a relaunch it watches nothing — and a week of
      * offline typing sat in the copy until somebody happened to open that document again. A tree
      * document was worse, because no window ever subscribes to one: a move or a deletion made offline
-     * (ADR 0046 writes both to the tree document and queues neither) had no way back to the server
+     * (ADR 0042 writes both to the tree document and queues neither) had no way back to the server
      * across a restart at all.
      *
      * Read from the store rather than from memory, because the process that made the marks is gone.

@@ -3,7 +3,7 @@ import { Bell, CircleAlert, File as FileIcon, Workflow } from "@lucide/vue";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * What a notification row is drawn with (ADR 0099).
+ * What a notification row is drawn with (ADR 0053).
  *
  * Three questions, and each of them was a decision rather than a default: what a notification with no
  * icon gets, what one with an icon nobody has heard of gets, and whether "the emitter asked for

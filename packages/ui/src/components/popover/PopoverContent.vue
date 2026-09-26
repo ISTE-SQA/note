@@ -12,7 +12,7 @@ defineOptions({ inheritAttrs: false });
 
 const props = defineProps<{ collisionBoundary?: PopoverContentProps["collisionBoundary"] }>();
 
-/** Where the platform portals this plugin's popups (ADR 0026), which is inside the pane's root. */
+/** Where the platform portals this plugin's popups (ADR 0004), which is inside the pane's root. */
 const config = injectConfigProviderContext(null);
 const boundary = computed(() => props.collisionBoundary ?? paneBoundary(config?.teleportTo?.value));
 </script>

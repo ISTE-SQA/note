@@ -156,7 +156,7 @@ RUN set -eu; \
 # No `--include-workspace-root`: the root package.json has no runtime dependencies at all, only dev
 # ones, so including it adds Playwright and the lint toolchain and nothing that runs.
 #
-# This only prunes what it does because of ADR 0038: a package whose output is a bundle declares no
+# This only prunes what it does because of ADR 0004: a package whose output is a bundle declares no
 # runtime dependencies, so vue, reka-ui, `@note/ui` and Excalidraw's React tree are devDependencies
 # everywhere they appear. The mail service's tree went from 270 MB to 62 MB that way.
 #

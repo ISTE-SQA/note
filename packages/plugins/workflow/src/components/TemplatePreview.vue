@@ -41,7 +41,7 @@ const shown = 6;
 const inputs = computed(() => props.template.inputs.filter((port) => port.type !== "control"));
 const outputs = computed(() => props.template.outputs.filter((port) => port.type !== "control"));
 
-/** The same words the card uses, for the same reason — see `WorkflowNodeCard` (ADR 0091). */
+/** The same words the card uses, for the same reason — see `WorkflowNodeCard` (ADR 0035). */
 const riskLabel = computed(() => {
     if (props.template.kind === "ask") {
         return "asks the owner";

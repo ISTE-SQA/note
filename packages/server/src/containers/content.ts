@@ -32,7 +32,7 @@ export interface ContentWriterDeps {
  * Who is writing, for the frame that carries the result to the windows watching the document.
  *
  * The one case that has an answer is the assistant: a window may take back an edit the assistant made
- * into a document it has open, and it may take back only that (ADR 0204). A plugin service mirroring a
+ * into a document it has open, and it may take back only that (ADR 0084). A plugin service mirroring a
  * mail message passes nothing, which is what every other write here is.
  */
 export interface WriteBy {

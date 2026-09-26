@@ -61,7 +61,7 @@ contextBridge.exposeInMainWorld("note", {
     offline: (policy) => ipcRenderer.invoke("note:offline", policy),
 
     /**
-     * What is waiting to be sent, and what to do about it (ADR 0043).
+     * What is waiting to be sent, and what to do about it (ADR 0042).
      *
      * Called with nothing it lists the queue; with `{action:"send"}` it tries now; with
      * `{action:"retry"|"discard", id}` it acts on one item.
@@ -101,7 +101,7 @@ contextBridge.exposeInMainWorld("note", {
     },
 
     /**
-     * Says something through the operating system's notifications (ADR 0151).
+     * Says something through the operating system's notifications (ADR 0053).
      *
      * The page decides whether anything should be said — it holds the row and knows whether somebody
      * is already looking at the centre — and this is the hop it cannot make itself: a toast that
@@ -121,7 +121,7 @@ contextBridge.exposeInMainWorld("note", {
     onNotificationActivated: (listener) => {
         const wrapped = (_event, id) => listener(String(id ?? ""));
         ipcRenderer.on("note:notification-activated", wrapped);
-        // Says it is listening, and is handed a click that came before it was (ADR 0214): the one
+        // Says it is listening, and is handed a click that came before it was (ADR 0210): the one
         // that started the app, or one made while this window was loading.
         void ipcRenderer
             .invoke("note:notification-subscribe")
@@ -139,7 +139,7 @@ contextBridge.exposeInMainWorld("note", {
 
     /**
      * Takes toasts back by id, or every one for `null`: read or dismissed, here or on another device
-     * (ADR 0214). Feature-detected by the shell.
+     * (ADR 0210). Feature-detected by the shell.
      */
     closeNotifications: (ids) => ipcRenderer.invoke("note:notify-close", Array.isArray(ids) ? ids : null),
 

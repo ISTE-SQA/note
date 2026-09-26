@@ -3,7 +3,7 @@ import { mayGrow, pendingIn, settle } from "../src/lib/settle.js";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * What keeps a new message hidden (ADR 0186). jsdom lays nothing out, so heights are all zero and
+ * What keeps a new message hidden (ADR 0179). jsdom lays nothing out, so heights are all zero and
  * what is under test is the evidence: what counts as still loading, and that the wait is bounded.
  */
 

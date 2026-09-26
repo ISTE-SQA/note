@@ -12,7 +12,7 @@ import { missingCredential, readSettings, type ChatAccountSettings, type ChatMes
  * mirror understands: "this room changed, go and read it", "this person's status changed" and "you
  * were disconnected, reconcile".
  *
- * **A message frame is written at once** (ADR 0207). It carries the message, so the mirror stores it
+ * **A message frame is written at once** (ADR 0069). It carries the message, so the mirror stores it
  * without asking RocketChat for it and without waiting: the frame is parsed by the same reader a REST
  * answer is, and written by the same loop.
  *
@@ -37,7 +37,7 @@ export interface RealtimeDeps {
      * whether RocketChat has to be asked what, because no message frame explained it.
      */
     onRoom: (serverId: string, roomId: string, hints: RoomHints, read: boolean) => Promise<void>;
-    /** Messages a frame carried whole, to be written as they are (ADR 0207). */
+    /** Messages a frame carried whole, to be written as they are (ADR 0069). */
     onMessages: (serverId: string, roomId: string, messages: ChatMessage[]) => Promise<void>;
     /** Reconcile a whole server: the first connection, and every reconnection after a gap. */
     onResumed: (serverId: string) => Promise<void>;

@@ -4,7 +4,7 @@ import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
 /**
- * What is waiting to be done (ADR 0043, extended by ADR 0046).
+ * What is waiting to be done (ADR 0042).
  *
  * It began as an outbox for **sends** — a mail written on a train — and is now a queue of *calls*,
  * because the same machinery answers the other half of working offline: a container created,

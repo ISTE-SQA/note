@@ -31,7 +31,7 @@ export interface DraftFields {
 }
 
 /**
- * A draft that has been sent and is not yet a message (ADR 0190).
+ * A draft that has been sent and is not yet a message (ADR 0025).
  *
  * Written on the draft rather than held in a window, so every window of this person draws the same
  * row, and a window opened later — or the one reopened after the laptop was shut mid-send — finds it.
@@ -39,7 +39,7 @@ export interface DraftFields {
 export interface DraftSending {
     /** When Send was pressed. The row's time, and what "this has been sending for too long" is measured from. */
     at: string;
-    /** `queued` is the desktop app holding it until there is a network (ADR 0043). */
+    /** `queued` is the desktop app holding it until there is a network (ADR 0042). */
     state: "sending" | "queued" | "failed";
     error?: string;
     /** The failure was the network going, so coming back is the moment to try again. */

@@ -54,7 +54,7 @@ export interface UpstreamSearchDeps {
     containers: ContainerService;
     plugins: PluginRegistry;
     /**
-     * Whether this instance permits reaching out at all (ADR 0065). Asked on every call, not held.
+     * Whether this instance permits reaching out at all (ADR 0062). Asked on every call, not held.
      *
      * A function rather than a boolean so the switch can be turned off and *be* off, without a
      * restart and without this file knowing where the answer is stored.
@@ -79,7 +79,7 @@ export class UpstreamSearchService {
         query: { q: string; limit: number }
     ): Promise<{ hits: UpstreamHit[]; truncated: boolean }> {
         /**
-         * **The instance's own answer, before anybody's permission** (ADR 0065).
+         * **The instance's own answer, before anybody's permission** (ADR 0062).
          *
          * Deliberately ahead of `reachable`: whether this deployment talks to other people's servers
          * is not a fact about this container or this caller, and a refusal that depended on either

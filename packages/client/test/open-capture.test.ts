@@ -5,8 +5,8 @@ import type { ContainerContext } from "@note/plugin-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * What an open lands on when an ancestor captures it (ADR 0087), and the two things that are not
- * captured (ADR 0157): a file, and a container the open came from inside of.
+ * What an open lands on when an ancestor captures it (ADR 0028), and the two things that are not
+ * captured (ADR 0028): a file, and a container the open came from inside of.
  *
  * The layout is mocked, so "what opened" is the first argument of `openInLayout` — the one tab the
  * reader ends up looking at.

@@ -52,7 +52,7 @@ describe("the drafts folder", () => {
     });
 
     it("marks the conversation as having a reply waiting, and unmarks it", async () => {
-        // The row a folder draws comes from the conversation's own summary (ADR 0090), and this
+        // The row a folder draws comes from the conversation's own summary (ADR 0027), and this
         // handler is the one place that sees a draft appear or go — including the agent's.
         const platform = fakePlatform();
         const { inbox } = accountWithFolder(platform);

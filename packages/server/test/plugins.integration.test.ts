@@ -273,7 +273,7 @@ describe("installing", () => {
     });
 
     /**
-     * ADR 0152: nobody writes a version. A manifest built by something that did not stamp one is named
+     * ADR 0102: nobody writes a version. A manifest built by something that did not stamp one is named
      * by a digest of itself, which moves whenever an entry's content hash does.
      */
     it("names a build that wrote no version by what it is, and renames it when it is rebuilt", async () => {
@@ -479,7 +479,7 @@ describe("the runtime view", () => {
             .select()
             .from(plugins)
             .where(sql`${plugins.id} = ${pluginId}`);
-        // In milliseconds: two adoptions inside one second must not announce one number (ADR 0152).
+        // In milliseconds: two adoptions inside one second must not announce one number (ADR 0102).
         expect(version).toBe(row!.updatedAt.getTime());
 
         // And it moves when the registry does.
@@ -491,7 +491,7 @@ describe("the runtime view", () => {
 
 /**
  * What each bundle is made of, which is the question a cache asks *instead of* asking about its
- * files one at a time (ADR 0131).
+ * files one at a time (ADR 0102).
  */
 describe("the bundle listing", () => {
     it("answers a member, and names no files until it is asked to", async () => {

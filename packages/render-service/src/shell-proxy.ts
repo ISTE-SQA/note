@@ -11,7 +11,7 @@ import type { Duplex } from "node:stream";
 import type { Logger } from "./logger.js";
 
 /**
- * The export page's origin, on loopback, inside this process (ADR 0161).
+ * The export page's origin, on loopback, inside this process (ADR 0006).
  *
  * The platform names the page to load as `PUBLIC_ORIGIN/export/:id`, which is the address a person's
  * browser uses. A pod is not a person's browser: on an instance served under a hosts-file name and a

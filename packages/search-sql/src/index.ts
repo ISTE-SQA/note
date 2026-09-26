@@ -1,10 +1,10 @@
 /**
- * The parts of full-text search that **two Postgres databases must agree on** (ADR 0061).
+ * The parts of full-text search that **two Postgres databases must agree on** (ADR 0041).
  *
  * There are two now. The platform's is Postgres behind an ACL join (D6); the desktop app's is PGlite
  * — Postgres compiled to WebAssembly — holding a projection of what the server has already told this
  * machine. That second one exists so that search survives a launch and can be scoped to a subtree
- * offline, which [ADR 0044](../../docs/adr/0044-offline-search-is-over-what-you-have.md) could not do
+ * offline, which [ADR 0041](../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) could not do
  * over a sealed cache of responses.
  *
  * Two Postgres instances answering the same question is a piece of luck: `tsvector`,
@@ -19,7 +19,7 @@
  * plausible results that are simply not the platform's — no error, no failing test, just a desktop
  * app that ranks things differently from the web and a user who cannot say why.
  *
- * Not here: the queries themselves. ADR 0061 said "the search SQL is extracted so the server and the
+ * Not here: the queries themselves. ADR 0041 said "the search SQL is extracted so the server and the
  * desktop share one source", and building one query for both turned out to be the wrong shape for
  * either. The server scans in rounds because the ACL filter removes rows after ranking, so it must
  * over-fetch and go again; the desktop has one user, no ACL and nothing to filter, so it asks once.
@@ -318,7 +318,7 @@ export function snippetSql(escapedBody: string, queryColumn: string, hasWords: b
  * says at the moment the reader has stopped typing and started reading.
  *
  * Shared because it decides **which words have to match exactly**, and two databases disagreeing about
- * that is precisely the silent divergence this module exists to prevent (ADR 0061). The SQL each side
+ * that is precisely the silent divergence this module exists to prevent (ADR 0041). The SQL each side
  * builds from it is three lines and structurally obvious; this is the part that is neither.
  */
 export interface SearchWords {

@@ -89,12 +89,12 @@ function fakePlatform() {
         },
         async getSecrets() {
             // Both, because which one is used is the account's `auth` setting and not the platform's
-            // business — a server holds whatever it was configured with (ADR 0033).
+            // business — a server holds whatever it was configured with (ADR 0010).
             return { password: "secret", token: "pat-123" };
         },
         async createContainer(input: Record<string, unknown>) {
             const made = make(input);
-            // The text a create carries is written before the container is announced (ADR 0207);
+            // The text a create carries is written before the container is announced (ADR 0069);
             // an empty one writes nothing, as on the platform.
             if (typeof input.content === "string" && input.content.length > 0) {
                 content.set(made.id, input.content);
@@ -135,7 +135,7 @@ function fakePlatform() {
         },
         async discardChildren(parentId: string, types: string[]) {
             // The subtree, whole — a message's uploads go with it, and they are another plugin's type
-            // rather than one this service could name (ADR 0177).
+            // rather than one this service could name (ADR 0176).
             const doomed: string[] = [];
             const descend = (id: string): void => {
                 for (const child of containers.values()) {
@@ -833,7 +833,7 @@ describe("mirroring a chat server", () => {
     });
 
     /**
-     * A server that signs in with a personal access token (ADR 0033).
+     * A server that signs in with a personal access token (ADR 0010).
      *
      * It has no `username` in its config — the dialog does not draw the box for this method — and the
      * mirror used to read exactly that field to decide whether the account was configured at all. So
@@ -991,7 +991,7 @@ describe("mirroring a chat server", () => {
     });
 
     /**
-     * ADR 0177, and the whole of it in one assertion.
+     * ADR 0176, and the whole of it in one assertion.
      *
      * A container is appended after its siblings and cannot be given a position, so the only thing
      * that can make a room's tree order its chronological order is the order the writes go in. The
@@ -1089,7 +1089,7 @@ describe("mirroring a chat server", () => {
     });
 
     /**
-     * ADR 0154. A 429 in one room used to end the pass there, so every room listed after it kept the
+     * ADR 0069. A 429 in one room used to end the pass there, so every room listed after it kept the
      * `lastAt` it had — and the rail, which sorts by it, stayed wrong for as long as the limit bit.
      */
     it("reads the rest of the rooms, and moves every room's last message, when one room refuses", async () => {
@@ -1427,7 +1427,7 @@ describe("fetching a whole room", () => {
         expect(before).toHaveLength(2);
     });
 
-    it("says how far it has got, reading and then writing (ADR 0185)", async () => {
+    it("says how far it has got, reading and then writing (ADR 0179)", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source } = fakeSource(longRoom(120));
@@ -1535,7 +1535,7 @@ describe("fetching a whole room", () => {
     });
 
     /**
-     * ADR 0207: a message frame carries the message, so the mirror writes it without asking RocketChat
+     * ADR 0069: a message frame carries the message, so the mirror writes it without asking RocketChat
      * for it — and leaves the room's mark alone, because a socket cannot promise it saw everything.
      */
     it("writes a message the socket carried without asking RocketChat, and leaves the mark", async () => {
@@ -1660,7 +1660,7 @@ describe("fetching a whole room", () => {
             "Mine",
             "Ben's"
         ]);
-        // `direct` rides on both of them, and a channel is where it is false (ADR 0180).
+        // `direct` rides on both of them, and a channel is where it is false (ADR 0057).
         expect(platform.triggers.map((entry) => [entry.triggerId, entry.payload.from, entry.payload.direct])).toEqual([
             ["rocketchat.reaction", "chris", false],
             ["rocketchat.message", "ben", false]
@@ -1694,7 +1694,7 @@ describe("fetching a whole room", () => {
         await mirror.syncOneRoom(server.id, "GENERAL");
 
         // Not stored either: written now it would be appended, and tree order is the transcript's order
-        // (ADR 0178) — the renamed person's message from July drawn as the newest thing in the room.
+        // (ADR 0069) — the renamed person's message from July drawn as the newest thing in the room.
         expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual([
             "Morning",
             "Said and corrected",
@@ -1704,7 +1704,7 @@ describe("fetching a whole room", () => {
     });
 
     /**
-     * ADR 0180: the one fact a notification about a chat message is built wrong without.
+     * ADR 0057: the one fact a notification about a chat message is built wrong without.
      *
      * A graph asked "is there one other person here" could previously only guess — by reading the
      * path of the message it was handed and looking for a folder called "Direct messages", which is a
@@ -1800,7 +1800,7 @@ describe("fetching a whole room", () => {
 });
 
 /**
- * A message sent from Note shows what was written, not what RocketChat was sent (ADR 0190).
+ * A message sent from Note shows what was written, not what RocketChat was sent (ADR 0025).
  *
  * The service does the adopting — it writes `written`, `sent` and `alsoMessageIds` onto the container
  * the mirror made, moves the draft's table under it and removes the pictures — and these tests start
@@ -1940,7 +1940,7 @@ const titles = (platform: ReturnType<typeof fakePlatform>, parentId?: string): s
         .map((entry) => entry.title);
 
 /**
- * ADR 0191: messages arrived minutes late because a socket's event queued behind slow work for the
+ * ADR 0069: messages arrived minutes late because a socket's event queued behind slow work for the
  * same account. Each test holds one kind of slow work still with a gate, delivers a message over the
  * "socket", and checks it is stored before the gate opens.
  */
@@ -2072,7 +2072,7 @@ describe("what an incoming message waits behind", () => {
     });
 
     /**
-     * The same, arriving off the socket (ADR 0207) — which stores the message without moving the room's
+     * The same, arriving off the socket (ADR 0069) — which stores the message without moving the room's
      * mark, so the mark alone could not tell the import it had missed something, and the import's
      * discard took the message away. Found by measuring against a real RocketChat.
      */

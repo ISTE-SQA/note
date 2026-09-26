@@ -55,7 +55,7 @@ const port = Number(process.env.MAIL_SERVICE_PORT ?? 4311);
 /** How often every account is re-read. IMAP IDLE would be better and is carried forward. */
 const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
 /**
- * The gap between pages of a whole-history import (ADR 0070).
+ * The gap between pages of a whole-history import (ADR 0027).
  *
  * A page is twenty-five mails *with their bodies and attachments*, which is an order of magnitude
  * heavier than a page of chat, so this is longer than the chat mirror's second and a half. Two
@@ -79,7 +79,7 @@ if (!token) {
     process.exit(1);
 }
 
-/** The three iMIP methods this service will put on a part. Anything else is a request (ADR 0071). */
+/** The three iMIP methods this service will put on a part. Anything else is a request (ADR 0029). */
 function methodOf(value: unknown): "REQUEST" | "REPLY" | "CANCEL" {
     const upper = typeof value === "string" ? value.toUpperCase() : "";
     return upper === "REPLY" || upper === "CANCEL" ? upper : "REQUEST";
@@ -88,7 +88,7 @@ function methodOf(value: unknown): "REQUEST" | "REPLY" | "CANCEL" {
 /** One mirror for the process: it holds the per-account lock that keeps two passes from overlapping. */
 let mirror: MailMirror | undefined;
 
-/** Whole-history imports in flight, one per account, paced and cancellable (ADR 0070). */
+/** Whole-history imports in flight, one per account, paced and cancellable (ADR 0027). */
 const imports = new BulkJobs({ paceMs: importPaceMs });
 
 /**
@@ -164,11 +164,11 @@ class RefusedAttachment extends Error {}
  *
  * Two ways to be allowed, and a file needs one of them:
  *
- * - **They own it.** Ownership follows the tree (ADR 0116), so this covers the whole of their own
+ * - **They own it.** Ownership follows the tree (ADR 0112), so this covers the whole of their own
  *   space — which is what a forward out of one of their accounts through another one is.
  * - **It is inside the account being sent from.** Whoever may act on that account may read what is
  *   underneath it, and the platform established that at `edit` before it forwarded this call. This
- *   is the shared-account case (ADR 0117), where the files belong to the person who shared it.
+ *   is the shared-account case (ADR 0112), where the files belong to the person who shared it.
  *
  * A parent that cannot be read ends the walk as a refusal rather than an error: the question is
  * whether this file is demonstrably reachable, and an unreadable ancestor does not demonstrate it.
@@ -278,7 +278,7 @@ async function moveMail(envelope: PluginRpcEnvelope, to: "trash" | "junk" | "inb
     const fallback = configOf(folder).path;
     mirror ??= new MailMirror({ client: service.client, logger });
     // Who asked, beside whose account it ran on: every one of these runs on the owner's credential,
-    // and on a shared account (ADR 0117) the upstream server's own log names only the owner.
+    // and on a shared account (ADR 0112) the upstream server's own log names only the owner.
     logger.info(`moving ${messages.length} mail(s) in ${account.title} to ${to}`, {
         accountId: account.id,
         userId: envelope.userId
@@ -468,7 +468,7 @@ async function unmakeDraft(draftId: unknown, account: Container, provider: ImapM
  * exact match rather than a guess at a subject. What it is *for* is the guest list on an event: a row
  * that says an invitation went at 09:12 should open the invitation, not merely assert it.
  *
- * Two levels: the conversation the copy was filed into (ADR 0090), and the folder itself for a mail
+ * Two levels: the conversation the copy was filed into (ADR 0027), and the folder itself for a mail
  * mirrored before that and not yet repaired. Bounded, because the mirror keeps a window of a folder's
  * history and not the whole of it — past that, "not found" is the truthful answer and costs a link,
  * never the send.
@@ -674,7 +674,7 @@ const rpc = serveRpc({
                 references?: string[];
                 /** File containers to send along — what a forward carries. */
                 attachmentIds?: string[];
-                /** The body as HTML, with tables and pictures written in (ADR 0165). */
+                /** The body as HTML, with tables and pictures written in (ADR 0025). */
                 html?: string;
                 /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
                 inline?: { id?: unknown; cid?: unknown }[];
@@ -1056,7 +1056,7 @@ const rpc = serveRpc({
                     touched.add(message.parentId);
                 }
             }
-            // The row each conversation draws goes with it (ADR 0090): a folder listing reads
+            // The row each conversation draws goes with it (ADR 0027): a folder listing reads
             // `summary.unread` rather than counting, so a thread whose last unread mail has just been
             // read here would otherwise stay bold in the list beside it.
             for (const threadId of touched) {
@@ -1079,7 +1079,7 @@ const rpc = serveRpc({
         },
 
         /**
-         * "Import everything", on an account or on one of its folders (ADR 0070).
+         * "Import everything", on an account or on one of its folders (ADR 0027).
          *
          * Answered straight away: the import outlives the request, and what the person watches is
          * their mail arriving. It walks backwards from what is already here, a page every couple of
@@ -1153,7 +1153,7 @@ const rpc = serveRpc({
 
         /**
          * Delete: to Trash, or for good when it is already there (ADR 0164) — and for good only when the
-         * person asking owns the account (ADR 0196).
+         * person asking owns the account (ADR 0164).
          */
         trash: (envelope: PluginRpcEnvelope) => moveMail(envelope, "trash"),
         /** Junk: into the account's Junk folder. */
@@ -1161,7 +1161,7 @@ const rpc = serveRpc({
         /** Not junk: out of Junk, back to the Inbox. */
         notJunk: (envelope: PluginRpcEnvelope) => moveMail(envelope, "inbox"),
 
-        /** Empty Trash, or Junk: everything in it deleted from the server for good (ADR 0164); the owner's alone (ADR 0196). */
+        /** Empty Trash, or Junk: everything in it deleted from the server for good; the owner's alone (ADR 0164). */
         emptyFolder: async (envelope: PluginRpcEnvelope) => {
             const folder = await service.client.getContainer(envelope.containerId);
             if (folder.type !== "mail-folder") {
@@ -1182,7 +1182,7 @@ await rpc.listening;
 logger.info(`listening for platform calls on ${port}`);
 
 /**
- * Starts the whole-history import for one account, unless one is already running (ADR 0070).
+ * Starts the whole-history import for one account, unless one is already running (ADR 0027).
  *
  * The same function behind the menu item and behind the automatic pass, so an account with the
  * setting on and an account somebody asked about are doing exactly the same thing — and asking for
@@ -1210,7 +1210,7 @@ function startImport(account: Container): void {
 }
 
 /**
- * Whether this account wants its whole history here (ADR 0070).
+ * Whether this account wants its whole history here (ADR 0027).
  *
  * On by default, which is the one place this plugin departs from "nothing bulk-loads": the mirror
  * still *polls* a window and no more, and the import is a separate, paced, resumable walk that a

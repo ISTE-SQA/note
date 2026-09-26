@@ -4,7 +4,7 @@ import type { Connection } from "./gateway.js";
 import type { Logger } from "../logger.js";
 
 /**
- * How a push paces itself against one socket (ADR 0137).
+ * How a push paces itself against one socket (ADR 0103).
  *
  * Shared by the container push and the blob push, which is not tidiness: they run on the **same
  * socket**, at the same time, and a copy is only as considerate as its least considerate half. Two

@@ -59,7 +59,7 @@ export const manifest = {
             requiresConfiguration: false,
             // A file is a thing: bytes with a preview, not somewhere to put containers.
             structural: false,
-            // Exported as itself, a file *is* its upload (ADR 0171): the platform answers with the blob
+            // Exported as itself, a file *is* its upload (ADR 0006): the platform answers with the blob
             // `config.blobId` names — no browser, no copy. Any other format is a render, as before.
             exports: [{ from: "blob", configKey: "blobId" }],
             capabilities: [

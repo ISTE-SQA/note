@@ -28,7 +28,7 @@ const props = defineProps<{
     hit: ContainerSearchHit;
     ctx: HitRowContext;
     /**
-     * Which calendar, already relative to where the reader is standing (ADR 0064). The shell works it
+     * Which calendar, already relative to where the reader is standing (ADR 0059). The shell works it
      * out; this row drops the year and the month, which are filing rather than a place.
      */
     location: HitLocation;
@@ -114,7 +114,7 @@ const place = computed(() => calendarOfHit(props.location));
         <span class="flex min-w-0 flex-1 flex-col gap-[0.05rem]">
             <!--
                 The title, and which calendar — and the calendar shrinks to nothing as the reader gets
-                closer to it (ADR 0064): "Work calendar" in the palette, nothing in the calendar's own
+                closer to it (ADR 0059): "Work calendar" in the palette, nothing in the calendar's own
                 panel.
             -->
             <span class="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">

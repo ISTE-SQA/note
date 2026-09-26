@@ -6,7 +6,7 @@ import { platformSkills } from "../src/agent/skills/platform.js";
 import type { PluginRegistry } from "../src/plugins/registry.js";
 
 /**
- * The skills mechanism, without a database (ADR 0093).
+ * The skills mechanism, without a database (ADR 0057).
  *
  * What is actually being guarded here is the **index**, because it is the part every conversation
  * pays for and the part that fails silently. A skill missing from it is a feature the assistant has

@@ -28,9 +28,9 @@ import { toast } from "vue-sonner";
  * no store framework. There is exactly one tree per tab and every consumer — sidebar, breadcrumbs,
  * the pane layout — wants the same cache, so instances would only add ceremony.
  *
- * **Loaded on demand** (Note.md §6.2, ADR 0170). The roots and the top level are listed when the
+ * **Loaded on demand** (Note.md §6.2, ADR 0135). The roots and the top level are listed when the
  * sidebar mounts; every other level is listed when somebody opens it, and a container reached by id is
- * fetched when somebody asks for it. ADR 0141 replaced this with a copy of everything the account can
+ * fetched when somebody asks for it. ADR 0135 replaced this with a copy of everything the account can
  * read, which on a real account was 22,000 rows — mostly chat messages and mails nobody had opened —
  * downloaded on every load to draw a sidebar of seven folders. It is undone here.
  *
@@ -172,7 +172,7 @@ export async function loadRoots(force = false): Promise<void> {
     rootsLoading.value = true;
     outOfReach.clear();
     try {
-        // One read (ADR 0219). A desktop window is answered from its copy when the copy holds this
+        // One read (ADR 0135). A desktop window is answered from its copy when the copy holds this
         // account's own root, and by the server otherwise; either way it is the answer.
         const items = await api.listRoots();
         adoptRoots(items);
@@ -414,7 +414,7 @@ function adoptChildren(parentId: string, items: Container[]): void {
  * later lookup by id and the push both find them, but the sidebar's own levels are left alone: a
  * filtered or reordered page is not what a level is.
  *
- * **One read, answered by whoever holds the data** (ADR 0219): a desktop window's copy when it has
+ * **One read, answered by whoever holds the data** (ADR 0135): a desktop window's copy when it has
  * the level in full, the server otherwise. What changes afterwards is pushed, and a view that cares
  * re-reads on `onChanged`. The same page asked twice at once is one request ({@link sharedRead}).
  */
@@ -804,7 +804,7 @@ export async function findContainers(ids: readonly string[]): Promise<Map<string
         }
     }
     if (missing.length > 0) {
-        // Whole or not at all from a desktop copy (ADR 0219): an id it does not hold sends the batch to
+        // Whole or not at all from a desktop copy (ADR 0135): an id it does not hold sends the batch to
         // the server, so a missing id here is the server's "not yours" and never the copy's silence.
         const fetched = await api.getContainers(missing);
         for (const [id, container] of fetched) {
@@ -1109,11 +1109,11 @@ function wasRestored(row: Container): Reversible {
  * **Undoing a create sends it to the trash; it does not purge it.**
  *
  * The tidier answer would be to leave nothing behind — nobody meant to keep a folder they took back
- * a second later, and a trash entry for it is the small version of the complaint ADR 0202 exists to
+ * a second later, and a trash entry for it is the small version of the complaint ADR 0011 exists to
  * answer. It is still the wrong answer here, because this window cannot know that the container is
  * empty: content lives in a CRDT it may never have opened, and "I typed a paragraph into it and then
  * pressed Ctrl-Z in the sidebar" must not be how somebody loses it. A week in the trash is
- * recoverable and a purge is not, and ADR 0202 is about what the *platform* made, where it knows.
+ * recoverable and a purge is not, and ADR 0011 is about what the *platform* made, where it knows.
  */
 function wasCreated(row: Container, again: () => Promise<Container | undefined>): Reversible {
     // The id changes on a redo, because nothing can make a container under an id it used to have.
@@ -1219,7 +1219,7 @@ export function placeWritten(row: Container, previousParentId: string | null = n
 }
 
 /**
- * Applies a batch of pushed rows (ADR 0137).
+ * Applies a batch of pushed rows (ADR 0103).
  *
  * **What is dropped, and why that is not a gap.** The server sends a row to everyone who may read it,
  * which includes containers this window has never heard of and does not want in memory. So a row is
@@ -1256,17 +1256,17 @@ function applyPushed(batch: SyncContainers): void {
     }
     for (const id of batch.removed) {
         // Not permission-filtered by the server, because there is no row left to check one against
-        // (ADR 0125). A window acts on the ids it holds and ignores the rest.
+        // (ADR 0103). A window acts on the ids it holds and ignores the rest.
         if (containersById.has(id)) {
             forget(id);
         }
     }
     /*
-     * Containers a move or a withdrawn share took out of what this account reads (ADR 0195).
+     * Containers a move or a withdrawn share took out of what this account reads (ADR 0103).
      *
      * They still exist — in somebody else's tree, exactly as they were — so nothing else will ever
      * mention them to this window: the feed's `removed` is tombstones only, and a row this reader may
-     * not read is simply no longer sent. Since ADR 0141 every read is answered from what is held, so
+     * not read is simply no longer sent. Since ADR 0135 every read is answered from what is held, so
      * without this the revoked subtree stayed navigable in open panes until a reload.
      *
      * Handled exactly as a removal is, and for the same reasons: unfiltered by the server, so a window
@@ -1590,7 +1590,7 @@ function forget(id: string): void {
             );
         }
         // The same question as a move out: a picture a page stopped holding goes to the trash (ADR
-        // 0202), and the heading it was under is as empty as if it had been moved.
+        // 0011), and the heading it was under is as empty as if it had been moved.
         doubtChildren(parentId);
     } else {
         rootIds.value = rootIds.value.filter((rootId) => rootId !== id);

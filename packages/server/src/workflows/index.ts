@@ -51,7 +51,7 @@ export class Workflows {
         });
         this.runner.onFinished((event) => this.subscriptions.onWorkflowFinished(event));
         // An answer may land on an instance that never asked the question, so the way back into a
-        // parked run is the approval row rather than a promise somebody is holding (ADR 0049).
+        // parked run is the approval row rather than a promise somebody is holding (ADR 0009).
         deps.approvals.onSettled(async (approval) => {
             await this.runner.onApprovalAnswered(approval.id);
         });

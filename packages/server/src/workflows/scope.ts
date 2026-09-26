@@ -5,12 +5,12 @@ import type { Operation, OperationContext, OperationDeps, OperationRegistry } fr
 /**
  * Re-exported because this is where the rule that uses it is explained, and where the tests that
  * cover it live. The function itself belongs beside {@link Operation}: it is a fact about an
- * operation's declared arguments, and since ADR 0094 the agent's own gate reads it too.
+ * operation's declared arguments, and since ADR 0035 the agent's own gate reads it too.
  */
 export { containerArgsOf };
 
 /**
- * The bound an `agent` node runs inside (ADR 0055).
+ * The bound an `agent` node runs inside (ADR 0037).
  *
  * ### Why this is a filter and not a rule in the prompt
  *
@@ -40,7 +40,7 @@ export { containerArgsOf };
  *  1. **An operation with no container-valued argument is not offered to a confined node at all.**
  *     `remember` writes to a document that lives outside the tree entirely; there is no argument that
  *     would confine it, so there is no check that would make it safe. The exception is an operation
- *     that touches nothing of the owner's — `Operation.platformOnly`, added by ADR 0093 — where there
+ *     that touches nothing of the owner's — `Operation.platformOnly`, added by ADR 0057 — where there
  *     is nothing for a confinement to be about.
  *  2. **Every container argument an operation declares must be supplied, and inside.** Not "inside if
  *     supplied" — `search_containers` declares `container` as an *optional* filter, so a call that

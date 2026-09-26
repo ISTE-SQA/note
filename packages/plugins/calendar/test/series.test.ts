@@ -3,7 +3,7 @@ import { eventConfig, occurrenceOf, occurrencesIn, readEvent, type EventFields }
 import { isOverride, movedFrom, overrideFields, spanOf, splitPlan } from "../src/lib/series.js";
 
 /**
- * One occurrence of a series, changed (ADR 0119).
+ * One occurrence of a series, changed (ADR 0029).
  *
  * The two gestures, and the arithmetic under each: an exception, which is a second event that
  * replaces one occurrence, and a split, which stops the series before an occurrence and starts a

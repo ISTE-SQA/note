@@ -19,7 +19,7 @@ import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance
  * `Ctrl+F` inside a container: the panel beside it, and what is found inside (ADR 0059).
  *
  * The shell draws all of this — the box, the count, the paging, the keyboard — because none of it
- * differs by container type. What does is the type's: **where** to look (`searchContext`, ADR 0113),
+ * differs by container type. What does is the type's: **where** to look (`searchContext`, ADR 0059),
  * which hits come back (`search`), how a row is drawn (`renderHit`), what clicking one does
  * (`reveal`) and what stays lit while the query lives (`markHits`). Each has a platform default,
  * which is why the panel works in every container whether or not its plugin has ever heard of it.
@@ -71,7 +71,7 @@ const offsets = computed(() => {
 });
 
 /**
- * Which containers are being asked about, and who answers each (ADR 0113).
+ * Which containers are being asked about, and who answers each (ADR 0059).
  *
  * Read here as well as in the runner because two things above the results depend on it before the
  * first run has happened — whether the filters mean anything, and whether "this machine" is what is
@@ -119,7 +119,7 @@ const instance = computed(() => containerInstance(props.viewKey));
  * The panel used to put a refusal here instead. Offline the index was FTS5 over a flat set of cached
  * responses with no tree in it, so a subtree filter could not be answered at all — and a filter
  * silently ignored makes results look like a smaller answer rather than a different question, so the
- * honest move was to decline and point at the palette. ADR 0061 made the local copy a database with a
+ * honest move was to decline and point at the palette. ADR 0041 made the local copy a database with a
  * `container` table, and the walk is now the same recursive one the server does.
  *
  * What stays is the label. What is *here* is still less than what is on the server, so "nothing
@@ -240,14 +240,14 @@ function move(delta: number): void {
  * `openSearchHit`, so that one door decides what activating a hit means wherever it was clicked. It
  * tries this view first — a hit naming a place *inside* what is already on screen is revealed in
  * place rather than opening a second copy of it — and otherwise opens through the one door, which
- * resolves capture (ADR 0087) exactly as it does for every other way in.
+ * resolves capture (ADR 0028) exactly as it does for every other way in.
  */
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];
     if (hit) {
         // The one you clicked becomes the one you are on, which is what makes a click and an arrow
         // key mean the same thing — and what tells a type painting its own matches (`markHits`,
-        // ADR 0113) which of them is now current.
+        // ADR 0059) which of them is now current.
         panel.value.cursor.value = hits.value[index] ? index : 0;
         if (props.screen) {
             closeContainerSearch(props.viewKey);
@@ -388,7 +388,7 @@ function onKeydown(event: KeyboardEvent): void {
 
                 <div v-else class="flex flex-col gap-2" data-testid="container-search-results">
                     <!--
-                        One block per scope the type named (ADR 0113). A type that named none has one
+                        One block per scope the type named (ADR 0059). A type that named none has one
                         of these, unheaded, which is this list exactly as it was.
                     -->
                     <!--
@@ -428,7 +428,7 @@ function onKeydown(event: KeyboardEvent): void {
                                             <!--
                                             Drawn by whoever declared this hit's type, in a shadow root
                                             of its own. `scope` is what makes a row say less here than
-                                            it says in the palette (ADR 0064) — and it is **this
+                                            it says in the palette (ADR 0059) — and it is **this
                                             section's** container rather than the panel's, so a row
                                             under "#backlog" does not repeat the room it is filed
                                             under while a row under the server still names it.

@@ -47,7 +47,7 @@ export interface ChatMessageConfig {
     reactions?: { emoji: string; usernames: string[] }[];
     editedAt?: string;
     /**
-     * What the person wrote, when this message was sent from Note (ADR 0190).
+     * What the person wrote, when this message was sent from Note (ADR 0025).
      *
      * RocketChat holds a translation of it — pipes flattened, every embed an uploaded picture — and
      * this is the original, with its embeds. Present means the body is this rather than RocketChat's
@@ -67,7 +67,7 @@ export interface ChatMessageConfig {
     alsoMessageIds?: string[];
 }
 
-/** How much of a room an import asks for (ADR 0178). */
+/** How much of a room an import asks for (ADR 0069). */
 export type ImportDepth =
     /** The account's configured window — `recent`, 100 by default. What opening a room costs. */
     | "window"
@@ -89,7 +89,7 @@ export interface ImportReport {
 }
 
 /**
- * Where a running import has got to, for the conversation to say so (ADR 0185).
+ * Where a running import has got to, for the conversation to say so (ADR 0179).
  *
  * `reading` is the paced walk back through RocketChat; `writing` begins with the discard and counts
  * the messages written again, out of `total`. Reported rather than written onto the room: a count
@@ -273,7 +273,7 @@ function sourceDates(message: ChatMessage): { sourceCreatedAt?: string; sourceUp
     };
 }
 
-/** A message written in Note, carried across an import that rewrites its room (ADR 0190). */
+/** A message written in Note, carried across an import that rewrites its room (ADR 0025). */
 interface WrittenMessage {
     text: string;
     sent?: string;
@@ -446,7 +446,7 @@ export class ChatMirror {
      * and create it, so overlapping them stores the same page twice: a hundred and forty messages
      * mirrored as three hundred, which is what this looked like before the queue existed.
      *
-     * **Two lanes, because one made messages minutes late** (ADR 0191). A message the socket announced
+     * **Two lanes, because one made messages minutes late** (ADR 0069). A message the socket announced
      * waited behind whatever was queued, and what was queued could be a pass asking about every person
      * at ten requests a minute, or a whole room's history. `now` is somebody waiting: an event, a room
      * being opened, a search hit. `later` is a pass and the first pages it queues, a turn per room so
@@ -565,7 +565,7 @@ export class ChatMirror {
     /**
      * Messages the realtime socket carried, written exactly as a read of the room would have written
      * them — by {@link writeRoom}, in a turn of the same queue — and without asking RocketChat for
-     * them again (ADR 0207).
+     * them again (ADR 0069).
      *
      * **A burst is one turn.** Messages for a room that arrive while its turn is still waiting join it,
      * so three quick messages cost one look at what the room holds rather than three, and nothing is
@@ -681,7 +681,7 @@ export class ChatMirror {
             (latest, message) => (!latest || message.at > latest.at ? message : latest),
             undefined
         );
-        // The preview comes off the message that is already in hand (ADR 0207): the socket carried the
+        // The preview comes off the message that is already in hand (ADR 0069): the socket carried the
         // whole document, so the row's second line costs nothing and is there before the next listing.
         const opened = await this.openRoom(
             serverId,
@@ -760,7 +760,7 @@ export class ChatMirror {
             const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
             try {
                 // Asked of the session rather than read off the config: a token account has no username
-                // stored anywhere (ADR 0033), and this is what tells it which messages are its own.
+                // stored anywhere (ADR 0010), and this is what tells it which messages are its own.
                 const self = await source.whoami().catch(() => settings.username);
                 const avatars = await this.syncAvatars(source, server, speakers);
                 await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
@@ -879,7 +879,7 @@ export class ChatMirror {
 
     /**
      * A pass: the listing in one `later` turn, each room's new messages in a `later` turn of its own,
-     * and the people after, in their line (ADR 0191).
+     * and the people after, in their line (ADR 0069).
      *
      * Split so that nothing anybody is waiting for sits behind it. An event that arrives mid-pass is
      * read after the room being read now, not after every room there is — which, once an hour, is
@@ -1188,7 +1188,7 @@ export class ChatMirror {
     /**
      * New and changed messages written into a room, and deleted ones taken out — however they were
      * learnt: a read of the room ({@link syncRoom}) or the realtime socket ({@link applyMessages}).
-     * One writer for both, which is what lets the socket's messages be stored at all (ADR 0207).
+     * One writer for both, which is what lets the socket's messages be stored at all (ADR 0069).
      *
      * `mark` is the room's `lastSync`, which decides what is news. Returns early, leaving the rest
      * unwritten, at the first message that cannot be stored — so a read's mark is not moved over it.
@@ -1260,7 +1260,7 @@ export class ChatMirror {
                     // Older than anything this room holds: an old message whose `_updatedAt` moved —
                     // somebody renamed, and RocketChat rewrote their name on everything they ever said.
                     // Written now it would be appended, and the transcript would draw it as the newest
-                    // message in the room. The window is not backfilled into (ADR 0178).
+                    // message in the room. The window is not backfilled into (ADR 0069).
                     continue;
                 } else {
                     /*
@@ -1311,7 +1311,7 @@ export class ChatMirror {
     }
 
     /**
-     * The newest page of every room that has none yet, fetched behind the pass (§7.7, ADR 0154).
+     * The newest page of every room that has none yet, fetched behind the pass (§7.7, ADR 0069).
      *
      * One room after another, and each room's writing is a `later` turn of its own, so a reader opening
      * a room or a message arriving waits for one room's page and not for forty. Newest room first,
@@ -1369,7 +1369,7 @@ export class ChatMirror {
      * message was new, twice per send, because the socket's read and the send's read-back queue behind
      * each other. That was most of the seconds between Send and the message being filed.
      *
-     * A room's children are in the order the messages were said (ADR 0178), so the listing runs newest
+     * A room's children are in the order the messages were said (ADR 0069), so the listing runs newest
      * first and stops once it has passed `since`, the oldest message the caller is about to write,
      * plus one more page for anything stored slightly out of order. `ids` must all be found before it
      * stops — a deletion carries no date, and a quote can point anywhere in the room — and with
@@ -1417,7 +1417,7 @@ export class ChatMirror {
 
     /**
      * Everything this room is going to hold, fetched and then written in the order it was said
-     * (ADR 0178).
+     * (ADR 0069).
      *
      * **Three phases, and the order of them is the decision.** The messages are collected first, then
      * what is stored is discarded, then the collection is written oldest-first. Writing last is what
@@ -1433,7 +1433,7 @@ export class ChatMirror {
      * Collecting before discarding is what keeps a cancelled fetch harmless: nothing is dropped until
      * there is something to put in its place.
      *
-     * **Only the writing holds the queue** (ADR 0191). The collecting is requests to RocketChat and
+     * **Only the writing holds the queue** (ADR 0069). The collecting is requests to RocketChat and
      * nothing else, and a whole room's history is minutes of them; holding the queue for all of it held
      * every other room's incoming messages for as long. A room read while its own pages were being
      * fetched is caught up inside the writing turn, before anything is discarded.
@@ -1528,7 +1528,7 @@ export class ChatMirror {
             // The room was read, or written into from the socket, while its pages were being fetched,
             // so it holds messages the collection may not: whatever arrived after the newest page. They
             // are about to be discarded, so they are asked for again and written with the rest. The
-            // socket's writes need saying separately because they leave the mark alone (ADR 0207).
+            // socket's writes need saying separately because they leave the mark alone (ADR 0069).
             const since = await source.fetchSince(room, settings.recent, mark || context.markBefore);
             for (const message of since.messages) {
                 if (!message.system) {
@@ -1542,7 +1542,7 @@ export class ChatMirror {
         }
 
         // Messages sent from Note hold what was written and the containers embedded in it, and
-        // the discard below would take both (ADR 0190). Their children wait in the room.
+        // the discard below would take both (ADR 0025). Their children wait in the room.
         const written = await this.setAsideWritten(container);
         await this.deps.client.discardChildren(container.id, [messageType]);
 
@@ -1766,7 +1766,7 @@ export class ChatMirror {
     ): Promise<void> {
         const held = configOf(container) as Partial<ChatMessageConfig>;
         // A message sent from Note keeps what was written, and says it has no file: the pictures
-        // RocketChat was sent are not what this shows (ADR 0190). An edit upstream replaces the words,
+        // RocketChat was sent are not what this shows (ADR 0025). An edit upstream replaces the words,
         // and with them the claim that these are the words that were written.
         const editedNow = Boolean(message.editedAt) && message.editedAt !== held.editedAt;
         const ours = typeof held.sent === "string" && held.sent.trim() === message.markdown.trim();
@@ -1934,7 +1934,7 @@ export class ChatMirror {
             // because the transcript reads it from a listing it already has; this is the same fact
             // where the platform can sort and filter by it.
             ...sourceDates(message),
-            // With the container, not after it (ADR 0207): the change event goes out once the text is
+            // With the container, not after it (ADR 0069): the change event goes out once the text is
             // in, so an open conversation that reads the new message finds its words rather than an
             // empty body it has to ask about again.
             content: written?.text ?? this.bodyOf(message, stored)

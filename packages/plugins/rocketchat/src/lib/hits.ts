@@ -26,7 +26,7 @@ export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Con
 }
 
 /**
- * Where a message was said, out of the location the shell worked out for the row (ADR 0064).
+ * Where a message was said, out of the location the shell worked out for the row (ADR 0059).
  *
  * **Two levels of the mirror's tree, and not the third.** A server is mirrored as
  * `server / Channels / room` — the middle one is a section this plugin invented for the sidebar, and

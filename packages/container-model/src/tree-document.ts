@@ -4,14 +4,14 @@
 import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 
 /**
- * The containment tree as a Loro movable tree (Note.md D2, §3.2; ADR 0040, superseding ADR 0003).
+ * The containment tree as a Loro movable tree (Note.md D2, §3.2; ADR 0003).
  *
  * ### What a tree document covers
  *
  * One document per **root** — a container with no parent. The document holds exactly the containers
  * under it, and no others. That boundary is not an implementation detail, it is the whole reason the
  * document can be handed to a client at all: grants inherit all the way down and nothing breaks the
- * chain (ADR 0118), so everything in one document is governed by one set of grants, and subscribing
+ * chain (ADR 0112), so everything in one document is governed by one set of grants, and subscribing
  * to it is a single permission question, asked about the container it is named after, answered by the
  * one guard (CLAUDE.md §4.2).
  *
@@ -114,7 +114,7 @@ export class ContainerTree {
      * Only the handle the constructor took; the nodes it walked are released as it goes, and the
      * ones {@link node} and {@link root} hand out belong to whoever asked for them. Optional in the
      * sense that a process which keeps its document for ever loses nothing by skipping it — and
-     * required of one that does not, which is the desktop app since ADR 0183.
+     * required of one that does not, which is the desktop app since ADR 0041.
      */
     free(): void {
         release(this.tree);

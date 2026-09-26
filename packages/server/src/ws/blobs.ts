@@ -5,11 +5,11 @@ import type { Connection } from "./gateway.js";
 import { acknowledged, type Quiet } from "./pacing.js";
 
 /**
- * Files, pushed (ADR 0140).
+ * Files, pushed (ADR 0103).
  *
  * ### The hole this fills
  *
- * ADR 0137 moved containers onto the socket and left their **contents** on HTTP, where the desktop
+ * ADR 0103 moved containers onto the socket and left their **contents** on HTTP, where the desktop
  * walk had always fetched them. That was invisible for as long as both halves ran: a machine set to
  * "Everything" got its rows from the push and its files from the walk, and ended up with both.
  *
@@ -104,7 +104,7 @@ export class BlobPush {
      * per-container form would be a permission walk each, which for a page of a thousand is a
      * thousand walks to answer a question the copy asked once.
      *
-     * **A container with no files is sent an empty listing** (ADR 0158). This used to send nothing
+     * **A container with no files is sent an empty listing** (ADR 0103). This used to send nothing
      * for it, on the reasoning that the receiver learns what a container holds from a listing or not
      * at all — which is exactly the problem. Removing the last attachment touches the container, the
      * row is re-pushed, and then no listing follows, so the copy went on drawing the file that had
@@ -167,7 +167,7 @@ export class BlobPush {
         if (waiting >= queuedFramesPerConnection) {
             // Told, not dropped. The asker holds a slot of its own queue per pair it has asked for
             // and frees it on an answer; silence here would be that slot held until the connection
-            // ends, which is the shape of stall ADR 0140 exists to avoid.
+            // ends, which is the shape of stall ADR 0103 exists to avoid.
             for (const item of request.items) {
                 connection.sendRaw({
                     channel: "sync",

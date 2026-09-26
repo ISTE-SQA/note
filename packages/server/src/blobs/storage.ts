@@ -14,7 +14,7 @@ import type { Logger } from "../logger.js";
 /**
  * The only code in the system that talks to object storage (CLAUDE.md §4.1). Everything above it deals
  * in blob ids and streams; nothing else imports the S3 SDK, and **nothing outside this process ever
- * addresses the bucket at all** — no credential, no signature, no URL (ADR 0007).
+ * addresses the bucket at all** — no credential, no signature, no URL (ADR 0005).
  *
  * Objects are addressed by their content: `blobs/aa/bb/<sha256>`, sharded two levels so a bucket
  * listing stays usable at a million files. The same bytes uploaded by two people are one object.

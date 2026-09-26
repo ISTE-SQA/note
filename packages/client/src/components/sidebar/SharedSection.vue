@@ -9,7 +9,7 @@ import { flattenTree, rowBody, type FlatRow } from "./flatten";
 import SidebarRows from "./SidebarRows.vue";
 
 /**
- * What other people have shared with this account (ADR 0116), below the files tree.
+ * What other people have shared with this account (ADR 0112), below the files tree.
  *
  * **Grouped by who shared it, and a group is not a folder.** That is the one decision this component
  * is about. Two people sharing a folder called `Notes` is the normal case, and a flat list would show
@@ -20,7 +20,7 @@ import SidebarRows from "./SidebarRows.vue";
  *
  * Everything under a group is an ordinary `ContainerRow`: somebody else's tree, expandable, openable,
  * and refusing exactly what the grant refuses. Dragging one into your own tree leaves a **link**,
- * because ownership does not move (ADR 0116) — the row decides that, not this section.
+ * because ownership does not move (ADR 0112) — the row decides that, not this section.
  */
 onMounted(ensureSharesLoaded);
 

@@ -1,7 +1,7 @@
 import { ProviderError, type LlmProvider, type LlmRequest, type ProviderEvent } from "../agent/provider.js";
 
 /**
- * How long a workflow's model step waits, and how often it asks again (ADR 0166).
+ * How long a workflow's model step waits, and how often it asks again (ADR 0149).
  *
  * The step used to have one number: two minutes for the whole answer, wall clock. That is the wrong
  * shape for the failure it met in production. A model that is **loading** says nothing for minutes

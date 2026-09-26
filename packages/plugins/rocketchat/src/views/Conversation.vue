@@ -360,7 +360,7 @@ function mentionable(): Mentionable[] {
 }
 
 /**
- * Messages sent from here that are not messages yet (ADR 0190), drawn under the transcript as what was
+ * Messages sent from here that are not messages yet (ADR 0025), drawn under the transcript as what was
  * written — and the upstream ids they have already become, whose mirrored copies are left out until the
  * service has turned the draft into one of them. Otherwise the translation RocketChat was sent (a table
  * as a picture) would flash up beside the row that says what was written.
@@ -374,7 +374,7 @@ const outgoingHere = computed(() => outgoing.value.filter((entry) => !entry.thre
  *
  * What lets the row that said "Sending…" **become** the message instead of being replaced by it. The
  * adopted message is drawn under the draft's key, so Vue keeps the component — the table in it stays
- * mounted, and the row is not hidden again while it settles (ADR 0186), which is what made a sent
+ * mounted, and the row is not hidden again while it settles (ADR 0179), which is what made a sent
  * message vanish and redraw itself as it arrived. Recorded the moment the service names the ids, which
  * is before the draft is gone; kept for the life of the view, because a key that changed back would
  * remount the row on its next reaction.
@@ -542,7 +542,7 @@ const drawn = computed(() => withOutgoing(channel.value, outgoingHere.value));
 const fetching = computed(() => transcript.value.length === 0 && (fetchingRoom.value === roomId.value || paging.value));
 
 /**
- * **Messages drawn but not yet shown**, because their height is not known yet (ADR 0186).
+ * **Messages drawn but not yet shown**, because their height is not known yet (ADR 0179).
  *
  * A row is not its final size when it is rendered: its files are listed a request later, a picture
  * decodes, an embed mounts a plugin two async hops away. Shown straight away, every page of history
@@ -727,7 +727,7 @@ function closePanel(): void {
  * passed) the room list is above us and owns the selection, so the ask goes up: the same click that
  * would have selected the room in the rail. On its own — a room in a tab of its own — there is no
  * rail, and `ui.open` is the shell's one door. Deliberately **not** `exact` there: the server
- * captures it (ADR 0087), so the room arrives inside the client with the rail beside it, which is
+ * captures it (ADR 0028), so the room arrives inside the client with the rail beside it, which is
  * where a discussion is worth being.
  */
 function goToRoom(container: Container): void {
@@ -1011,7 +1011,7 @@ async function jumpTo(containerId: string): Promise<void> {
     const row = rowFor(containerId);
     const viewport = row ? scrollerFor(row) : undefined;
     if (!row || !viewport) {
-        // `exact` (ADR 0087): the message is not among the rows this room has loaded, and handing it
+        // `exact` (ADR 0028): the message is not among the rows this room has loaded, and handing it
         // back to the client that captures it would ask the same view the same question again.
         props.ctx.ui.open(containerId, { exact: true });
         return;
@@ -1034,7 +1034,7 @@ async function jumpTo(containerId: string): Promise<void> {
 onBeforeUnmount(() => clearTimeout(landingLight));
 
 /**
- * Showing a message somebody found somewhere else (ADR 0059, ADR 0060).
+ * Showing a message somebody found somewhere else (ADR 0059, ADR 0028).
  *
  * **Two requests, however far back it is** (ADR 0179). The window is loaded *around* the message —
  * the page before it and the page after it, by keyset — and that is the whole operation. What it
@@ -1072,7 +1072,7 @@ async function revealMessage(containerId: string): Promise<boolean> {
          * `threadParent` looks rows up by. Writing one into the other left `threadParent` undefined,
          * so the panel never opened, so the reply was never drawn, so every search hit on a threaded
          * message fell through to opening it in a tab: one line of chat with no thread around it,
-         * which is the exact failure the capture rule exists to prevent (ADR 0060).
+         * which is the exact failure the capture rule exists to prevent (ADR 0028).
          */
         const parent = messages.value.find((row) => row.info.messageId === entry.info.threadId);
         if (!parent) {
@@ -1142,7 +1142,7 @@ if (props.roomId === undefined) {
 /**
  * One page of a room, from whichever end the reader is reaching for (ADR 0179).
  *
- * **Keyset paging over the tree's own order**, which since ADR 0178 *is* the order the messages were
+ * **Keyset paging over the tree's own order**, which since ADR 0069 *is* the order the messages were
  * said in. That is the whole reason this is three lines rather than the twelve-page sweep it replaces:
  * "the newest fifty" is a query the platform can answer, and so is "the fifty before this one" and
  * "the fifty after it", each at the same cost regardless of how far back it is.
@@ -1230,7 +1230,7 @@ async function loadBodies(rows: Stored[]): Promise<void> {
 }
 
 /**
- * **A message's text, read again because the platform says it changed** (ADR 0219).
+ * **A message's text, read again because the platform says it changed** (ADR 0135).
  *
  * The mirror makes a message and writes its words a moment later, and rewrites them on an edit; the
  * platform announces the write once the document settles (`change: "content"`). So the text is asked
@@ -1279,7 +1279,7 @@ function bodyRow(entry: Stored): BodyRow {
  * Asking again for texts whose read **failed** — the one thing no change event will ever say.
  *
  * A write that has not landed yet is not waited for here: the platform announces it when it does
- * (ADR 0219, {@link bodyChanged}). A failure backs off, and gives up after a handful of tries; the
+ * (ADR 0135, {@link bodyChanged}). A failure backs off, and gives up after a handful of tries; the
  * next change in the room reloads anyway, which asks again.
  */
 let bodyRetry: ReturnType<typeof setTimeout> | undefined;
@@ -1326,7 +1326,7 @@ function inSight(): Stored[] {
  *
  * **One page, not the room.** This used to page every child of the room — twelve requests of two
  * hundred — and sort them here. On a room with eight thousand messages that read the oldest 2,400 and
- * silently dropped the rest, which is the bug ADR 0178 and ADR 0179 exist to remove. The newest page
+ * silently dropped the rest, which is the bug ADR 0069 and ADR 0179 exist to remove. The newest page
  * is now one request, and it is the same one request whether the room holds fifty messages or fifty
  * thousand.
  */
@@ -1339,7 +1339,7 @@ async function load(): Promise<void> {
         // The server is for the faces and the header, not for the messages: a lookup that failed is
         // drawn without them, and the next reload asks again, rather than failing the whole room.
         // The newest page is one read, answered by this machine's copy where it holds the room
-        // (ADR 0219): a room the desktop app holds is drawn without waiting for the network, which on
+        // (ADR 0135): a room the desktop app holds is drawn without waiting for the network, which on
         // a slow connection was the whole of "the chat loads forever". What changes afterwards
         // arrives as changes, below.
         const [page, owner] = await Promise.all([
@@ -1399,7 +1399,7 @@ async function absorbChange(containerId: string): Promise<void> {
     if (!container || container.type !== "rocketchat-message") {
         return;
     }
-    // Turned into what was written (ADR 0190): the body held is RocketChat's translation of it.
+    // Turned into what was written (ADR 0025): the body held is RocketChat's translation of it.
     const written = (container.config as Record<string, unknown> | null)?.written;
     if (
         before &&
@@ -1587,14 +1587,14 @@ async function pageTowards(end: End): Promise<boolean> {
 }
 
 /**
- * "Import the whole history", from the top of the transcript (ADR 0178).
+ * "Import the whole history", from the top of the transcript (ADR 0069).
  *
  * The room is read again from RocketChat, from now back to its first message, and what is mirrored
  * now is replaced by it. That is a re-import rather than a page above what is here, because a page
  * above what is here is exactly the operation that put nine years of backfill after two months of
  * live messages and hid everything said since.
  *
- * Answered immediately, and **watched as a job rather than as a stream of changes** (ADR 0185). The
+ * Answered immediately, and **watched as a job rather than as a stream of changes** (ADR 0179). The
  * import runs in the plugin's service; what this view does while it runs is ask how far it has got,
  * every couple of seconds, and say so. Every message the import writes is still a change on this
  * room, and taking each one as something to draw — a read, a text fetch, a row mounted and one
@@ -2723,7 +2723,7 @@ defineExpose({
                 <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
                     <!-- The reader's own input is listened for on the whole scroll area, scrollbar
                      included, because it — and not the scroll event — is what gives up the pin. -->
-                    <!-- An import running on the server (ADR 0185): said once, here, instead of being
+                    <!-- An import running on the server (ADR 0179): said once, here, instead of being
                      drawn a message at a time. -->
                     <div
                         v-if="importRun"
@@ -2775,7 +2775,7 @@ defineExpose({
                             <!-- The top of what is loaded. Reaching it is the request for the page above,
                          so there is nothing to press for *that*. What there can be something to press
                          for is the other end of it: the top of what was **imported** is not the top of
-                         the room, and since ADR 0178 reaching past it is a re-import rather than a
+                         the room, and since ADR 0069 reaching past it is a re-import rather than a
                          page — an explicit act, because it re-reads somebody else's server. Scrolling
                          is not consent to read a company's RocketChat back to 2017. -->
                             <p
@@ -2801,7 +2801,7 @@ defineExpose({
                             </p>
 
                             <!-- One list for messages and what is being sent, so a sent draft's row becomes its
-                             message rather than being replaced by it (`sentAs`, ADR 0190). -->
+                             message rather than being replaced by it (`sentAs`, ADR 0025). -->
                             <template v-for="entry in drawn" :key="entry.key">
                                 <p
                                     v-if="entry.day"

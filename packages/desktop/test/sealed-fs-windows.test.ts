@@ -8,7 +8,7 @@ import { SealedFilesystem } from "../src/store/sealed-fs.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * The local database on a disk that reports modes **the way Windows does** (ADR 0189).
+ * The local database on a disk that reports modes **the way Windows does** (ADR 0041).
  *
  * libuv builds `st_mode` on Windows out of file attributes: `0o666` for anything writable, `0o444`
  * for anything read-only, and never an execute bit — on a directory either. Emscripten, under PGlite,

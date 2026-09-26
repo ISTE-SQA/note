@@ -202,7 +202,7 @@ describe("the first-party manifests", () => {
 });
 
 /**
- * What may be queued when there is no server (ADR 0043).
+ * What may be queued when there is no server (ADR 0042).
  *
  * The rule is narrow and is worth guarding lexically, because the failure it prevents is silent: an
  * action queued today and run in an hour that *reads* something answers with what was true an hour
@@ -329,7 +329,7 @@ describe("text that summarises a subtree", () => {
 });
 
 /**
- * **Exports made without a browser** (ADR 0171).
+ * **Exports made without a browser** (ADR 0006).
  *
  * The same trap as a summarising text: a `{ from: "service" }` export on a plugin with no service is a
  * call that can never succeed, so every such export would take the slow way round through the render
@@ -368,7 +368,7 @@ describe("exports made without a browser", () => {
 });
 
 /**
- * The pages the first-party plugins teach the agent from (ADR 0093).
+ * The pages the first-party plugins teach the agent from (ADR 0057).
  *
  * A skill fails **silently**: a body naming a step that has been renamed produces a graph the writer
  * refuses, in a turn nobody is watching, with an error about the step rather than about the page that

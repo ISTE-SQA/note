@@ -6,7 +6,7 @@ import { ref } from "vue";
 import { describe, expect, it } from "vitest";
 
 /**
- * `Ctrl+F` in a wiki page, answered by the page that is drawn (ADR 0113).
+ * `Ctrl+F` in a wiki page, answered by the page that is drawn (ADR 0059).
  *
  * The index cannot answer this at all — one `search_document` row per container, so the most it can
  * say is that the page matched, once — and the markdown the mirror wrote is not what is on screen. So
@@ -44,7 +44,7 @@ describe("finding words in the page on screen", () => {
 
         expect(hits).toHaveLength(2);
         // A row's first line is where the hit is, and these are all in the page the reader is looking
-        // at — so there is nothing to say and no line is drawn (ADR 0064).
+        // at — so there is nothing to say and no line is drawn (ADR 0059).
         expect(hits.every((hit) => hit.title === "")).toBe(true);
         expect(hits.every((hit) => hit.containerId === pageId)).toBe(true);
         expect(hits[0]!.snippet).toContain("<mark>pipeline</mark>");

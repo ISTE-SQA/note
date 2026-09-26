@@ -213,7 +213,7 @@ describe("the table model", () => {
 
 /**
  * Replacing a table's contents — what `table.setCells` does, and the half of it that is not
- * `fillFromCells` (ADR 0058).
+ * `fillFromCells` (ADR 0036).
  *
  * The property that matters is that it is done **to the existing document** rather than to a fresh
  * one. A new `LoroDoc` shares no history with the copy on the server, so the "update" it exports is a

@@ -1,7 +1,7 @@
 import { extend, moveBetween, trailLimit, type Move, type Place } from "@/lib/back-trail";
 import { describe, expect, it } from "vitest";
 
-/** The moves a phone's back button undoes (`lib/back-trail.ts`, ADR 0214). */
+/** The moves a phone's back button undoes (`lib/back-trail.ts`, ADR 0210). */
 
 function at(tabId: string | undefined, tabIds: string[], options: { group?: string; container?: string } = {}): Place {
     return { groupId: options.group ?? "g1", tabId, containerId: options.container ?? `c-${tabId}`, tabIds };

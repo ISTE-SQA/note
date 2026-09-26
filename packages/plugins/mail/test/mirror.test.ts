@@ -254,7 +254,7 @@ describe("mirroring a mailbox", () => {
         const folder = ofType(platform, "mail-folder")[0]!;
         const threads = ofType(platform, "mail-thread");
         const messages = ofType(platform, "mail-message");
-        // A conversation from the first mail (ADR 0090), so a reference filed against it now keeps
+        // A conversation from the first mail (ADR 0027), so a reference filed against it now keeps
         // working when somebody answers.
         expect(threads).toHaveLength(1);
         expect(threads[0]!.parentId).toBe(folder.id);
@@ -626,7 +626,7 @@ describe("a conversation across folders", () => {
         const sent = ofType(platform, "mail-folder").find((folder) => folder.title === "Sent")!;
         const inbox = ofType(platform, "mail-folder").find((folder) => folder.title === "INBOX")!;
         // Nobody has answered it yet, and it is a conversation all the same — in Sent, where the
-        // server put it. This is the whole of ADR 0090: filing a reference to it now is filing a
+        // server put it. This is the whole of ADR 0027: filing a reference to it now is filing a
         // reference to the exchange.
         const started = ofType(platform, "mail-thread");
         expect(started).toHaveLength(1);
@@ -1017,7 +1017,7 @@ describe("storing one message on demand", () => {
             (entry) => (entry.config as Record<string, unknown>).path === "Archive/2019"
         );
         expect(folder).toBeDefined();
-        // In a conversation of its own, in that folder (ADR 0090) — the same shape a pass would file.
+        // In a conversation of its own, in that folder (ADR 0027) — the same shape a pass would file.
         const conversation = platform.containers.get(message88!.parentId!);
         expect(conversation?.type).toBe("mail-thread");
         expect(conversation?.parentId).toBe(folder!.id);
@@ -1189,7 +1189,7 @@ describe("storing one message on demand", () => {
     });
 
     it("does not list a conversation to file a mail into a new one", async () => {
-        // What ADR 0090 had to buy back: with a conversation per mail, an index built by walking
+        // What ADR 0027 had to buy back: with a conversation per mail, an index built by walking
         // every thread in the account is a listing per mail, on every pass that finds anything.
         const platform = fakePlatform();
         const account = accountIn(platform);
@@ -1779,8 +1779,8 @@ describe("deleting mail and filing it as junk", () => {
     });
 
     /**
-     * A shared account runs every call on its owner's IMAP credential (ADR 0117), so a person who may
-     * edit it, and does not own it, may move mail to Trash and may not delete it past Trash (ADR 0196).
+     * A shared account runs every call on its owner's IMAP credential (ADR 0112), so a person who may
+     * edit it, and does not own it, may move mail to Trash and may not delete it past Trash (ADR 0164).
      */
     it("moves to Trash for somebody who does not own the account, and refuses them deleting for good", async () => {
         const platform = fakePlatform();

@@ -7,7 +7,7 @@
 > **It is the file to update when a plugin gains an action or a capability**, and
 > `packages/server/test/manifests.test.ts` fails if one ships without a class.
 >
-> The reasoning behind the shape is [ADR 0035](../adr/0035-what-the-agent-may-do.md) (risk classes,
+> The reasoning behind the shape is [ADR 0035](../adr/0035-what-the-agent-may-do-and-where-it-is-asked.md) (risk classes,
 > the two modes, approval) and [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md) (how
 > the server reads a container's text). The code is `packages/server/src/agent/operations/`.
 
@@ -34,7 +34,7 @@ Three things are true of all four:
 3. **Reject is an answer, not a crash.** A declined call comes back to the model as "the user declined
    this", it says so, and the conversation continues.
 
-### What a yes covers (ADR 0094)
+### What a yes covers (ADR 0035)
 
 > **Saying yes to a container is saying yes to what goes in it, for the rest of that conversation.**
 
@@ -126,7 +126,7 @@ it embeds and the containers that embed it. The path stops where your access sto
 a folder you cannot open.
 
 **`read_skill`** — one page of instructions for doing a thing here: the order, the choice that is easy
-to get wrong, and a worked example, written by whoever built the feature (ADR 0093). It reads no
+to get wrong, and a worked example, written by whoever built the feature (ADR 0057). It reads no
 container and nobody's data — the page is the same page for everybody — which is why it is the one
 `read` here with no permission check behind it. What pages there are is listed in the system message,
 one line each; the bodies are only sent when one is asked for. The platform declares its own in
@@ -249,7 +249,7 @@ they have no id here and cannot be read — and each carries an opaque `locator`
 
 > **It may not be available at all.** An instance decides whether anything here searches the systems
 > its mirrors stand for, and the answer is **no** until an administrator says otherwise
-> ([ADR 0065](../adr/0065-reaching-out-is-off-until-somebody-says-so.md)). Where it is off this
+> ([ADR 0062](../adr/0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)). Where it is off this
 > operation fails with a refusal rather than an empty answer, for every caller including the
 > assistant — the switch is enforced in the one method both the API and this operation go through, so
 > there is no door around it. `mirror_upstream` is unaffected: it is reached by clicking a result,
@@ -377,15 +377,15 @@ split between the assistant and them (ADR 0057).
 | Operation             | Class | What it does                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_workflow_steps` | 🟢    | The steps a graph may be built from, with the ports each takes and gives. Depends on what is installed, so it is asked rather than remembered.                                                                                                                                                                                                                                          |
-| `read_workflow`       | 🟢    | The graph as it stands, in the shape `write_workflow` takes — steps with their config and bindings, wires with their ports, coordinates. What the text projection leaves out (ADR 0180).                                                                                                                                                                                                |
+| `read_workflow`       | 🟢    | The graph as it stands, in the shape `write_workflow` takes — steps with their config and bindings, wires with their ports, coordinates. What the text projection leaves out (ADR 0057).                                                                                                                                                                                                |
 | `write_workflow`      | 🔵    | Replaces the steps and wires. Lays the boxes out when no coordinates are given, and answers with what is still missing — the same sentences the canvas shows.                                                                                                                                                                                                                           |
 | `edit_container`      | —     | Not offered: a workflow's content is not markdown. It answers "no editable field called content".                                                                                                                                                                                                                                                                                       |
-| turning a workflow on | 🔴    | **There is no operation for it, in any mode**, and writing a graph switches the workflow off. Since ADR 0091 a `confirm` step in a graph runs rather than parking — it was approved by being drawn — which makes the switch the _only_ place that authority is granted, and the reason it is the person's alone. Authoring is the assistant's; enabling is the person's, on the canvas. |
+| turning a workflow on | 🔴    | **There is no operation for it, in any mode**, and writing a graph switches the workflow off. Since ADR 0035 a `confirm` step in a graph runs rather than parking — it was approved by being drawn — which makes the switch the _only_ place that authority is granted, and the reason it is the person's alone. Authoring is the assistant's; enabling is the person's, on the canvas. |
 
 > `write_workflow` replaces the whole graph rather than merging into it. Merging needs a rule for what
 > happens to a step nobody mentioned, and every answer to that surprises somebody. So `read_workflow`
 > first if you are changing one, and send back the steps you mean to keep — not `read_container`,
-> whose prose has no ports and no bindings in it (ADR 0180).
+> whose prose has no ports and no bindings in it (ADR 0057).
 
 ### `link` — a second name for something
 
@@ -436,7 +436,7 @@ Content is `table@1`; a cell is a text container of its own.
   empty header rather than invented column names. Without `TABLE_SERVICE_TOKEN` set the answer is the
   title, which is what "summarise the figures in this table" used to be answered from.
 - **Assistant may create:** yes, and fill — `create_container` for the grid, `table.setCells` for what
-  is in it (ADR 0058). Until 2026-08-24 only the first half worked, which is the failure that ADR is
+  is in it (ADR 0036). Until 2026-08-24 only the first half worked, which is the failure that ADR is
   about: a real run made the document, made a 4 × 2 table, tried `table.fromCells`, tried
   `edit_container`, and printed the table it could not write into its answer. The cells are `table@1`
   and a layout the platform does not own was, until then, writable by a browser and nothing else.
@@ -488,7 +488,7 @@ leave the building — including a read receipt.
 | Operation                        | Class | What it does                                                                                                                                                                                                                                                                   |
 | -------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `refresh` (action)               | 🔵    | Asks the server whether anything new arrived, and mirrors what has. Counts against the turn's pull budget. The service already does this every 60 seconds on its own.                                                                                                          |
-| `importHistory` (action)         | 🟡    | Reads every folder back to its **first mail**, page after page (ADR 0070). Always asks, in both modes: its manifest carries the sentence to ask with, and it is a sustained load on somebody else's server. Usually already running — it is an account setting, on by default. |
+| `importHistory` (action)         | 🟡    | Reads every folder back to its **first mail**, page after page (ADR 0027). Always asks, in both modes: its manifest carries the sentence to ask with, and it is a sustained load on somebody else's server. Usually already running — it is an account setting, on by default. |
 | `stopImport` (action)            | 🔵    | Ends an import in progress. Safe by construction — it only ever does less.                                                                                                                                                                                                     |
 | `search_upstream`                | 🔵    | IMAP `SEARCH`, across the account's mailboxes — inbox, sent, archive first, junk and trash last, eight of them at most. Envelopes only: a subject, a sender, a date.                                                                                                           |
 | `mirror_upstream`                | 🔵    | Fetches one of those mails and files it where the mirror would have. The body arrives with it, so `read_container` works from then on.                                                                                                                                         |
@@ -572,7 +572,7 @@ cannot make anything appear on the server — not a message, not an emoji, not a
 | `read_container` / `list_children` | 🟢    | The room as mirrored. Nothing reaches the server.                                                                                                                                                                                                                                                               |
 | `refresh` (action)                 | 🔵    | Checks for new messages. Bounded, counts against the pull budget.                                                                                                                                                                                                                                               |
 | `history` (action)                 | 🔵    | Loads **one more page** of older messages — the same paging your scroll does. Bounded per call and against the turn's budget; the 9th pull in a turn escalates to 🟡.                                                                                                                                           |
-| `fetchAll` (action)                | 🟡    | Reads the room back to its **first message** and imports it in order, replacing what is mirrored (ADR 0177). Always asks, in both modes: its manifest already carries the sentence to ask with, it is a sustained load on somebody else's server, and it drops the room's messages before it writes them again. |
+| `fetchAll` (action)                | 🟡    | Reads the room back to its **first message** and imports it in order, replacing what is mirrored (ADR 0176). Always asks, in both modes: its manifest already carries the sentence to ask with, it is a sustained load on somebody else's server, and it drops the room's messages before it writes them again. |
 | `stopFetching` (action)            | 🔵    | Ends a fetch in progress. Safe by construction — it only ever does less.                                                                                                                                                                                                                                        |
 | `search_upstream`                  | 🔵    | The same search narrowed to **this room**, which is one request rather than twelve — and reaches its whole history, not the pages anybody has scrolled back to.                                                                                                                                                 |
 | `read` (action)                    | 🔴    | Tells the server you have read the room. Push.                                                                                                                                                                                                                                                                  |
@@ -686,7 +686,7 @@ answer. The service composes both halves instead.
 
 ### `calendar-event`
 
-Fields live in `container.config` (ADR 0021); the notes are a `document` child (ADR 0024).
+Fields live in `container.config` (ADR 0021); the notes are a `document` child.
 
 - **Text:** the title, when it is, where it is, and **the notes page beneath it** — composed by the
   calendar plugin's own service. The notes are a `document` container owned by a plugin the calendar
@@ -704,7 +704,7 @@ Fields live in `container.config` (ADR 0021); the notes are a `document` child (
 | `edit_container`                       | 🔵      | The same fields, changed.                                                                                                                                                                                                                                                                                   |
 | `calendar.createEvent` (capability)    | 🔵 / 🟡 | The plugin's own door, which mail uses when it finds an invitation. It **does** take `invitees` — so it is 🔵 without them and **🟡 with them**. Writing a guest list sends nothing (ADR 0029), but a list of people is the part of an appointment that turns into messages later, so you see it first.     |
 | `calendar.readInvitation` (capability) | 🟢      | Reads iCalendar text or finds a date in prose. Creates nothing, contacts nobody.                                                                                                                                                                                                                            |
-| `calendar.applyResponse` (capability)  | 🔵      | Records what an arriving message says about an event this instance already has: an attendee's answer, or the organizer calling it off (ADR 0071). Writes; reaches nothing outside. The `UID` in the message is both the lookup and the permission check, so it can only touch an event the caller may edit. |
+| `calendar.applyResponse` (capability)  | 🔵      | Records what an arriving message says about an event this instance already has: an attendee's answer, or the organizer calling it off (ADR 0029). Writes; reaches nothing outside. The `UID` in the message is both the lookup and the permission check, so it can only touch an event the caller may edit. |
 | `contacts.sendInvitation`              | 🔴      | Delivery. Mail or chat, it makes no difference — an invitation, an answer to one, or a cancellation.                                                                                                                                                                                                        |
 
 ### `literature-library` / `literature` — a paper

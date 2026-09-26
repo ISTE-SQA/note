@@ -39,7 +39,7 @@ import { computed, ref, useTemplateRef } from "vue";
  * shipped: since ADR 0053 nothing notifies on its own initiative, so the kind is `workflow.notify` on
  * every row there is. A line that says the same fourteen characters under every notification is a
  * line nobody reads and everybody has to look past. It is gone; the mute key — one per workflow since
- * ADR 0167 — lives in the settings dialog, which is where a person acts on it.
+ * ADR 0053 — lives in the settings dialog, which is where a person acts on it.
  *
  * What is in its place is a **glyph**, and the glyph is the emitter's to choose (`appearance.ts`):
  * a lucide name and one of the eight palette colours, set on the workflow's Notify step or wired

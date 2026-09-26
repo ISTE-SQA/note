@@ -20,7 +20,7 @@ import type { Component } from "vue";
  * The glyph when nobody chose one — and, because {@link resolveIcon} answers the fallback for a name
  * it does not know, also when somebody chose one this browser's lucide build has never heard of.
  *
- * By `kind` rather than by `source`. The source has named the workflow only since ADR 0167, and a row
+ * By `kind` rather than by `source`. The source has named the workflow only since ADR 0053, and a row
  * stored before that says `shell` while its kind already said `workflow.notify` — so the kind is the
  * question both generations of row answer the same way.
  */

@@ -52,7 +52,7 @@ function sessionMeta(request: FastifyRequest): SessionMeta {
 /**
  * Splits the issued session: the refresh token goes into its cookie, the rest into the body.
  *
- * The access token is additionally set as the media cookie (ADR 0007), which is the only way an
+ * The access token is additionally set as the media cookie (ADR 0005), which is the only way an
  * `<img>` or an `<a download>` pointed at a blob can be authenticated — those carry cookies and
  * nothing else. It is the same token, scoped to `/api/blobs`, and it is re-set on every refresh, so
  * it is never valid for longer than the header form of itself.
@@ -211,7 +211,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     // --- the people on this instance ------------------------------------------------------------
 
     /**
-     * The directory the sharing dialog picks from (ADR 0116).
+     * The directory the sharing dialog picks from (ADR 0112).
      *
      * Not `requireAdmin`, unlike the account list below it, and that is the decision worth naming. You
      * cannot grant somebody something without naming them, so a product with sharing has a directory

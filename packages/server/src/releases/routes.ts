@@ -73,7 +73,7 @@ export async function registerReleaseRoutes(app: FastifyInstance): Promise<void>
     /**
      * Describe a release, and get a ticket to send it with.
      *
-     * Two calls rather than one multipart, matching the blob upload (ADR 0007): the metadata is
+     * Two calls rather than one multipart, matching the blob upload (ADR 0005): the metadata is
      * validated and signed here, and the PUT that follows carries nothing but bytes. Nothing durable
      * is written yet, so an upload that dies half way leaves no row claiming a release that cannot be
      * downloaded.

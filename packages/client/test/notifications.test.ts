@@ -230,7 +230,7 @@ describe("what the socket pushes", () => {
     });
 });
 
-/** ADR 0214: what another device did reaches this one, and the operating system's toasts. */
+/** ADR 0210: what another device did reaches this one, and the operating system's toasts. */
 describe("another device", () => {
     function withDevice(): { retracted: (readonly string[] | "all")[]; missed: () => void } {
         const retracted: (readonly string[] | "all")[] = [];
@@ -514,7 +514,7 @@ describe("acting on one", () => {
 });
 
 /**
- * Saying it out loud (ADR 0151).
+ * Saying it out loud (ADR 0053).
  *
  * The store's part is small and is the part that goes wrong: *which* arrivals are worth announcing.
  * A pushed frame is news; a page fetched after a reconnect is a list, and announcing every row in it
@@ -577,7 +577,7 @@ describe("announcing an arrival", () => {
 });
 
 /**
- * Opening one from outside the list — a click on the desktop app's toast (ADR 0151).
+ * Opening one from outside the list — a click on the desktop app's toast (ADR 0053).
  *
  * Three cases, and the two that are not the happy one are the ones worth having: an id this tab has
  * never held (a reload since the toast was drawn) and no id at all (the app's collapsed "several

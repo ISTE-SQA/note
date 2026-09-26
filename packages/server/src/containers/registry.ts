@@ -109,7 +109,7 @@ export interface ContainerTypeDescriptor {
     /** A `config` key whose `true` leaves the row out of the sidebar (ADR 0155). See the manifest. */
     hiddenBy?: string;
     /**
-     * This type is an application over everything beneath it (ADR 0087): opening anything in its
+     * This type is an application over everything beneath it (ADR 0028): opening anything in its
      * subtree opens **it**, and hands it what was asked for through `reveal`. Declared per type in
      * the manifest.
      */
@@ -135,7 +135,7 @@ export interface ContainerTypeDescriptor {
     capabilities: CapabilityDeclaration[];
     /**
      * The exports this type makes without a browser — its stored blob, or its plugin's service (ADR
-     * 0171). Empty for the built-in floor and for any type that declares none: those are rendered.
+     * 0006). Empty for the built-in floor and for any type that declares none: those are rendered.
      */
     exports: ContainerExportDeclaration[];
     /**
@@ -200,7 +200,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // folder new chats land in when nobody says is a per-user preference now
         // (`UserSettings.defaultChatFolderId`), not a container type of its own.
         creatableIn: ["directory"],
-        // What was said in it, written into ordinary documents (ADR 0051). A `document` names `"*"` in
+        // What was said in it, written into ordinary documents (ADR 0009). A `document` names `"*"` in
         // its `creatableIn`, so this also means a page may be filed inside a conversation by hand,
         // which is the right answer for the notes somebody takes about one.
         contains: ["document"],
@@ -500,7 +500,7 @@ export class ContainerTypeRegistry {
     }
 
     /**
-     * Both halves of the containment rule (§2.3), which is `container-model`'s since ADR 0056: the
+     * Both halves of the containment rule (§2.3), which is `container-model`'s since ADR 0037: the
      * child says where it goes, the parent says what it takes, and a placement needs both. The shell
      * and the workflow planner ask the same function, so what the canvas underlines in red before a
      * run is what this refuses during one.

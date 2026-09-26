@@ -33,11 +33,11 @@ export function messageIdsIn(value: string | undefined | null): string[] {
 }
 
 /**
- * The row a conversation draws, stored on the conversation (ADR 0090).
+ * The row a conversation draws, stored on the conversation (ADR 0027).
  *
  * A thread's row used to be summarised by listing its messages, which was affordable while most rows
  * were lone mails whose whole row was in their own `config`. Now that every mail is a conversation
- * (ADR 0090) that is one listing per mail to draw a folder — a hundred and one requests for a
+ * (ADR 0027) that is one listing per mail to draw a folder — a hundred and one requests for a
  * hundred mails, which is exactly the cost the mirror stores `preview` and `seen` on a message to
  * avoid. So the same trick, one level up.
  *
@@ -123,7 +123,7 @@ export function isFiled(container: Container): boolean {
  *
  * Nothing rather than a default, because the two states a caller has to tell apart are "this
  * conversation is empty" and "nobody has written a summary for it yet". A default of zero would draw
- * the first for the second, and every conversation mirrored before ADR 0090 would list as blank.
+ * the first for the second, and every conversation mirrored before ADR 0027 would list as blank.
  */
 export function readSummary(container: Container): ThreadSummary | undefined {
     const raw = configOf(container).summary;

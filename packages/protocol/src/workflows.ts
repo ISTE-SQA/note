@@ -28,9 +28,9 @@ import { riskSchema } from "./risk.js";
  * would be a plugin that could add a way for a graph to do something the registry has never
  * classified, which is the one thing the whole design exists to prevent. `agent` is the platform's
  * own ninth and changes none of that: it calls the same registry, through the same gate, and declares
- * its authority on its face (ADR 0055).
+ * its authority on its face (ADR 0037).
  *
- * `container` is the tenth (ADR 0056) and is the smallest of them: it *names* a container and gives
+ * `container` is the tenth (ADR 0037) and is the smallest of them: it *names* a container and gives
  * it to whatever is wired to it. It is not a step and it is not a way to reach anything new — it is
  * the answer to "which folder", written on the canvas where it can be read, rather than buried in a
  * box in a side panel that only opens when the right node is selected.
@@ -125,7 +125,7 @@ export type WorkflowPort = z.infer<typeof workflowPortSchema>;
 // --- the graph -----------------------------------------------------------------------------------
 
 /**
- * What an `agent` node is allowed to do (ADR 0055).
+ * What an `agent` node is allowed to do (ADR 0037).
  *
  * Two questions, deliberately separate, because they fail differently. **`authority`** is how much:
  * `read` calls nothing that changes anything, `write` calls what ADR 0035 classifies as automatically
@@ -287,7 +287,7 @@ export const workflowContainerTypeSchema = z.object({
     /**
      * The two halves of the containment rule (Note.md §2.3), shipped so the canvas can apply it.
      *
-     * This is what makes ADR 0056's static check possible: a `create_container` step whose parent is
+     * This is what makes ADR 0037's static check possible: a `create_container` step whose parent is
      * a container node on the canvas has a *known* parent type, and a known parent type plus a known
      * child type is a question with an answer before anything runs. `"*"` means "anywhere" on the
      * left and "anything" on the right, exactly as the registry means them.
@@ -305,7 +305,7 @@ export const workflowCatalogueSchema = z.object({
     /**
      * The container types on this instance: what a `create_container` step may make, what each of
      * them takes, and where each may live. The last of those is what the canvas checks a placement
-     * against (ADR 0056), which is why this is no longer filtered to the offered ones.
+     * against (ADR 0037), which is why this is no longer filtered to the offered ones.
      */
     containerTypes: z.array(workflowContainerTypeSchema).default([])
 });

@@ -83,7 +83,7 @@ const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 /**
  * Runs a whole turn and returns the events it emitted, in order.
  *
- * A turn is a job now (ADR 0049), so this starts one and waits for the row to go away rather than
+ * A turn is a job now (ADR 0009), so this starts one and waits for the row to go away rather than
  * awaiting a function that runs the whole conversation. `InlineJobs` runs a job the moment it is
  * enqueued, which is what makes that a wait of milliseconds here.
  */
@@ -150,7 +150,7 @@ beforeAll(async () => {
     containers = app.server.containerService;
     authService = new AuthService(db, config, app.server.log);
     // The app's own, not a second one: the content writer that turns a message into a document is
-    // attached to it (ADR 0051), and a service built here would quietly write no documents.
+    // attached to it (ADR 0009), and a service built here would quietly write no documents.
     chats = app.server.chats;
     toolDeps = () => ({
         db,
@@ -496,7 +496,7 @@ describe("a message is a document", () => {
 
     it("keeps the documents of a version that was switched away from", async () => {
         // They are documents by then, and a document may have been edited, filed or embedded. Nothing
-        // the platform wrote for somebody is taken away because they pressed "ask again" (ADR 0051).
+        // the platform wrote for somebody is taken away because they pressed "ask again" (ADR 0009).
         const chat = await chats.create(owner.id, {});
         await turn(chat.containerId, "echo the first attempt");
         await turn(chat.containerId, "echo a reworded question", { parentId: null });
@@ -745,7 +745,7 @@ describe("the tools", () => {
     });
 
     /**
-     * **Whose assistant wrote it, on the frame that carries the bytes** (ADR 0204).
+     * **Whose assistant wrote it, on the frame that carries the bytes** (ADR 0084).
      *
      * A window may take back an edit the assistant made into a document it has open, and it may take
      * back only that: a plugin service mirroring a mail message and a colleague's assistant are
@@ -944,7 +944,7 @@ describe("building a workflow", () => {
     });
 
     /**
-     * ADR 0180. `write_workflow` has said "read it first" since ADR 0057 and there was nothing that
+     * ADR 0057. `write_workflow` used to say "read it first" and there was nothing that
      * could: the text projection is prose, so the wiring and the constants came back as nothing and a
      * caller changing one step deleted the rest of the graph by writing it out of the paraphrase.
      *
@@ -1026,7 +1026,7 @@ describe("building a workflow", () => {
     });
 
     /**
-     * ADR 0180's other half. The expression language was documented in the properties panel and
+     * ADR 0057's other half. The expression language was documented in the properties panel and
      * nowhere a caller without a browser could reach, so a model could see two worked examples and
      * had to guess at everything else.
      */
@@ -1048,7 +1048,7 @@ describe("building a workflow", () => {
 
 describe("looking up how to do something", () => {
     /**
-     * ADR 0093, against a real instance: the index is assembled from what is **installed here**, and
+     * ADR 0057, against a real instance: the index is assembled from what is **installed here**, and
      * the body is behind a call rather than in the system message.
      *
      * The plugins the integration app boots with are what this asserts over, which is the point — a
@@ -1265,7 +1265,7 @@ describe("stopping on a person", () => {
     }
 
     /**
-     * One scripted turn, carried the way the server carries one (ADR 0049): a row, a job, and a park.
+     * One scripted turn, carried the way the server carries one (ADR 0009): a row, a job, and a park.
      *
      * The approval service is its **own instance** rather than `app.server.approvals`, and that is
      * load-bearing: the app has a resumer of its own registered on its instance, and it would happily
@@ -1520,7 +1520,7 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
     });
 
     it("accumulates a turn's rail across its rounds and settles the answer once", async () => {
-        // ADR 0049 upserts the agent node at every round, and `chat@1` stores the rail as one key per
+        // ADR 0009 upserts the agent node at every round, and `chat@1` stores the rail as one key per
         // step so that doing so stays linear. What this guards is that the round-by-round writes
         // *compose* — each round's rail is the previous one plus its own — rather than replacing.
         //

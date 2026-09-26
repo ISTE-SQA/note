@@ -80,7 +80,7 @@ describe("the reachability probe", () => {
      *
      * `ApiClient` puts the access token on everything, and the token a window holds offline is the
      * placeholder the desktop app signed it in with — which the app answers out of the copy instead
-     * of forwarding, because an invented credential must never leave that machine (ADR 0175). So the
+     * of forwarding, because an invented credential must never leave that machine (ADR 0002). So the
      * one request whose whole job is to reach the server was the one guaranteed not to, and an app
      * that started offline stayed offline with the server up. `/api/health` needs no credential in
      * the first place: the platform answers it before it looks at one.

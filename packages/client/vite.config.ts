@@ -80,7 +80,7 @@ export default defineConfig({
      * like one.
      *
      * It is here for the desktop app more than for the browser. That app is meant to run on a built
-     * shell it can cache and serve with no server (ADR 0039), and it can tell the difference: a shell
+     * shell it can cache and serve with no server (ADR 0002), and it can tell the difference: a shell
      * with `/@vite/client` in it is used live, never written down, and any cache an earlier launch
      * left is **deleted** (`packages/desktop/src/shell-source.ts`). Pointed at `vite dev` the app is
      * therefore not the app — offline mode cannot be reached at all, and nothing says so. The proxy

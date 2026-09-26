@@ -30,7 +30,7 @@ export class Renderer {
     constructor(
         private readonly config: Config,
         private readonly log: Logger,
-        /** The loopback {@link ShellProxy} origin to load pages from instead of the job's own (ADR 0161). */
+        /** The loopback {@link ShellProxy} origin to load pages from instead of the job's own (ADR 0006). */
         private readonly pageOrigin?: string
     ) {}
 

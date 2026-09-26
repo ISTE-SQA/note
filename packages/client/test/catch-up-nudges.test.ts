@@ -25,7 +25,7 @@ describe("catchUpNudges", () => {
     });
 });
 
-describe("contentNudges (ADR 0219)", () => {
+describe("contentNudges (ADR 0135)", () => {
     it("says each content document a frame names, placed by the frame's own row where it has one", () => {
         const parents = new Map([["held", "room"]]);
         expect(

@@ -4,11 +4,11 @@ import { readEvent } from "./model.js";
 import type { Container } from "@note/protocol";
 
 /**
- * An event as the iCalendar it exports to — one function for the page and for the service (ADR 0171).
+ * An event as the iCalendar it exports to — one function for the page and for the service (ADR 0006).
  *
  * The service writes the file when an export is asked for, and the page's `toExportBytes` writes it
  * when the render service has to instead. Two copies of this would be two answers to "what does this
- * appointment say", and the four properties that separate an export from an invitation (ADR 0114) are
+ * appointment say", and the four properties that separate an export from an invitation (ADR 0006) are
  * exactly the kind of thing one copy keeps and the other forgets. So nothing here reaches for a
  * platform: what differs between the two callers — how a child is listed, how notes are read — is
  * handed in as an {@link ExportReader}, and this file imports nothing a service image lacks.
@@ -32,7 +32,7 @@ export interface ExportReader {
  * The service reads with its type-wide authority rather than as the person asking for the file, and
  * `notesId` is a string in the event's config that anybody who can edit the event can set. Read
  * through that id as given, an export is a way to print somebody else's document into your own
- * `DESCRIPTION`. Notes are created as a child of their event (ADR 0024), so resolving the id among
+ * `DESCRIPTION`. Notes are created as a child of their event (ADR 0021), so resolving the id among
  * that event's children keeps every real event's notes and turns every other id into "no notes".
  */
 export function notesUnder(
@@ -57,7 +57,7 @@ export interface ExportUser {
 }
 
 /**
- * The changed occurrences of a series, as components an iCalendar can carry (ADR 0119).
+ * The changed occurrences of a series, as components an iCalendar can carry (ADR 0029).
  *
  * The container half of `series.ts`, kept apart from it so that file stays fields-in-fields-out — and
  * kept out of every call site because there are several, and they are the two things this plugin ever
@@ -71,7 +71,7 @@ export async function exceptionsFrom(read: ExportReader, seriesId: string): Prom
         children = await read.children(seriesId);
     } catch {
         // Losing the exceptions makes the message wrong; failing makes it absent. The first is
-        // recoverable by the reader noticing, and is what this said before ADR 0119.
+        // recoverable by the reader noticing, and is what this said before ADR 0029.
         return [];
     }
 
@@ -101,7 +101,7 @@ export async function exceptionsFrom(read: ExportReader, seriesId: string): Prom
  * The event as iCalendar — a `PUBLISH`, not the `REQUEST` an invitation carries. See the calendar
  * type's `toExportBytes` for why each of `METHOD`, `ATTENDEE`, `ORGANIZER` and `SEQUENCE` is what it is.
  *
- * **A series goes out with its exceptions in it** (ADR 0119), which is the difference between an
+ * **A series goes out with its exceptions in it** (ADR 0029), which is the difference between an
  * export that is true and one that is confidently wrong. A weekly meeting with one occurrence moved,
  * written as its rule alone, tells the reader's calendar the meeting is on the Thursday — on a day
  * everybody involved knows it is on the Friday.

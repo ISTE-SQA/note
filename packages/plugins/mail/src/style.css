@@ -6,7 +6,7 @@
  * file compiles them (`@note/ui/plugin.css` documents the contract).
  *
  * **The layout stays CSS on purpose, and most of it has moved out of this file.** This is the plugin
- * ADR 0026 named when it said bespoke layout is not worth converting, and reading it confirms the
+ * ADR 0004 named when it said bespoke layout is not worth converting, and reading it confirms the
  * judgement: a row is a six-column grid whose shape is decided by a **container query** on the list's
  * own width, and its four fields change weight and colour together from three states on the row above
  * them. Written as utilities that is one element carrying forty classes and a second copy of every one

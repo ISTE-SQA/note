@@ -4,12 +4,12 @@ import type { Notification as Row } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * A notification said out loud by the operating system (ADR 0151).
+ * A notification said out loud by the operating system (ADR 0053).
  *
  * Three decisions live here and nothing else does: **whether** this is a place where anything should
  * be said — the desktop app, and not while somebody is watching the list the row is landing in — and
  * **which of the two paths** to say it through, because the shell is always the newer half of the
- * desktop app (ADR 0039) and an installed app older than native contract 4 has no `notify` to call.
+ * desktop app (ADR 0002) and an installed app older than native contract 4 has no `notify` to call.
  *
  * The toast itself is the platform's, and the main process's test owns everything about drawing one.
  */

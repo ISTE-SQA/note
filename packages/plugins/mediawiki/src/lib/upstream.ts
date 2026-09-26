@@ -61,7 +61,7 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
-    // The scope, which is the container the panel is asking about (ADR 0113). A page names one scope
+    // The scope, which is the container the panel is asking about (ADR 0059). A page names one scope
     // and it is itself, so this is the same id it has always been — said this way so a type that later
     // names two does not have to remember to change it here.
     const searched = request.scope || ctx.containerId;

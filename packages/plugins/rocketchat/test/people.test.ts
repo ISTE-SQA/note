@@ -42,10 +42,4 @@ describe("reading the people folder", () => {
         expect(listings()).toBe(2);
         expect(later.get("anna")?.status).toBe("away");
     });
-
-    it("does not hand a copy-first walk to a caller that cannot be corrected", async () => {
-        const { containers, listings } = folder(() => "online");
-        await Promise.all([readPeople(containers, "people", { onUpdate: () => {} }), readPeople(containers, "people")]);
-        expect(listings()).toBe(2);
-    });
 });

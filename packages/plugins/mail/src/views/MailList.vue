@@ -698,11 +698,7 @@ async function fetchPage(cursor: string | undefined): Promise<{ rows: Row[]; aft
         sort: "updated",
         dir: "desc",
         ...(needle ? { query: needle } : {}),
-        ...(cursor ? { after: cursor } : {}),
-        // The desktop copy answers this and the platform corrects it behind us (ADR 0173): a
-        // mailbox of two thousand conversations opens at the speed of the disk, and lists
-        // again — quietly, keeping the scroll — if the platform's folder differs.
-        onUpdate: relistSoon
+        ...(cursor ? { after: cursor } : {})
     });
     await readAhead(page.items);
     const described = await Promise.all(page.items.map((child) => describe(child)));
@@ -791,8 +787,7 @@ async function fillViewport(): Promise<void> {
 /**
  * Listing the folder again, quietly, once — for a burst of reasons to.
  *
- * What the copy-first reads above ask for when the platform disagrees with this machine (ADR 0173).
- * Quiet, because nobody asked for it: the list is already on screen, and putting "Loading…" in front
+ * What a change to the folder's structure asks for (below). Quiet, because nobody asked for it: the list is already on screen, and putting "Loading…" in front
  * of it and jumping to the top would be the visible half of a refresh whose whole point is not to be.
  */
 let relistPending: ReturnType<typeof setTimeout> | undefined;
@@ -1456,6 +1451,11 @@ onMounted(() => {
     }
 
     const stop = props.ctx.containers.onChanged((event) => {
+        // A row is drawn from containers, never from a mail's text, so a body arriving changes nothing
+        // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0219).
+        if (event.change === "content") {
+            return;
+        }
         /**
          * What a row is about has gone — a draft sent or thrown away, a mail deleted from the tree.
          * Taken off the list, and out of the reader, **now**: the relist below is 200 ms and a

@@ -1,4 +1,4 @@
-import { copyFirst, forgetWhatTheServerAnswered, letGoOfAnswersAbout } from "@/lib/copy-first";
+import { copyFirst, forgetWhatTheServerAnswered } from "@/lib/copy-first";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -192,17 +192,5 @@ describe("a read drawn from the copy and corrected by the server", () => {
         (await list()).sort();
 
         expect(await list()).toEqual(["b", "a"]);
-    });
-
-    it("lets go of a held answer once the platform announces a change it predates", async () => {
-        await read(() => {});
-        await settle();
-        answers.server = "what the platform holds since";
-        letGoOfAnswersAbout(["a-level"]);
-        asked = [];
-
-        // Nothing held any more: inside the window, so the server — and waited for, as before.
-        expect(await read(() => {})).toBe("what the platform holds since");
-        expect(asked).toEqual([false]);
     });
 });

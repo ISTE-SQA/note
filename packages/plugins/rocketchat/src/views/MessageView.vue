@@ -6,7 +6,7 @@ import { avatarColours, initialsOf } from "../lib/avatar";
 import { faceBackground, pictureLoaded } from "../lib/face";
 import ReactionMark from "../components/ReactionMark.vue";
 import { fullLabel, readAvatars, readMessage, speakerName, stampLabel } from "../lib/config";
-import { recordBodies, unsettled, wantedBodies, type BodyEntry } from "../lib/bodies";
+import { recordBodies, settledBodies, wantedBodies, type BodyEntry } from "../lib/bodies";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -79,8 +79,8 @@ const colours = computed(() => avatarColours(info.value.username, info.value.aut
  *
  * It was read once on mount, so a quote of a message somebody then corrected went on saying what they
  * had corrected. The container row is reactive and the mirror stamps `editedAt` on it; the rewrite of
- * the text itself comes a moment later with no event of its own, so an answer that still holds the
- * old words is asked again for a little while (`lib/bodies.ts`, the same rules the transcript uses).
+ * the text itself comes a moment later, and is announced when its document settles (ADR 0219), which
+ * is when {@link bodyChanged} reads it again (`lib/bodies.ts`, the same rules the transcript uses).
  */
 let cache = new Map<string, BodyEntry>();
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -109,8 +109,23 @@ async function readBody(): Promise<void> {
     }
     bodyRead.value = true;
     failures = failed ? failures + 1 : 0;
-    if ((failed && failures <= 5) || unsettled([row], cache, Date.now())) {
-        retry = setTimeout(() => void readBody(), failed ? Math.min(30_000, 1000 * 2 ** failures) : 2000);
+    // Only a failed read is asked again on a timer: a write that has not landed yet is announced when
+    // it does (ADR 0219), below.
+    if (failed && failures <= 5) {
+        retry = setTimeout(() => void readBody(), Math.min(30_000, 1000 * 2 ** failures));
+    }
+}
+
+/** The text again, believed at once, because the platform says the message's document settled. */
+async function bodyChanged(): Promise<void> {
+    const container = props.ctx.container.value;
+    const row = { id: container.id, editedAt: info.value.editedAt, createdAt: container.createdAt };
+    try {
+        const text = await props.ctx.containers.content(container.id);
+        cache = settledBodies([row], cache, new Map([[container.id, text]]), Date.now());
+        body.value = cache.get(container.id)?.text ?? "";
+    } catch (error) {
+        props.ctx.log.debug("could not read a changed message again", { error: String(error) });
     }
 }
 
@@ -118,7 +133,15 @@ watch(
     () => info.value.editedAt,
     () => void readBody()
 );
-onBeforeUnmount(() => clearTimeout(retry));
+const stopChanges = props.ctx.containers.onChanged((event) => {
+    if (event.change === "content" && event.containerId === props.ctx.container.value.id) {
+        void bodyChanged();
+    }
+});
+onBeforeUnmount(() => {
+    clearTimeout(retry);
+    stopChanges();
+});
 
 /** Nothing here depends on it: a mention nobody could look up is drawn as the handle it was typed as. */
 async function loadPeople(owner: Container): Promise<void> {

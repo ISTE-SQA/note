@@ -1,4 +1,4 @@
-import { catchUpNudges } from "@/lib/catch-up-nudges";
+import { catchUpNudges, contentNudges } from "@/lib/catch-up-nudges";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
@@ -22,5 +22,33 @@ describe("catchUpNudges", () => {
 
     it("leaves a live row and a first copy alone: the first has its nudge, the second nothing to refresh", () => {
         expect(catchUpNudges({ rows: [row("m1", "room")], removed: [], watermark: 0 })).toEqual([]);
+    });
+});
+
+describe("contentNudges (ADR 0219)", () => {
+    it("says each content document a frame names, placed by the frame's own row where it has one", () => {
+        const parents = new Map([["held", "room"]]);
+        expect(
+            contentNudges(
+                {
+                    rows: [row("page", "folder")],
+                    documents: [
+                        { containerId: "page", kind: "content" },
+                        { containerId: "held", kind: "content" },
+                        { containerId: "stranger", kind: "content" },
+                        { containerId: "root", kind: "tree" }
+                    ]
+                },
+                (id) => parents.get(id) ?? null
+            )
+        ).toEqual([
+            { containerId: "page", parentId: "folder", change: "content" },
+            { containerId: "held", parentId: "room", change: "content" },
+            { containerId: "stranger", parentId: null, change: "content" }
+        ]);
+    });
+
+    it("says nothing for a frame that names no documents", () => {
+        expect(contentNudges({ rows: [row("m1", "room")], documents: [] }, () => null)).toEqual([]);
     });
 });

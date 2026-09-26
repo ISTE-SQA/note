@@ -54,21 +54,6 @@ export interface FoundContainer {
     title: string;
 }
 
-/**
- * Handed the server's answer to a read the desktop app already answered out of its copy (ADR 0173).
- *
- * **The promise is the copy's answer; this is the server's, and it may never come.** A plugin that
- * passes one is saying it can draw twice: once from what this machine holds, which on a slow
- * connection is the difference between a room that opens and a room that spins, and again when the
- * platform has been asked. It fires only when the two differ, at most once per call, and never at all
- * in a browser or on a machine with no copy — where the first answer was the server's.
- *
- * What it must not do is re-read *and ignore what it is given*: the platform stops the obvious loop
- * (a read the server has just answered is not answered from the copy again for a while) but a view
- * that throws the second answer away is a view that drew the copy twice.
- */
-export type CopyFirstUpdate<T> = (value: T) => void;
-
 export interface ContainerApi {
     get(id: string): Promise<Container>;
     /**
@@ -92,7 +77,6 @@ export interface ContainerApi {
             dir?: SortDirection;
             /** Only children of this type. An older server answers every child; filter as well. */
             type?: string;
-            onUpdate?: CopyFirstUpdate<ContainerPage>;
         }
     ): Promise<ContainerPage>;
     /**
@@ -107,7 +91,7 @@ export interface ContainerApi {
      * Empty for a container whose content is not markdown — the platform knows one CRDT layout and
      * says nothing about the others rather than guessing.
      */
-    content(id: string, options?: { onUpdate?: CopyFirstUpdate<string> }): Promise<string>;
+    content(id: string): Promise<string>;
     /**
      * The same, for everything about to be drawn — one request, whatever the count.
      *
@@ -116,10 +100,7 @@ export interface ContainerApi {
      * slow" measured, and it is why anything drawing a *list* of mirrored text should reach for this
      * instead. Ids the caller may not read are missing from the map rather than empty in it.
      */
-    contents(
-        ids: readonly string[],
-        options?: { onUpdate?: CopyFirstUpdate<Map<string, string>> }
-    ): Promise<Map<string, string>>;
+    contents(ids: readonly string[]): Promise<Map<string, string>>;
     /**
      * The **containers** for a list of ids, in one request (ADR 0059).
      *
@@ -211,6 +192,13 @@ export interface ContainerApi {
      * replaced. It did not always: the two were sent side by side, the nudge won by a couple of
      * milliseconds, and the chat rail went on showing an unread badge for a room the reader had just
      * opened until the page was reloaded.
+     *
+     * **Every read here is answered once, by whoever holds the data** (ADR 0219) — the desktop app's
+     * copy when it has the answer in full, the server otherwise — and this is how a plugin hears that
+     * the answer has moved. Besides the row changes (`created`, `updated`, `moved`, `deleted`, …) it
+     * fires with `change: "content"` when a container's **text** changed: a service wrote a mail body
+     * or a chat message, or somebody typed in a page. That is the moment to read {@link content} or
+     * {@link contents} again, for what is on screen — there is no second answer and no need to poll.
      */
     onChanged(listener: (event: { containerId: string; parentId: string | null; change: string }) => void): () => void;
 }

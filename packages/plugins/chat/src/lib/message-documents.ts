@@ -36,14 +36,49 @@ export async function loadMessageBodies(containerIds: readonly (string | null | 
     if (wanted.length === 0) {
         return;
     }
+    watchForChanges();
     try {
-        // The desktop copy answers first and the platform corrects it here (ADR 0173) — applied
-        // rather than re-read, because a body already held is one this function does not ask for
-        // again, so nothing would ever come back for it.
-        const read = await platform().containers.contents(wanted, { onUpdate: (fresh) => record(fresh) });
-        record(read);
+        record(await platform().containers.contents(wanted));
     } catch (error) {
         logger.debug("could not read the documents behind a conversation", error);
+    }
+}
+
+/** Held bodies whose document has changed since, read again together. */
+const stale = new Set<string>();
+let rereadTimer: ReturnType<typeof setTimeout> | undefined;
+let watching = false;
+
+/**
+ * **A held body is read again when its document changes** (ADR 0219).
+ *
+ * A body already held is one {@link loadMessageBodies} does not ask for again, so without this a page
+ * edited after the conversation was drawn — a table imported, a correction — stayed as it was until a
+ * reload. The platform says when a document's text has moved (`change: "content"`), once it settles;
+ * one listener for the whole module, because the cache is the module's.
+ */
+function watchForChanges(): void {
+    if (watching) {
+        return;
+    }
+    watching = true;
+    platform().containers.onChanged((event) => {
+        if (event.change !== "content" || !bodies.value.has(event.containerId)) {
+            return;
+        }
+        stale.add(event.containerId);
+        clearTimeout(rereadTimer);
+        rereadTimer = setTimeout(() => void rereadStale(), 100);
+    });
+}
+
+async function rereadStale(): Promise<void> {
+    const ids = [...stale];
+    stale.clear();
+    try {
+        record(await platform().containers.contents(ids));
+    } catch (error) {
+        logger.debug("could not read a changed document again", error);
     }
 }
 

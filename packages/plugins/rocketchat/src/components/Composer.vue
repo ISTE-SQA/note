@@ -166,6 +166,10 @@ onMounted(() => {
         watchBox.observe(host.value);
     }
     stopChanges = props.ctx.containers.onChanged((event) => {
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        if (event.change === "content") {
+            return;
+        }
         if (event.containerId === draft.value?.id) {
             // Gone, or filed somewhere else: either way this box is no longer the way into it.
             if (event.change === "deleted" || event.change === "moved") {

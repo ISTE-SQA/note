@@ -178,12 +178,9 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     try {
-        // From this machine's copy where there is one, and listed again — quietly — if the platform's
-        // answer differs (ADR 0173): a conversation already read opens at the speed of the disk rather
-        // than of the network, which was the one wait left between a click and a mail on screen.
-        const children = await everyChild(props.ctx.containers, props.ctx.containerId, {
-            onUpdate: () => void load({ quiet: true })
-        });
+        // One read, answered by this machine's copy where it holds the conversation (ADR 0219): a
+        // conversation already read opens at the speed of the disk rather than of the network.
+        const children = await everyChild(props.ctx.containers, props.ctx.containerId);
         const rows = children
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
@@ -304,6 +301,17 @@ onMounted(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
         if (event.parentId !== props.ctx.containerId) {
+            return;
+        }
+        /*
+         * Text, not structure (ADR 0219). A draft's words are drawn here only as its preview; a mail's
+         * are followed live by its own document (`MailBody`). Neither is a reason to list the
+         * conversation again.
+         */
+        if (event.change === "content") {
+            if (drafts.value.some((draft) => draft.id === event.containerId)) {
+                void readPreviews();
+            }
             return;
         }
         // A mail already on screen, changed — marked seen, as opening this conversation does to it.

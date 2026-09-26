@@ -166,6 +166,10 @@ async function refresh(): Promise<void> {
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    if (event.change === "content") {
+        return;
+    }
     const affectsThisCategory =
         event.parentId === props.ctx.containerId ||
         event.containerId === props.ctx.containerId ||

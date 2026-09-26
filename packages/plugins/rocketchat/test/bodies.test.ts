@@ -1,4 +1,12 @@
-import { SETTLE_MS, recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../src/lib/bodies.js";
+import {
+    SETTLE_MS,
+    recordBodies,
+    settledBodies,
+    unsettled,
+    wantedBodies,
+    type BodyEntry,
+    type BodyRow
+} from "../src/lib/bodies.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -70,5 +78,24 @@ describe("the text of a message", () => {
         const cache = recordBodies([row("a")], new Map(), new Map(), NOW);
         expect(wantedBodies([row("a")], cache, NOW + 2000)).toHaveLength(1);
         expect(wantedBodies([row("a")], cache, NOW + SETTLE_MS)).toEqual([]);
+    });
+});
+
+describe("a text the platform says has changed (ADR 0219)", () => {
+    it("is believed at once, even for a message made a moment ago", () => {
+        const fresh: BodyRow = { id: "m", editedAt: "", createdAt: new Date(NOW - 1000).toISOString() };
+        // Read before the mirror's write landed: empty, and still awaited.
+        const early = recordBodies([fresh], new Map(), new Map([["m", ""]]), NOW);
+        expect(unsettled([fresh], early, NOW)).toBe(true);
+
+        const settled = settledBodies([fresh], early, new Map([["m", "the words"]]), NOW + 500);
+        expect(settled.get("m")?.text).toBe("the words");
+        expect(wantedBodies([fresh], settled, NOW + 600)).toEqual([]);
+    });
+
+    it("keeps what it had for an id the answer left out", () => {
+        const known: BodyRow = { id: "m", editedAt: "", createdAt: LONG_AGO };
+        const cache = recordBodies([known], new Map(), new Map([["m", "before"]]), NOW);
+        expect(settledBodies([known], cache, new Map(), NOW).get("m")?.text).toBe("before");
     });
 });

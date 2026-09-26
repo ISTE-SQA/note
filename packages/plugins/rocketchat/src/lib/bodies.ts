@@ -7,8 +7,9 @@
  * - **An edit.** The mirror rewrites the text and stamps `editedAt`, and a cache keyed only by id
  *   drew "edited" beside the words from before the edit until the room was left.
  * - **A create racing its own text.** The mirror makes the container and writes its body a moment
- *   later (`storeMessage`), and the platform sends no change for the write. A reload that landed in
- *   between read an empty body, and it was remembered as a message with nothing in it.
+ *   later (`storeMessage`). A reload that landed in between read an empty body, and it was
+ *   remembered as a message with nothing in it. The platform announces the write when it settles
+ *   (ADR 0219), and {@link settledBodies} is what the transcript does with that.
  * - **A failed read.** Every message asked for was recorded as empty, so one timeout put a page of
  *   confidently blank messages on screen that nothing would ever ask about again.
  *
@@ -110,4 +111,27 @@ export function unsettled(rows: readonly BodyRow[], cache: ReadonlyMap<string, B
         const entry = cache.get(row.id);
         return entry !== undefined && entry.editedAt === row.editedAt && wants(row, entry, now);
     });
+}
+
+/**
+ * The cache after texts the platform **said had changed** were read again (ADR 0219).
+ *
+ * Believed at once, with nothing awaited: the announcement comes after the write has settled, so the
+ * answer is the text as it now is — whatever it was before, and however recently the message was
+ * made. An id missing from the answer keeps what it had.
+ */
+export function settledBodies(
+    asked: readonly BodyRow[],
+    cache: ReadonlyMap<string, BodyEntry>,
+    answer: ReadonlyMap<string, string>,
+    now: number
+): Map<string, BodyEntry> {
+    const next = new Map(cache);
+    for (const row of asked) {
+        const text = answer.get(row.id);
+        if (text !== undefined) {
+            next.set(row.id, { text, editedAt: row.editedAt, since: now });
+        }
+    }
+    return next;
 }

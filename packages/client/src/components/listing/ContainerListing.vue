@@ -39,14 +39,13 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label.toLo
  * reload rather than a filter over what happens to be on screen, and a generation guards against a slow
  * answer for "bar" landing on top of the rows for "barn".
  *
- * **From the desktop copy first** (ADR 0173): a folder of five hundred rows this machine is holding is
- * drawn without waiting for the network, and re-read when the server answers differently. Same
- * `reloadSoon` the socket's new rows use, and for the same reason — where a row belongs in this
- * listing's order, page and filter is a question only the server's listing can answer.
+ * One read, answered by whoever holds the level (ADR 0219): a desktop window's copy when it has it in
+ * full, so a folder of five hundred rows this machine is holding is drawn without the network. What
+ * changes afterwards arrives on the socket, below.
  */
 const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
-        listChildrenPage(props.containerId, { limit: 500, ...options, onUpdate: reloadSoon }).then((page) => ({
+        listChildrenPage(props.containerId, { limit: 500, ...options }).then((page) => ({
             items: page.items,
             next: page.nextCursor ?? undefined
         })),

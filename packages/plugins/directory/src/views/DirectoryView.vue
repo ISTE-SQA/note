@@ -32,9 +32,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
 const windowed = computed(() => props.ctx.mode === "full");
 
 const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
-    // `scheduleReload` is what a change nudge does, and the copy-first read behind this asks for the
-    // same thing when the platform's listing turns out to differ from this machine's (ADR 0173).
-    (options) => loadChildPage(props.ctx, { ...options, onUpdate: scheduleReload }),
+    (options) => loadChildPage(props.ctx, options),
     {
         onError: (error) => props.ctx.log.warn("could not list the directory's children", { error: String(error) }),
         resolveLinks: (ids) => props.ctx.containers.many(ids)
@@ -80,6 +78,10 @@ function affectsThisDirectory(event: { containerId: string; parentId: string | n
 }
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    if (event.change === "content") {
+        return;
+    }
     if (affectsThisDirectory(event)) {
         scheduleReload();
     }

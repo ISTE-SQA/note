@@ -11,50 +11,29 @@ export interface Person {
  * The server's people folder read into `handle → person` — the faces' dots, the cards, and the names a
  * mention is drawn with. Every page, because somebody past the first one is still somebody.
  */
-export function readPeople(
-    containers: ContainerApi,
-    folderId: string,
-    options: { onUpdate?: () => void } = {}
-): Promise<Map<string, Person>> {
+export function readPeople(containers: ContainerApi, folderId: string): Promise<Map<string, Person>> {
     /*
      * **One walk for everyone asking at once.** The rail and the conversation both read the folder
      * when a server opens, and both again when a status moves — two walks of a folder that is the
-     * largest listing on a big server, a moment apart. Two asks in the same turn share one walk; see
-     * below for why nothing later does.
+     * largest listing on a big server, a moment apart. Two asks in the same turn share one walk; a
+     * later ask may be somebody who was just told something changed, and a walk that started before
+     * that change cannot answer it.
      */
-    // Keyed by whether the asker can take a correction: a walk answered out of the desktop copy must
-    // not be handed to a caller that cannot be told when the server disagrees.
-    const key = `${folderId}|${options.onUpdate ? "copy" : "server"}`;
-    const running = walking.get(key);
+    const running = walking.get(folderId);
     if (running) {
-        if (options.onUpdate) {
-            running.listeners.add(options.onUpdate);
-        }
-        return running.people;
+        return running;
     }
-    const listeners = new Set<() => void>(options.onUpdate ? [options.onUpdate] : []);
-    const people = walkPeople(
-        containers,
-        folderId,
-        listeners.size > 0 ? () => listeners.forEach((each) => each()) : undefined
-    );
-    walking.set(key, { people, listeners });
-    // Shared by whoever asks **in the same turn** and nobody later: a later ask may be somebody who
-    // was just told something changed, and a walk that started before that change cannot answer it.
-    setTimeout(() => walking.get(key)?.people === people && walking.delete(key), 0);
+    const people = walkPeople(containers, folderId);
+    walking.set(folderId, people);
+    setTimeout(() => walking.get(folderId) === people && walking.delete(folderId), 0);
     return people;
 }
 
-const walking = new Map<string, { people: Promise<Map<string, Person>>; listeners: Set<() => void> }>();
+const walking = new Map<string, Promise<Map<string, Person>>>();
 
-async function walkPeople(
-    containers: ContainerApi,
-    folderId: string,
-    onUpdate: (() => void) | undefined
-): Promise<Map<string, Person>> {
-    const options = onUpdate ? { onUpdate } : {};
+async function walkPeople(containers: ContainerApi, folderId: string): Promise<Map<string, Person>> {
     const found = new Map<string, Person>();
-    for (const person of await everyChild(containers, folderId, options)) {
+    for (const person of await everyChild(containers, folderId)) {
         const config = (person.config as Record<string, unknown> | null) ?? {};
         const username = typeof config.username === "string" ? config.username : "";
         if (username) {

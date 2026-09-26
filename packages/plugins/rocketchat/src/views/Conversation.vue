@@ -35,7 +35,7 @@ import {
     stalled,
     type Outgoing
 } from "../lib/outgoing";
-import { recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
+import { recordBodies, settledBodies, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
 import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../lib/window";
 import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
@@ -270,10 +270,7 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
         return;
     }
     try {
-        // Drawn from this machine's copy where there is one, and read again when the server disagrees
-        // (ADR 0173) — the faces and the panel beside a conversation, not the conversation.
-        const partsAgain = { onUpdate: () => void loadServerParts(owner) };
-        const sections = await props.ctx.containers.children(owner.id, { limit: 20, ...partsAgain });
+        const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
         const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
         const groups = sections.items.filter((entry) => entry.type === "rocketchat-group");
         const isDiscussion = Boolean(info.value?.parentRoomId);
@@ -287,9 +284,7 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
 
         // Every page of each, not the first: a room past it had no discussions and no way up, and a
         // person past it had no status dot and no card.
-        const pages = await Promise.all(
-            wanted.map((section) => everyChild(props.ctx.containers, section.id, partsAgain))
-        );
+        const pages = await Promise.all(wanted.map((section) => everyChild(props.ctx.containers, section.id)));
         siblings.value = pages.flat().filter((entry) => entry.type === "rocketchat-channel");
 
         peopleFolder.value = folder?.id ?? "";
@@ -315,7 +310,7 @@ async function loadPeople(): Promise<void> {
         return;
     }
     try {
-        const found = await readPeople(props.ctx.containers, folderId, { onUpdate: peopleChanged });
+        const found = await readPeople(props.ctx.containers, folderId);
         if (peopleFolder.value === folderId) {
             people.value = found;
         }
@@ -1155,17 +1150,12 @@ if (props.roomId === undefined) {
  * `desc` answers newest first, so a page taken from the older end arrives backwards and is turned
  * round here — the window is always oldest-first, because that is the order it is drawn in.
  */
-async function readPage(options: {
-    before?: string;
-    after?: string;
-    onUpdate?: () => void;
-}): Promise<{ rows: Stored[]; more: boolean }> {
+async function readPage(options: { before?: string; after?: string }): Promise<{ rows: Stored[]; more: boolean }> {
     const descending = options.after === undefined;
     const answer = await props.ctx.containers.children(roomId.value, {
         limit: PAGE,
         dir: descending ? "desc" : "asc",
-        ...(descending ? (options.before ? { after: options.before } : {}) : { after: options.after }),
-        ...(options.onUpdate && { onUpdate: options.onUpdate })
+        ...(descending ? (options.before ? { after: options.before } : {}) : { after: options.after })
     });
     const rows = answer.items
         .filter((child) => child.type === "rocketchat-message")
@@ -1224,24 +1214,7 @@ async function loadBodies(rows: Stored[]): Promise<void> {
     if (wanted.length > 0) {
         let texts: Map<string, string> | undefined;
         try {
-            texts = await props.ctx.containers.contents(
-                wanted.map((row) => row.id),
-                {
-                    /*
-                     * **Applied, not re-read** (ADR 0173). The copy's bodies go up at once and the
-                     * server's replace them here — and it has to be here, because a body already
-                     * recorded is one {@link wantedBodies} does not ask for again, so a reload would
-                     * keep whatever the copy said. A service writing content announces nothing
-                     * (there is no change event for it), which is exactly why the text this machine
-                     * holds can be behind while the row that carries it is not.
-                     */
-                    onUpdate: (fresh) => {
-                        if (roomId.value === asking) {
-                            bodies.value = recordBodies(wanted, bodies.value, fresh, Date.now());
-                        }
-                    }
-                }
-            );
+            texts = await props.ctx.containers.contents(wanted.map((row) => row.id));
         } catch (error) {
             // Nothing recorded: a read that failed says nothing about what the messages hold, and
             // recording it as empty was a page of blank messages that were never asked about again.
@@ -1253,39 +1226,77 @@ async function loadBodies(rows: Stored[]): Promise<void> {
         bodiesFailed.value = texts === undefined;
         bodies.value = recordBodies(wanted, bodies.value, texts, Date.now());
     }
-    scheduleBodyRetry(described);
+    scheduleBodyRetry();
 }
+
+/**
+ * **A message's text, read again because the platform says it changed** (ADR 0219).
+ *
+ * The mirror makes a message and writes its words a moment later, and rewrites them on an edit; the
+ * platform announces the write once the document settles (`change: "content"`). So the text is asked
+ * for exactly then, and what comes back is believed — this replaced a timer that asked every two
+ * seconds for half a minute in case a write had landed that nobody announced. Coalesced, because a
+ * mirror pass writes a room's worth at once.
+ */
+const staleBodies = new Set<string>();
+let staleTimer: ReturnType<typeof setTimeout> | undefined;
+
+function bodyChanged(containerId: string): void {
+    if (!inSight().some((row) => row.container.id === containerId)) {
+        return;
+    }
+    staleBodies.add(containerId);
+    clearTimeout(staleTimer);
+    staleTimer = setTimeout(() => void rereadBodies(), 100);
+}
+
+async function rereadBodies(): Promise<void> {
+    const asking = roomId.value;
+    const rows = inSight()
+        .filter((row) => staleBodies.has(row.container.id))
+        .map(bodyRow);
+    staleBodies.clear();
+    if (rows.length === 0) {
+        return;
+    }
+    try {
+        const texts = await props.ctx.containers.contents(rows.map((row) => row.id));
+        if (roomId.value === asking) {
+            bodies.value = settledBodies(rows, bodies.value, texts, Date.now());
+        }
+    } catch (error) {
+        props.ctx.log.debug("could not read a changed message again", { error: String(error) });
+    }
+}
+
+onBeforeUnmount(() => clearTimeout(staleTimer));
 
 function bodyRow(entry: Stored): BodyRow {
     return { id: entry.container.id, editedAt: entry.info.editedAt, createdAt: entry.container.createdAt };
 }
 
 /**
- * Asking again for texts that could not be trusted yet — a failed read, a create or an edit whose
- * write the platform does not announce (there is no change event for a service writing content).
+ * Asking again for texts whose read **failed** — the one thing no change event will ever say.
  *
- * One timer, re-armed only while something is waiting. A failure backs off, and gives up after a
- * handful of tries; the next change in the room reloads anyway, which asks again.
+ * A write that has not landed yet is not waited for here: the platform announces it when it does
+ * (ADR 0219, {@link bodyChanged}). A failure backs off, and gives up after a handful of tries; the
+ * next change in the room reloads anyway, which asks again.
  */
 let bodyRetry: ReturnType<typeof setTimeout> | undefined;
 let bodyFailures = 0;
 
-function scheduleBodyRetry(rows: BodyRow[]): void {
+function scheduleBodyRetry(): void {
     clearTimeout(bodyRetry);
     bodyRetry = undefined;
-    if (bodiesFailed.value) {
-        bodyFailures += 1;
-        if (bodyFailures > 5) {
-            return;
-        }
-    } else {
+    if (!bodiesFailed.value) {
         bodyFailures = 0;
-        if (!unsettled(rows, bodies.value, Date.now())) {
-            return;
-        }
+        return;
     }
-    const delay = bodiesFailed.value ? Math.min(30_000, 1000 * 2 ** bodyFailures) : 2000;
-    bodyRetry = setTimeout(() => void loadBodies(inSight()), delay);
+    bodyFailures += 1;
+    if (bodyFailures > 5) {
+        return;
+    }
+    bodyRetry = setTimeout(() => void loadBodies(inSight()), Math.min(30_000, 1000 * 2 ** bodyFailures));
 }
 
 onBeforeUnmount(() => clearTimeout(bodyRetry));
@@ -1327,22 +1338,12 @@ async function load(): Promise<void> {
 
         // The server is for the faces and the header, not for the messages: a lookup that failed is
         // drawn without them, and the next reload asks again, rather than failing the whole room.
-        // The newest page **from this machine's copy** where there is one (ADR 0173): a room the desktop
-        // app holds is drawn without waiting for the network, which on a slow connection was the
-        // whole of "the chat loads forever". The server's page follows behind, and a room it says
-        // differs is read again — from the server this time, which is what `copyFirst` does with a
-        // question the server has just answered, so this cannot go round.
-        const opened = roomId.value;
+        // The newest page is one read, answered by this machine's copy where it holds the room
+        // (ADR 0219): a room the desktop app holds is drawn without waiting for the network, which on
+        // a slow connection was the whole of "the chat loads forever". What changes afterwards
+        // arrives as changes, below.
         const [page, owner] = await Promise.all([
-            readPage({
-                onUpdate: () => {
-                    // Only over the page it replaces: a person who has already scrolled up into
-                    // older pages keeps them, and the server's rows reach them as changes do.
-                    if (roomId.value === opened && atNewest.value && !paging.value && messages.value.length <= PAGE) {
-                        void load();
-                    }
-                }
-            }),
+            readPage({}),
             findServer(container).catch((error: unknown) => {
                 props.ctx.log.debug("could not find the server above a room", { error: String(error) });
                 return undefined;
@@ -1444,8 +1445,7 @@ function handOver(draftId: string): void {
  * Coalesced, because a page of history arrives as fifty separate creations in the space of a second
  * and each one of them is a change on this room. What is coalesced is now much smaller than it was:
  * the *messages* are spliced in one at a time by {@link absorbChange}, and this is left with the
- * room's row — the unread count, the topic, the editing policy — plus the copy-first re-reads
- * (ADR 0173).
+ * room's row — the unread count, the topic, the editing policy.
  */
 let reloadPending: ReturnType<typeof setTimeout> | undefined;
 function reloadSoon(): void {
@@ -2275,6 +2275,10 @@ onMounted(() => {
     const stop = props.ctx.containers.onChanged((event) => {
         if (peopleFolder.value && event.parentId === peopleFolder.value) {
             peopleChanged();
+            return;
+        }
+        if (event.change === "content") {
+            bodyChanged(event.containerId);
             return;
         }
         if (event.parentId === roomId.value) {

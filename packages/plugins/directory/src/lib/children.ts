@@ -34,10 +34,6 @@ export async function loadChildren(ctx: ContainerContext): Promise<Container[]> 
  *
  * `query` is passed to the server rather than applied to the answer, which is the only way a search
  * box over a paged listing can mean "this directory" instead of "the part of it I have fetched".
- *
- * `onUpdate` says the view can draw twice (ADR 0173): a desktop app then answers this page out of the
- * rows it is holding, and calls back when the platform's own listing differs. A folder on a slow
- * connection opens at the speed of the disk instead of the network.
  */
 export async function loadChildPage(
     ctx: ContainerContext,
@@ -46,14 +42,12 @@ export async function loadChildPage(
         query?: string | undefined;
         sort?: ChildrenSort | undefined;
         dir?: SortDirection | undefined;
-        onUpdate?: (() => void) | undefined;
     } = {}
 ): Promise<ChildPage> {
     const page = await ctx.containers.children(ctx.containerId, {
         limit: pageSize,
         ...(options.after ? { after: options.after } : {}),
         ...(options.query ? { query: options.query } : {}),
-        ...(options.onUpdate ? { onUpdate: options.onUpdate } : {}),
         // Left off for the tree's own order, so the ordinary listing asks the same URL it always has.
         // The desktop answers this from rows now (ADR 0135); what still turns on the URL is the
         // fallback for a level its copy has not seen to its end.

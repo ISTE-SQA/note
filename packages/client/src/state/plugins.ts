@@ -14,10 +14,11 @@ import {
     setBlobSafety,
     uploadBlob
 } from "@/lib/blobs";
-import { catchUpNudges } from "@/lib/catch-up-nudges";
+import { catchUpNudges, contentNudges } from "@/lib/catch-up-nudges";
 import { connection } from "@/lib/connection";
 import { answeredFromCopy } from "@/lib/api";
 import { copyFirst } from "@/lib/copy-first";
+import { sharedRead } from "@/lib/shared-read";
 import type { ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
@@ -642,38 +643,25 @@ const containerApi: ContainerApi = {
      */
     children: (id, options) => listChildrenPage(id, options ?? {}),
     /**
-     * **The copy first, then the server, when the caller says it can take both** (ADR 0173).
+     * **One read each, answered by whoever holds the text** (ADR 0219) — a desktop window's copy when
+     * it holds every document asked about, the server otherwise.
      *
-     * A transcript is a level of children and then the bodies of everything on it, and on a desktop
-     * app this machine holds all of it. Reading it over the network anyway is what "opening a chat
-     * takes ages" measures on a slow connection — so a view that passes `onUpdate` is drawn from the
-     * disk and corrected behind itself, and one that does not is asked over the wire as before.
-     *
-     * The comparison is the whole text rather than a timestamp: there is no change event for a
-     * service writing content (which is how a mirrored message gets its body), so the only thing that
-     * can say whether the copy's version is the current one is the version itself.
+     * A document that changes afterwards is announced once it settles, and reaches a plugin as an
+     * `onChanged` with `change: "content"`: that is the moment to read again, rather than a second
+     * read behind every answer or a timer. The same question asked twice at once is one request.
      */
-    content: (id, options) =>
-        copyFirst<string>({
-            key: `content:${id}`,
-            ask: async (fromTheCopy) => {
-                const answer = await api.readContent(id, { copyFirst: fromTheCopy });
-                return { value: answer.text, fromCopy: answer.fromCopy };
-            },
-            onUpdate: options?.onUpdate,
-            same: (copy, server) => copy === server
-        }),
-    contents: (ids, options) =>
-        copyFirst<Map<string, string>>({
-            key: `contents:${[...ids].join(",")}`,
-            ask: async (fromTheCopy) => {
-                const answer = await api.readContents(ids, { copyFirst: fromTheCopy });
-                return { value: answer.texts, fromCopy: answer.fromCopy };
-            },
-            onUpdate: options?.onUpdate,
-            same: (copy, server) =>
-                copy.size === server.size && [...copy].every(([id, text]) => server.get(id) === text)
-        }),
+    content: (id) =>
+        sharedRead(
+            `content:${id}`,
+            async () => (await api.readContent(id)).text,
+            (text) => text
+        ),
+    contents: (ids) =>
+        sharedRead(
+            `contents:${[...ids].join(",")}`,
+            async () => (await api.readContents(ids)).texts,
+            (texts) => new Map(texts)
+        ),
     /**
      * The same store first, then **one** batch for whatever is left.
      *
@@ -780,8 +768,12 @@ const containerApi: ContainerApi = {
                     change: message.change
                 });
             } else if (message.channel === "sync" && message.type === "containers") {
-                // What changed while the desktop app's socket was down, which comes as rows alone.
-                for (const nudge of catchUpNudges(message)) {
+                // What changed while the desktop app's socket was down, which comes as rows alone —
+                // and every document whose text changed, live or caught up (ADR 0219).
+                for (const nudge of [
+                    ...catchUpNudges(message),
+                    ...contentNudges(message, (id) => containersById.get(id)?.parentId ?? null)
+                ]) {
                     listener(nudge);
                 }
             }

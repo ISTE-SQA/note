@@ -359,7 +359,7 @@ async function loadPeople(): Promise<void> {
         if (isSection.value) {
             parentServer.value = await props.ctx.containers.get(id);
         }
-        const children = await props.ctx.containers.children(id, { limit: 20, onUpdate: peopleChanged });
+        const children = await props.ctx.containers.children(id, { limit: 20 });
         const folder = children.items.find((entry) => entry.type === "rocketchat-people");
         peopleFolder.value = folder?.id ?? "";
         if (!folder) {
@@ -369,7 +369,7 @@ async function loadPeople(): Promise<void> {
         // All of them: a person past the first page had no name and no status beside their face. The
         // conversation beside the rail reads the same folder as it opens, and `readPeople` makes
         // the two one walk.
-        people.value = await readPeople(props.ctx.containers, folder.id, { onUpdate: peopleChanged });
+        people.value = await readPeople(props.ctx.containers, folder.id);
     } catch {
         // A room without a face is still a room with a name. Nothing here is worth an error line.
     }
@@ -413,11 +413,10 @@ function faceOf(row: RoomRow): InstanceType<typeof RoomFace>["$props"] {
 }
 
 /**
- * The rail again, once, for a burst of reasons to draw it (ADR 0173).
+ * The rail again, once, for a burst of reasons to draw it.
  *
- * The walk below is answered out of the desktop copy and then corrected by the server, section by
- * section — so on a server with three sections a single stale row can call back three times, and the
- * point of the rail is that it is one list.
+ * A mirror pass rewrites a room's unread count and last-synced time as two writes, and a read marks
+ * one more, and the point of the rail is that it is one list.
  */
 let railSoon: ReturnType<typeof setTimeout> | undefined;
 /** When the first change of the current burst arrived, so a long burst still redraws every two seconds. */
@@ -439,18 +438,17 @@ async function load(): Promise<void> {
     failure.value = "";
     try {
         const own = props.ctx.container.value;
-        const again = { onUpdate: railChanged };
         // Every page, not the first: a room past it was simply not in the rail, with nothing to say so.
         if (isSection.value) {
-            const rooms = await everyChild(props.ctx.containers, own.id, again);
+            const rooms = await everyChild(props.ctx.containers, own.id);
             groups.value = [{ container: own, rooms: rooms.filter((item) => item.type === "rocketchat-channel") }];
         } else {
-            const children = await everyChild(props.ctx.containers, own.id, again);
+            const children = await everyChild(props.ctx.containers, own.id);
             const sections = children.filter((item) => item.type === "rocketchat-group");
             groups.value = await Promise.all(
                 sections.map(async (container) => ({
                     container,
-                    rooms: (await everyChild(props.ctx.containers, container.id, again)).filter(
+                    rooms: (await everyChild(props.ctx.containers, container.id)).filter(
                         (item) => item.type === "rocketchat-channel"
                     )
                 }))
@@ -595,6 +593,10 @@ onMounted(() => {
     void load();
     void loadPeople();
     const stop = props.ctx.containers.onChanged((event) => {
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        if (event.change === "content") {
+            return;
+        }
         // A new room, a renamed one, a changed unread count: all of them arrive as a change under
         // this server or one of its sections.
         const known =

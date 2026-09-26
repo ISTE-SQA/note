@@ -17,17 +17,11 @@ import type { ContainerApi } from "./context.js";
  * has anything in it at all.
  *
  * It asks for the largest page the platform allows, because what a listing costs is round trips.
- *
- * `onUpdate` is {@link ContainerApi.children}'s, passed down to every page (ADR 0173): a whole walk
- * out of the desktop copy, with a call back when the server disagrees about any page of it. It says
- * only *that* something changed — the page it would carry is one page of several, and what the caller
- * wanted was all of them — so what to do with one is to walk again. It can fire more than once for a
- * level of several pages; debounce it, as every caller of it here already debounces the change nudge.
  */
 export async function everyChild(
     containers: ContainerApi,
     containerId: string,
-    options: { onUpdate?: () => void; type?: string } = {}
+    options: { type?: string } = {}
 ): Promise<Container[]> {
     const items: Container[] = [];
     let after: string | undefined;
@@ -35,8 +29,7 @@ export async function everyChild(
         const page = await containers.children(containerId, {
             limit: 500,
             ...(after ? { after } : {}),
-            ...(options.type ? { type: options.type } : {}),
-            ...(options.onUpdate ? { onUpdate: options.onUpdate } : {})
+            ...(options.type ? { type: options.type } : {})
         });
         // A server older than `type` answers every child, so the filter is applied here as well.
         items.push(...(options.type ? page.items.filter((item) => item.type === options.type) : page.items));

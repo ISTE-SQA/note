@@ -389,6 +389,10 @@ onMounted(() => {
     void load();
 
     const stop = props.ctx.containers.onChanged((event) => {
+        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+        if (event.change === "content") {
+            return;
+        }
         // A source added, removed or re-titled here. Changes *inside* a source — a PDF attached, the
         // comment written — are the reader's business and must not redraw the shelf.
         if (event.parentId === props.ctx.containerId || sources.value.some((item) => item.id === event.containerId)) {

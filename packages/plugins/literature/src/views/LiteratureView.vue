@@ -97,6 +97,10 @@ async function loadFiles(): Promise<void> {
 void loadFiles();
 
 const unsubscribe = props.ctx.containers.onChanged((event) => {
+    // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0219).
+    if (event.change === "content") {
+        return;
+    }
     if (event.parentId === props.ctx.containerId) {
         void loadFiles();
     }

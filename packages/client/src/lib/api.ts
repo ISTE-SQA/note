@@ -675,12 +675,12 @@ export class ApiClient {
     // --- container endpoints ----------------------------------------------------------------------
 
     /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
-    async listRoots(read: { copyFirst?: boolean } = {}): Promise<Container[]> {
-        return this.request<Container[]>(url("containerRoots"), read);
+    async listRoots(): Promise<Container[]> {
+        return this.request<Container[]>(url("containerRoots"));
     }
 
-    async getContainer(id: string, read: { copyFirst?: boolean } = {}): Promise<Container> {
-        return this.request<Container>(url("container", { id }), read);
+    async getContainer(id: string): Promise<Container> {
+        return this.request<Container>(url("container", { id }));
     }
 
     /**
@@ -696,7 +696,6 @@ export class ApiClient {
             sort?: ChildrenSort | undefined;
             dir?: SortDirection | undefined;
             type?: string | undefined;
-            copyFirst?: boolean | undefined;
         } = {}
     ): Promise<ContainerPage> {
         return this.request<ContainerPage>(
@@ -710,8 +709,7 @@ export class ApiClient {
                 sort: options.sort === "tree" ? undefined : options.sort,
                 dir: options.dir === "asc" ? undefined : options.dir,
                 type: options.type
-            }),
-            { copyFirst: options.copyFirst === true }
+            })
         );
     }
 
@@ -719,20 +717,14 @@ export class ApiClient {
      * A page of containers by id, for a caller holding a list of them (ADR 0059). An id the server left
      * out — one this user may not read — is simply missing from the map, rather than a 404.
      */
-    async getContainers(ids: readonly string[], read: { copyFirst?: boolean } = {}): Promise<Map<string, Container>> {
+    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
         const found = new Map<string, Container>();
-        let ahead = ids.length > 0;
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask), read);
-            ahead &&= answeredFromCopy(answer);
+            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
             for (const item of answer.items) {
                 found.set(item.id, item);
             }
-        }
-        // The map is early only if every page of it was.
-        if (ahead) {
-            aheadOfServer.add(found);
         }
         return found;
     }
@@ -748,16 +740,9 @@ export class ApiClient {
         return (await this.readContent(id)).text;
     }
 
-    /**
-     * The same, saying where it came from — for a caller that will ask the server behind it (ADR 0173).
-     *
-     * Not the {@link answeredFromCopy} mark the container reads use, because this one answers with a
-     * **string**: a primitive cannot be put in a `WeakSet`, and wrapping it to carry the mark would be
-     * the same object this returns with more ceremony.
-     */
-    async readContent(id: string, read: { copyFirst?: boolean } = {}): Promise<{ text: string; fromCopy: boolean }> {
-        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }), read);
-        return { text: answer.text, fromCopy: answeredFromCopy(answer) };
+    async readContent(id: string): Promise<{ text: string }> {
+        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }));
+        return { text: answer.text };
     }
 
     /**
@@ -771,24 +756,16 @@ export class ApiClient {
         return (await this.readContents(ids)).texts;
     }
 
-    /** The same, saying where it came from — see {@link readContent} for why it is not a mark. */
-    async readContents(
-        ids: readonly string[],
-        read: { copyFirst?: boolean } = {}
-    ): Promise<{ texts: Map<string, string>; fromCopy: boolean }> {
+    async readContents(ids: readonly string[]): Promise<{ texts: Map<string, string> }> {
         const texts = new Map<string, string>();
-        // Early only if every page of it was: half an answer from the copy is still an answer the
-        // server has not given.
-        let fromCopy = ids.length > 0;
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask), read);
-            fromCopy &&= answeredFromCopy(answer);
+            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask));
             for (const item of answer.items) {
                 texts.set(item.id, item.text);
             }
         }
-        return { texts, fromCopy };
+        return { texts };
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {

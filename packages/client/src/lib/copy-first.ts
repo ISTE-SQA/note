@@ -3,6 +3,11 @@ import { logger } from "@/lib/logger";
 /**
  * Reads drawn from the desktop copy at once and corrected from the server behind them (ADR 0173).
  *
+ * **Only the launch reads any more** (ADR 0219): the plugin registry, the container types, the saved
+ * workspaces and the shares, which the desktop app answers from its response cache. Nothing pushes a
+ * change to those, so the second read is still the only way the window learns one. Container reads —
+ * rows, levels and document text — are kept level by the push instead, and are one read each.
+ *
  * ADR 0172 gave the sidebar this shape by hand: ask copy-first, draw what comes back, ask again
  * without the header, adopt that. The store could do it by hand because the store *is* the state — it
  * applies the second answer itself. A plugin cannot: it is handed a promise, and a promise resolves
@@ -83,23 +88,6 @@ function held<T>(read: CopyFirstRead<T>): T | undefined {
 function servedRecently(key: string, now: number): boolean {
     const when = servedByTheServer.get(key);
     return when !== undefined && now - when < trustTheCopyAgainAfter;
-}
-
-/**
- * Lets go of every held answer that names one of these containers — the level a change was in, the
- * container that changed.
- *
- * A held answer is only as good as the silence since: the platform announces every change, and an
- * answer that predates one is the reader's own mail drawn unread after they have read it. By id
- * within the key, which is how every key here is spelt (`children:<id>:…`, `content:<id>`,
- * `contents:<id>,<id>`).
- */
-export function letGoOfAnswersAbout(ids: readonly string[]): void {
-    for (const [question, held] of heldAnswers) {
-        if (ids.some((id) => id && held.key.includes(id))) {
-            heldAnswers.delete(question);
-        }
-    }
 }
 
 /** Every held answer — for a socket that was down, whose missed changes nobody can name. */

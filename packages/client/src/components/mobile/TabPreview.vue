@@ -8,26 +8,6 @@
  * pictures arrive into it.
  */
 
-/**
- * The last picture of each container, kept across openings of the grid. Opening it again shows these
- * at once and replaces each with a fresh one as its turn in the queue comes; while the grid stays
- * open, a picture is taken once and never again. Bounded, oldest out, because a picture of a long
- * document is a lot of nodes to keep for a tab closed an hour ago.
- */
-const snapshots = new Map<string, HTMLElement>();
-const KEPT = 40;
-
-function remember(containerId: string, snapshot: HTMLElement): void {
-    snapshots.delete(containerId);
-    snapshots.set(containerId, snapshot);
-    for (const oldest of snapshots.keys()) {
-        if (snapshots.size <= KEPT) {
-            break;
-        }
-        snapshots.delete(oldest);
-    }
-}
-
 /** However long one picture may hold the queue; a plugin that never settles must not stall the rest. */
 const MOUNT_BUDGET_MS = 4000;
 
@@ -70,6 +50,7 @@ function drain(): void {
 import { logger } from "@/lib/logger";
 import { copySnapshot, settled, snapshotShadowHost } from "@/lib/static-snapshot";
 import { embedRenderer } from "@/state/plugins";
+import { keepPicture, rememberedPicture, storedPicture } from "@/state/tab-pictures";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component } from "vue";
 
 /**
@@ -82,7 +63,8 @@ import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component 
  * **It is a picture, not a view.** The embed is mounted once, off to the side of the card, allowed to
  * settle, copied as static DOM (`static-snapshot.ts`) and taken down again, so a card on screen holds
  * no plugin app, no subscription and no observer. Nothing updates while the grid is open; opening it
- * again shows the last picture at once and takes a new one in the background.
+ * again shows the last picture at once and takes a new one in the background. The last picture is
+ * kept on the device too (`state/tab-pictures.ts`), so it is there at once after a reload as well.
  *
  * A card is pictured when it first comes within half a screen of the viewport, and the pictures are
  * taken one at a time on idle (above), so opening a grid of forty tabs costs the few in view. A tab
@@ -112,13 +94,25 @@ function show(snapshot: HTMLElement): void {
 }
 
 function showRemembered(): void {
-    const remembered = props.containerId ? snapshots.get(props.containerId) : undefined;
+    const containerId = props.containerId;
+    const remembered = containerId ? rememberedPicture(containerId) : undefined;
     if (remembered) {
         show(remembered);
-    } else {
-        stage.value?.replaceChildren();
-        shown.value = false;
+        return;
     }
+    stage.value?.replaceChildren();
+    shown.value = false;
+    if (!containerId) {
+        return;
+    }
+    // Nothing in memory, which after a reload is every card: the one kept on the device, unless a
+    // fresh picture beat it here.
+    const mine = generation;
+    void storedPicture(containerId).then((stored) => {
+        if (stored && alive && mine === generation && !fresh) {
+            show(stored);
+        }
+    });
 }
 
 function picture(): void {
@@ -152,7 +146,7 @@ function picture(): void {
             await settled(work);
             if (alive && mine === generation) {
                 const snapshot = snapshotShadowHost(work);
-                remember(containerId, snapshot);
+                keepPicture(containerId, snapshot);
                 show(snapshot);
                 fresh = true;
             }

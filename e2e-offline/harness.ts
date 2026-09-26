@@ -652,6 +652,9 @@ export async function startHarness(): Promise<Harness> {
          * be answered by the instance, which of course knew the earlier fixtures were gone.
          */
         onContainerGone: (containerId) => forgetContainer(containerId, store, projection),
+        // The launch reads, kept level the way `core.ts` keeps them (ADR 0220). Called only once the
+        // socket is welcomed, which is after `local` below exists.
+        launchReads: { refresh: (read): Promise<boolean> => local.refreshLaunchRead(read) },
         /*
          * **The container read path, wired the way `main.ts` wires it** (ADR 0137, 0141).
          *

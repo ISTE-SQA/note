@@ -181,6 +181,11 @@ class FakeServer {
         await new Promise<void>((resolve) => this.http!.listen(this.port, "127.0.0.1", resolve));
     }
 
+    /** Pushes a frame to every socket this server holds, as the platform pushes a change. */
+    push(frame: unknown): void {
+        this.sockets?.clients.forEach((client) => client.send(JSON.stringify(frame)));
+    }
+
     async stop(): Promise<void> {
         this.sockets?.clients.forEach((client) => client.terminate());
         this.sockets?.close();
@@ -798,5 +803,103 @@ describe("talking to the server", () => {
         socket.send(JSON.stringify({ channel: "system", type: "ping" }));
         await pong;
         socket.close();
+    });
+});
+
+/**
+ * The launch reads (ADR 0220): the registry, the container types, the saved workspaces and the
+ * shares, which the copy answers for its windows and this process keeps level.
+ */
+describe("keeping the launch reads level", () => {
+    async function connected(
+        refresh: (read: string) => Promise<boolean>
+    ): Promise<{ server: FakeServer; socket: WebSocket; frames: Record<string, unknown>[] }> {
+        await rebuildWith({}, { launchReads: { refresh } });
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+        const socket = await openWindow();
+        // From the window's welcome on: what the app says on connecting can beat any later listener.
+        const frames: Record<string, unknown>[] = [];
+        socket.on("message", (data: Buffer, isBinary: boolean) => {
+            if (!isBinary) {
+                frames.push(JSON.parse(data.toString("utf8")) as Record<string, unknown>);
+            }
+        });
+        await until(() => gateway.online, "the app to be welcomed by the server");
+        return { server, socket, frames };
+    }
+
+    /**
+     * A change made while this machine was away was pushed to nobody, and the copy answers these
+     * reads without asking — so the welcome is when it checks, and a window hears of what moved.
+     */
+    it("checks every launch read on connecting, and tells the windows which ones moved", async () => {
+        const asked: string[] = [];
+        const { server, socket, frames } = await connected(async (read) => {
+            asked.push(read);
+            return read === "viewGroups";
+        });
+        try {
+            await until(() => frames.some((frame) => frame.type === "readChanged"), "a window to be told");
+            expect(frames.filter((frame) => frame.type === "readChanged")).toEqual([
+                { channel: "notify", type: "readChanged", read: "viewGroups" }
+            ]);
+            expect([...asked].sort()).toEqual(["containerTypes", "plugins", "shares", "viewGroups"]);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    /**
+     * The copy answers the re-read a frame provokes, so a window told before the copy had the new
+     * answer would ask and be given the old one — the order ADR 0219 set for rows, for these four.
+     */
+    it("passes a frame on only once the reads it names are refreshed in the copy", async () => {
+        const refreshed: string[] = [];
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let welcomed = false;
+        const { server, socket, frames } = await connected(async (read) => {
+            if (welcomed) {
+                await held;
+                refreshed.push(read);
+            }
+            return false;
+        });
+        welcomed = true;
+        frames.length = 0;
+        try {
+            server.push({
+                channel: "system",
+                type: "pluginChanged",
+                pluginId: "p",
+                change: "upgraded",
+                registryVersion: 2
+            });
+            server.push({ channel: "notify", type: "readChanged", read: "viewGroups" });
+            server.push({
+                channel: "system",
+                type: "containerChanged",
+                containerId: "01a00000-0000-7000-8000-000000000001",
+                change: "aclChanged"
+            });
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(frames.map((frame) => frame.type)).toEqual([]);
+
+            release();
+            await until(() => frames.length === 3, "all three frames to reach the window");
+            expect([...refreshed].sort()).toEqual(["containerTypes", "plugins", "shares", "viewGroups"]);
+            expect(frames.map((frame) => frame.type).sort()).toEqual([
+                "containerChanged",
+                "pluginChanged",
+                "readChanged"
+            ]);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
     });
 });

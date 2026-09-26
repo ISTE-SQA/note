@@ -9,7 +9,9 @@ import {
     childrenQuerySchema,
     idSchema,
     isContentHashed,
+    launchReads,
     match,
+    type LaunchRead,
     type RouteName
 } from "@note/protocol";
 import type { Logger } from "./logger.js";
@@ -192,6 +194,13 @@ const copyFirstRoutes = new Set<RouteName>([
  * They are what stands between a window that is drawn and one that is a skeleton: no pane can mount
  * without the plugin registry, and the pane area is a skeleton until the workspaces land.
  */
+/**
+ * The launch reads' paths (ADR 0220), which the copy answers once and the gateway keeps level. Exact
+ * paths rather than routes: `/api/container-types?parentType=…` is the same route and a different
+ * question, and one nobody refreshes.
+ */
+const launchReadPaths = new Set<string>(Object.values(launchReads));
+
 const storedCopyFirstRoutes = new Set<RouteName>([
     "pluginRuntime",
     "viewGroups",
@@ -831,6 +840,22 @@ export class LocalOrigin {
                 this.keepTheCopyLevel();
                 return;
             }
+            /*
+             * **The launch reads, the same way** (ADR 0220). The registry, the container types, the
+             * saved workspaces and the shares, out of what was stored under their URLs. The gateway
+             * keeps those level: it checks each on every connection, and refreshes one before it
+             * passes on the frame that says it moved (`refreshLaunchRead`). One that was never stored
+             * goes to the server below and is stored on the way back.
+             */
+            if (launchReadPaths.has(path)) {
+                const held = store?.get(path);
+                if (held && held.status === 200) {
+                    this.options.log.debug({ route }, "answered a launch read from the copy");
+                    this.answerFromStore(path, response, held, {}, "whole");
+                    this.keepTheCopyLevel();
+                    return;
+                }
+            }
         }
 
         if (request.headers[copyFirstHeader] === "1") {
@@ -873,6 +898,9 @@ export class LocalOrigin {
              * has held every one of them for the offline case all along. They were nonetheless
              * fetched over the network on every launch, and between them they are the difference
              * between a window that is drawn and a window that is a skeleton with no panes in it.
+             *
+             * Only a shell from before ADR 0220 asks this way now; a newer one asks once, without the
+             * header, and is answered whole above.
              */
             if (storedCopyFirstRoutes.has(route as RouteName)) {
                 const held = store?.get(path);
@@ -2015,14 +2043,19 @@ export class LocalOrigin {
         response: ServerResponse,
         held: { status: number; contentType: string; body: Buffer; fetchedAt: number },
         extra: Record<string, string> = {},
-        ahead = false
+        ahead: boolean | "whole" = false
     ): void {
         response.writeHead(held.status, {
             "content-type": held.contentType,
             // Said out loud, so the shell can tell the difference between "the server says this" and
             // "this is what this machine remembers", and show it. Early is not offline (ADR 0174):
             // the server is there and is being asked, so the window must not conclude it has gone.
-            ...(ahead ? { [fromCopyHeader]: "1" } : { [offlineHeader]: "1" }),
+            // A whole answer says only what this process believes about the server (ADR 0219).
+            ...(ahead === "whole"
+                ? this.seemsOffline() && { [offlineHeader]: "1" }
+                : ahead
+                  ? { [fromCopyHeader]: "1" }
+                  : { [offlineHeader]: "1" }),
             "x-note-fetched-at": new Date(held.fetchedAt).toISOString(),
             ...blobPolicy(path),
             ...extra
@@ -2172,6 +2205,26 @@ export class LocalOrigin {
      */
     async warm(path: string): Promise<WarmedResponse | undefined> {
         return this.fetchUpstream(path, true);
+    }
+
+    /**
+     * Asks the server for one launch read and keeps the answer (ADR 0220), saying whether it moved.
+     *
+     * Conditional on what is held, so the check the gateway makes on every connection is a `304` of a
+     * few hundred bytes per read when nothing has changed — which is nearly always. `false` for an
+     * answer that could not be had: the stored one stands, and so does whatever a window drew from it.
+     */
+    async refreshLaunchRead(read: LaunchRead): Promise<boolean> {
+        const path = launchReads[read];
+        const before = this.options.store?.get(path, { touch: false });
+        const answer = await this.warm(path).catch((error: unknown) => {
+            this.options.log.debug({ err: error, read }, "could not refresh a launch read");
+            return undefined;
+        });
+        if (!answer || answer.status !== 200) {
+            return false;
+        }
+        return before?.status !== 200 || !before.body.equals(answer.body);
     }
 
     /**

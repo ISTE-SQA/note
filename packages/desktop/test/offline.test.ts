@@ -52,9 +52,11 @@ let answering = true;
 let asked: string[] = [];
 /** Set to make a refresh hang: a network that neither answers nor refuses, like a captive portal. */
 let hangRefresh = false;
+/** What the server says for a path instead of echoing it, so a test can move an answer. */
+let answers = new Map<string, unknown>();
 
 /** Whoever the server says is signed in. A whole `User`, because that is what the shell is given. */
-const signedIn = {
+const signedInUser = {
     id: "01923f8e-7b4a-7c2d-9f11-2a6c5d0e4b31",
     email: "someone@note.local",
     displayName: "Someone",
@@ -84,12 +86,17 @@ async function startUpstream(): Promise<void> {
                     "note_download=d1; Path=/api/desktop"
                 ]
             });
-            response.end(JSON.stringify({ accessToken: "real-token", expiresIn: 900, user: signedIn }));
+            response.end(JSON.stringify({ accessToken: "real-token", expiresIn: 900, user: signedInUser }));
             return;
         }
         if (request.url === "/api/containers/roots") {
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify([{ id: "root", title: "Home" }]));
+            return;
+        }
+        if (answers.has(request.url ?? "")) {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(answers.get(request.url ?? "")));
             return;
         }
         if (request.url?.startsWith("/api/plugins/note.document/assets/index-abc123def.js")) {
@@ -131,6 +138,7 @@ beforeEach(async () => {
     answering = true;
     asked = [];
     hangRefresh = false;
+    answers = new Map();
     await startUpstream();
     dir = tempDir("note-offline-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
@@ -415,7 +423,7 @@ describe("the session with no server", () => {
         expect(offline.status).toBe(200);
         expect(offline.headers.get(offlineHeader)).toBe("1");
         const answer = (await offline.json()) as { accessToken: string; user: { id: string } };
-        expect(answer.user.id).toBe(signedIn.id);
+        expect(answer.user.id).toBe(signedInUser.id);
         // Not a credential, and marked so that nothing in this process sends it anywhere.
         expect(answer.accessToken.startsWith("note-offline.")).toBe(true);
     });
@@ -541,7 +549,7 @@ describe("the session, asked of this machine first", () => {
         // real one lands.
         expect(answer.headers.get(offlineHeader)).toBe("1");
         const session = (await answer.json()) as { accessToken: string; user: { id: string } };
-        expect(session.user.id).toBe(signedIn.id);
+        expect(session.user.id).toBe(signedInUser.id);
         expect(session.accessToken.startsWith("note-offline.")).toBe(true);
         expect(asked).toEqual([]);
     });
@@ -647,13 +655,93 @@ describe("a launch read asked for copy-first while connected", () => {
         expect(asked).toEqual([]);
     });
 
-    it("goes to the server for the same read without the header", async () => {
+    /**
+     * The session this copy belongs to, as the window carries it once the server has issued one. See
+     * `LocalOrigin.carriesThisSession`. Not a token this process invented: those never leave the
+     * machine whatever they ask for, so they could not show what is answered here and what is not.
+     */
+    async function signedIn(): Promise<(path: string) => Promise<Response>> {
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+        const claims = { sub: signedInUser.id, exp: Math.floor(Date.now() / 1000) + 600 };
+        const token = `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+        return (path) => ask(path, { headers: { authorization: `Bearer ${token}` } });
+    }
+
+    /**
+     * **Asked once** (ADR 0220). The gateway keeps these level — a check on every connection, and a
+     * refresh before any frame that says one moved reaches a window — so the copy's answer is the
+     * answer, and the shell no longer asks again behind it.
+     */
+    it("answers every launch read from the copy without the header, and that is the answer", async () => {
+        const mine = await signedIn();
+        const reads = ["/api/plugins/runtime", "/api/container-types", "/api/view-groups", "/api/containers/shares"];
+        for (const path of reads) {
+            expect((await ask(path)).status).toBe(200);
+        }
+        asked = [];
+
+        for (const path of reads) {
+            const answer = await mine(path);
+            expect(answer.status).toBe(200);
+            expect(answer.headers.get(fromCopyHeader)).toBeNull();
+            expect(answer.headers.get(offlineHeader)).toBeNull();
+            expect(await answer.json()).toEqual({ path });
+        }
+        expect(asked).toEqual([]);
+    });
+
+    it("goes to the server for a launch read carrying somebody else's session", async () => {
         expect((await ask("/api/plugins/runtime")).status).toBe(200);
         asked = [];
 
         const answer = await ask("/api/plugins/runtime");
         expect(answer.headers.get(fromCopyHeader)).toBeNull();
         expect(asked).toEqual(["/api/plugins/runtime"]);
+    });
+
+    it("does not take a question with a query for the launch read it shares a route with", async () => {
+        const mine = await signedIn();
+        expect((await ask("/api/container-types")).status).toBe(200);
+        expect((await ask("/api/container-types?parentType=folder")).status).toBe(200);
+        asked = [];
+
+        await mine("/api/container-types");
+        expect(asked).toEqual([]);
+        await mine("/api/container-types?parentType=folder");
+        expect(asked).toEqual(["/api/container-types?parentType=folder"]);
+    });
+
+    /** What the gateway calls on every connection, and before passing on a frame that names one. */
+    it("refreshes a launch read into the copy, and says whether it moved", async () => {
+        const mine = await signedIn();
+        // A bearer to ask with, which is what a forwarded window request leaves behind.
+        await ask("/api/containers/roots", { headers: { authorization: "Bearer test-token" } });
+        answers.set("/api/view-groups", [{ id: "g1", name: "Work" }]);
+        expect(await origin.refreshLaunchRead("viewGroups")).toBe(true);
+        expect(await origin.refreshLaunchRead("viewGroups")).toBe(false);
+
+        answers.set("/api/view-groups", [
+            { id: "g1", name: "Work" },
+            { id: "g2", name: "Home" }
+        ]);
+        expect(await origin.refreshLaunchRead("viewGroups")).toBe(true);
+        asked = [];
+        expect(await (await mine("/api/view-groups")).json()).toEqual([
+            { id: "g1", name: "Work" },
+            { id: "g2", name: "Home" }
+        ]);
+        expect(asked).toEqual([]);
+    });
+
+    it("keeps what it holds when the refresh cannot reach the server", async () => {
+        const mine = await signedIn();
+        await ask("/api/containers/roots", { headers: { authorization: "Bearer test-token" } });
+        answers.set("/api/view-groups", [{ id: "g1", name: "Work" }]);
+        await origin.refreshLaunchRead("viewGroups");
+        disconnect();
+
+        expect(await origin.refreshLaunchRead("viewGroups")).toBe(false);
+        expect(await (await mine("/api/view-groups")).json()).toEqual([{ id: "g1", name: "Work" }]);
     });
 
     it("falls through to the server for a launch read it has never stored", async () => {

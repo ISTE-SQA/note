@@ -818,6 +818,11 @@ function openCopy(account: { id: string; email: string }): void {
                 // connected, rather than the way this is normally noticed.
                 void pluginAssets?.run();
             }
+        },
+        // The launch reads the origin answers from the copy, kept level by the socket (ADR 0220).
+        // Through the origin because the store is keyed by the URL a window asks with.
+        launchReads: {
+            refresh: (read) => origin?.refreshLaunchRead(read) ?? Promise.resolve(false)
         }
     });
     outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);

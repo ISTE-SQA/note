@@ -8,8 +8,11 @@ import {
     encodeBinaryFrame,
     encodeVersion,
     decodeVersion,
+    launchReadSchema,
     type ClientMessage,
     type DocKind,
+    type LaunchRead,
+    type ReadChanged,
     type SyncBlobs,
     type SyncContainers,
     wsCloseCodes
@@ -211,6 +214,15 @@ export interface GatewayOptions {
      * every session is one whose answer has not changed since the last.
      */
     registryVersion?: { read(): number | undefined; write(version: number): void };
+    /**
+     * The launch reads the copy answers for its windows (ADR 0220): the plugin registry, the
+     * container types, the saved workspaces and the shares.
+     *
+     * `refresh` asks the server for one and keeps the answer, saying whether it moved. It is called
+     * for all four on every welcome — the one moment this machine knows it may have missed a change —
+     * and for the ones a pushed frame names, before that frame reaches a window.
+     */
+    launchReads?: { refresh(read: LaunchRead): Promise<boolean> };
     /** For tests. See {@link GatewayTiming}. */
     timing?: Partial<GatewayTiming>;
 }
@@ -790,6 +802,7 @@ export class SyncGateway {
              * a copy has fallen behind and does not know by how much.
              */
             this.askForContainers();
+            this.catchUpOnLaunchReads();
             // And what an earlier connection never finished fetching (ADR 0140). After the frame
             // above rather than instead of it: this connection's own listings are the fresher answer
             // and go on the front of the queue, and this fills in behind them.
@@ -911,12 +924,72 @@ export class SyncGateway {
             if (change === "deleted") {
                 this.options.onContainerGone?.(parsed.containerId);
             }
+            if (change === "aclChanged") {
+                // A grant moved, and the shares listing with it: refreshed before any window is told.
+                this.toWindowsOnceRefreshed(["shares"], raw);
+                return;
+            }
             // Behind the row it is about, which may still be on its way into the copy (ADR 0148, 0219).
             this.toWindowsInOrder(raw);
             return;
         }
 
+        // The registry moved, and with it the container types (ADR 0220).
+        if (parsed.channel === "system" && parsed.type === "pluginChanged") {
+            this.toWindowsOnceRefreshed(["plugins", "containerTypes"], raw);
+            return;
+        }
+        if (parsed.channel === "notify" && parsed.type === "readChanged") {
+            const read = launchReadSchema.safeParse((parsed as { read?: unknown }).read);
+            if (read.success) {
+                this.toWindowsOnceRefreshed([read.data], raw);
+                return;
+            }
+        }
+
         this.toWindows(raw);
+    }
+
+    /**
+     * **Passes a frame on once the launch reads it names are level in the copy** (ADR 0220), and once
+     * the batches ahead of it are applied.
+     *
+     * The copy answers those reads for the windows now, so a window told first would ask and be
+     * given the answer from before the change — the order ADR 0219 set for rows, for these four.
+     * Outside {@link applying} on purpose: the refresh is a round trip, and the rows behind this frame
+     * have no reason to wait for it.
+     */
+    private toWindowsOnceRefreshed(reads: LaunchRead[], raw: string): void {
+        const refreshed = Promise.all(reads.map((read) => this.options.launchReads?.refresh(read).catch(() => false)));
+        void Promise.all([refreshed, this.applying]).then(() => this.toWindows(raw));
+    }
+
+    /**
+     * **The check on every connection** (ADR 0220): what the launch reads say now, asked as "has this
+     * changed?", and a window told of each one that has.
+     *
+     * Nothing else would tell it. A change made while this machine was away was pushed to nobody,
+     * and the copy answers these reads without asking — so without this a workspace saved on the
+     * laptop would reach the phone at the next change after it, whenever that was. Conditional, so on
+     * the ordinary connection where nothing moved it is four `304`s.
+     */
+    private catchUpOnLaunchReads(): void {
+        const launchReads = this.options.launchReads;
+        if (!launchReads) {
+            return;
+        }
+        for (const read of launchReadSchema.options) {
+            void launchReads
+                .refresh(read)
+                .catch(() => false)
+                .then((moved) => {
+                    if (moved) {
+                        this.options.log.info({ read }, "a launch read moved while this machine was away");
+                        const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
+                        this.toWindowsInOrder(JSON.stringify(frame));
+                    }
+                });
+        }
     }
 
     /** Sends a frame to the windows after every pushed batch ahead of it has been applied. */

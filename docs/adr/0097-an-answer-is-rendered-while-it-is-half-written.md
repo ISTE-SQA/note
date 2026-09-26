@@ -1,6 +1,6 @@
 # ADR 0097 — An answer is rendered while it is half-written
 
-- **Status:** accepted
+- **Status:** superseded by [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Refines:** [ADR 0051](0051-a-message-is-a-document.md) — a message is a document, and
   [ADR 0001](0001-document-editor-core.md) — an embed is in the text

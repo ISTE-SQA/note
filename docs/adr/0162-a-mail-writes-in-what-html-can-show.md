@@ -1,6 +1,6 @@
 # 0162 — A mail writes in what HTML can show
 
-- **Status:** accepted
+- **Status:** superseded by [0025](0025-an-unsent-message-is-a-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-15
 - **Amends:** [0114](0114-an-export-is-a-mime-type-the-type-offers.md) (an embed in a mail is no longer
   always an export), [0025](0025-an-unsent-message-is-a-container.md) (an embed no longer always leaves

@@ -1,6 +1,6 @@
 # ADR 0065 — Reaching out is off until somebody says so
 
-- **Status:** accepted
+- **Status:** superseded by [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-25
 - **Constrains:** [ADR 0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md) — the second door
   it opened is shut on a fresh instance, and an administrator is the one who opens it

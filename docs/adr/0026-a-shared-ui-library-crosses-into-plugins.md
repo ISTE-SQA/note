@@ -1,6 +1,6 @@
 # 0026 — A shared UI library crosses into plugins
 
-- **Status:** accepted
+- **Status:** superseded by [0004](0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-15
 
 ## Context

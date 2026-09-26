@@ -1,6 +1,6 @@
 # 0143 — An offline edit is durable, and findable afterwards
 
-- **Status:** accepted
+- **Status:** superseded by [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0041](0041-the-local-copy.md), [ADR 0042](0042-the-peer-in-the-middle.md),
   [ADR 0046](0046-structure-with-no-server.md)

@@ -1,6 +1,6 @@
 # ADR 0055 — An agent step declares its authority
 
-- **Status:** accepted
+- **Status:** superseded by [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-20
 
 Amends ADR 0037, whose node kinds were "fixed", with a ninth. Builds on ADR 0035 (risk classes) and

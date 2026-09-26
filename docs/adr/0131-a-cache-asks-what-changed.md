@@ -1,6 +1,6 @@
 # 0131 — A cache asks what changed, not what it has
 
-- **Status:** accepted
+- **Status:** superseded by [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-06
 
 ## Context

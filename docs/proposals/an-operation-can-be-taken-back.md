@@ -1,19 +1,19 @@
 # Proposal — an operation can be taken back
 
 - **Status:** **Phases 1, 3 and 4 are built** (2026-09-21 —
-  [ADR 0203](../adr/0203-undo-is-a-stack-in-the-window.md) and
-  [ADR 0204](../adr/0204-the-assistants-edit-is-yours-to-take-back.md)).
+  [ADR 0203](../adr/0084-a-block-belongs-to-its-page-and-undo-to-the-window.md) and
+  [ADR 0204](../adr/0084-a-block-belongs-to-its-page-and-undo-to-the-window.md)).
   Phase 2 is not, and is the one the plan says to build only when a real conflict is seen.
 - **Date:** 2026-09-21, revised the same day — **undo lives in the window, not on the server** (see
   _Where undo lives_). The first draft put a journal table behind it; that is now the fallback rather
   than the plan.
-- **Follows:** [ADR 0202](../adr/0202-a-page-collects-its-parts-when-the-text-lets-go.md) — the one
+- **Follows:** [ADR 0202](../adr/0011-a-pages-text-decides-its-sections-and-its-parts.md) — the one
   place undo already works without anybody recording anything, and the reason it does not generalise
-- **Follows:** [ADR 0123](../adr/0123-the-trash-is-a-week-long.md) — the trash, which is what makes a
+- **Follows:** [ADR 0123](../adr/0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md) — the trash, which is what makes a
   delete invertible at all
-- **Follows:** [ADR 0084](../adr/0084-a-block-of-a-page-belongs-to-the-page.md) — one undo stack per
+- **Follows:** [ADR 0084](../adr/0084-a-block-belongs-to-its-page-and-undo-to-the-window.md) — one undo stack per
   page, across every document on it
-- **Follows:** [ADR 0035](../adr/0035-what-the-agent-may-do.md) — risk classes, which are already a
+- **Follows:** [ADR 0035](../adr/0035-what-the-agent-may-do-and-where-it-is-asked.md) — risk classes, which are already a
   classification of operations by how hard they are to take back
 
 ## What was asked for

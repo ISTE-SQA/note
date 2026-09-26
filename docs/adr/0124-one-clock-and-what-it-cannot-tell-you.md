@@ -1,6 +1,6 @@
 # 0124 — One clock for the instance, and the one thing it cannot tell you
 
-**Status:** accepted, 2026-09-06
+**Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26; before that accepted, 2026-09-06
 **Context:** three observations about the desktop app, in one sentence each: the offline copy seems to
 hold more than the server does; the sync at startup puts the server under heavy load on several cores;
 and while it does, the app shows nothing except a counter saying nothing is waiting to be sent.

@@ -1,6 +1,6 @@
 # ADR 0175 — The window is let in on the session this machine remembers
 
-- Status: accepted
+- Status: superseded by [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), which absorbed it on 2026-09-26
 - Date: 2026-09-16
 - Finishes: [ADR 0174](0174-the-window-opens-on-the-shell-this-machine-has.md), which left this one wait
 - Keeps: [ADR 0043](0043-an-unsendable-message-waits.md) — this is that session, asked for earlier

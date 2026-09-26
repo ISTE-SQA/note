@@ -1,6 +1,6 @@
 # 0118 — Inheritance does not break
 
-- **Status:** accepted
+- **Status:** superseded by [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-05
 - **Follows:** [0116](0116-a-share-is-the-owners-to-give.md) (a share is the owner's to give)
 - **Amends:** [0040](0040-the-containment-tree-is-a-movable-tree.md) (the document boundary is the

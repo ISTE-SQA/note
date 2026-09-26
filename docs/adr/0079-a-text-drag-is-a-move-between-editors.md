@@ -1,6 +1,6 @@
 # ADR 0079 — A text drag is a move, and the box around an editor is the editor's
 
-- **Status:** accepted
+- **Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0072](0072-a-table-cell-is-a-page.md) — which turned one editor per page into a
   dozen, and is why both halves of this stopped holding

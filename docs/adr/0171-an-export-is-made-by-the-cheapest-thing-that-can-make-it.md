@@ -1,6 +1,6 @@
 # 0171 — An export is made by the cheapest thing that can make it
 
-- **Status:** accepted
+- **Status:** superseded by [0006](0006-background-work-is-keyed-jobs-and-an-export-is-a-mime-type.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-15
 - **Amends:** [0114](0114-an-export-is-a-mime-type-the-type-offers.md) ("both producers go through one
   job" — they still do; they no longer both run in a browser), [0006](0006-background-jobs-and-the-render-service.md)

@@ -1,6 +1,6 @@
 # 0020 — An embedded container is a child of the section it is written under
 
-- **Status:** accepted
+- **Status:** superseded by [0011](0011-a-pages-text-decides-its-sections-and-its-parts.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-14
 
 ## Context

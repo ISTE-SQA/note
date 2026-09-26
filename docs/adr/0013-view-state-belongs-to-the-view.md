@@ -1,6 +1,6 @@
 # 0013 — View state belongs to the view
 
-- **Status:** accepted
+- **Status:** superseded by [0008](0008-a-workspace-layout-is-one-document-saved-on-purpose.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-13
 
 ## Context

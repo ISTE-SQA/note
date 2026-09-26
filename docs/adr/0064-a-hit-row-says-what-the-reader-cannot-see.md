@@ -1,6 +1,6 @@
 # ADR 0064 — A hit row says what the reader cannot already see
 
-- **Status:** accepted
+- **Status:** superseded by [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-25
 - **Follows:** [ADR 0059](0059-search-is-a-question-a-container-answers.md) (the container type draws
   its own hit), [ADR 0060](0060-a-container-captures-its-subtrees-search.md) (a hit inside a claimed

@@ -1,6 +1,6 @@
 # 0051 — A chat's messages are written into documents
 
-- **Status:** accepted
+- **Status:** superseded by [0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-20
 
 ## Context

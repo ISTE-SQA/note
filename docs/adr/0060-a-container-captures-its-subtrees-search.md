@@ -1,6 +1,6 @@
 # ADR 0060 — A container can capture its subtree's search results
 
-- **Status:** superseded by [ADR 0087](0087-opening-is-a-gesture-a-container-can-capture.md) (2026-08-28)
+- **Status:** superseded by [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), which absorbed it on 2026-09-26; before that superseded by [ADR 0087](0087-opening-is-a-gesture-a-container-can-capture.md) (2026-08-28)
   — the claim was right and the scope was not: capture is a property of the gesture of _opening_, not
   of search, and the flag is now `openCapture`
 - **Date:** 2026-08-24

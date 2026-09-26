@@ -1,6 +1,6 @@
 # ADR 0091 — An approval belongs where the decision was made
 
-- **Status:** accepted
+- **Status:** superseded by [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Amends:** [ADR 0035](0035-what-the-agent-may-do.md) — the risk classes stand; _when_ and _where_
   `confirm` is put to a person does not

@@ -1,6 +1,6 @@
 # 0208 — A tab has a history, and a narrow view reads in one column
 
-- **Status:** partially superseded by [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md) — the
+- **Status:** superseded by [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), which absorbed it on 2026-09-26; before that partially superseded by [0209](0209-a-click-inside-a-view-opens-a-temporary-tab.md) — the
   tab history, its arrows and in-place wiki links are gone; the one-column mail and chat panes stay
 - **Date:** 2026-09-21
 - **Amends:** Note.md §6.3 (a tab gains back and forward), §7.6 and §7.7 (a pane too narrow to split

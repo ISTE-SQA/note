@@ -1,6 +1,6 @@
 # 0111 — An offline peer's ancestor is not ours to delete
 
-- **Status:** accepted
+- **Status:** superseded by [0110](0110-a-growing-value-is-never-the-unit-of-a-repeated-write.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-02
 - **Decides:** the shallow-snapshot question [0110](0110-a-transcript-is-a-document-like-the-others.md) left
   open, in the opposite direction to the one it expected

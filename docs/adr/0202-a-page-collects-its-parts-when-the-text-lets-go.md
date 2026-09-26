@@ -1,6 +1,6 @@
 # 0202 — A page collects its parts when its text lets go of them
 
-- **Status:** accepted
+- **Status:** superseded by [0011](0011-a-pages-text-decides-its-sections-and-its-parts.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Supersedes:** [ADR 0201](0201-a-page-collects-the-picture-it-stops-holding.md) — the same rule,
   moved off the client and widened from pictures to everything a page holds

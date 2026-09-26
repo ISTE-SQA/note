@@ -44,7 +44,7 @@ packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
 packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
 packages/plugins/*      first-party plugins, each independently buildable and servable
 infra/                  docker compose, Dockerfiles, OpenTofu
-docs/adr/               architecture decision records, numbered, never rewritten (superseded instead)
+docs/adr/               architecture decision records, numbered, kept current (edited, with a History line)
 scripts/                repo-level dev tooling
 ```
 
@@ -71,7 +71,7 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   everything else, keeping its virtualisation, its caret-follow and `reveal`.
 - **Reach for `@note/ui` before hand-rolling a popup.** `Popover`, `DropdownMenu`, `Dialog` and the
   rest work inside a plugin's shadow root: `ContainerHost` wraps every plugin in reka's
-  `ConfigProvider` with `teleportTo` pointed at the mount element (ADR 0026), so a portalled menu
+  `ConfigProvider` with `teleportTo` pointed at the mount element (ADR 0004), so a portalled menu
   lands inside the root and the adopted sheet reaches it. Eight panels across two plugins once
   rebuilt collision-aware placement, click-outside and an Escape stack by hand on the belief that
   they could not. For a popup anchored to a _place_ rather than an element — a menu at the pointer —
@@ -94,7 +94,7 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - **A growing value must never be the unit of a repeated write** (ADR 0110). A `LoroMap` key is a
   last-write-wins register: the op carries the **whole** value, because a plain value is opaque to Loro
   and it cannot know the new array shares its first twenty entries with the old one. The log is
-  append-only and snapshots keep full history **on purpose** (ADR 0111 — truncating it would delete the
+  append-only and snapshots keep full history **on purpose** (ADR 0110 — truncating it would delete the
   ancestor an offline peer merges against), so a value of size `k·S` written once per round costs
   `Σ k·S` — quadratic — where one key per item costs `n·S`. Measured: a 24-round rail of 2 KB steps is
   602 KB as one array against 51 KB id-keyed, and a 20-second freehand stroke was 1198 KB against
@@ -149,7 +149,7 @@ npm install                  # workspaces
 docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, litellm
 npm run db:migrate           # apply Drizzle migrations
 npm run seed:admin           # create the first admin account (interactive/env-driven)
-npm run seed:sharing         # a second person who shares with you, and vice versa (ADR 0116)
+npm run seed:sharing         # a second person who shares with you, and vice versa (ADR 0112)
 npm run dev                  # the whole stack; the client is built and served, not hot-reloaded
 npm run dev -- --plugins=document,mail   # only those plugins rebuild; ~11 GB less (see below)
 npm run dev -- --no-plugins  # no plugin rebuilds at all
@@ -229,8 +229,7 @@ the rules was unsatisfactory.
 generated, applied to the running instance with `npm run db:migrate` so the dev stack keeps working,
 and then folded into `0000_init.sql` by hand; the dev ledger is rewritten and the result is proved by
 migrating a throwaway database from the folded baseline and diffing `information_schema` against the
-live one. Six ADRs say "folded into the baseline, as every schema change here is" — 0099, 0110, 0114
-and 0118 among them.
+live one.
 
 **The premise is that only the development instance on this box has ever run this schema**, so the
 migration history is history nobody needs. A production instance ends that premise on the day it
@@ -304,7 +303,7 @@ development server.** `packages/desktop/src/shell-source.ts` detects a shell wit
 it, serves it live, refuses to write it down, and _deletes_ any cache an earlier launch left — because
 a Vite module graph is the server, and a cached `/src/main.ts` imports a dependency URL whose hash
 died with the last restart. Pointed at `vite dev`, the app can therefore never cache a shell and never
-go offline, and nothing on screen says so: ADR 0039, 0041, 0043 and 0046 are all simply unreachable.
+go offline, and nothing on screen says so: ADRs 0002, 0041 and 0042 are all simply unreachable.
 The same port is what `PUBLIC_ORIGIN`, the render service, `CLIENT_URL` and the e2e suite name, so
 there is one address and one answer.
 
@@ -335,7 +334,7 @@ the npm that is running it and fails on this, because it is the failure that is 
 ### Releasing the desktop app (ADR 0101)
 
 **Work out which half you changed, before anything else.** `packages/client` and `packages/plugins/*`
-are fetched from whichever server the app is pointed at and cached (ADR 0039), so a change there
+are fetched from whichever server the app is pointed at and cached (ADR 0002), so a change there
 reaches every installed app on its next launch — rebuild the client, and that is the whole of it.
 `packages/desktop/src`, `preload.cjs` and everything else in the main process reach **nobody** until
 an installer is built and published. A feature that spans both halves is therefore half-delivered by
@@ -366,7 +365,7 @@ Four steps, in this order:
    in a development setup that is a proxy in front of the API, and it is the one hop nothing else has
    exercised.
 
-The app then updates itself from that instance, installing on the way out (ADR 0104), and
+The app then updates itself from that instance, installing on the way out (ADR 0101), and
 Settings → Desktop app lists what is available. "Latest" is `publishedAt desc` rather than highest
 semver, so each publish supersedes what came before and there is no delete route.
 

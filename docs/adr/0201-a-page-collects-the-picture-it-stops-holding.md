@@ -1,6 +1,6 @@
 # 0201 — A page collects the picture it stops holding
 
-- **Status:** superseded by [ADR 0202](0202-a-page-collects-its-parts-when-the-text-lets-go.md) (2026-09-21)
+- **Status:** superseded by [0011](0011-a-pages-text-decides-its-sections-and-its-parts.md), which absorbed it on 2026-09-26; before that superseded by [ADR 0202](0202-a-page-collects-its-parts-when-the-text-lets-go.md) (2026-09-21)
 - **Date:** 2026-09-21
 - **Follows:** [ADR 0200](0200-a-pasted-picture-is-a-picture.md) — which made a pasted picture part of
   the page it is on; this is the other half of that sentence

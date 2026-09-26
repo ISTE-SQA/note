@@ -1,6 +1,6 @@
 # 0106 — A copy asks which build, not which file
 
-- **Status:** accepted
+- **Status:** superseded by [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-31
 - **Amends:** [ADR 0039](0039-the-desktop-app-is-a-local-origin.md) — the shell is fetched from the
   server and cached

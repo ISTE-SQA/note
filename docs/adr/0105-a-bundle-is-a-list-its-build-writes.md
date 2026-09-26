@@ -1,6 +1,6 @@
 # 0105 — A bundle is a list its build writes, and the copy fetches all of it
 
-- **Status:** accepted
+- **Status:** superseded by [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-31
 - **Implements:** [ADR 0041](0041-the-local-copy.md) — the local copy is a sealed cache of what the
   server answered

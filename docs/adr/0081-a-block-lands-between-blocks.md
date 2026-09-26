@@ -1,6 +1,6 @@
 # ADR 0081 — A block lands between blocks, and says so before it lands
 
-- **Status:** accepted
+- **Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-27
 - **Follows:** [ADR 0012](0012-one-drag-many-drop-targets.md) — one drag, many drop targets, which is
   where a container dropped into a document came from

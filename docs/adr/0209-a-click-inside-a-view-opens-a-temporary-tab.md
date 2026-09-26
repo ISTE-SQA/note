@@ -1,6 +1,6 @@
 # 0209 — A click inside a view opens a temporary tab
 
-- **Status:** accepted
+- **Status:** superseded by [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Supersedes:** part of [ADR 0208](0208-a-tab-has-a-history.md): the tab history, the ← → arrows in the tab
   strip and following a wiki link in place

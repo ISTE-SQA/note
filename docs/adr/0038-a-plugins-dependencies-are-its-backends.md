@@ -1,6 +1,6 @@
 # 0038 — A package that compiles to a bundle has no runtime dependencies
 
-- **Status:** accepted
+- **Status:** superseded by [0004](0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-19
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0098 — A drop lands where it was pointed, and says so first
 
-- **Status:** accepted
+- **Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Refines:** [ADR 0081](0081-a-block-lands-between-blocks.md) — a block lands between blocks, and
   [ADR 0012](0012-one-drag-many-drop-targets.md) — one drag, many drop targets

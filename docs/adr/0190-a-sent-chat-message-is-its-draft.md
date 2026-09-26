@@ -1,6 +1,6 @@
 # 0190 — A sent chat message is its draft, shown at once and as written
 
-- **Status:** accepted
+- **Status:** superseded by [0025](0025-an-unsent-message-is-a-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0025](0025-an-unsent-message-is-a-container.md),
   [ADR 0043](0043-an-unsendable-message-waits.md)

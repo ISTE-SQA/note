@@ -1,6 +1,6 @@
 # 0139 — A read costs what you can see
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0136](0136-a-first-copy-is-asked-of-the-acl.md)
 

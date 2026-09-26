@@ -1,6 +1,6 @@
 # 0160 — Steering a running turn
 
-- **Status:** accepted
+- **Status:** superseded by [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-15
 - **Follows:** [ADR 0049](0049-a-turn-is-a-job-with-a-durable-spine.md) — a turn is a job with a row;
   [ADR 0095](0095-a-turn-says-things-before-it-answers.md) — narration is a row

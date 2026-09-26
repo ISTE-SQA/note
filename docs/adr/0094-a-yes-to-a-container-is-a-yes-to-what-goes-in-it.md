@@ -1,6 +1,6 @@
 # ADR 0094 — A yes to a container is a yes to what goes in it
 
-- **Status:** accepted
+- **Status:** superseded by [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Amends:** [ADR 0035](0035-what-the-agent-may-do.md) — the four classes stand; `own` becomes a
   fact about the **conversation** rather than about the turn, and it now answers whether a `write`

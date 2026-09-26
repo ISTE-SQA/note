@@ -1,6 +1,6 @@
 # 0137 — Containers are pushed, not asked for
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-07
 - **Follows:** [ADR 0134](0134-the-feed-carries-the-container.md), [ADR 0135](0135-a-container-read-is-a-query.md), [ADR 0136](0136-a-first-copy-is-asked-of-the-acl.md)
 - **Supersedes in practice:** the `containerChanged` nudge, which stays on the wire for the plugin API

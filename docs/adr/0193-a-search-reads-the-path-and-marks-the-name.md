@@ -1,6 +1,6 @@
 # 0193 — A search reads the path, and marks the name
 
-- **Status:** accepted
+- **Status:** superseded by [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-17
 - **Follows:** [ADR 0061](0061-the-local-copy-is-a-database.md),
   [ADR 0064](0064-a-hit-row-says-what-the-reader-cannot-see.md)

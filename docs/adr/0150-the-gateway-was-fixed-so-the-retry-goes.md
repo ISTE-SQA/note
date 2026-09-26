@@ -1,6 +1,6 @@
 # 0150 — The gateway was fixed, so the retry goes
 
-- **Status:** accepted
+- **Status:** superseded by [0149](0149-a-chat-turn-does-not-retry-a-model-step-does.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-10
 - **Supersedes:** [ADR 0149](0149-a-broken-round-is-asked-for-again.md), on the same day
 

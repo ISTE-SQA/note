@@ -1,71 +1,110 @@
-# 0164 — Drafts and deletion reach the server
+# 0164 — Drafts and deletion reach the server, and only the account's owner deletes for good
 
 - **Status:** accepted
 - **Date:** 2026-09-15
-- **Amends:** [0027](0027-a-conversation-belongs-to-the-account.md) (a conversation is account-wide,
-  except in Trash and Junk; the drafts folder is the server's own when it has one),
-  [0090](0090-a-mail-is-a-conversation-from-the-first-one.md) (a draft from the server joins its
-  conversation), [0035](0035-what-the-agent-may-do.md) (five more pushes, all out of the assistant's reach)
+- **Revised:** 2026-09-17
+- **Absorbs:** 0196
+- **Related:** [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md), [0025](0025-an-unsent-message-is-a-container.md), [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md), [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), [0023](0023-a-plugin-offers-actions-and-bulk-work-is-a-paced-job.md)
 
 ## Context
 
 Two things were missing from mail, and both came up the day a real mailbox was imported.
 
 **Drafts from other clients were not drafts.** Drafts saved in Outlook web are messages in the server's
-`\Drafts` mailbox, and the mirror filed them like any mail: a conversation and a `mail-message` nobody
-could edit or send. Beside that folder the plugin kept a `Drafts` folder of its own (ADR 0027) for
-drafts written here, and an account read before the server's folder had a role recorded kept using
-ours, so the two sets never met — Outlook could not see what was written here, and this side showed
-Outlook's drafts as received mail.
+`\Drafts` mailbox, and the mirror filed them as received mail nobody could edit or send. Beside it the
+plugin kept a `Drafts` folder of its own for drafts written here, so the two sets never met.
 
-**Nothing could be deleted.** The mirror only ever marks mail read upstream. There was no Delete, no
-Junk or Not junk, no Empty Trash, and the mirror never removed a mail at all.
+**Nothing could be deleted.** The mirror only ever marked mail read upstream.
+
+Once deletion existed, the security review of 2026-09-17 (M2) found who could do it: the actions are
+undeclared RPCs, so the platform charges `edit` and the mail service runs them on the **owner's** IMAP
+credential whoever asked. An `edit` grantee on a shared account — who may send as the owner
+([0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)) — could expunge Trash, past the server's trash and this platform's, where no restore
+reaches.
 
 ## Decision
 
-**The server's drafts mailbox is the drafts folder, kept in both directions.**
+### 1. The server's drafts mailbox is the drafts folder, both ways
 
-- A message in the `\Drafts` mailbox is mirrored as a `mail-draft`: into the conversation it answers
-  when that is mirrored, into the folder otherwise, with To, Cc, Subject, threading headers, body and
-  attachments. Drafts mirrored as mail by earlier versions are removed once and come back as drafts.
-- **A draft is its `Message-ID`, not its uid.** IMAP cannot change a message, so every client saves a
-  draft by appending a new copy and removing the old one. The draft records `messageId` and
-  `upstream: { path, uid }`. A copy under an unknown uid is a newer save (updated here, silently: mirrors
-  are last-write-wins) or a new draft; a draft whose uid and `Message-ID` have both left the mailbox was
-  sent or discarded elsewhere and is removed here.
+- **A message in `\Drafts` is mirrored as a `mail-draft`**: into the conversation it answers when that is
+  mirrored, into the folder otherwise, with To, Cc, Subject, threading headers, body and attachments.
+- **A draft is its `Message-ID`, not its uid.** IMAP cannot change a message, so every client saves by
+  appending a new copy and removing the old one. The draft records `messageId` and `upstream: { path,
+uid }`. A copy under an unknown uid is a newer save (updated here silently — mirrors are
+  last-write-wins) or a new draft; a draft whose uid and `Message-ID` have both left the mailbox was sent
+  or discarded elsewhere and is removed here. A pass reads at most 500 drafts, and past that takes
+  nothing to be gone.
 - **The composer saves to the server** three seconds after typing stops, and on close: `saveDraft`
-  composes the draft as a sent mail would be composed, appends it `\Draft \Seen`, and removes older
-  copies with the same `Message-ID`. The uid is recorded under the account's lock, so a pass never
-  reads this side's own save back as somebody else's. Sending or discarding a draft here removes it
-  from the mailbox, through the deletion event.
-- Nothing is saved for an account whose server has no drafts mailbox: creating one on somebody's
+  composes the draft as a sent mail would be composed, `APPEND`s it `\Draft \Seen`, and removes older
+  copies with the same `Message-ID`. The uid is recorded under the account's lock, so a pass never reads
+  this side's own save back as somebody else's. Sending or discarding a draft here removes it upstream,
+  through the deletion event.
+- **Nothing is saved for an account whose server has no drafts mailbox**: creating one on somebody's
   server is not a side effect of typing. A drafts folder of ours is folded into the server's once the
-  server's is known.
+  server's is known (`DraftIndex.ensureFolder`).
 
-**Delete, Junk, Not junk and Empty are server operations.**
+### 2. Delete, Junk, Not junk and Empty are server operations
 
-- Delete moves to the `\Trash` mailbox, and deletes for good when the mail is already there or the
-  server has no Trash. Junk moves to `\Junk`; Not junk moves out of Junk to the Inbox. Empty deletes
-  everything in Trash or Junk. Folders are found by the server's `SPECIAL-USE` flags, with imapflow's
-  inference from localised names where a server has none — no configuration.
+- **Delete** moves to `\Trash`, and deletes for good when the mail is already there or the server has
+  no Trash. **Junk** moves to `\Junk`; **Not junk** moves out of Junk to the Inbox. **Empty** deletes
+  everything in Trash or Junk. Folders are found by `SPECIAL-USE`, with imapflow's inference from
+  localised names where a server has none — no configuration.
 - **The server first; only what it took is removed here.** A mail gone from this list and still in the
   Inbox on the phone is the one state nothing would correct.
-- **Trash and Junk keep conversations of their own.** A conversation is account-wide (ADR 0027), and a
-  mail deleted from one would otherwise be filed straight back into it from Trash on the next pass.
-- Buttons: Delete and Junk / Not junk beside Reply on every mail; Empty in the header of Trash and Junk.
+- **Trash and Junk keep conversations of their own** (`isolatedRoles`). A conversation is account-wide
+  ([0027](0027-a-mail-is-a-conversation-owned-by-the-account.md)), so a mail deleted from one would otherwise be filed straight back into it from
+  Trash on the next pass.
+- Delete and Junk / Not junk sit beside Reply on every mail; Empty in the header of Trash and Junk.
 
-**None of these is reachable by the assistant.** `saveDraft`, `trash`, `junk`, `notJunk` and
-`emptyFolder` are RPC actions with no manifest entry, listed in `manifests.test.ts` as pushes. A draft
+### 3. Deleting for good is the account owner's
+
+**The mail service compares the user the platform names in the RPC envelope with the account
+container's `ownerId`, read from the platform, and refuses both expunging branches to anybody else**
+(`isOwner` in `service/mirror.ts`):
+
+- `trash` refuses the **whole call, before anything moves**, when any mail in it would be deleted rather
+  than moved (already in Trash, or no Trash). A grantee's Delete from the Inbox is still a move to Trash.
+- `emptyFolder` refuses anybody but the owner.
+- **A call that names no user is not the owner's.**
+- Junk, Not junk and `saveDraft` stay at `edit`: each moves or replaces mail and destroys none.
+  `saveDraft` checks the draft is inside the account the platform authorised, or a crafted call could
+  save somebody else's draft through it.
+
+Every move and every Empty is logged with the acting user beside the account, because the upstream
+server's own log only ever names the owner.
+
+### 4. None of these is declared, and none is the assistant's
+
+`saveDraft`, `trash`, `junk`, `notJunk` and `emptyFolder` are RPC actions with **no manifest entry**,
+listed as pushes in `packages/server/test/manifests.test.ts`, so the assistant cannot reach them. A draft
 the assistant writes reaches the server only when a person edits it in the composer.
+
+They stay undeclared on purpose. Declaring them would say `edit` out loud and change no answer —
+undeclared already costs `edit` — and a declared action is drawn in the context menu
+([0023](0023-a-plugin-offers-actions-and-bulk-work-is-a-paced-job.md)): Empty on every folder, Save draft on the account. Owner-only is not a question the
+platform's levels ask (`admin` is still held by grants written before [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)), so the rule lives
+where the credential is used, in the service.
 
 ## Consequences
 
 - An Outlook draft opens here as a draft and can be finished and sent; a draft started here is in
   Outlook's Drafts within seconds.
-- Embeds in a draft saved to the server are not converted (ADR 0162 runs at send): another client sees
-  the text without them. Attachments of a draft written here are not uploaded with the saved copy.
+- Embeds in a saved draft are not converted (that happens at send, [0025](0025-an-unsent-message-is-a-container.md)), so another client
+  sees the text without them; attachments of a draft written here are not uploaded with the saved copy.
 - A draft edited in both places between two passes keeps whichever save the server holds last, and a
   composer open while a newer save arrives has its body replaced under it by the platform's splice.
-- Only the composer triggers a save. A draft changed by the assistant or by `edit_container` stays
-  local until a person types in it.
-- There is still no conversation-level Delete in the list; it is per mail, beside Reply.
+- Only the composer triggers a save. A draft changed by the assistant or `edit_container` stays local
+  until a person types in it.
+- There is no conversation-level Delete in the list; it is per mail, beside Reply.
+- An `edit` grantee can file, junk and trash mail and cannot remove any of it from the owner's server.
+  The plugin still draws Delete for good and Empty for a grantee; pressing either fails with the
+  service's refusal — hiding them needs the view to know whether the reader owns the account.
+- `mirror.test.ts` holds both refusals, for Trash and for a server with no Trash, beside a grantee's
+  move to Trash that still works.
+
+## History
+
+- 2026-09-15 — The server's `\Drafts` is the drafts folder both ways; Delete, Junk, Not junk and Empty
+  are server operations; Trash and Junk keep their own conversations (was ADR 0164).
+- 2026-09-17 — Expunge and Empty restricted to the account's owner, after security review M2 (was ADR
+  0196).

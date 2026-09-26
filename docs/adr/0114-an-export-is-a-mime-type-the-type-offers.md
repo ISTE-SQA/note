@@ -1,6 +1,6 @@
 # 0114 — An export is a MIME type the container type offers
 
-- **Status:** accepted
+- **Status:** superseded by [0006](0006-background-work-is-keyed-jobs-and-an-export-is-a-mime-type.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-03
 - **Amends:** [0006](0006-background-jobs-and-the-render-service.md) (the render service is now one of
   two producers, and no longer the only one), [0025](0025-an-unsent-message-is-a-container.md) (an embed still

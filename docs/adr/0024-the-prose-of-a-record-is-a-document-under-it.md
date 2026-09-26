@@ -1,6 +1,6 @@
 # 0024 — The prose of a record is a document under it
 
-- **Status:** accepted
+- **Status:** superseded by [0021](0021-a-records-fields-are-configuration-and-its-prose-is-a-page.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-15
 - **Amends:** [0021](0021-an-event-is-configuration-not-a-document.md)
 

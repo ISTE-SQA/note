@@ -1,6 +1,6 @@
 # 0146 — A batched read batches its lookups
 
-- **Status:** accepted
+- **Status:** superseded by [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-10
 - **Follows:** [ADR 0133](0133-a-copy-is-read-in-batches.md),
   [ADR 0036](0036-a-containers-text-is-its-plugins-answer.md),

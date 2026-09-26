@@ -1,94 +1,62 @@
-# 0129 — The images come from the project's registry
+# 0129 — The images come from the project's registry, built by CI on a release tag
 
 - **Status:** accepted
 - **Date:** 2026-09-06
+- **Related:** [0122](0122-a-restore-is-a-merge-not-a-rollback.md), [0130](0130-one-point-zero-is-the-floor.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0036](0036-a-containers-text-is-its-plugins-answer.md)
 
 ## Context
 
-Deploying an instance meant building it. `infra/tofu/images.tf` built twelve images on the machine
-running `tofu apply`, pushed them into a `registry:2` Deployment inside the cluster, and rolled the
-digests out — one command, no infrastructure outside the cluster, and nothing published anywhere.
+Deploying meant building: `infra/tofu/images.tf` built every image on the machine running `tofu apply`,
+pushed them into a `registry:2` Deployment inside the cluster, and rolled out the digests. Three problems:
 
-Three things were wrong with that, and only the first was obvious.
+- **The apply host had to be a build host** — Docker, the source tree, a 7.5 GB build cache beside 3 GB of
+  images. A first apply on a 48 GB box tainted the node `DiskPressure` and evicted pods, including the
+  in-cluster registry that held the images being pulled.
+- **What was deployed had no name** — the tag was a hash of `HEAD` plus uncommitted changes, and a working
+  tree changing under you rebuilt and re-pushed everything on every apply.
+- **The registry was a single point of failure with no backup** — one PVC holding the only copy of every
+  image, on the node most likely to be under disk pressure.
 
-**The apply host had to be a build host.** OpenTofu, Docker, the source tree, and the disk for a 7.5
-GB build cache beside 2.97 GB of images. On a 48 GB box a first apply crossed
-`nodefs.available<10%`, tainted the node `DiskPressure` and evicted pods — the in-cluster registry
-among them, which was the one pod that could not go, since the images being pulled lived in it.
-
-**What was deployed had no name.** The tag was `scripts/source-revision.sh`'s hash of `HEAD` plus any
-uncommitted change, so the answer to "what is running" was a hash of a diff. It also meant a working
-tree changing under you — another session, a watch task — rebuilt and re-pushed all twelve images on
-every apply.
-
-**The registry was a single point of failure with no backup.** A PVC on the same StorageClass as
-everything else, holding the only copy of every image the cluster could pull, on the node that would
-also be the one under disk pressure.
-
-There is a GitLab instance with a project for this repository, and its container registry is enabled.
-A pipeline can build.
+The project's GitLab has a container registry and a pipeline that can build.
 
 ## Options
 
-**Keep building in the apply, push to GitLab instead of to the cluster.** The smallest change: one
-address, one credential. It keeps the Docker daemon, the build cache and the disk problem on the
-apply host, and keeps "what is running" as a hash of a diff.
-
-**Build in CI, deploy a tag, keep an in-apply build path as well.** Two ways to produce an image,
-which is the arrangement where the two disagree and nobody can say which one a cluster is on.
-
-**Build in CI, deploy a tag, and nothing else.** An apply resolves the tag to a digest and rolls it
-out. The dev loop — a change tried on a cluster without tagging a release — moves to an explicit
-script rather than being a mode of the apply.
+- **Build in the apply, push to GitLab** — keeps Docker, the cache and the disk problem on the apply host,
+  and "what is running" stays a hash of a diff.
+- **Build in CI and keep an in-apply build path too** — two ways to produce an image, which is where they
+  disagree and nobody can say which a cluster runs.
 
 ## Decision
 
-The third. `.gitlab-ci.yml` builds the twelve deployables on a release tag (`v1.2.3`) and pushes them
-to `CI_REGISTRY_IMAGE`; `infra/tofu` deploys `image_tag`, resolving each image to a digest at plan
-time. The in-cluster registry, the htpasswd Secret, the PVC and the `kreuzwerker/docker` provider are
-gone, and an apply needs no Docker.
+**CI builds, the apply deploys a tag, and nothing else produces an image.** `.gitlab-ci.yml` builds every
+deployable on a release tag (`v1.2.3`) and pushes to `CI_REGISTRY_IMAGE`; `infra/tofu` deploys `image_tag`.
+The in-cluster registry, its htpasswd Secret and PVC, and the `kreuzwerker/docker` provider are gone. Pods
+pull with a `read_registry` deploy token.
 
-Four decisions inside that one:
-
-**kaniko, because the runner is unprivileged.** No `CAP_SYS_ADMIN`: dind dies at startup and buildah
-fails unpacking the base layer even with `STORAGE_DRIVER=vfs` and `BUILDAH_ISOLATION=chroot`. kaniko
-mounts nothing. It is also why the Dockerfile may not grow BuildKit syntax.
-
-**The registry keeps two releases of each image.** The one deployed and the one to roll back to,
-which is what the second is for. Twelve images are ~1.2 GB compressed per release, and nothing else
-bounds a registry that a pipeline pushes to. Cleanup is by creation date rather than by version, so
-it needs to know nothing about the tag convention; it deletes per tag and lists the repository again
-afterwards, because GitLab's bulk `keep_n` endpoint is asynchronous and rate-limited to one call per
-repository per hour and so can be neither verified nor re-run.
-
-**The deployment pins digests.** `imagePullPolicy` defaults to `IfNotPresent`, so a node that has
-pulled a tag keeps serving that copy — a re-cut tag is a deployment running old code that looks new.
-Resolving at plan time also turns "that release was never published" into a plan that fails naming
-the image rather than an `ImagePullBackOff` twenty minutes later.
-
-**A plugin manifest names its backend by a short Service name.** The URL is baked in by `vite build`,
-and the image is now built by a pipeline that cannot know the namespace it will be deployed into.
-`http://note-svc-mail:4311` resolves through the pod's own search domain in every namespace, where
-the fully-qualified name this used to pass as a build argument was right in one and silently wrong in
-the rest — no error, no log line, just no text projection for those types (ADR 0036).
+- **kaniko, because the runner is unprivileged.** No `CAP_SYS_ADMIN`: dind dies at startup and buildah fails
+  unpacking the base layer. kaniko mounts nothing (the maintained `osscontainertools` fork; Google archived
+  the original). **The Dockerfile may not grow BuildKit syntax.**
+- **The registry keeps two releases of each image** (`cleanup-registry`): the deployed one and the one to
+  roll back to. Cleanup is by creation date, so it knows nothing about the tag convention; it deletes per tag
+  and re-lists, because GitLab's bulk `keep_n` endpoint is asynchronous and rate-limited to once an hour per
+  repository, so it can be neither verified nor re-run. The layer cache keeps exactly what the latest release
+  used.
+- **The deployment pins digests**, resolved at plan time (`pin_digests`, `scripts/image-digests.sh`).
+  `IfNotPresent` would keep serving a node's cached copy of a re-cut tag; and resolving at plan time turns an
+  unpublished release into a failed plan naming the image, not an `ImagePullBackOff` twenty minutes later.
+- **A plugin's backend is named by a short Service name** (`http://note-svc-mail:4311`), the default of the
+  `*_SERVICE_URL` build arguments in `infra/docker/Dockerfile`. The URL is baked in by `vite build`, which cannot know the namespace; a
+  fully-qualified name is right in one namespace and silently wrong in the rest — no error, just no text
+  projection for those types.
 
 ## Consequences
 
-Deploying is a tag and a token. The apply host needs `kubectl`, `curl` and `jq`; the source tree is
-not required, and neither is a Docker daemon or the disk that came with it. Changing `namespace` no
-longer rebuilds anything.
-
-A release is now a deliberate act, which is the point and also the cost: there is no way to deploy
-"what is in the tree" any more. `infra/tofu/scripts/publish-images.sh` is the escape hatch — the old
-build-and-push, run by hand, tagged from the working tree — and it pushes into the same registry, so
-against a shared project its tags count towards the two that are kept.
-
-A plan reaches the registry. Without a route to it, `pin_digests = false` deploys the tag and gives
-the guarantee up.
-
-The cluster now depends on GitLab being reachable to start a pod it has not cached, where before it
-depended on a Deployment of its own. That is a trade of one availability risk for another, and the
-one taken is the one with somebody else's backups behind it.
-
-Reversing this means putting a registry back and giving the apply a build path again; nothing in the
-application changed, and the Dockerfile is untouched.
+- Deploying is a tag and a token. The apply host needs `kubectl`, `curl` and `jq`; no source tree, no Docker.
+  Changing `namespace` rebuilds nothing.
+- A release is a deliberate act; there is no deploying "what is in the tree".
+  `infra/tofu/scripts/publish-images.sh` is the hand-run escape hatch, tagged from the working tree, and its
+  tags count towards the two kept.
+- A plan reaches the registry. Without a route to it, `pin_digests = false` deploys the tag and gives up the
+  guarantee.
+- The cluster depends on GitLab to start a pod whose image it has not cached — one availability risk traded
+  for another, with somebody else's backups behind it.

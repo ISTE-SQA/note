@@ -1,6 +1,6 @@
 # ADR 0063 — An outbound read is a pull
 
-- **Status:** accepted
+- **Status:** superseded by [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-25
 - **Corrects:** [ADR 0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md) — one sentence of its Decision
 - **Constrained by:** [ADR 0035](0035-what-the-agent-may-do.md)

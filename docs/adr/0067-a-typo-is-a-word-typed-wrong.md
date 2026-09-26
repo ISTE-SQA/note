@@ -1,6 +1,6 @@
 # ADR 0067 — A typo is a word typed wrong
 
-- **Status:** accepted
+- **Status:** superseded by [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-25
 - **Amends:** [ADR 0066](0066-the-word-you-are-still-typing.md) — its second attempt, where every word
   became a prefix, is removed; this is what replaces it

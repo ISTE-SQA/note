@@ -1,6 +1,6 @@
 # ADR 0180 — A graph is written blind in three places
 
-- **Status:** accepted
+- **Status:** superseded by [0057](0057-the-assistant-writes-workflows-and-learns-how-from-skills.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 
 Builds on ADR 0037 (the typed workflow graph), ADR 0036 (a container's text is its plugin's answer),

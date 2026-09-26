@@ -1,6 +1,6 @@
 # 0189 — The local database reports its own modes, and is set aside rather than deleted
 
-- **Status:** accepted
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0182](0182-the-local-database-lives-on-a-sealed-disk.md),
   [ADR 0188](0188-the-copy-must-not-hold-the-main-process.md)

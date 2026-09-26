@@ -1,6 +1,6 @@
 # 0213 — A desktop window is never the phone, and a long menu is a panel on one
 
-- **Status:** accepted
+- **Status:** superseded by [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-23
 - **Amends:** [ADR 0210](0210-a-phone-reads-the-layout-it-does-not-divide-it.md), which decided the
   phone shell "by width only, so a desktop window dragged narrow gets the same screens"

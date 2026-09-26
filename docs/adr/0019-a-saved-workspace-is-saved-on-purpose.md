@@ -1,6 +1,6 @@
 # 0019 — A saved workspace is saved on purpose
 
-- **Status:** accepted
+- **Status:** superseded by [0008](0008-a-workspace-layout-is-one-document-saved-on-purpose.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-14
 - **Refines:** [0008](0008-the-shell-layout-document.md)
 

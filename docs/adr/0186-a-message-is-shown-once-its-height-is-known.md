@@ -1,6 +1,6 @@
 # 0186 — A message is shown once its height is known, and a page holds the reader by a row
 
-- **Status:** accepted
+- **Status:** superseded by [0179](0179-a-transcript-is-a-bounded-window-held-by-a-row.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Amends:** [ADR 0179](0179-a-transcript-is-a-window-around-an-anchor.md) — decision 2, "scroll
   position is held by measuring from the end nothing is being inserted at"

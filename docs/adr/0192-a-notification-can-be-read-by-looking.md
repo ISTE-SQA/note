@@ -1,6 +1,6 @@
 # 0192 — A notification can be read by looking at what it is about
 
-- **Status:** accepted
+- **Status:** superseded by [0053](0053-a-notification-is-something-you-asked-for.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-17
 - **Follows:** [ADR 0151](0151-a-notification-reaches-the-operating-system.md),
   [ADR 0167](0167-a-notification-comes-from-a-workflow-and-is-muted-per-workflow.md)

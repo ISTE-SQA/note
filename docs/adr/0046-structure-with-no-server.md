@@ -1,6 +1,6 @@
 # 0046 — Structure with no server
 
-- **Status:** accepted
+- **Status:** superseded by [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0040](0040-the-containment-tree-is-a-movable-tree.md),
   [ADR 0042](0042-the-peer-in-the-middle.md), [ADR 0043](0043-an-unsendable-message-waits.md),

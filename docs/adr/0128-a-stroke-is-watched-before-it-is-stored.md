@@ -1,6 +1,6 @@
 # 0128 — A stroke is watched before it is stored
 
-**Status:** accepted, 2026-09-06
+**Status:** superseded by [0015](0015-a-drawing-is-an-id-keyed-map-and-a-stroke-in-flight-is-presence.md), which absorbed it on 2026-09-26; before that accepted, 2026-09-06
 **Follows:** [0110](0110-a-transcript-is-a-document-like-the-others.md) — which is why the document does
 not carry it, and is not changed by this
 

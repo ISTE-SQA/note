@@ -1,6 +1,6 @@
 # 0203 — Undo is a stack in the window, and the server holds no state for it
 
-- **Status:** accepted
+- **Status:** superseded by [0084](0084-a-block-belongs-to-its-page-and-undo-to-the-window.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Follows:** [ADR 0084](0084-a-block-of-a-page-belongs-to-the-page.md) — one undo stack per page,
   and the per-peer Loro manager this is deliberately shaped like

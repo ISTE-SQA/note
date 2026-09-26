@@ -1,6 +1,6 @@
 # 0154 — Every room gets its newest page, behind the chat server's rate limiter
 
-- **Status:** accepted
+- **Status:** superseded by [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-13
 - **Amends:** §7.7 "never bulk-load on startup", as far as one page per room;
   [ADR 0069](0069-a-socket-says-which-room-to-read.md) — realtime decides when to look

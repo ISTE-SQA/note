@@ -1,131 +1,120 @@
-# ADR 0062 — A mirror can be asked what it has not fetched
+# 0062 — A mirror can be asked what it has not fetched: a bounded pull, off until an administrator turns it on
 
 - **Status:** accepted
 - **Date:** 2026-08-24
-- **Follows:** [ADR 0036](0036-a-containers-text-is-its-plugins-answer.md), [ADR 0059](0059-search-is-a-question-a-container-answers.md)
-- **Constrained by:** [ADR 0035](0035-what-the-agent-may-do.md) — this is a pull, and stays one
-- **Corrected by:** [ADR 0063](0063-an-outbound-read-is-a-pull.md) — one sentence below classifies the
-  assistant's upstream search as 🟢 `read`; it is a bounded pull, 🔵, and spends from the turn's budget
-- **Constrained by:** [ADR 0065](0065-reaching-out-is-off-until-somebody-says-so.md) — the second door
-  below is shut on a fresh instance, and an administrator is the one who opens it
+- **Revised:** 2026-08-25
+- **Absorbs:** 0063, 0065
+- **Related:** [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md), [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), [0036](0036-a-containers-text-is-its-plugins-answer.md), [0010](0010-an-account-is-a-container-and-its-secrets-are-not.md), [0023](0023-a-plugin-offers-actions-and-bulk-work-is-a-paced-job.md)
 
 ## Context
 
-The container search panel ([ADR 0059](0059-search-is-a-question-a-container-answers.md)) answers
-`Ctrl+F` from the platform's index by default, scoped to the container's subtree. For most types that
-is the whole truth: a folder's contents are containers, and every container is indexed.
+The `Ctrl+F` panel ([0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)) answers from the platform's index. For a **mirror** that is a
+strict subset, on purpose: `Note.md` §7.7 says there is never a sync-all path — a mail account keeps the
+recent slice per folder, a chat server pages history in on demand, a wiki mirrors the pages somebody
+opened. So "search my mail" silently answered with _some_ of the mail, while the mail from March sat on
+the IMAP server, findable there in one `SEARCH`.
 
-For a **mirror** it is a strict subset, and the gap is not small. `Note.md` §7.7 says there is never a
-sync-all path — a mail account keeps the most recent 50 per folder by default, a chat server pages
-history in on demand, a wiki mirrors the pages somebody has opened. All of that is deliberate: the
-risk register's line about bulk loading melting somebody else's server is why the mirrors are bounded
-in the first place, and nothing here proposes unbounding them.
+Every mirrored system already has a better search for its own data: IMAP `SEARCH`, RocketChat's
+`chat.search`, MediaWiki's `list=search`. The browser cannot reach them — D4 puts `connect-src 'self'`
+on plugin code — and the credentials are sealed and handed only to the plugin's service
+([0010](0010-an-account-is-a-container-and-its-secrets-are-not.md)). So the platform checks the caller and forwards, as it does for `container.toText`
+([0036](0036-a-containers-text-is-its-plugins-answer.md)).
 
-But it means that "search my mail" answers with _some_ of the person's mail, silently. The mail from
-March is on the IMAP server, findable there in milliseconds by a `SEARCH` command, and invisible here.
-The user's own words for the requirement were "for the root mail/RC thing it needs to search in the
-whole thing", and the index alone cannot be that.
-
-Every one of the mirrored systems already has a search that is better at this than we could be:
-IMAP `SEARCH`, RocketChat's `chat.search`, MediaWiki's `list=search`. They run where the data is,
-they know their own relevance, and they cost one round trip.
+Upstream search is also the one search whose terms leave the instance: what somebody types goes to a
+third party's server on a debounce, authenticated with credentials held on their behalf.
 
 ## Options
 
-### One search, or two
-
-**Fold upstream results into the platform index.** Rejected. It would mean either indexing everything
-— the sync-all path §7.7 forbids — or writing upstream answers into `search_document` as they arrive,
-which makes the index a cache of somebody else's ranking with no way to invalidate it. It also makes
-every search wait for the slowest participant, because one result set is one response.
-
-**A second door, and a result list that holds both.** Chosen. The index is instant, ranked, ACL-checked
-and works offline; upstream is a network call to somebody else's server with their idea of relevance
-and their rate limits. Those are different things and the honest shape says so.
-
-`ContainerTypeImpl.search` is already an `AsyncIterable` (ADR 0059) for exactly this: local hits are
-yielded first and upstream ones land beside them when they land. A slow or unreachable upstream costs
-the reader nothing they were not already going to see.
-
-### What an upstream hit _is_
-
-**A container, mirrored as it is found.** Rejected, and it is the tempting one because every hit would
-then behave like every other hit. It makes searching a **write**: typing into a box would file mail
-into the tree as a side effect of thinking, and a person exploring a query would leave a trail of
-containers they never asked for. It is also unbounded — a query matching four hundred mails would
-mirror four hundred mails.
-
-**A description, mirrored on demand.** Chosen. A hit carries what a row needs to draw itself — title,
-snippet, sender, date — plus an opaque `locator`, and stays a description until somebody clicks it.
-Clicking asks a second door to make that one thing real, and then opens it.
-
-So there are two operations and the split is the point:
-
-```
-container.search   read     asks the upstream, writes nothing
-container.mirror   write    makes exactly one upstream thing a container
-```
-
-### Who asks the upstream
-
-**The browser, through the plugin's service.** There is no other shape available and it is also the
-right one: D4 puts `connect-src 'self'` on plugin code, so a plugin's frontend cannot reach an
-external origin at all, and the credentials for somebody else's server are sealed and only ever handed
-to that plugin's service (ADR 0010). The platform checks the caller's permission on the container and
-forwards, exactly as it does for `container.toText` (ADR 0036).
+- **Fold upstream results into the index.** Rejected: either the forbidden sync-all, or the index
+  becomes a cache of somebody else's ranking with no way to invalidate it; and every search would wait
+  for the slowest participant.
+- **Mirror each hit as it is found.** Rejected: it makes typing into a box a write that files mail into
+  the tree, and a query matching four hundred mails mirrors four hundred.
+- **Upstream search as a 🟢 read for the assistant.** Rejected: "search the server" in a loop is
+  `fetchAll` spelled slowly — the failure the pull budget exists for. **🟡 always** is rejected too: a
+  dialog per search is one people learn to click through.
+- **The switch as an env var or per account.** Rejected: an env var lets two processes of one
+  deployment disagree; per account answers the wrong question (whether this _deployment_ talks to other
+  people's servers) and must be switched off on every future mirror too.
 
 ## Decision
 
-**Two platform doors, modelled on ADR 0036's projection door.**
+**Two platform doors, and a hit is a description until somebody clicks it**
+(`packages/server/src/containers/upstream.ts`, `UpstreamSearchService`):
 
-- `POST /api/containers/:id/search` — requires `view`, dispatches the `container.search` action to the
-  service of the plugin owning that container's type, and returns `UpstreamHit[]`. The platform holds
-  the bounds: the query length, the hit count, the response size and the timeout are all its own, and
-  a service that ignores them has its answer trimmed rather than trusted.
-- `POST /api/containers/:id/mirror` — requires `edit`, dispatches `container.mirror` with the hit's
-  `locator`, and answers with the container id to open. **`edit`, not `view`**: this writes to the
-  tree, and a reader who may not change a mailbox may not cause a mail to be filed in it.
+```
+POST /api/containers/:id/search   view   container.search   asks the upstream, writes nothing
+POST /api/containers/:id/mirror   edit   container.mirror   makes exactly one hit a container
+```
 
-**A hit is not a container until somebody clicks it.** `UpstreamHit` carries no id in this instance
-unless the mirror already has one, and the platform never looks inside `locator`.
+- **`search`** dispatches `container.search` to the service of the plugin owning the container's type
+  and returns `UpstreamHit[]`. **The bounds are the platform's**: at most 50 hits whatever the service
+  answers, each hit parsed and a malformed one dropped rather than failing the answer, the call bounded
+  by the plugin registry's RPC timeout; `truncated` is true if the service said so or sent more than the
+  platform carries. The platform never reads `locator`.
+- **`mirror` requires `edit`, not `view`**: it files a copy into the tree, and a reader who may not
+  change a mailbox may not cause a mail to be filed in it. It writes into this instance only — nothing
+  upstream, nothing marked read — and **goes through the mirror's normal writer**, so a mail mirrored by
+  search is identical to one mirrored by the poll.
+- **Nothing is indexed as a side effect.** A mirrored container is indexed because it is a container.
+  An upstream answer is never written to `search_document`: it is somebody else's ranking of somebody
+  else's data, with nothing here to tell when it stopped being true.
 
-**This is a pull and stays one** ([ADR 0035](0035-what-the-agent-may-do.md)). `container.search` is
-`risk: "read"` — it reads a system the user has already connected, changes nothing there, and is
-exactly the kind of fetch ADR 0035 permits. `container.mirror` writes **into this instance only**: it
-files a copy locally and puts nothing upstream, marks nothing read, and touches no remote state. There
-is no shape of either that puts anything on somebody else's server.
+**Two lists, not one.** The local answer is instant, ranked, ACL-checked and offline; the upstream is
+somebody else's relevance and rate limits. There is no meaningful combined ordering, so the upstream
+hits are a list after the local one, under a heading naming the system (`source` — "Only on
+Rocket.Chat", never a hostname). `searchUpstream` is handed the local hits (`already`) and drops what
+is already mirrored, since only the plugin knows what makes two the same. It runs on the first page
+only, per scope ([0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)), and a failure is logged while the local list stands.
 
-**Nothing is indexed as a side effect.** A mirrored container is indexed because it is a container,
-through the ordinary settle hook. The upstream answer itself is never written to `search_document`,
-because it is somebody else's ranking of somebody else's data and there is nothing here that could
-tell when it stopped being true.
+**An outbound read is a pull.** `search_upstream` and `mirror_upstream` are 🔵 (`risk: "write"`) and each
+spends one of the turn's eight pulls; past eight they escalate to 🟡 with the reason in the approval
+(`packages/server/src/agent/operations/upstream.ts`). The general rule, stated once: **🟢 is only for
+reads that cannot reach outside the deployment.** The cost of an outbound read is somebody else's API
+budget, logs and rate limits, not what it changes. Platform permissions (`view`/`edit`) are unaffected,
+and so is the browser panel — a person typing is not an assistant in a loop.
+
+**Reaching out is off until an administrator says so.** One instance-wide boolean, `upstreamSearch` in
+`instance_settings` (one row, enforced by a check constraint; a missing row reads as the defaults),
+**default `false`**.
+
+- `GET /api/instance/settings` — any signed-in user; the shell needs it to draw the panel honestly.
+- `PATCH /api/instance/settings` — administrators only.
+- **Enforced in `UpstreamSearchService.search` and nowhere else** — the one method both the route and
+  the agent's `search_upstream` go through; a gate in the HTTP layer is one the agent walks past. It is
+  checked **before** the container is resolved and before the ACL, because it is a fact about the
+  deployment, not a container or caller. `allowed()` is asked on every call, so switching it off takes
+  effect without a restart.
+- **`container.mirror` is not gated.** With search off there are no upstream hits to click; a reason to
+  stop mirror-on-demand would be a second setting.
+- **The panel does not call when it is off**, and shows a note naming the instance instead. Not
+  silence — a reader takes the mirror's short list for the whole list — and not "could not reach the
+  mail server", which is what a 403 looks like by accident and sends people to check a server that is
+  fine.
 
 ## Consequences
 
-**What this makes easy.** "Search my mail" means the mail. A message from two years ago is one round
-trip away and opens like anything else. The same door serves the agent, which is the case the mirrors
-were always weakest at — `docs/agent/operations.md` gains a row per type.
+- "Search my mail" means the mail, once an administrator allows it, and the assistant gets the same door.
+- **The panel's debounce is load-bearing**: a box that reaches upstream on every keystroke is a
+  denial-of-service attempt against a mail server. A provider must pass the panel's `AbortSignal` on.
+- A list with two clocks: upstream hits arrive a second later or never, and must not move the cursor.
+- Mirror-on-demand can fail after the click (deleted upstream, password changed); the panel says so
+  where the click was.
+- An upstream search costs the assistant a pull, from the same budget as `refresh` and `history` — they
+  are the same resource, somebody else's server.
+- **A feature nobody switched on does nothing**, and the first report will be "upstream search is
+  broken". The panel's note, naming the instance, is the whole mitigation.
+- **Test suites have to know.** `instance_settings` is one row per deployment, which a suite's prefix
+  cannot hide. Exactly one server suite and one e2e file turn it on, and both put it back; the gate is
+  proved in a unit test with no database, asserting the ACL was never consulted.
+- The client caches the policy per tab, so turning it on reaches an open tab on its next reload. The
+  server is the gate and is always current.
 
-**What it costs.**
+## History
 
-- **A result list with two clocks in it.** Local hits are there before the reader has stopped typing;
-  upstream hits arrive when somebody else's server answers, which may be a second later or never. The
-  panel has to be legible in between, and a hit that arrives after the reader has moved the cursor
-  must not move it.
-- **Rate limits are somebody else's.** A search box that reaches upstream on every keystroke is a
-  denial-of-service attempt against a mail server. The debounce that already exists in the panel is
-  load-bearing now rather than a nicety, and a provider must pass the panel's `AbortSignal` on.
-- **An upstream ranking we do not control**, interleaved with one we do. There is no meaningful
-  combined ordering, so there is not one: the local answer is a list and the upstream answer is a list
-  after it, said out loud.
-- **Mirror-on-demand can fail after the click.** The message was deleted upstream, the account's
-  password changed, the server is down. The panel has to say so where the click was, rather than
-  opening a container that is not there.
-- **A second write path into a mirror's subtree**, which until now only the mirror's own pass wrote.
-  It must produce exactly what that pass produces, or a mail mirrored by search looks different from
-  the same mail mirrored by the poll — so both go through the same writer.
-
-**What would have to change to reverse it.** Both doors are additive: the panel's default is still the
-index, and a type that does not implement `container.search` is exactly as it was. Reversing means
-deleting the two routes and the providers that call them, and telling people that searching a mailbox
-searches the part of it that has been copied.
+- 2026-08-24 — Two doors, `container.search` (view) and `container.mirror` (edit); a hit is a
+  description until clicked (was ADR 0062).
+- 2026-08-25 — An outbound read is a bounded pull: 🔵, spends the turn's budget, not 🟢 (was ADR 0063).
+- 2026-08-25 — Upstream search off by default, one admin-set instance switch, enforced in the service
+  (was ADR 0065).
+- 2026-09-03 — The upstream is asked per search scope rather than once per panel (see [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)).

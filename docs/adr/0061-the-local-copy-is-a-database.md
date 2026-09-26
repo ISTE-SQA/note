@@ -1,6 +1,6 @@
 # ADR 0061 — The local copy is a database, not a cache of answers
 
-- **Status:** accepted
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-24
 - **Amended by:** [ADR 0066](0066-the-word-you-are-still-typing.md) — the offline index gave up
   prefix matching here so the two would agree; both have it now

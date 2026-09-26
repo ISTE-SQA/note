@@ -1,6 +1,6 @@
 # 0178 — A mirrored room is imported in order, and never backfilled into
 
-- **Status:** accepted
+- **Status:** superseded by [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Amends:** [ADR 0154](0154-every-room-gets-its-newest-page.md) — the newest page is now the whole
   of what an import writes, and reaching further back is a re-import rather than a page

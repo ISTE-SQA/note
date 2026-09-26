@@ -1,6 +1,6 @@
 # ADR 0070 — A mailbox is not a window
 
-- **Status:** accepted
+- **Status:** superseded by [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md) — a bulk fetch is
   paced, resumable and asked for; this makes one of them the default for mail, and says why

@@ -1,6 +1,6 @@
 # 0183 — A Loro handle is not a value, and the document cache is bounded
 
-- **Status:** accepted
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0042](0042-the-peer-in-the-middle.md), [ADR 0040](0040-the-containment-tree-is-a-movable-tree.md),
   [ADR 0182](0182-the-local-database-lives-on-a-sealed-disk.md) — which moved the database off the heap

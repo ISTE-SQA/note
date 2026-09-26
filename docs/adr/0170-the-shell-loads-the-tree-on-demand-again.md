@@ -1,6 +1,6 @@
 # ADR 0170 — The shell loads the tree on demand again
 
-- Status: accepted; a connected desktop window's tree reads amended by
+- Status: superseded by [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), which absorbed it on 2026-09-26; before that accepted; a connected desktop window's tree reads amended by
   [ADR 0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md) (copy first, then the server)
 - Date: 2026-09-15
 - Supersedes: [ADR 0141](0141-the-shell-reads-its-own-copy.md) for the shell (the browser tab and the

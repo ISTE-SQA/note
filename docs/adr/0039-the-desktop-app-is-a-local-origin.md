@@ -1,6 +1,6 @@
 # 0039 — The desktop app is a local origin
 
-- **Status:** accepted
+- **Status:** superseded by [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0002](0002-desktop-shell-electron.md) (Electron), [ADR 0007](0007-every-byte-through-the-platform.md)
 

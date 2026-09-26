@@ -1,6 +1,6 @@
 # 0219 — A read is answered once, by whoever holds the data, and every change is pushed
 
-- **Status:** accepted
+- **Status:** superseded by [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-26
 - **Supersedes:** [0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md) and
   [0173](0173-a-plugin-view-may-be-drawn-twice.md) for container reads — the tree, `get`/`many`,

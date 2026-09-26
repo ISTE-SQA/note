@@ -1,6 +1,6 @@
 # ADR 0109 — A tooltip opens when it was asked for
 
-- **Status:** accepted
+- **Status:** superseded by [0018](0018-one-tooltip-opened-only-when-asked-for.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-01
 - **Refines:** [ADR 0018](0018-one-tooltip-for-the-whole-product.md) — one tooltip for the
   whole product, `data-tip`

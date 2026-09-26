@@ -1,6 +1,6 @@
 # 0033 — Signing in is a setting, not a shape
 
-- **Status:** accepted
+- **Status:** superseded by [0010](0010-an-account-is-a-container-and-its-secrets-are-not.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-18
 
 ## Context

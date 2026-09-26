@@ -1,6 +1,6 @@
 # ADR 0092 — A turn ends when the answer does
 
-- **Status:** accepted
+- **Status:** superseded by [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Supersedes:** [ADR 0074](0074-a-settled-turn-says-what-it-did.md) — a settled turn no longer says
   what it did

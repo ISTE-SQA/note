@@ -1,6 +1,6 @@
 # ADR 0104 — An update installs itself, on the way out
 
-- **Status:** accepted
+- **Status:** superseded by [0101](0101-installers-and-updates-come-from-the-instance.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-30
 - **Amends:** [ADR 0101](0101-the-installer-comes-from-the-instance.md) — the installer comes from the
   instance, and the app updates from it

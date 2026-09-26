@@ -1,6 +1,6 @@
 # 0152 — A plugin's version is its build, and nobody asks for an upgrade
 
-- **Status:** accepted
+- **Status:** superseded by [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-13
 - **Amends:** [ADR 0102](0102-a-registration-follows-the-build.md) — "the refresh button stays"
 - **Amends:** [ADR 0106](0106-ask-which-build-not-which-file.md), [ADR 0131](0131-a-cache-asks-what-changed.md) —

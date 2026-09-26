@@ -1,6 +1,6 @@
 # 0157 — A file is opened as itself, and an open is not captured into the view it came from
 
-- **Status:** accepted
+- **Status:** superseded by [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-13
 - **Amends:** [ADR 0087](0087-opening-is-a-gesture-a-container-can-capture.md) — capture stays the
   default; two cases stop being captured

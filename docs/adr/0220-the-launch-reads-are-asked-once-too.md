@@ -1,6 +1,6 @@
 # 0220 — The launch reads are asked once too, and a window is let in without queueing
 
-- **Status:** accepted
+- **Status:** superseded by [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-26
 - **Closes:** the exception in [0219](0219-a-read-is-answered-once-and-changes-are-pushed.md) ("The
   exception: the launch reads")

@@ -1,6 +1,6 @@
 # 0125 — A copy is not a census
 
-**Status:** accepted, 2026-09-06
+**Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26; before that accepted, 2026-09-06
 **Supersedes part of:** [0124](0124-one-clock-and-what-it-cannot-tell-you.md)
 **Context:** "there should never be a O(n) after the initial sync — in production there will be tens of
 thousands of old containers that will never be touched again, and if I stay offline I do not want a

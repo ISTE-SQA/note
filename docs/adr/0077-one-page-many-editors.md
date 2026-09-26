@@ -1,6 +1,6 @@
 # ADR 0077 — One page, many editors, one selected card
 
-- **Status:** accepted
+- **Status:** superseded by [0072](0072-a-table-cell-is-the-document-editor-in-a-box.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0072](0072-a-table-cell-is-a-page.md) — which turned one editor per page into a
   dozen, and is why the assumption below stopped holding

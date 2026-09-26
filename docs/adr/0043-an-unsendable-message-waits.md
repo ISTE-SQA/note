@@ -1,6 +1,6 @@
 # 0043 — An unsendable message waits, and goes exactly once
 
-- **Status:** accepted
+- **Status:** superseded by [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0025](0025-an-unsent-message-is-a-container.md), [ADR 0042](0042-the-peer-in-the-middle.md)
 - **Closes:** PLAN open work item 6 (`Idempotency-Key` is ignored by the platform)

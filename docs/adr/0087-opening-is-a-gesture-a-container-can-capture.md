@@ -1,6 +1,6 @@
 # ADR 0087 — Opening is a gesture, and a container can capture it
 
-- **Status:** accepted
+- **Status:** superseded by [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-28
 - **Supersedes:** [ADR 0060](0060-a-container-captures-its-subtrees-search.md) (the same claim, made
   about search alone)

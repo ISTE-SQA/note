@@ -1,6 +1,6 @@
 # 0007 — Every byte goes through the platform
 
-- **Status:** accepted
+- **Status:** superseded by [0005](0005-a-blob-is-content-addressed-and-goes-through-the-platform.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-12
 - Supersedes the transport half of [0005](0005-blob-storage-and-uploads.md).
 

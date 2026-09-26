@@ -1,6 +1,6 @@
 # 0188 — The copy must not hold the main process
 
-- **Status:** accepted — the fixes under Context are done; parts 1 and 2 of the decision are a plan
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26; before that accepted — the fixes under Context are done; parts 1 and 2 of the decision are a plan
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0137](0137-containers-are-pushed.md), [ADR 0145](0145-a-first-copy-is-a-pipeline.md),
   [ADR 0182](0182-the-local-database-lives-on-a-sealed-disk.md)

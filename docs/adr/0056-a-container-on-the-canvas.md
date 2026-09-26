@@ -1,6 +1,6 @@
 # ADR 0056 — A container on the canvas
 
-- **Status:** accepted
+- **Status:** superseded by [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-20
 
 Adds a tenth kind to ADR 0037's "fixed" list, after ADR 0055's ninth. Builds on ADR 0012 (one drag

@@ -1,6 +1,6 @@
 # ADR 0080 — An invitation that has been sent can be moved, and taken back
 
-- **Status:** accepted
+- **Status:** superseded by [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-27
 - **Follows:** [ADR 0071](0071-an-appointment-repeats-and-answers-back.md) — which built every piece
   this needs (`METHOD`, `SEQUENCE`, `PARTSTAT`, a cancellation) and wired up only the first half

@@ -1,6 +1,6 @@
 # ADR 0099 — A notification looks like what it is about
 
-- **Status:** accepted
+- **Status:** superseded by [0053](0053-a-notification-is-something-you-asked-for.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Refines:** [ADR 0053](0053-a-notification-is-something-you-asked-for.md) — a notification is
   something you asked for

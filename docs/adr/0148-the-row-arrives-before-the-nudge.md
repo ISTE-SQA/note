@@ -1,6 +1,6 @@
 # 0148 — The row arrives before the nudge
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-10
 - **Follows:** [ADR 0137](0137-containers-are-pushed.md), [ADR 0141](0141-the-shell-reads-its-own-copy.md)
 

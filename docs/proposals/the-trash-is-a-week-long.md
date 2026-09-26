@@ -1,6 +1,6 @@
 # Proposal — the trash is a week long, and then the row is gone
 
-- **Status:** implemented 2026-09-05 — [ADR 0123](../adr/0123-the-trash-is-a-week-long.md). Two things
+- **Status:** implemented 2026-09-05 — [ADR 0123](../adr/0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md). Two things
   this proposal got wrong were found by running it; the ADR has both (§7 and §9 there).
 - **Date:** 2026-09-05
 - **Touches:** ADR 0112 (a peer's placement is checked before it is believed), ADR 0116 (a share is the

@@ -1,6 +1,6 @@
 # 0206 — What a page derives is placed like anything else
 
-- **Status:** accepted
+- **Status:** superseded by [0003](0003-the-containment-tree-is-a-movable-tree.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Follows:** [ADR 0040](0040-the-containment-tree-is-a-movable-tree.md) — the containment tree is a Loro
   movable tree per root, and `parent_id`/`sort_key` are its denormalisation

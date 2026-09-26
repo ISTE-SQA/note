@@ -1,6 +1,6 @@
 # 0199 — Opening a wiki page asks the wiki about that page
 
-- **Status:** accepted
+- **Status:** superseded by [0014](0014-a-mirrored-wiki-page-is-a-document-fetched-when-read.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 
 ## Context

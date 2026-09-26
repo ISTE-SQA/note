@@ -1,6 +1,6 @@
 # 0127 — An open place takes a drop
 
-**Status:** accepted, 2026-09-06
+**Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26; before that accepted, 2026-09-06
 **Amends:** [0012](0012-one-drag-many-drop-targets.md) — one row of its table
 
 **Context:** "check that the opened directory thing is a drag and drop target to move stuff to that

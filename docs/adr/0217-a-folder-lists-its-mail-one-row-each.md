@@ -1,6 +1,6 @@
 # 0217 — A folder lists its mail, one row each
 
-- **Status:** accepted
+- **Status:** superseded by [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-23
 - **Amends:** [0027](0027-a-conversation-belongs-to-the-account.md) (a folder links to the mail filed
   elsewhere), [0090](0090-a-mail-is-a-conversation-from-the-first-one.md) (the conversation's row)

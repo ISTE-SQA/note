@@ -1,6 +1,6 @@
 # 0145 — A first copy is a pipeline
 
-- **Status:** accepted
+- **Status:** superseded by [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-09
 - **Follows:** [ADR 0133](0133-a-copy-is-read-in-batches.md),
   [ADR 0136](0136-a-first-copy-is-asked-of-the-acl.md),

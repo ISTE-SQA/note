@@ -1,6 +1,6 @@
 # 0181 — A stored file is compressed when that is smaller
 
-- **Status:** accepted
+- **Status:** superseded by [0005](0005-a-blob-is-content-addressed-and-goes-through-the-platform.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0005](0005-blob-storage-and-uploads.md), [ADR 0007](0007-every-byte-through-the-platform.md),
   [ADR 0041](0041-the-local-copy.md), [ADR 0101](0101-the-installer-comes-from-the-instance.md),

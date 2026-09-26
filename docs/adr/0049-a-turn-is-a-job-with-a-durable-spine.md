@@ -1,6 +1,6 @@
 # 0049 — A turn is a job with a durable spine
 
-- **Status:** accepted
+- **Status:** superseded by [0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-20
 - **Amends:** [0009](0009-the-agent-chat-is-a-container.md) (the two
   limits at the end of its consequences), [0035](0035-what-the-agent-may-do.md) (an approval is now a

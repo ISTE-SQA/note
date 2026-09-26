@@ -1,6 +1,6 @@
 # 0120 — A restore carries what a container is
 
-- **Status:** accepted
+- **Status:** superseded by [0045](0045-a-copy-you-can-live-on-can-seed-a-new-server.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-05
 - **Follows:** [0045](0045-a-copy-you-can-live-on.md) — a copy you can live on, whose restore this
   amends: what it pushed was a tree of names

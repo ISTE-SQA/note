@@ -1,6 +1,6 @@
 # 0126 — A remote caret belongs to the platform, not to the editor
 
-**Status:** accepted, 2026-09-06
+**Status:** superseded by [0075](0075-presence-is-retained-for-late-arrivals-and-named-by-server.md), which absorbed it on 2026-09-26; before that accepted, 2026-09-06
 **Follows:** [0075](0075-a-new-subscriber-is-told-who-is-here.md) — a peer's presence state is
 retained and handed to whoever subscribes next, which is where both faults below became visible
 

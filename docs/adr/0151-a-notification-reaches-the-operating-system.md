@@ -1,6 +1,6 @@
 # 0151 — A notification reaches the operating system
 
-- **Status:** accepted
+- **Status:** superseded by [0053](0053-a-notification-is-something-you-asked-for.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-12
 - **Follows:** [ADR 0053](0053-a-notification-is-something-you-asked-for.md) — a notification is
   something you asked for; [ADR 0039](0039-the-desktop-app-is-a-local-origin.md) — the desktop app is a

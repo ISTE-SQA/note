@@ -1,6 +1,6 @@
 # 0040 — The containment tree is a movable tree
 
-- **Status:** accepted
+- **Status:** superseded by [0003](0003-the-containment-tree-is-a-movable-tree.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-19
 - **Supersedes:** [ADR 0003](0003-sql-authoritative-containment-tree.md)
 - **Amended by:** [ADR 0116](0116-a-share-is-the-owners-to-give.md) (who owns what a peer creates),

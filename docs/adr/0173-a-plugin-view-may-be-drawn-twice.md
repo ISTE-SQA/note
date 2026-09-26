@@ -1,6 +1,6 @@
 # ADR 0173 — A plugin view may be drawn twice: the copy first, then the server
 
-- Status: accepted; superseded for container reads by [ADR 0219](0219-a-read-is-answered-once-and-changes-are-pushed.md) (the copy answers whole reads with no second read behind them)
+- Status: superseded by [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), which absorbed it on 2026-09-26; before that accepted; superseded for container reads by [ADR 0219](0219-a-read-is-answered-once-and-changes-are-pushed.md) (the copy answers whole reads with no second read behind them)
 - Date: 2026-09-16
 - Extends: [ADR 0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md) past the sidebar
 - Keeps: ADR 0135 (the copy answers container reads from rows), ADR 0059 (the batched reads)

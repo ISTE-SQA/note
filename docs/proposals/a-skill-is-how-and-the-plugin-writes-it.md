@@ -1,14 +1,14 @@
 # Proposal — a skill is _how_, and whoever owns the thing writes it
 
-- **Status:** implemented 2026-08-29 — `agent: a plugin can teach the assistant how` ([ADR 0093](../adr/0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md))
+- **Status:** implemented 2026-08-29 — `agent: a plugin can teach the assistant how` ([ADR 0093](../adr/0057-the-assistant-writes-workflows-and-learns-how-from-skills.md))
 - **Date:** 2026-08-29
-- **Follows:** [ADR 0035](../adr/0035-what-the-agent-may-do.md) — what an operation is, and what
+- **Follows:** [ADR 0035](../adr/0035-what-the-agent-may-do-and-where-it-is-asked.md) — what an operation is, and what
   decides whether it may run
-- **Follows:** [ADR 0050](../adr/0050-what-the-assistant-remembers.md) — the precedent for prose in
+- **Follows:** [ADR 0050](../adr/0050-the-assistant-remembers-in-a-summary-and-a-memory-document.md) — the precedent for prose in
   the system message, and its warning about length
-- **Follows:** [ADR 0004](../adr/0004-plugin-runtime-and-mounting.md) — a plugin's manifest is what it
+- **Follows:** [ADR 0004](../adr/0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md) — a plugin's manifest is what it
   declares itself to be, and installing one is what trusts it
-- **Opens:** the half of [ADR 0057](../adr/0057-the-assistant-writes-a-workflow.md) that ADR left
+- **Opens:** the half of [ADR 0057](../adr/0057-the-assistant-writes-workflows-and-learns-how-from-skills.md) that ADR left
   open on purpose
 
 ## What was asked for

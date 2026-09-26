@@ -1,6 +1,6 @@
 # 0017 — A reservation is the box you drew, and the shell keeps one distance from it
 
-- **Status:** accepted
+- **Status:** superseded by [0016](0016-a-container-reserves-the-box-it-drew-and-chrome-climbs.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-13
 - **Refines:** [0016](0016-a-container-reserves-the-space-it-uses.md)
 

@@ -1,6 +1,6 @@
 # 0182 — The local database lives on a sealed disk
 
-- **Status:** accepted
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0041](0041-the-local-copy.md), [ADR 0044](0044-offline-search-is-over-what-you-have.md),
   [ADR 0061](0061-the-local-index.md), [ADR 0135](0135-a-copy-route-nothing-fills.md),

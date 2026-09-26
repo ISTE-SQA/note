@@ -1,6 +1,6 @@
 # ADR 0071 — An appointment repeats, and answers back
 
-- **Status:** accepted
+- **Status:** superseded by [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0021](0021-an-event-is-configuration-not-a-document.md) — an event is a container
   and its fields are its config; a series is still one container

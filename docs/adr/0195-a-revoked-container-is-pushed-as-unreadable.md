@@ -1,6 +1,6 @@
 # 0195 — A revoked container is pushed as unreadable
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-17
 - **Follows:** [ADR 0125](0125-a-copy-is-not-a-census.md) — removals are reported, never enumerated;
   [ADR 0137](0137-containers-are-pushed.md) — containers are pushed, not asked for;

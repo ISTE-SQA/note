@@ -1,6 +1,6 @@
 # 0161 — The export page is loaded from loopback
 
-- **Status:** accepted
+- **Status:** superseded by [0006](0006-background-work-is-keyed-jobs-and-an-export-is-a-mime-type.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-15
 - **Follows:** [ADR 0006](0006-background-jobs-and-the-render-service.md) — the render service loads the
   platform's own export page in a headless Chromium

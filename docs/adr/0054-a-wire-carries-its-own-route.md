@@ -1,6 +1,6 @@
 # ADR 0054 — A wire carries its own route
 
-- **Status:** accepted
+- **Status:** superseded by [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-20
 
 Extends ADR 0037 (a workflow is a typed graph over the same operations the agent has). Changes the

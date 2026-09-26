@@ -1,6 +1,6 @@
 # ADR 0086 — Saving a new event invites the people on it
 
-- **Status:** accepted
+- **Status:** superseded by [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-28
 - **Follows:** [ADR 0080](0080-an-invitation-that-was-sent-can-be-taken-back.md) — which settled
   "notice on change, send on a click" and left the click in exactly one place

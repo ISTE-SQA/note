@@ -1,6 +1,6 @@
 # ADR 0076 — A cell is a box, and a card in one needs a width
 
-- **Status:** accepted
+- **Status:** superseded by [0072](0072-a-table-cell-is-the-document-editor-in-a-box.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0072](0072-a-table-cell-is-a-page.md) — which made a cell the document editor, and is the
   reason both of the things below are now reachable at all

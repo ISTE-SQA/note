@@ -1,6 +1,6 @@
 # ADR 0177 — A link to a container is drawn as a badge, in the editor too
 
-- Status: accepted
+- Status: superseded by [0176](0176-a-reference-to-a-container-is-a-badge-however-written.md), which absorbed it on 2026-09-26
 - Date: 2026-09-16
 - Follows: [ADR 0176](0176-a-document-makes-references-again.md) — the reference is back in a document;
   [ADR 0025](0025-an-unsent-message-is-a-container.md) — an embed leaves the building as a link

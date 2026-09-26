@@ -1,6 +1,6 @@
 # 0147 — A cached write costs a commit
 
-- **Status:** accepted
+- **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-10
 - **Follows:** [ADR 0041](0041-the-local-copy.md),
   [ADR 0145](0145-a-first-copy-is-a-pipeline.md),

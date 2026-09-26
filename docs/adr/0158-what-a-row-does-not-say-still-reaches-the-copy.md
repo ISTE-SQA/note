@@ -1,6 +1,6 @@
 # 0158 — What a row does not say still reaches the copy
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-13
 - **Follows:** [ADR 0135](0135-a-container-read-is-a-query.md) — the copy answers container reads
   from rows; [ADR 0137](0137-containers-are-pushed.md) — rows are pushed when `rev` moves;

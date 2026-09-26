@@ -1,6 +1,6 @@
 # 0156 — A name match is a tier, not a weight
 
-- **Status:** accepted
+- **Status:** superseded by [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-13
 - **Follows:** [ADR 0061](0061-the-local-copy-is-a-database.md) — both databases rank identically;
   [ADR 0067](0067-a-typo-is-a-word-typed-wrong.md) — the spelling fallback

@@ -1,6 +1,6 @@
 # 0200 — A pasted picture is a picture, not a file in a box
 
-- **Status:** accepted
+- **Status:** superseded by [0011](0011-a-pages-text-decides-its-sections-and-its-parts.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Follows:** [ADR 0084](0084-a-block-of-a-page-belongs-to-the-page.md) — which split "what kind of
   thing is this" from "where is this one filed"; this is the second half of that split applied to

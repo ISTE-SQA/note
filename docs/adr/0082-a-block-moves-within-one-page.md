@@ -1,6 +1,6 @@
 # ADR 0082 — A block moves within one page, and a cell says where
 
-- **Status:** accepted
+- **Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-27
 - **Follows:** [ADR 0079](0079-a-text-drag-is-a-move-between-editors.md) — which made a _text_ drag
   between two editors a move, and is the mechanism this borrows

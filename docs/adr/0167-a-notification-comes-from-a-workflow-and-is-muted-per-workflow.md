@@ -1,6 +1,6 @@
 # ADR 0167 — A notification comes from a workflow, and is muted per workflow
 
-- Status: accepted
+- Status: superseded by [0053](0053-a-notification-is-something-you-asked-for.md), which absorbed it on 2026-09-26
 - Date: 2026-09-15
 - Supersedes: the "Why the API stays" section of ADR 0053. The rest of 0053 stands.
 

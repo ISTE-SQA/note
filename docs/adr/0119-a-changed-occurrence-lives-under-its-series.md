@@ -1,6 +1,6 @@
 # 0119 — A changed occurrence lives under its series
 
-- **Status:** accepted
+- **Status:** superseded by [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-05
 - **Follows:** [0071](0071-an-appointment-repeats-and-answers-back.md) — the rule is stored verbatim
   and the views expand it, which is what made an occurrence a thing without a container

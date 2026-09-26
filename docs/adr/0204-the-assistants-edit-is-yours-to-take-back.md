@@ -1,6 +1,6 @@
 # 0204 — The assistant's write into a document you have open is yours to take back
 
-- **Status:** accepted
+- **Status:** superseded by [0084](0084-a-block-belongs-to-its-page-and-undo-to-the-window.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Follows:** [ADR 0203](0203-undo-is-a-stack-in-the-window.md) — undo is a stack in the window, and
   the server holds no state for it

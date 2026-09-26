@@ -1,6 +1,6 @@
 # ADR 0089 — The editor holds the reader's place
 
-- **Status:** accepted
+- **Status:** superseded by [0083](0083-an-embed-is-the-thing-itself.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-28
 - **Follows:** [ADR 0083](0083-an-embedded-document-is-a-document.md) (what a card holds),
   [ADR 0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) (an embed is a line

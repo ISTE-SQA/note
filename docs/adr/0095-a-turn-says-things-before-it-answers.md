@@ -1,6 +1,6 @@
 # ADR 0095 — A turn says things before it answers, and they belong where it said them
 
-- **Status:** accepted
+- **Status:** superseded by [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Extends:** [ADR 0091](0091-an-approval-belongs-where-the-decision-was-made.md) — the rail is where
   a turn is drawn, and [ADR 0049](0049-a-turn-is-a-job-with-a-durable-spine.md) — a turn parks rather than blocks

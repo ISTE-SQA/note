@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-26 — the ADRs are consolidated: 219 records became 77, and a record is now kept current.**
+
+- **The rule changed.** A record states the decision as it stands; a change edits it and adds a
+  History line (`docs/adr/README.md`, `CLAUDE.md`). Records on the same subject were merged into the
+  lowest number; the other 141 stay, marked superseded, and the README's last table says where each went.
+  0047 (the browser container, never decided) is now `docs/proposals/a-browser-container-belongs-to-the-shell.md`.
+- **Every citation in code and docs names a surviving number** (1,865 rewritten, ~45 by hand where a
+  sentence was about one record superseding another). Dated logs — this file, the security reports,
+  `docs/proposals/` — keep the numbers as written; only their links were repointed. Old commit
+  messages resolve through the README table.
+- **Each merged record was checked against the code, and describes the code where the records had
+  drifted** (marked "undated in the records" in History). Stale code comments found on the way and
+  **not** fixed: `store/backfill.ts` header says concurrency 6 (it is 12); the `openCapture` comment
+  in `protocol/src/plugins.ts` says `manifests.test.ts` rejects capture without `reveal` (it does
+  not); `packages/ui/src/index.ts` says `@note/ui` is on `__noteRuntime` (it is not); the rocketchat
+  manifest says `send` is the only deferrable action (five are); `server/src/containers/tree.ts` says
+  `reconcile` never writes back a refused placement (it does); `routes.ts` names `routes.test.ts`
+  (it is `routes.integration.test.ts`). One real inconsistency: `write_workflow`'s description still
+  tells the model to put constants in `config.bindings`, which the canvas asks people to migrate away
+  from (ADR 0037).
+
 **2026-09-26 — the launch reads are pushed too; no blank window behind a stuck refresh (ADR 0220).**
 
 - **Plugin registry, container types, saved workspaces and shares are asked once.** The server sends
@@ -4035,7 +4056,7 @@ favourite, share — still act on one row, and there is no Ctrl-A and no keyboar
 Three observations about the desktop app, each turning out to be true: the offline copy holds more than
 the server does, the sync at startup loads the server heavily on several cores, and while it does the
 app shows nothing except a counter saying nothing is waiting to be sent.
-[ADR 0124](adr/0124-one-clock-and-what-it-cannot-tell-you.md).
+[ADR 0124](adr/0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md).
 
 **The walk asked for 80,000 documents to find 563.** `Backfill.document` used `request` rather than
 `fetch`, so every launch fetched a full CRDT snapshot of every container — twice for anything with
@@ -4081,7 +4102,7 @@ running it.**
 
 Asked for a trash people can restore from, an immediate delete for what makes no sense to restore, **no
 soft delete beyond that**, a week's retention, in Settings, and a confirmation on the deletes that
-warrant one. [ADR 0123](adr/0123-the-trash-is-a-week-long.md); the proposal is
+warrant one. [ADR 0123](adr/0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md); the proposal is
 `docs/proposals/the-trash-is-a-week-long.md`.
 
 **Most of the classification already existed.** The first draft proposed inventing a field for the
@@ -5491,7 +5512,7 @@ disturbed by editing a watched source file mid-run — which restarts the server
 Reported: the agent "had considerable issues with e.g. creating a workflow, as it first needed to look
 at examples to understand how stuff works". A proposal
 ([`docs/proposals/a-skill-is-how-and-the-plugin-writes-it.md`](proposals/a-skill-is-how-and-the-plugin-writes-it.md))
-and then [ADR 0093](adr/0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md).
+and then [ADR 0093](adr/0057-the-assistant-writes-workflows-and-learns-how-from-skills.md).
 
 - **The system prompt already had skills — two of them, hard-coded.** `instructions` in `prompt.ts`
   was 4,236 characters and eight lines of it were a workflow recipe, with `Remembering:` beneath it
@@ -5540,8 +5561,8 @@ deployment override a plugin's page.
 **2026-08-29: approvals moved to where the decision was made, and a turn ends with its answer.**
 
 Seven reports in one session — three on the workflow canvas, four on the chat. Two ADRs came out of
-them ([0091](adr/0091-an-approval-belongs-where-the-decision-was-made.md),
-[0092](adr/0092-a-turn-ends-when-the-answer-does.md)) and one bug turned out to reach eleven plugins.
+them ([0091](adr/0035-what-the-agent-may-do-and-where-it-is-asked.md),
+[0092](adr/0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md)) and one bug turned out to reach eleven plugins.
 
 - **A `confirm` step in a graph runs now** (ADR 0091). It parked and raised an approval, which for a
   workflow on a schedule meant a question nobody was awake to answer, a ten-minute lapse, and a run
@@ -5940,8 +5961,8 @@ on exactly the assertion it should, and passes with it on. 79 e2e across documen
 and files; 571 unit tests in the packages touched.
 
 **2026-08-28: opening a container is a gesture, and an application can capture it**
-([ADR 0087](adr/0087-opening-is-a-gesture-a-container-can-capture.md), superseding
-[ADR 0060](adr/0060-a-container-captures-its-subtrees-search.md)).
+([ADR 0087](adr/0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), superseding
+[ADR 0060](adr/0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md)).
 
 Capture — "a RocketChat message opens the RocketChat client at that message, not the message alone" —
 was right and was wired to search only. The flag was `searchCapture`, it was resolved inside
@@ -5988,7 +6009,7 @@ pressable again.** Six things reported by eye in the calendar, and two of them a
   came to be a question the cursor answered wrongly. The rule is in `@note/ui/base.css` now, which the
   shell imports **and** which is the sheet adopted into every plugin root, so both trees get it once.
   It covers reka's `CheckboxRoot` and `SwitchRoot` too — they render real `<button>`s.
-- **Saving a new event now sends its invitations** ([ADR 0086](adr/0086-saving-a-new-event-invites-the-people-on-it.md)).
+- **Saving a new event now sends its invitations** ([ADR 0086](adr/0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md)).
   The quick-create popup asked who was coming and then filed the event without telling any of them; the
   only send was a second button on a second screen. Save says `Save & invite 2` and does it. ADR 0080's
   rule is unchanged — it is _send on a click_, not send on a timer, and this is a click. `sendPending`
@@ -6365,7 +6386,7 @@ on both sides when comparing, or two correct pictures disagree about every modul
   a suspected regression, and confirmed the other way round: with everything else running, killing
   4314 alone makes it fail and restarting it makes it pass. Nothing to do with the search work it
   belongs to, and not fixed here — starting one service would be arbitrary and starting all seven is
-  its own piece of work (they need their tokens in `.env`, see [ADR 0010](adr/0010-accounts-secrets-and-plugin-services.md)).
+  its own piece of work (they need their tokens in `.env`, see [ADR 0010](adr/0010-an-account-is-a-container-and-its-secrets-are-not.md)).
 
 **2026-08-25, last: three migrations become one again.**
 
@@ -7472,7 +7493,7 @@ shadow root a plugin is mounted in.
 **2026-08-20: workflows are built** (M10 item 9, ADR 0037 — now accepted). A `workflow` is a core
 container type with a vue-flow canvas in the shell, a runner on BullMQ, derived trigger subscriptions,
 and run history that replays onto the canvas. Read
-[ADR 0037's "What was built, and what changed"](adr/0037-a-workflow-is-a-graph-over-the-same-operations.md)
+[ADR 0037's "What was built, and what changed"](adr/0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)
 first — four things differ from the design and each was forced by building it.
 
 Four things to know before touching it:
@@ -7558,7 +7579,7 @@ no test graph had been. It now waits for `onNodesInitialized`.
 
 **The workflow editor, second pass** (2026-08-20). Eight changes from the first serious sitting at
 the canvas — the list and the reasoning are at the end of
-[ADR 0037](adr/0037-a-workflow-is-a-graph-over-the-same-operations.md). The two that changed a
+[ADR 0037](adr/0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md). The two that changed a
 contract:
 
 - **Run asks which event to pretend.** `POST /api/workflows/:id/runs` takes a `nodeId` (which must be
@@ -7645,7 +7666,7 @@ Phases 0–8 of the plan are built, plus the university VPN. What that means con
   the one part of this nobody has seen work.
 
 **Not built:** macOS (phase 9), and the browser container (phase 10) — which is blocked on a decision
-rather than on work: see [ADR 0047](adr/0047-a-browser-container-is-the-shells.md), which explains why
+rather than on work: see [ADR 0047](proposals/a-browser-container-belongs-to-the-shell.md), which explains why
 `webviewTag` widens the one boundary D4's isolation story rests on and lays out the three options.
 
 **Two things to know before touching it:**
@@ -8848,7 +8869,7 @@ Built on a branch and merged into `main` on 2026-08-13, which is why it lands be
 item. `packages/plugins/excalidraw`
 is one container type, `excalidraw`, declaring `excalidraw@1` — a Loro map keyed by element id, each
 key holding one serialised Excalidraw element. The reasoning is in
-[ADR 0015](adr/0015-a-drawing-is-an-id-keyed-map-of-elements.md); what follows is what exists and what
+[ADR 0015](adr/0015-a-drawing-is-an-id-keyed-map-and-a-stroke-in-flight-is-presence.md); what follows is what exists and what
 was seen working.
 
 - **Unforked.** The published `@excalidraw/excalidraw` package, driven through the imperative API it
@@ -9064,7 +9085,7 @@ The view you were on and the date you were looking at live in `ctx.view` (ADR 00
 one calendar are not obliged to agree. Embedded, it is an **agenda** rather than a month grid: a
 month at the size a paragraph gives it is unreadable, and what belongs in a page is what is coming up.
 
-**An event's fields are `container.config`, not a CRDT** — [ADR 0021](adr/0021-an-event-is-configuration-not-a-document.md),
+**An event's fields are `container.config`, not a CRDT** — [ADR 0021](adr/0021-a-records-fields-are-configuration-and-its-prose-is-a-page.md),
 which also covers the literature source. A month is then one `children` page instead of forty CRDT
 documents opened to find out when things are. What it costs is written down in the ADR and repeated
 here because it will be noticed later: **the server indexes an event by its title only**, so the
@@ -14846,7 +14867,7 @@ buys the immediate re-walk, the halved disk cost and the warning.
 Asked for after two bugs in one day had the same shape: _"what I would like is an abstraction layer
 that sits in between and has two backends — one for the real server, and one for whatever is
 happening in the desktop thing."_ ADR 0107 answered a smaller question and was superseded within the
-hour by [ADR 0108](adr/0108-the-platform-has-a-declared-surface-and-two-backends.md), which is what is
+hour by [ADR 0108](adr/0107-the-platform-has-a-declared-surface-and-two-backends.md), which is what is
 built here. Stages 1–3 of four; stage 4 stays deferred.
 
 **The layer already existed.** ADR 0039 made HTTP the seam and gave it two backends, the server and
@@ -15235,7 +15256,7 @@ Three things to know if you touch it:
 (`fromPlugin() || fromPlatform()`) decided who answered it for the whole panel. That is right for a
 document and wrong for every mirror: inside a mail account the mail in the reading pane was one row
 among four thousand, inside a chat server the open room had no bearing on the order, and a wiki page's
-panel was good at the whole wiki and useless about the page. [ADR 0113](adr/0113-a-search-is-a-list-of-questions.md)
+panel was good at the whole wiki and useless about the page. [ADR 0113](adr/0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)
 has the reasoning; the proposal it came from is `docs/proposals/search-where-you-are.md`.
 
 **A type now says where to look.** `ContainerTypeImpl.searchContext` answers with an ordered list of
@@ -15465,7 +15486,7 @@ choice between "can look" and "can look".
 
 ## 2026-09-05 — one occurrence of a series, changed
 
-[ADR 0119](adr/0119-a-changed-occurrence-lives-under-its-series.md). Since ADR 0071 an occurrence
+[ADR 0119](adr/0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md). Since ADR 0071 an occurrence
 could be **skipped** and nothing else; "the standup is at 14:00 this Thursday, in the other room" had
 no representation, and what people did instead was skip the occurrence and make an unrelated
 appointment beside it — the meeting invited to twice, under two identities.

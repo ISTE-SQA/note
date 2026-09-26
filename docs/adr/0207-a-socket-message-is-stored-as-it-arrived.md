@@ -1,6 +1,6 @@
 # 0207 — A message off the socket is stored as it arrived
 
-- **Status:** accepted
+- **Status:** superseded by [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-21
 - **Amends:** [ADR 0069](0069-a-socket-says-which-room-to-read.md) — a message frame is now written, not
   only a reason to read the room

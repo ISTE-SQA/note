@@ -1,6 +1,6 @@
 # ADR 0093 — A skill is _how_, and whoever owns the thing writes it
 
-- **Status:** accepted
+- **Status:** superseded by [0057](0057-the-assistant-writes-workflows-and-learns-how-from-skills.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 - **Follows:** [ADR 0035](0035-what-the-agent-may-do.md) — the classes decide what may run; nothing
   here touches them

@@ -1,6 +1,6 @@
 # 0113 — A search is a list of questions
 
-- **Status:** accepted
+- **Status:** superseded by [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-03
 - **Amends:** [0059](0059-search-is-a-question-a-container-answers.md) (the seam it adds two members
   to), [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md) (the upstream half is now per

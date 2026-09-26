@@ -1,6 +1,6 @@
 # 0140 — Files ride the same socket as the rows
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0041](0041-the-local-copy.md), [ADR 0137](0137-containers-are-pushed.md)
 

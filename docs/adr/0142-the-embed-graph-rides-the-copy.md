@@ -1,6 +1,6 @@
 # 0142 — The embed graph rides the copy, and prefetching is the client's call
 
-- **Status:** superseded by [ADR 0170](0170-the-shell-loads-the-tree-on-demand-again.md) — the edges are no longer computed
+- **Status:** superseded by [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), which absorbed it on 2026-09-26; before that superseded by [ADR 0170](0170-the-shell-loads-the-tree-on-demand-again.md) — the edges are no longer computed
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0141](0141-the-shell-reads-its-own-copy.md), [ADR 0137](0137-containers-are-pushed.md)
 - **Supersedes in part:** ADR 0141's "what this does not do yet", which named this as the next decision

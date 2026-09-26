@@ -1,6 +1,6 @@
 # 0031 — How wide something is belongs in the text, as a percentage
 
-- **Status:** accepted
+- **Status:** superseded by [0001](0001-a-document-is-markdown-source-in-one-dialect.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-17
 
 ## Context

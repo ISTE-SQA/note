@@ -1,6 +1,6 @@
 # ADR 0088 — A search finds the page, and lands on the words
 
-- **Status:** accepted
+- **Status:** superseded by [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-28
 - **Follows:** [ADR 0084](0084-a-block-of-a-page-belongs-to-the-page.md) (what a block of a page is),
   [ADR 0087](0087-opening-is-a-gesture-a-container-can-capture.md) (the capture and the `reveal` this

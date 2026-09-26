@@ -1,6 +1,6 @@
 # 0134 — The change feed carries the container, not its id
 
-- **Status:** accepted
+- **Status:** superseded by [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-07
 - **Follows:** [ADR 0125](0125-a-copy-is-not-a-census.md), [ADR 0131](0131-a-cache-asks-what-changed.md)
 

@@ -1,6 +1,6 @@
 # 0191 — An incoming chat message does not wait for a pass
 
-- **Status:** accepted
+- **Status:** superseded by [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0069](0069-a-socket-says-which-room-to-read.md), [ADR 0154](0154-every-room-gets-its-newest-page.md)
 

@@ -1,6 +1,6 @@
 # 0196 — Deleting mail for good is the account owner's
 
-- **Status:** accepted
+- **Status:** superseded by [0164](0164-drafts-and-deletion-reach-the-server.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-17
 - **Amends:** [0164](0164-drafts-and-deletion-reach-the-server.md) (who may delete for good and empty),
   [0117](0117-a-link-is-read-with-the-readers-eyes.md) (what `edit` on a shared account allows)

@@ -1,6 +1,6 @@
 # 0185 — A long import is watched, not drawn
 
-- **Status:** accepted
+- **Status:** superseded by [0179](0179-a-transcript-is-a-bounded-window-held-by-a-row.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-16
 - **Follows:** [ADR 0178](0178-a-mirrored-room-is-imported-in-order.md),
   [ADR 0179](0179-a-transcript-is-a-window-around-an-anchor.md),

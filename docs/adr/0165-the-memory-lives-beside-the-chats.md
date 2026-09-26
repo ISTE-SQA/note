@@ -1,6 +1,6 @@
 # 0165 — The memory lives beside the chats
 
-- **Status:** accepted
+- **Status:** superseded by [0050](0050-the-assistant-remembers-in-a-summary-and-a-memory-document.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-15
 - **Amends:** [0050](0050-what-the-assistant-remembers.md) (where the `Memory` document is made)
 

@@ -1,6 +1,6 @@
 # 0214 — The phone's back undoes, and a notification is one thing on every device
 
-- **Status:** accepted
+- **Status:** superseded by [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-23
 - **Extends:** [0210](0210-a-phone-reads-the-layout-it-does-not-divide-it.md) (the phone's shell, whose
   "back gesture" was left unbuilt), [0211](0211-the-phone-runs-the-desktops-core.md) (the Android app),

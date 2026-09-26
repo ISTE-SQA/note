@@ -1,6 +1,6 @@
 # 0108 — The platform has a declared surface, and two backends implement it
 
-- **Status:** accepted
+- **Status:** superseded by [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-01
 - **Implemented:** 2026-09-01 — stages 1–3 in `b2944e1` and `45e1d00`. Stage 4 remains deferred; the
   catalogue-matches-registrations test it was the alternative to is in

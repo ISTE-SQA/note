@@ -1,6 +1,6 @@
 # 0117 — A link is read with the reader's eyes, and an account's configuration is its owner's
 
-- **Status:** accepted
+- **Status:** superseded by [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-05
 - **Follows:** [0116](0116-a-share-is-the-owners-to-give.md) (a share is the owner's to give),
   [0112](0112-an-edit-grant-is-not-the-owners-authority.md) (a grant confers the level it names and

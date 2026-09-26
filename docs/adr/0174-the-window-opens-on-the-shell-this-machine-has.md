@@ -1,6 +1,6 @@
 # ADR 0174 — The window opens on what this machine has
 
-- Status: accepted
+- Status: superseded by [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), which absorbed it on 2026-09-26
 - Date: 2026-09-16
 - Extends: [ADR 0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md) and
   [ADR 0173](0173-a-plugin-view-may-be-drawn-twice.md) to the launch itself

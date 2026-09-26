@@ -1,6 +1,6 @@
 # 0030 — An export remembers what it was, so nothing has to travel with the message
 
-- **Status:** accepted
+- **Status:** superseded by [0025](0025-an-unsent-message-is-a-container.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-17
 
 ## Context

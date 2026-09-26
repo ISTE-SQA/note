@@ -1,6 +1,6 @@
 # 0090 — A mail is a conversation from the first one
 
-- **Status:** accepted
+- **Status:** superseded by [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-29
 
 ## Context

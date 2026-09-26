@@ -1,6 +1,6 @@
 # ADR 0058 — A plugin's service writes its own layout, and the assistant fills a table
 
-- **Status:** accepted
+- **Status:** superseded by [0036](0036-a-containers-text-is-its-plugins-answer.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-24
 
 Builds on ADR 0001 (`document@1` is the platform's one layout), ADR 0010 (a service writes through the

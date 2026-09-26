@@ -1,6 +1,6 @@
 # ADR 0078 — A drag that starts inside a card belongs to the card
 
-- **Status:** accepted
+- **Status:** superseded by [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md), which absorbed it on 2026-09-26
 - **Date:** 2026-08-26
 - **Follows:** [ADR 0076](0076-a-cell-is-a-box.md) — which made the whole cell a target for a container
   from the sidebar, and is the work this was reported against

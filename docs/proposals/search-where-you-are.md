@@ -1,14 +1,14 @@
 # Proposal — search where you are
 
-- **Status:** built (2026-09-03) — [ADR 0113](../adr/0113-a-search-is-a-list-of-questions.md) records
+- **Status:** built (2026-09-03) — [ADR 0113](../adr/0059-ctrl-f-asks-the-open-container-a-list-of-questions.md) records
   what was decided, and three things below changed on the way in: `CSS.highlights` has no `<mark>`
   fallback, a mail drawn as its original HTML is not searched in, and a document names a second scope
   for the blocks on it (phase 5) while the palette deliberately still takes none.
 - **Date:** 2026-09-03
-- **Follows:** [ADR 0059](../adr/0059-search-is-a-question-a-container-answers.md) (the seam),
+- **Follows:** [ADR 0059](../adr/0059-ctrl-f-asks-the-open-container-a-list-of-questions.md) (the seam),
   [ADR 0062](../adr/0062-a-mirror-can-be-asked-what-it-has-not-fetched.md) (the upstream half),
-  [ADR 0064](../adr/0064-a-hit-row-says-what-the-reader-cannot-see.md) (what a row is for),
-  [ADR 0088](../adr/0088-a-search-finds-the-page-and-lands-on-the-words.md) (a hit carries the words)
+  [ADR 0064](../adr/0059-ctrl-f-asks-the-open-container-a-list-of-questions.md) (what a row is for),
+  [ADR 0088](../adr/0059-ctrl-f-asks-the-open-container-a-list-of-questions.md) (a hit carries the words)
 - **Opens:** an ADR for the scope list, at 0113
 
 ## What was asked for

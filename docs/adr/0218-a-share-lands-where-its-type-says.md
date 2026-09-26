@@ -1,6 +1,6 @@
 # 0218 — A share from another app lands where its type says, and never sends
 
-- **Status:** accepted
+- **Status:** superseded by [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-25
 - **Follows:** [0211](0211-the-phone-runs-the-desktops-core.md) (the Android app),
   [0087](0087-opening-is-a-gesture-a-container-can-capture.md) (open capture)

@@ -94,6 +94,59 @@ describe("a peer that asks to be caught up more than once", () => {
 });
 
 /**
+ * **What a catch-up held back is sent once it has settled** (ADR 0219).
+ *
+ * The feed stops short of revisions younger than the settle window, so a catch-up ends `complete`
+ * behind the newest changes. What changed while the socket is up is pushed live; what changed just
+ * before it connected used to wait for the next connection, and a copy that answers whole levels went
+ * on without it.
+ */
+describe("a catch-up that stopped short of the settle window", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function settling(asked: string[], latest: number): ChangeFeed {
+        return {
+            settleMs: 1000,
+            latest: async () => latest,
+            since: async (_userId: string, watermark: number) => {
+                asked.push(`since:${watermark}`);
+                // Level at 5 whatever it was asked from: the rest is younger than the window.
+                return { rows: [], removed: [], documents: [], watermark: 5, now: 5, complete: true };
+            }
+        } as unknown as ChangeFeed;
+    }
+
+    it("is caught up once more from where it stopped, after the window", async () => {
+        vi.useFakeTimers();
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, settling(asked, 9), rooted, {} as never, log);
+        const peer = connection();
+
+        await push.catchUp(peer, 3);
+        expect(asked).toEqual(["since:3"]);
+
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(asked).toEqual(["since:3", "since:5"]);
+
+        // Once: everything newer than the connection is pushed live, so one look is enough.
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked).toEqual(["since:3", "since:5"]);
+    });
+
+    it("is left alone when nothing was held back", async () => {
+        vi.useFakeTimers();
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, settling(asked, 5), rooted, {} as never, log);
+
+        await push.catchUp(connection(), 3);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(asked).toEqual(["since:3"]);
+    });
+});
+
+/**
  * The other half of M1: **a set derived before a revoke is not one to go on answering from.**
  *
  * The filter in `ChangeFeed.firstCopy` is what makes a revoked grant safe; this is what stops the

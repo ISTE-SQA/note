@@ -165,21 +165,21 @@ export class ContainerPush {
      * One at a time per connection, with the newest frame superseding whatever was waiting — see
      * {@link running}. Outside the chain is not outside a bound.
      */
-    async catchUp(connection: Connection, since: number, blobs = false): Promise<void> {
+    async catchUp(connection: Connection, since: number, blobs = false, followUp = false): Promise<void> {
         if (this.running.has(connection)) {
             this.waiting.set(connection, { since, blobs });
             return;
         }
         this.running.add(connection);
         try {
-            await this.run(connection, since, blobs);
+            await this.run(connection, since, blobs, followUp);
             for (;;) {
                 const next = this.waiting.get(connection);
                 if (!next) {
                     return;
                 }
                 this.waiting.delete(connection);
-                await this.run(connection, next.since, next.blobs);
+                await this.run(connection, next.since, next.blobs, false);
             }
         } finally {
             this.running.delete(connection);
@@ -188,7 +188,7 @@ export class ContainerPush {
     }
 
     /** One catch-up, from the frame that asked for it. Bounded by {@link catchUp}, never called raw. */
-    private async run(connection: Connection, since: number, blobs: boolean): Promise<void> {
+    private async run(connection: Connection, since: number, blobs: boolean, followUp: boolean): Promise<void> {
         const userId = connection.principal.userId;
         const wait = reserveCatchUp(userId, Date.now());
         if (wait > 0) {
@@ -230,6 +230,47 @@ export class ContainerPush {
             return;
         }
         this.log.info({ userId, since, rows: sent, ms: Date.now() - started }, "pushed containers to a client");
+        if (since !== 0 && !followUp) {
+            await this.followUpOnTheTail(connection, blobs);
+        }
+    }
+
+    /** Where each connection's last catch-up said it was level, for {@link followUpOnTheTail}. */
+    private readonly reached = new WeakMap<Connection, number>();
+
+    /**
+     * **What the catch-up held back, sent once it has settled** (ADR 0219).
+     *
+     * The feed stops short of anything younger than the settle window, because a revision that young
+     * may still have a lower one committing behind it. So a catch-up says `complete` at a watermark
+     * behind the newest changes, and those arrive with the **next** catch-up — which is the next
+     * connection. What changed while this socket was up is pushed live and is not the problem; what
+     * changed in the window *before* it connected was, and a desktop app that stayed connected went
+     * on without it: a folder made a moment before the laptop woke was a folder its copy never held.
+     * That was invisible while every read was asked of the server a second time; the copy answers
+     * whole levels now, so it has to hold them.
+     *
+     * Once per catch-up the client asked for, never from a follow-up: everything newer than the
+     * connection is live, so one look after the window closes is enough.
+     */
+    private async followUpOnTheTail(connection: Connection, blobs: boolean): Promise<void> {
+        const reached = this.reached.get(connection);
+        if (reached === undefined || this.feed.settleMs === 0) {
+            return;
+        }
+        try {
+            if (reached >= (await this.feed.latest())) {
+                return;
+            }
+        } catch {
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (connection.socket.readyState === connection.socket.OPEN) {
+                void this.catchUp(connection, reached, blobs, true);
+            }
+        }, this.feed.settleMs + 1000);
+        timer.unref?.();
     }
 
     /**
@@ -536,6 +577,7 @@ export class ContainerPush {
             }
             await this.announceBlobs(connection, rows, quiet);
             if (changes.complete) {
+                this.reached.set(connection, watermark);
                 return sent;
             }
         }

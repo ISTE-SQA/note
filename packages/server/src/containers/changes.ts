@@ -195,6 +195,8 @@ async function readableIds(tx: Executor, userId: string): Promise<string[]> {
 
 export class ChangeFeed {
     private readonly settleInterval: SQL;
+    /** How young a revision may be and still be held back from an answer. See {@link now}. */
+    readonly settleMs: number;
 
     /**
      * The readable set of each copy that is in progress, keyed by reader.
@@ -220,6 +222,7 @@ export class ChangeFeed {
         // Interpolated rather than parameterised: an `interval` cannot take a bind parameter, and the
         // value has already been through `z.coerce.number().int()` before it reaches here.
         this.settleInterval = sql.raw(`interval '${Math.max(0, Math.trunc(settleSeconds))} seconds'`);
+        this.settleMs = Math.max(0, Math.trunc(settleSeconds)) * 1000;
     }
 
     async since(userId: string, watermark: number, limit: number): Promise<Changes> {
@@ -582,6 +585,18 @@ export class ChangeFeed {
      */
     forgetCopySets(): void {
         this.copySets.clear();
+    }
+
+    /**
+     * The newest revision on any side, settled or not — where a watermark would stand if nothing were
+     * held back. A catch-up that ended below it has a tail still to send (`ws/containers.ts`).
+     */
+    async latest(): Promise<number> {
+        return this.highest([
+            sql`select rev as clock from ${containers}`,
+            sql`select seq as clock from ${crdtUpdates}`,
+            sql`select rev as clock from ${containerRemovals}`
+        ]);
     }
 
     async now(): Promise<number> {

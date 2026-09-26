@@ -13,7 +13,7 @@ import {
     offlineHeader,
     type RunningOrigin
 } from "../src/origin.js";
-import { Session } from "../src/session.js";
+import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";
 import { loadKey } from "../src/store/crypto.js";
@@ -627,7 +627,9 @@ describe("reading many at once with no server", () => {
         });
 
         it("answers the same read without the header from the copy, and asks nobody (ADR 0219)", async () => {
-            const response = await call("GET", `/api/containers/contents?ids=${one},${two}`);
+            const response = await fetch(`http://127.0.0.1:${running.port}/api/containers/contents?ids=${one},${two}`, {
+                headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
+            });
             expect(response.status).toBe(200);
             expect(response.headers.get(fromCopyHeader)).toBeNull();
             expect(made).toEqual([]);

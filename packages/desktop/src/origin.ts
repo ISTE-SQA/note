@@ -282,6 +282,8 @@ const probeMs = 2_500;
  */
 const probeWhenOfflineMs = 7_000;
 const probePath = "/api/health";
+/** How often a whole answer given with the sync socket down may ask whether the server is back. */
+const levelCheckEveryMs = 5_000;
 
 /**
  * And the deadline for asking a plugin's service to do something (`POST /api/plugins/:id/rpc`).
@@ -800,13 +802,18 @@ export class LocalOrigin {
          * A shell from before ADR 0219 still sends {@link copyFirstHeader}, and is answered below the
          * way it expects: marked, so it asks again, and partial where the offline answer is partial.
          */
-        if (request.headers[copyFirstHeader] !== "1" && (request.method ?? "GET") === "GET") {
+        if (
+            request.headers[copyFirstHeader] !== "1" &&
+            (request.method ?? "GET") === "GET" &&
+            this.carriesThisSession(request)
+        ) {
             const route = match("GET", url.pathname) as RouteName | undefined;
             if (
                 copyFirstRoutes.has(route as RouteName) &&
                 ((await this.answerFromModel(request, url, response, false, true)) ||
                     this.answerBatched(request, url, response, false, true))
             ) {
+                this.keepTheCopyLevel();
                 return;
             }
         }
@@ -2325,6 +2332,87 @@ export class LocalOrigin {
      */
     holdsAll(paths: readonly string[]): Set<string> {
         return this.options.store?.holdsAll(paths) ?? new Set<string>();
+    }
+
+    /** When {@link keepTheCopyLevel} last asked. */
+    private levelCheckedAt = 0;
+
+    /**
+     * **The copy answered; make sure it is being kept level** (ADR 0219).
+     *
+     * A whole answer is only as fresh as the push, and the push flows only while the sync socket is up.
+     * That socket reconnects on a backoff of up to thirty seconds — and what used to cut the backoff
+     * short was every read the window made reaching the server and coming back
+     * ({@link reached} → `serverAnswered`). The copy answers those reads now, so after a blip the socket
+     * waited out its backoff while the window read a copy nothing was bringing up to date.
+     *
+     * So an answer given while the socket is down sends one probe behind it, at most every few seconds:
+     * a server that answers is proof it is there, the socket dials at once, and its catch-up brings the
+     * copy level and tells the window what moved. A probe that fails says nothing — the socket's own
+     * backoff and the shell's probe are what decide the app is offline.
+     */
+    private keepTheCopyLevel(): void {
+        const gateway = this.options.gateway;
+        const server = this.options.session.serverUrl();
+        const now = Date.now();
+        if (!gateway || gateway.online !== false || !server || now - this.levelCheckedAt < levelCheckEveryMs) {
+            return;
+        }
+        this.levelCheckedAt = now;
+        void fetch(new URL(probePath, server), { signal: AbortSignal.timeout(probeMs) })
+            .then(async (answer) => {
+                const platform = answer.ok && (await fromThePlatform(answer));
+                await answer.body?.cancel().catch(() => undefined);
+                if (platform) {
+                    this.reached();
+                }
+            })
+            .catch(() => undefined);
+    }
+
+    /**
+     * Whether a read carries **the session this copy belongs to** — the only one it may answer for
+     * without asking (ADR 0219).
+     *
+     * Not a security boundary: that is the launch secret, and anything past it is this app's own
+     * window. It is about being right. The copy holds what the signed-in account may read, so a
+     * credential for somebody else, an expired one, or one that is not a credential at all is the
+     * server's to answer — with the 401 that signs a window out, which an answer from here would have
+     * hidden for ever. Read locally, without verifying: this process holds no key to verify with, and
+     * the server checks every token it is sent anyway.
+     */
+    private carriesThisSession(request: IncomingMessage): boolean {
+        const header = request.headers.authorization;
+        if (typeof header !== "string" || !header.startsWith("Bearer ")) {
+            return false;
+        }
+        const token = header.slice("Bearer ".length);
+        // Invented here while there was no server (ADR 0175), for this very session.
+        if (isOfflineToken(token)) {
+            return true;
+        }
+        const owner = this.options.session.user()?.id;
+        const payload = token.split(".")[1];
+        if (!owner || !payload) {
+            return false;
+        }
+        try {
+            const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+                sub?: unknown;
+                exp?: unknown;
+                aud?: unknown;
+            };
+            const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+            return (
+                claims.sub === owner &&
+                typeof claims.exp === "number" &&
+                claims.exp * 1000 > Date.now() &&
+                // A render token is scoped to one container, and the copy is everything (ADR 0006).
+                !audiences.includes("render")
+            );
+        } catch {
+            return false;
+        }
     }
 
     private rememberBearer(header: string | null): void {

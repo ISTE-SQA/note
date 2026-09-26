@@ -12,7 +12,7 @@ import {
     offlineHeader,
     type RunningOrigin
 } from "../src/origin.js";
-import { Session } from "../src/session.js";
+import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
@@ -93,6 +93,9 @@ let answering = true;
 /** Every URL the server was asked, so a test can say the copy answered without it. */
 let asked: string[] = [];
 
+/** The sync socket, as far as the origin can see it: up or down, and told when the server answered. */
+let gateway: { online: boolean; woken: number; handleUpgrade: () => void; serverAnswered: () => void };
+
 beforeEach(async () => {
     answering = true;
     asked = [];
@@ -110,6 +113,10 @@ beforeEach(async () => {
             return;
         }
         response.writeHead(200, { "content-type": "application/json" });
+        if (request.url === "/api/health") {
+            response.end(JSON.stringify({ status: "ok" }));
+            return;
+        }
         // The **one** URL the walk uses, and the only one this server ever answers. Everything the
         // tests ask for afterwards is a different key, which is the point.
         if (request.url === `/api/containers/${parent}/children?limit=200`) {
@@ -144,13 +151,15 @@ beforeEach(async () => {
     await database.open();
     projection = new Projection(database, store, new LocalDocuments(store, log), log);
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+    gateway = { online: true, woken: 0, handleUpgrade: () => {}, serverAnswered: () => void (gateway.woken += 1) };
     origin = new LocalOrigin({
         session,
         shell,
         log,
         store,
         projection,
-        model: new ContainerModel(database)
+        model: new ContainerModel(database),
+        gateway
     });
     running = await origin.start();
 });
@@ -350,10 +359,16 @@ describe("a tree read asked for copy-first while connected", () => {
         expect(asked).toEqual([]);
     });
 
+    /** The session this copy belongs to, as the window carries it. See `LocalOrigin.carriesThisSession`. */
+    const mine = (path: string): Promise<Response> =>
+        fetch(`http://127.0.0.1:${running.port}${path}`, {
+            headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
+        });
+
     it("answers the same read without the header from the copy too, and that is the answer (ADR 0219)", async () => {
         await copyTheLevel();
 
-        const page = await ask(`/api/containers/${parent}/children?limit=200`);
+        const page = await mine(`/api/containers/${parent}/children?limit=200`);
         expect(page.status).toBe(200);
         // Not marked: a shell that did not ask copy-first has nothing to ask again, and the push keeps
         // the copy level — a second read behind every answer is exactly what ADR 0219 removed.
@@ -367,6 +382,44 @@ describe("a tree read asked for copy-first while connected", () => {
         const page = await ask(`/api/containers/${parent}/children?limit=200`);
         expect(page.status).toBe(200);
         expect(asked).toEqual([`/api/containers/${parent}/children?limit=200`]);
+    });
+
+    it("asks once behind a whole answer whether the server is back, while the sync socket is down", async () => {
+        // The copy is only as fresh as the push, and every read reaching the server used to be what
+        // woke the socket from its backoff — the copy answers those now, so it has to ask instead.
+        await copyTheLevel();
+        gateway.online = false;
+        gateway.woken = 0;
+
+        await mine(`/api/containers/${parent}/children?limit=200`);
+        await mine(`/api/containers/${parent}/children?limit=200`);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        expect(asked).toEqual(["/api/health"]);
+        expect(gateway.woken).toBe(1);
+    });
+
+    it("asks nothing behind a whole answer while the sync socket is keeping the copy level", async () => {
+        await copyTheLevel();
+
+        await mine(`/api/containers/${parent}/children?limit=200`);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        expect(asked).toEqual([]);
+    });
+
+    it("leaves a read carrying somebody else's credential, or none that is one, to the server", async () => {
+        // The server's 401 is what signs a window out; an answer from here would have hidden it.
+        await copyTheLevel();
+
+        await fetch(`http://127.0.0.1:${running.port}/api/containers/${parent}/children?limit=200`, {
+            headers: { [launchHeader]: running.secret, authorization: "Bearer nonsense.that.is.not.a.token" }
+        });
+        await ask(`/api/containers/${parent}/children?limit=200`);
+        expect(asked).toEqual([
+            `/api/containers/${parent}/children?limit=200`,
+            `/api/containers/${parent}/children?limit=200`
+        ]);
     });
 
     it("goes to the server for a level the copy has not seen to its end", async () => {

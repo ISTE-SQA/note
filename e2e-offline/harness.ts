@@ -34,7 +34,7 @@ import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
-import { pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
+import { pushedPosition, pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
 import { Courier } from "../packages/desktop/src/sync/courier.js";
 import { LocalDocuments } from "../packages/desktop/src/sync/documents.js";
 import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
@@ -672,8 +672,19 @@ export async function startHarness(): Promise<Harness> {
                 for (const id of batch.removed) {
                     forgetContainer(id, store, projection);
                 }
-                rememberPush(store, batch.watermark);
-                if (batch.complete) {
+                /*
+                 * **A live frame says nothing about where the copy stands**, exactly as `core.ts` has it
+                 * (ADR 0195). Taking its `complete: true` at face value marked every level listed on
+                 * the strength of one pushed row — which cost nothing while the copy answered only
+                 * offline, and since ADR 0219, when it answers whole levels connected too, made it
+                 * answer for levels it had never been sent.
+                 */
+                const position = pushedPosition(batch);
+                if (!position) {
+                    return;
+                }
+                rememberPush(store, position.watermark);
+                if (position.complete) {
                     // The whole copy, as `main.ts` does it — see `Projection.markEveryLevelListed`.
                     await projection.markEveryLevelListed();
                 }
@@ -923,6 +934,14 @@ export async function startHarness(): Promise<Harness> {
             }
         },
         goOnline: async () => {
+            /*
+             * **The pretend roots end with the offline part of the spec that made them.** They stand in
+             * for the roots so the tree offline draws the copied fixture, and they used to outlive it:
+             * connected, the server's answer followed behind and replaced them. Since ADR 0219 the copy's
+             * answer is the answer, so a spec that came after one that copied drew *that* spec's
+             * fixture as its whole top level.
+             */
+            copiedRoots = undefined;
             /*
              * Both ways of being unreachable are undone here, and the second one is easy to forget:
              * a proxy that was *silenced* is still listening, so `??=` alone leaves the black hole in

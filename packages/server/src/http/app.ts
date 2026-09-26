@@ -440,6 +440,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
     const notify = new NotifyHub(connections, bus);
+    // For the routes that move a launch read nothing else announces (ADR 0220).
+    server.decorate("notify", notify);
     // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
     // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built
     // here rather than up with the other services — everything it writes is published live.

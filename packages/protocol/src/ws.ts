@@ -10,6 +10,7 @@ import {
     serverApprovalRequestedSchema
 } from "./agent.js";
 import { idSchema } from "./ids.js";
+import { readChangedSchema } from "./launch-reads.js";
 import {
     notificationEventSchema,
     notificationsClearedEventSchema,
@@ -216,6 +217,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     notificationEventSchema,
     notificationsReadEventSchema,
     notificationsClearedEventSchema,
+    readChangedSchema,
     serverAgentEventSchema,
     serverApprovalRequestedSchema,
     serverApprovalAnsweredSchema

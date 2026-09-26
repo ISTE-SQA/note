@@ -1,5 +1,5 @@
 import type { Notification } from "@note/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AuthPrincipal } from "../src/auth/principal.js";
 import type { BusListener, BusMessage } from "../src/ws/bus.js";
 import type { Connection, ConnectionRegistry } from "../src/ws/gateway.js";
@@ -161,5 +161,40 @@ describe("the notify hub", () => {
         });
 
         expect(socket.sent).toEqual([]);
+    });
+
+    /**
+     * A launch read that moved (ADR 0220). A saved workspace is written on a debounce while somebody
+     * drags a splitter, so a frame per write would be a re-read per write in every window they have
+     * open. One frame, after the burst, to all of them and to the other instances.
+     */
+    it("says a launch read moved once per burst, to every window and every instance", () => {
+        vi.useFakeTimers();
+        try {
+            const mine = [connection("user-1"), connection("user-1")];
+            const bus = new FakeBus();
+            const hub = new NotifyHub(registry({ "user-1": mine }), bus);
+
+            for (let write = 0; write < 5; write++) {
+                hub.readChanged("user-1", "viewGroups");
+                vi.advanceTimersByTime(200);
+            }
+            hub.readChanged("user-1", "plugins");
+            expect(mine[0]!.sent).toEqual([]);
+
+            vi.advanceTimersByTime(1000);
+            const frames = [
+                { channel: "notify", type: "readChanged", read: "viewGroups" },
+                { channel: "notify", type: "readChanged", read: "plugins" }
+            ];
+            for (const socket of mine) {
+                expect(socket.sent).toEqual(frames);
+            }
+            expect(bus.published.map((message) => message.header)).toEqual(
+                frames.map((frame) => ({ userId: "user-1", frame }))
+            );
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

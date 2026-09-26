@@ -1,4 +1,4 @@
-import type { Notification } from "@note/protocol";
+import type { LaunchRead, Notification, ReadChanged } from "@note/protocol";
 import type { Bus } from "./bus.js";
 import type { ConnectionRegistry } from "./gateway.js";
 
@@ -15,8 +15,19 @@ import type { ConnectionRegistry } from "./gateway.js";
 const topics = {
     notification: "notify.new",
     read: "notify.read",
-    cleared: "notify.cleared"
+    cleared: "notify.cleared",
+    readChanged: "notify.readChanged"
 } as const;
+
+/**
+ * How long a launch read may keep moving before its readers are told (ADR 0220).
+ *
+ * A saved workspace is written on a debounce while somebody drags a splitter — the route allows 600 a
+ * minute for exactly that — and every one of those writes would otherwise be a frame to every window
+ * this person has open, and a re-read from each. Trailing, so the frame goes out once the dragging
+ * stops and says the state it stopped in.
+ */
+const readChangedAfterMs = 1000;
 
 export interface ReadEvent {
     userId: string;
@@ -29,6 +40,8 @@ export interface ReadEvent {
 
 export class NotifyHub {
     private unsubscribeBus: (() => void) | undefined;
+    /** One timer per person and read, so a burst of writes is one frame. See {@link readChangedAfterMs}. */
+    private readonly pendingReads = new Map<string, NodeJS.Timeout>();
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -40,7 +53,8 @@ export class NotifyHub {
             if (
                 message.topic !== topics.notification &&
                 message.topic !== topics.read &&
-                message.topic !== topics.cleared
+                message.topic !== topics.cleared &&
+                message.topic !== topics.readChanged
             ) {
                 return;
             }
@@ -55,6 +69,30 @@ export class NotifyHub {
     stop(): void {
         this.unsubscribeBus?.();
         this.unsubscribeBus = undefined;
+        for (const timer of this.pendingReads.values()) {
+            clearTimeout(timer);
+        }
+        this.pendingReads.clear();
+    }
+
+    /**
+     * One of this person's launch reads has a new answer (ADR 0220): every window they have open,
+     * on every instance, is told to ask it again — once, after the burst that moved it.
+     *
+     * Coalesced on the instance that took the write, which is the instance that sees every write of
+     * the burst; the bus carries the one frame that results.
+     */
+    readChanged(userId: string, read: LaunchRead): void {
+        const key = `${userId}|${read}`;
+        clearTimeout(this.pendingReads.get(key));
+        const timer = setTimeout(() => {
+            this.pendingReads.delete(key);
+            const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
+            this.deliver(userId, frame);
+            this.bus.publish(topics.readChanged, { userId, frame });
+        }, readChangedAfterMs);
+        timer.unref?.();
+        this.pendingReads.set(key, timer);
     }
 
     announce(delivery: { userId: string; notification: Notification; unreadCount: number }): void {

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -226,6 +226,35 @@ describe("view groups", () => {
 
         const listed = await app.server.inject({ method: "GET", url: "/api/view-groups", headers: auth(member.token) });
         expect(listed.json()[0].layout.nodes).toHaveLength(3);
+    });
+
+    /**
+     * The saved workspaces are a launch read the desktop copy answers without asking (ADR 0220), so
+     * every write has to say so to this person's other windows — and only for a write that happened.
+     */
+    it("says the listing moved to its owner on every write, and not on a refused one", async () => {
+        const said = vi.spyOn(app.server.notify, "readChanged");
+        try {
+            const reopened = await app.server.inject({
+                method: "PATCH",
+                url: `/api/view-groups/${groupId}`,
+                headers: auth(member.token),
+                payload: { open: true }
+            });
+            expect(reopened.statusCode).toBe(200);
+            expect(said.mock.calls).toEqual([[member.id, "viewGroups"]]);
+
+            const refused = await app.server.inject({
+                method: "PATCH",
+                url: `/api/view-groups/${uuidv7()}`,
+                headers: auth(member.token),
+                payload: { name: "Nobody's" }
+            });
+            expect(refused.statusCode).toBe(404);
+            expect(said).toHaveBeenCalledTimes(1);
+        } finally {
+            said.mockRestore();
+        }
     });
 
     /**

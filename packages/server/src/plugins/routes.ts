@@ -96,13 +96,16 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
                 response: { 200: updatePluginUserSettingsRequestSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => ({
-            settings: await registry.setUserSettings(
+        async (request) => {
+            const settings = await registry.setUserSettings(
                 request.principal!.userId,
                 request.params.id,
                 request.body.settings
-            )
-        })
+            );
+            // `userSettings` is part of the registry's answer to this person, and only to them.
+            app.notify.readChanged(request.principal!.userId, "plugins");
+            return { settings };
+        }
     );
 
     routes.get(

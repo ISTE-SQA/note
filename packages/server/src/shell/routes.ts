@@ -30,6 +30,9 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     // --- view groups --------------------------------------------------------------------------------
+    //
+    // Every write says `readChanged` to this person's other windows and devices (ADR 0220): the
+    // listing is a launch read the desktop copy answers without asking, and this is how it hears.
 
     routes.get(
         "/api/view-groups",
@@ -55,6 +58,7 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request, reply) => {
             const group = await app.viewGroups.create(request.principal!.userId, request.body);
+            app.notify.readChanged(request.principal!.userId, "viewGroups");
             return reply.status(201).send(group);
         }
     );
@@ -76,7 +80,11 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
                 response: { 200: viewGroupSchema, 400: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => app.viewGroups.update(request.principal!.userId, request.params.id, request.body)
+        async (request) => {
+            const group = await app.viewGroups.update(request.principal!.userId, request.params.id, request.body);
+            app.notify.readChanged(request.principal!.userId, "viewGroups");
+            return group;
+        }
     );
 
     routes.delete(
@@ -91,6 +99,7 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request, reply) => {
             await app.viewGroups.remove(request.principal!.userId, request.params.id);
+            app.notify.readChanged(request.principal!.userId, "viewGroups");
             return reply.status(204).send(null);
         }
     );
@@ -106,7 +115,15 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
                 response: { 200: viewGroupSchema, 400: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => app.viewGroups.reorder(request.principal!.userId, request.params.id, request.body.afterId)
+        async (request) => {
+            const group = await app.viewGroups.reorder(
+                request.principal!.userId,
+                request.params.id,
+                request.body.afterId
+            );
+            app.notify.readChanged(request.principal!.userId, "viewGroups");
+            return group;
+        }
     );
 
     // --- notifications ------------------------------------------------------------------------------

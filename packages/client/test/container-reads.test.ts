@@ -7,7 +7,7 @@ import {
     toggleExpanded,
     topLevel
 } from "@/state/containers";
-import { ApiClient, answeredFromCopy, answeringOffline } from "@/lib/api";
+import { ApiClient, answeringOffline } from "@/lib/api";
 import type { Container, ContainerPage } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -183,7 +183,7 @@ describe("the API client", () => {
         vi.unstubAllGlobals();
     });
 
-    it("never asks copy-first for a container read", async () => {
+    it("never asks copy-first, for a container read or a launch read", async () => {
         const client = new ApiClient();
         const id = "01a00000-0000-7000-8000-000000000001";
         await client.listRoots();
@@ -192,26 +192,14 @@ describe("the API client", () => {
         await client.getContainers([id]);
         await client.readContent(id);
         await client.readContents([id]);
+        // The launch reads as well, since ADR 0220: pushed like everything else, and asked once.
+        await client.listPluginRuntimes();
+        await client.listContainerTypes();
+        await client.listViewGroups();
+        await client.listShares();
 
-        expect(sent).toHaveLength(6);
-        expect(sent.map((headers) => headers["x-note-copy-first"])).toEqual(Array(6).fill(undefined));
-    });
-
-    /**
-     * The launch reads the desktop answers from its response cache (ADR 0174) are the exception: no
-     * push keeps them current, so they are still asked early and again behind.
-     */
-    it("still asks copy-first for a launch read, and marks an early answer", async () => {
-        const client = new ApiClient();
-        const plain = await client.listViewGroups({ copyFirst: true });
-        answerHeaders = { "x-note-from-copy": "1" };
-        const early = await client.listViewGroups({ copyFirst: true });
-
-        expect(sent[0]?.["x-note-copy-first"]).toBe("1");
-        expect(answeredFromCopy(plain)).toBe(false);
-        expect(answeredFromCopy(early)).toBe(true);
-        // Early is not offline: the window must not conclude the server has gone.
-        expect(answeringOffline.value).toBe(false);
+        expect(sent).toHaveLength(10);
+        expect(sent.map((headers) => headers["x-note-copy-first"])).toEqual(Array(10).fill(undefined));
     });
 
     it("takes a read the copy answered while offline as saying so", async () => {

@@ -2,7 +2,6 @@ import { bootMark } from "@/lib/boot-timeline";
 import { api, currentUser } from "@/state/auth";
 import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
-import { forgetWhatTheServerAnswered, letGoOfHeldAnswers } from "@/lib/copy-first";
 import { sharedRead } from "@/lib/shared-read";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
@@ -1384,8 +1383,6 @@ watch(connection.state, (state, previous) => {
         return;
     }
     const reconnected = connectedOnce;
-    // Whatever changed while the socket was down was never announced, so nothing held can be trusted.
-    letGoOfHeldAnswers();
     connectedOnce = true;
     if (!reconnected || !rootsLoaded.value) {
         return;
@@ -1437,7 +1434,6 @@ export function resetContainers(): void {
     askedWhetherEmpty.clear();
     rootsLoaded.value = false;
     selectedId.value = undefined;
-    forgetWhatTheServerAnswered();
 }
 
 watch(currentUser, (now, before) => {

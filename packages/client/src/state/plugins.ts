@@ -16,8 +16,6 @@ import {
 } from "@/lib/blobs";
 import { catchUpNudges, contentNudges } from "@/lib/catch-up-nudges";
 import { connection } from "@/lib/connection";
-import { answeredFromCopy } from "@/lib/api";
-import { copyFirst } from "@/lib/copy-first";
 import { sharedRead } from "@/lib/shared-read";
 import type { ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
@@ -248,22 +246,6 @@ export async function whenPluginsSettled(): Promise<void> {
     await Promise.race([queue.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
-/**
- * Whether two registry listings mean the same plugins.
- *
- * The three fields `runRefresh` itself branches on below — a version bump or a new entry URL is new
- * code, and anything absent has been removed or disabled. A plugin whose settings moved and whose
- * bundle did not is not a reason to tear every instance down and build it again.
- */
-function sameRegistry(left: readonly PluginRuntime[], right: readonly PluginRuntime[]): boolean {
-    const key = (runtimes: readonly PluginRuntime[]) =>
-        runtimes
-            .map((runtime) => `${runtime.id}@${runtime.version}:${runtime.entry}`)
-            .sort()
-            .join("|");
-    return key(left) === key(right);
-}
-
 async function runRefresh(): Promise<void> {
     settling = true;
     // A rebuilt plugin must not keep the context built against the version before it.
@@ -275,21 +257,11 @@ async function runRefresh(): Promise<void> {
     let listing: PluginRuntime[];
     try {
         /*
-         * **Out of the copy first** (ADR 0174). Nothing can mount until this answers — the type→plugin
-         * map, every `ContainerHost`, every pane's content — so on a slow connection this one request
-         * is the difference between a window that is drawn and a window that is chrome around nothing.
-         * A registry that has really moved queues another pass, which is what any other change to it
-         * does; the pass after an update reads the server, so it settles in one.
+         * **Asked once** (ADR 0220). Nothing can mount until this answers, and a desktop app answers
+         * it from its copy with no round trip; the socket says when it moves — `pluginChanged` for
+         * everybody, `readChanged` for this person's own settings — and that is the only re-read.
          */
-        listing = await copyFirst<PluginRuntime[]>({
-            key: "plugins:runtime",
-            ask: async (fromTheCopy) => {
-                const answer = await api.listPluginRuntimes({ copyFirst: fromTheCopy });
-                return { value: answer, fromCopy: answeredFromCopy(answer) };
-            },
-            onUpdate: () => void refreshPluginRegistry(),
-            same: sameRegistry
-        });
+        listing = await api.listPluginRuntimes();
     } catch (error) {
         status.value = "error";
         logger.warn("could not load the plugin registry", error);
@@ -2093,6 +2065,10 @@ export const shellCapabilities: CapabilityRegistry = createCapabilityRegistry(
 // --- registry changes -------------------------------------------------------------------------------
 
 connection.on((message) => {
+    if (message.channel === "notify" && message.type === "readChanged" && message.read === "plugins") {
+        void refreshPluginRegistry();
+        return;
+    }
     if (message.channel !== "system" || message.type !== "pluginChanged") {
         return;
     }
@@ -2103,9 +2079,18 @@ connection.on((message) => {
 /**
  * A reconnect means every `pluginChanged` frame in between was missed. Refetching is cheap — nothing
  * is reloaded unless a version actually moved.
+ *
+ * A *re*connect: the first connection of a window that has just asked is the same question twice in
+ * the same second (ADR 0220). A desktop window's socket ends in its own app and does not drop when
+ * the server does; the app checks for it on reconnecting and says `readChanged` if anything moved.
  */
+let connectedBefore = false;
 watch(connection.state, (state, previous) => {
-    if (state === "open" && previous !== "open" && started) {
-        void refreshPluginRegistry();
+    if (state === "open" && previous !== "open") {
+        // Or a first connection after a first load that failed, which is the earliest good news.
+        if ((connectedBefore || status.value === "error") && started) {
+            void refreshPluginRegistry();
+        }
+        connectedBefore = true;
     }
 });

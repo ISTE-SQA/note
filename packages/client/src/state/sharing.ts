@@ -1,8 +1,6 @@
 import { api, currentUser } from "@/state/auth";
 import { adopt, containersById, dropContainer } from "@/state/containers";
 import { connection } from "@/lib/connection";
-import { answeredFromCopy } from "@/lib/api";
-import { copyFirst } from "@/lib/copy-first";
 import { logger } from "@/lib/logger";
 import type { Container, PermissionLevel, ShareOverview, UserSummary } from "@note/protocol";
 import { toast } from "vue-sonner";
@@ -198,19 +196,9 @@ export async function refreshShares(): Promise<void> {
                 byMe.add(id);
             }
         };
-        // The copy first on a desktop app (ADR 0174): without this the sidebar is a section short,
-        // and the section is other people's work, which is the half somebody opens the app for.
-        keep(
-            await copyFirst<ShareOverview>({
-                key: "container-shares",
-                ask: async (fromTheCopy) => {
-                    const answer = await api.listShares({ copyFirst: fromTheCopy });
-                    return { value: answer, fromCopy: answeredFromCopy(answer) };
-                },
-                onUpdate: keep,
-                same: (left, right) => JSON.stringify(left) === JSON.stringify(right)
-            })
-        );
+        // Asked once (ADR 0220): a desktop app answers it from its copy, and `aclChanged` below is
+        // what says it moved.
+        keep(await api.listShares());
         loaded.value = true;
     } catch (error) {
         // Deliberately quiet. The sidebar draws without this — the tree, the favourites and the
@@ -231,8 +219,23 @@ export async function refreshShares(): Promise<void> {
  * than from a script.
  */
 connection.on((message) => {
-    if (message.channel === "system" && message.type === "containerChanged" && message.change === "aclChanged") {
+    if (
+        (message.channel === "system" && message.type === "containerChanged" && message.change === "aclChanged") ||
+        (message.channel === "notify" && message.type === "readChanged" && message.read === "shares")
+    ) {
         void refreshShares();
+    }
+});
+
+// A reconnect: every grant written while the socket was down was said to nobody. Only once loaded —
+// before that, the first load is the answer.
+let connectedBefore = false;
+watch(connection.state, (state, previous) => {
+    if (state === "open" && previous !== "open") {
+        if (connectedBefore && loaded.value) {
+            void refreshShares();
+        }
+        connectedBefore = true;
     }
 });
 

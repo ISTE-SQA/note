@@ -215,18 +215,9 @@ interface RequestOptions {
      * the last thing the user did before leaving is the one thing that does not survive the reload.
      */
     keepalive?: boolean;
-    /** A tree read the desktop app may answer from its copy ahead of the server (ADR 0172). */
+    /** Asks the desktop app for the session it remembers, ahead of the server (ADR 0175). */
     copyFirst?: boolean;
 }
-
-/**
- * Answers the desktop app gave out of its copy **ahead of** the server (ADR 0172).
- *
- * Marked on the value rather than returned beside it, so the reads keep their shapes: a caller that
- * does not look gets exactly what it always got, and a server — which never sends the header — never
- * produces a marked answer, so a browser asks once.
- */
-const aheadOfServer = new WeakSet<object>();
 
 /** How long a read waits for its answer to start before it is asked again. See `ApiClient.send`. */
 const readFirstByteMs = 30_000;
@@ -249,11 +240,6 @@ function eitherSignal(first: AbortSignal, second: AbortSignal): AbortSignal {
         signal.addEventListener("abort", () => both.abort(signal.reason), { once: true });
     }
     return both.signal;
-}
-
-/** Whether this answer came from the desktop copy and the server is still to be asked. */
-export function answeredFromCopy(value: unknown): boolean {
-    return typeof value === "object" && value !== null && aheadOfServer.has(value);
 }
 
 /**
@@ -378,11 +364,7 @@ export class ApiClient {
             }
         }
 
-        const answer = await this.readAnswer<T>(response, options);
-        if (ahead && typeof answer === "object" && answer !== null) {
-            aheadOfServer.add(answer);
-        }
-        return answer;
+        return this.readAnswer<T>(response, options);
     }
 
     /**
@@ -905,8 +887,8 @@ export class ApiClient {
      * rows of the tree are `byMe`, and `users` is what lets the section group by the person who
      * shared rather than by a uuid.
      */
-    async listShares(read: { copyFirst?: boolean } = {}): Promise<ShareOverview> {
-        return this.request<ShareOverview>(url("containerShares"), read);
+    async listShares(): Promise<ShareOverview> {
+        return this.request<ShareOverview>(url("containerShares"));
     }
 
     /** Who reaches one container, and whether this account may change that. */
@@ -945,12 +927,9 @@ export class ApiClient {
     }
 
     /** What the sidebar's "New…" menu may offer; without a parent type, every known type. */
-    async listContainerTypes(
-        parentType?: string,
-        read: { copyFirst?: boolean } = {}
-    ): Promise<ContainerTypeDescriptor[]> {
+    async listContainerTypes(parentType?: string): Promise<ContainerTypeDescriptor[]> {
         const suffix = parentType ? `?parentType=${encodeURIComponent(parentType)}` : "";
-        return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`, read);
+        return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`);
     }
 
     // --- search -----------------------------------------------------------------------------------
@@ -1035,8 +1014,8 @@ export class ApiClient {
     // --- view groups (§6.1, §6.3) -------------------------------------------------------------------
 
     /** Every view group this user has, pinned and open alike, in rail order. */
-    async listViewGroups(read: { copyFirst?: boolean } = {}): Promise<ViewGroup[]> {
-        return this.request<ViewGroup[]>("/api/view-groups", read);
+    async listViewGroups(): Promise<ViewGroup[]> {
+        return this.request<ViewGroup[]>("/api/view-groups");
     }
 
     async createViewGroup(request: ViewGroupCreateRequest = {}): Promise<ViewGroup> {
@@ -1181,8 +1160,8 @@ export class ApiClient {
      * platform's own asset proxy. The client never composes those URLs itself — the proxy layout is
      * the server's business, and keeping it there is what makes `connect-src 'self'` true.
      */
-    async listPluginRuntimes(read: { copyFirst?: boolean } = {}): Promise<PluginRuntime[]> {
-        return this.request<PluginRuntime[]>("/api/plugins/runtime", read);
+    async listPluginRuntimes(): Promise<PluginRuntime[]> {
+        return this.request<PluginRuntime[]>("/api/plugins/runtime");
     }
 
     /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */

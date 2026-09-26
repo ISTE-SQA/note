@@ -1,7 +1,5 @@
 import { placementAllowed } from "@note/container-model";
 import { connection } from "@/lib/connection";
-import { copyFirst } from "@/lib/copy-first";
-import { answeredFromCopy } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import type { ContainerAction } from "@note/protocol";
@@ -222,23 +220,10 @@ let wait = FIRST_RETRY_MS;
 
 async function load(): Promise<void> {
     try {
-        // The copy first on a desktop app (ADR 0174), because what waits on this is the sidebar's
-        // whole idea of what may be made and where — and the registry it describes moves with a
-        // deploy, not with anything somebody is doing right now.
-        const keep = (descriptors: ContainerTypeDescriptor[]): void => {
-            byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));
-        };
-        keep(
-            await copyFirst<ContainerTypeDescriptor[]>({
-                key: "container-types",
-                ask: async (fromTheCopy) => {
-                    const answer = await api.listContainerTypes(undefined, { copyFirst: fromTheCopy });
-                    return { value: answer, fromCopy: answeredFromCopy(answer) };
-                },
-                onUpdate: keep,
-                same: (left, right) => JSON.stringify(left) === JSON.stringify(right)
-            })
-        );
+        // Asked once (ADR 0220): a desktop app answers it from its copy, and the socket says when the
+        // registry it describes moves.
+        const descriptors = await api.listContainerTypes();
+        byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));
         loaded.value = true;
         clearTimeout(retry);
         retry = undefined;
@@ -262,14 +247,25 @@ async function load(): Promise<void> {
 }
 
 connection.on((message) => {
-    if (message.channel === "system" && message.type === "pluginChanged") {
+    if (
+        (message.channel === "system" && message.type === "pluginChanged") ||
+        (message.channel === "notify" && message.type === "readChanged" && message.read === "containerTypes")
+    ) {
         void load();
     }
 });
 
-// Every connect, not only a *re*connect: if the first fetch failed, this is the earliest good news.
+/*
+ * A reconnect, because every frame in between was missed; and a first connect only when the first
+ * fetch failed, because that is the earliest good news. Not a first connect after a load that worked:
+ * that is the same question asked twice in the same second, which is what every launch used to do.
+ */
+let connectedBefore = false;
 watch(connection.state, (state, previous) => {
     if (state === "open" && previous !== "open") {
-        void load();
+        if (connectedBefore || (!loaded.value && inFlight === undefined)) {
+            void load();
+        }
+        connectedBefore = true;
     }
 });

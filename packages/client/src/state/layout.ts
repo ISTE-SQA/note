@@ -1,6 +1,6 @@
 import type { LabelColor } from "@note/protocol";
-import { ApiRequestError, answeredFromCopy } from "@/lib/api";
-import { copyFirst } from "@/lib/copy-first";
+import { ApiRequestError } from "@/lib/api";
+import { connection } from "@/lib/connection";
 import {
     isLocalGroupId,
     newLocalGroupId,
@@ -23,7 +23,7 @@ import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { popViewStep, retainViewSteps } from "@/state/tab-history";
 import { appendAfter, between, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
-import { computed, reactive, ref, type ComputedRef } from "vue";
+import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
 
 /**
@@ -164,28 +164,13 @@ async function load(): Promise<void> {
     }
     try {
         /*
-         * **The saved workspaces out of the copy first** (ADR 0174). Until this answers, the pane area
-         * is a skeleton — `LayoutRoot` draws one while `layoutReady` is false — so on a slow
-         * connection the largest thing on screen is a placeholder for rows a desktop app is holding.
-         * `adopt` is idempotent and is how a group arrives from anywhere else, so the server's answer
-         * behind this one needs nothing but the same loop.
+         * **Asked once** (ADR 0220). Until this answers the pane area is a skeleton — `LayoutRoot`
+         * draws one while `layoutReady` is false — and a desktop app answers it from its copy with no
+         * round trip. A write anywhere else says `readChanged`, and {@link rereadViewGroups} adopts.
          */
-        const adoptAll = (groups: readonly ViewGroup[]): void => {
-            for (const group of groups) {
-                adopt(group);
-            }
-        };
-        adoptAll(
-            await copyFirst<ViewGroup[]>({
-                key: "view-groups",
-                ask: async (fromTheCopy) => {
-                    const groups = await api.listViewGroups({ copyFirst: fromTheCopy });
-                    return { value: groups, fromCopy: answeredFromCopy(groups) };
-                },
-                onUpdate: adoptAll,
-                same: sameGroups
-            })
-        );
+        for (const group of await api.listViewGroups()) {
+            adopt(group);
+        }
     } catch (error) {
         // Cleared so that a later caller retries: a shell with no saved layouts in it is not a state
         // to be stuck in. The local groups are already adopted, so the window still opens on what it
@@ -205,17 +190,42 @@ async function load(): Promise<void> {
 }
 
 /**
- * Whether the server's workspaces say what this machine's copy said.
+ * The saved workspaces again, because a write somewhere else moved them (ADR 0220) or because the
+ * socket was down and nobody could say.
  *
- * `updatedAt` rather than the whole row: every write to a group moves it, and the arrangement inside
- * one is a draft this browser holds anyway.
+ * `adopt` is how a group arrives from anywhere and keeps this window's own arrangement, so a group
+ * saved on another device appears in the rail and nothing on screen moves. Not before the first load
+ * has answered: that one is on its way and says the same thing.
  */
-function sameGroups(left: readonly ViewGroup[], right: readonly ViewGroup[]): boolean {
-    return (
-        left.length === right.length &&
-        left.every((group, at) => group.id === right[at]?.id && group.updatedAt === right[at]?.updatedAt)
-    );
+async function rereadViewGroups(): Promise<void> {
+    if (!layoutReady.value) {
+        return;
+    }
+    try {
+        for (const group of await api.listViewGroups()) {
+            adopt(group);
+        }
+    } catch (error) {
+        // Quiet: what is on screen is still right, and the next change or reconnect asks again.
+        logger.debug("could not re-read the saved workspaces", error);
+    }
 }
+
+connection.on((message) => {
+    if (message.channel === "notify" && message.type === "readChanged" && message.read === "viewGroups") {
+        void rereadViewGroups();
+    }
+});
+
+let connectedBefore = false;
+watch(connection.state, (state, previous) => {
+    if (state === "open" && previous !== "open") {
+        if (connectedBefore) {
+            void rereadViewGroups();
+        }
+        connectedBefore = true;
+    }
+});
 
 function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {
     return [...groups].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];

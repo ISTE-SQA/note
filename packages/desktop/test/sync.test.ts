@@ -714,6 +714,84 @@ describe("talking to the server", () => {
         }
     });
 
+    it("passes a pushed batch to the windows only once the copy has it, without its documents (ADR 0219)", async () => {
+        /*
+         * The copy answers a window's reads now, connected or not, so a window that heard of a change
+         * before the copy had it would read the state from before the change and draw it as current.
+         * The documents a batch names are said separately, once their updates are here.
+         */
+        let appliedAt = 0;
+        await rebuildWith(
+            {},
+            {
+                containers: {
+                    since: () => 0,
+                    apply: async () => {
+                        await new Promise((resolve) => setTimeout(resolve, 150));
+                        appliedAt = Date.now();
+                    }
+                }
+            }
+        );
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.containerFrames = [
+            {
+                channel: "sync",
+                type: "containers",
+                rows: [],
+                removed: [],
+                documents: [{ containerId, kind: "content" }],
+                references: [],
+                watermark: 7,
+                complete: true
+            }
+        ];
+        await server.start();
+
+        try {
+            const socket = await openWindow();
+            const frame = await nextJson(socket, (message) => message.type === "containers");
+            const heardAt = Date.now();
+            expect(appliedAt).toBeGreaterThan(0);
+            expect(heardAt).toBeGreaterThanOrEqual(appliedAt);
+            expect(frame.documents).toEqual([]);
+            expect(frame.watermark).toBe(7);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    it("tells the windows once when a document changes on this machine (ADR 0219)", async () => {
+        const socket = await openWindow();
+        const notice = nextJson(
+            socket,
+            (message) =>
+                message.type === "containers" &&
+                Array.isArray(message.documents) &&
+                (message.documents as { containerId: string }[]).some((doc) => doc.containerId === containerId)
+        );
+        // Two updates in a burst, as somebody typing or a walk's snapshots arrive.
+        const doc = new LoroDoc();
+        const text = doc.getText("content");
+        const before = doc.oplogVersion();
+        text.insert(0, "one");
+        doc.commit();
+        documents.apply(containerId, "content", doc.export({ mode: "update", from: before }));
+        const middle = doc.oplogVersion();
+        text.insert(3, " two");
+        doc.commit();
+        documents.apply(containerId, "content", doc.export({ mode: "update", from: middle }));
+
+        const frame = await notice;
+        expect(frame.live).toBe(true);
+        expect(frame.rows).toEqual([]);
+        expect(frame.documents).toEqual([{ containerId, kind: "content" }]);
+        socket.close();
+    });
+
     it("answers the window's ping itself, with no server anywhere", async () => {
         const socket = await openWindow();
         const pong = nextJson(socket, (message) => message.type === "pong");

@@ -114,6 +114,15 @@ const stallSlackMs = 1_000;
 /** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
 const heldLimit = 50;
 
+/**
+ * How long a changed document waits before the windows are told, so that a burst is one notice
+ * (ADR 0219). Under the server's own settle (400 ms) — a window should not hear later from its own
+ * machine than a browser hears from the server.
+ */
+const noticeAfterMs = 150;
+/** Documents per notice, so a first copy's thousands of snapshots are not one enormous frame. */
+const noticeBatch = 500;
+
 /** The gateway's clocks, overridable so a test can run them in milliseconds rather than seconds. */
 export interface GatewayTiming {
     heartbeatMs: number;
@@ -250,6 +259,13 @@ export class SyncGateway {
      * next connection never asks for.
      */
     private applying: Promise<void> = Promise.resolve();
+    /**
+     * Content documents that changed on this machine since the windows were last told (ADR 0219).
+     * Sent as one frame {@link noticeAfterMs} after the first, so a burst — a first copy's snapshots,
+     * somebody typing — is a handful of frames rather than one per update.
+     */
+    private readonly changedDocuments = new Set<string>();
+    private noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(private readonly options: GatewayOptions) {
         this.timing = { ...defaultTiming, ...options.timing };
@@ -267,6 +283,15 @@ export class SyncGateway {
          * Subscribed first, because the platform refuses an update for a document this socket is not
          * watching, and because this peer has to stay current on a document it has just changed.
          */
+        /*
+         * **A window hears that a document changed once this machine's copy of it has** (ADR 0219).
+         *
+         * Not when the server says so. A window answers the news by reading the text again, and
+         * since ADR 0219 that read is answered here, from the copy — so a notice that overtook the
+         * update would have it read the words from before the change and draw them as current.
+         * Whoever changed it: an update from upstream, a snapshot the walk fetched, or another window.
+         */
+        this.options.documents.onChanged((containerId) => this.documentChanged(containerId));
         this.options.documents.onEdited((containerId, kind, payload) => {
             this.subscribeUpstream(containerId, kind);
             const frame = encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind }, payload);
@@ -343,6 +368,8 @@ export class SyncGateway {
     }
 
     close(): void {
+        clearTimeout(this.noticeTimer);
+        this.noticeTimer = undefined;
         clearTimeout(this.retry);
         this.stopHeartbeat();
         clearTimeout(this.openTimer);
@@ -827,6 +854,25 @@ export class SyncGateway {
                     .catch((error: unknown) => {
                         this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
                     });
+                /*
+                 * **Forwarded once it is applied, not before** (ADR 0219).
+                 *
+                 * The copy answers a window's reads now, connected or not, so a frame that reached a
+                 * window ahead of the copy had it re-read the container and get the state from before
+                 * the change — the race ADR 0148 closed between the row and the nudge, one hop further
+                 * in. The documents it names are left out: {@link documentChanged} says those, once
+                 * their updates are here. A frame that named nothing else is not forwarded at all.
+                 */
+                const forwarded = { ...batch, documents: [] };
+                if (
+                    forwarded.rows.length > 0 ||
+                    forwarded.removed.length > 0 ||
+                    (forwarded.unreadable?.length ?? 0) > 0 ||
+                    !batch.live
+                ) {
+                    this.toWindowsInOrder(JSON.stringify(forwarded));
+                }
+                return;
             }
         }
 
@@ -865,9 +911,46 @@ export class SyncGateway {
             if (change === "deleted") {
                 this.options.onContainerGone?.(parsed.containerId);
             }
+            // Behind the row it is about, which may still be on its way into the copy (ADR 0148, 0219).
+            this.toWindowsInOrder(raw);
+            return;
         }
 
         this.toWindows(raw);
+    }
+
+    /** Sends a frame to the windows after every pushed batch ahead of it has been applied. */
+    private toWindowsInOrder(data: string | Uint8Array): void {
+        this.applying = this.applying.then(() => this.toWindows(data));
+    }
+
+    /** Notes that a content document changed here, and arms the notice. See the constructor. */
+    private documentChanged(containerId: string): void {
+        this.changedDocuments.add(containerId);
+        this.noticeTimer ??= setTimeout(() => this.sendDocumentNotices(), noticeAfterMs);
+        this.noticeTimer.unref?.();
+    }
+
+    private sendDocumentNotices(): void {
+        this.noticeTimer = undefined;
+        const ids = [...this.changedDocuments];
+        this.changedDocuments.clear();
+        for (let start = 0; start < ids.length; start += noticeBatch) {
+            const notice: SyncContainers = {
+                channel: "sync",
+                type: "containers",
+                rows: [],
+                removed: [],
+                documents: ids
+                    .slice(start, start + noticeBatch)
+                    .map((containerId) => ({ containerId, kind: "content" })),
+                references: [],
+                watermark: 0,
+                complete: true,
+                live: true
+            };
+            this.toWindowsInOrder(JSON.stringify(notice));
+        }
     }
 
     private fromUpstreamBinary(data: Buffer): void {

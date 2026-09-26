@@ -151,7 +151,7 @@ export class LocalDocuments {
      * changed — an echo of this peer's own update coming back from the server is not a reason to
      * re-read a document.
      */
-    private watcher: ((containerId: string) => void) | undefined;
+    private readonly watchers = new Set<(containerId: string) => void>();
     /**
      * Told when this process changes a document **itself**, with the bytes to send.
      *
@@ -175,9 +175,21 @@ export class LocalDocuments {
         private readonly log: Logger
     ) {}
 
-    /** Registers the one listener there is. The projection is the only caller. */
-    onChanged(watcher: (containerId: string) => void): void {
-        this.watcher = watcher;
+    /**
+     * Hears every change to a content document on this machine, whoever made it.
+     *
+     * Two listeners: the projection, which re-indexes the text, and the gateway, which tells the
+     * windows that a document they may be drawing the text of has changed (ADR 0219).
+     */
+    onChanged(watcher: (containerId: string) => void): () => void {
+        this.watchers.add(watcher);
+        return () => this.watchers.delete(watcher);
+    }
+
+    private changed(containerId: string): void {
+        for (const watcher of this.watchers) {
+            watcher(containerId);
+        }
     }
 
     /** Registers who carries an edit made here. The gateway is the only caller. See {@link edited}. */
@@ -262,7 +274,7 @@ export class LocalDocuments {
         this.mark(entry);
         this.touch(entry);
         if (kind === "content") {
-            this.watcher?.(containerId);
+            this.changed(containerId);
         }
         // Written down first, and only then handed to whatever might carry it — the same order the
         // gateway keeps for a window's update, and for the same reason.
@@ -453,7 +465,7 @@ export class LocalDocuments {
         }
         this.touch(entry);
         if (kind === "content") {
-            this.watcher?.(containerId);
+            this.changed(containerId);
         }
         return true;
     }

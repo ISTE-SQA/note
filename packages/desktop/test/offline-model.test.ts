@@ -172,6 +172,10 @@ async function copyTheLevelAndDisconnect(): Promise<void> {
     // The proxy hands the response back before it writes the projection; the model is asked next.
     await projection.flush();
     answering = false;
+    // One request that has to find out, as the shell's probe does: a read the copy answers whole never
+    // goes to the network (ADR 0219), so until something does, this process has no reason to think the
+    // server has gone.
+    await ask("/api/health");
 }
 
 describe("a level copied once", () => {
@@ -346,13 +350,22 @@ describe("a tree read asked for copy-first while connected", () => {
         expect(asked).toEqual([]);
     });
 
-    it("asks the server for the same read without the header — that is the answer that replaces it", async () => {
+    it("answers the same read without the header from the copy too, and that is the answer (ADR 0219)", async () => {
         await copyTheLevel();
 
         const page = await ask(`/api/containers/${parent}/children?limit=200`);
         expect(page.status).toBe(200);
+        // Not marked: a shell that did not ask copy-first has nothing to ask again, and the push keeps
+        // the copy level — a second read behind every answer is exactly what ADR 0219 removed.
         expect(page.headers.get(fromCopyHeader)).toBeNull();
         expect(page.headers.get(offlineHeader)).toBeNull();
+        expect(((await page.json()) as { items: unknown[] }).items.length).toBeGreaterThan(0);
+        expect(asked).toEqual([]);
+    });
+
+    it("still goes to the server without the header for a level the copy has not seen to its end", async () => {
+        const page = await ask(`/api/containers/${parent}/children?limit=200`);
+        expect(page.status).toBe(200);
         expect(asked).toEqual([`/api/containers/${parent}/children?limit=200`]);
     });
 

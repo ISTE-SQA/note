@@ -626,8 +626,17 @@ describe("reading many at once with no server", () => {
             expect(made).toEqual([]);
         });
 
-        it("goes to the server for the same read without the header — that answer replaces this one", async () => {
+        it("answers the same read without the header from the copy, and asks nobody (ADR 0219)", async () => {
             const response = await call("GET", `/api/containers/contents?ids=${one},${two}`);
+            expect(response.status).toBe(200);
+            expect(response.headers.get(fromCopyHeader)).toBeNull();
+            expect(made).toEqual([]);
+        });
+
+        it("goes to the server without the header when it holds only some of the bodies", async () => {
+            // Partial is the right offline answer and the wrong connected one: an id this machine does
+            // not hold may be one it has not been sent yet, and only the server can say which.
+            const response = await call("GET", `/api/containers/contents?ids=${one},${unknown}`);
             expect(response.headers.get(fromCopyHeader)).toBeNull();
             expect(made).toHaveLength(1);
         });

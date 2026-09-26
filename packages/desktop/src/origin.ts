@@ -787,6 +787,30 @@ export class LocalOrigin {
          * as rows (`answerBatched`). A transcript needs the second as much as the first — a page of
          * messages this machine holds, whose text it also holds, and both of them behind the network.
          */
+        /*
+         * **The copy answers, connected or not, whatever it can answer in full** (ADR 0219).
+         *
+         * It is kept level by the push — rows as they change, documents as they settle, a catch-up on
+         * every connection — and a window is told of every change once the copy has it (the
+         * gateway). So a read it can answer whole is answered here and that is the answer: no second
+         * read behind it, and no wait on the network for something this machine holds. What it
+         * cannot answer whole — a level never listed, an id it does not hold, a document it has
+         * never had — goes to the server, and what comes back is written down for next time.
+         *
+         * A shell from before ADR 0219 still sends {@link copyFirstHeader}, and is answered below the
+         * way it expects: marked, so it asks again, and partial where the offline answer is partial.
+         */
+        if (request.headers[copyFirstHeader] !== "1" && (request.method ?? "GET") === "GET") {
+            const route = match("GET", url.pathname) as RouteName | undefined;
+            if (
+                copyFirstRoutes.has(route as RouteName) &&
+                ((await this.answerFromModel(request, url, response, false, true)) ||
+                    this.answerBatched(request, url, response, false, true))
+            ) {
+                return;
+            }
+        }
+
         if (request.headers[copyFirstHeader] === "1") {
             /*
              * **The session this machine remembers, ahead of the server** (ADR 0175).
@@ -1274,7 +1298,9 @@ export class LocalOrigin {
         request: IncomingMessage,
         url: URL,
         response: ServerResponse,
-        ahead = false
+        ahead = false,
+        /** Only an answer that is the whole of what the server would say (ADR 0219). */
+        whole = false
     ): Promise<boolean> {
         const model = this.options.model;
         if (!model || (request.method ?? "GET") !== "GET") {
@@ -1313,7 +1339,9 @@ export class LocalOrigin {
         }
         // Not for an answer ahead of the server: the server's answer is on its way to replace it, and a
         // flush behind a catch-up's rows is exactly the wait an early answer exists to avoid.
-        if (!ahead) {
+        // Nor for a whole answer: the rows that keep the copy level are written as they arrive, and
+        // what the flush would add is only this window's own earlier reads.
+        if (!ahead && !whole) {
             await this.options.projection?.flush();
         }
         // The model binds these to `uuid` columns, and PGlite throws on a string that is not one. That
@@ -1332,12 +1360,17 @@ export class LocalOrigin {
              * and it only worked because that URL has no query string — a coincidence, not a design,
              * and one that answered a rename or a new share with whatever was true last time.
              */
-            const roots = await model.roots(this.options.session.user()?.id);
-            return roots.length > 0 && this.answeredJson(response, route, ahead, roots);
+            const owner = this.options.session.user()?.id;
+            const roots = await model.roots(owner);
+            // A copy without this account's own root is a young one, or somebody else's (ADR 0172).
+            if (whole && !roots.some((root) => root.ownerId === owner)) {
+                return false;
+            }
+            return roots.length > 0 && this.answeredJson(response, route, whole ? "whole" : ahead, roots);
         }
         if (route === "container" && id) {
             const container = await model.get(id);
-            return container !== undefined && this.answeredJson(response, route, ahead, container);
+            return container !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, container);
         }
         if (route === "containerChildren" && id) {
             const query = childrenQuerySchema.safeParse(Object.fromEntries(url.searchParams));
@@ -1345,7 +1378,7 @@ export class LocalOrigin {
                 return false;
             }
             const page = await model.children(id, query.data);
-            return page !== undefined && this.answeredJson(response, route, ahead, page);
+            return page !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, page);
         }
         if (route === "containerBatch") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
@@ -1353,21 +1386,26 @@ export class LocalOrigin {
                 return false;
             }
             const items = await model.many(ids);
+            // An id this copy does not hold may be one it has not been sent yet, rather than one this
+            // account may not read — only the server can say which.
+            if (whole && items.length < new Set(ids).size) {
+                return false;
+            }
             // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
-            return items.length > 0 && this.answeredJson(response, route, ahead, { items });
+            return items.length > 0 && this.answeredJson(response, route, whole ? "whole" : ahead, { items });
         }
         if (route === "containerText" && id) {
             const text = await model.text(id);
-            return text !== undefined && this.answeredJson(response, route, ahead, text);
+            return text !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, text);
         }
         if (route === "containerBlobs" && id) {
             const blobs = await model.blobs(id);
-            return blobs !== undefined && this.answeredJson(response, route, ahead, blobs);
+            return blobs !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, blobs);
         }
         if (route === "blob" && id) {
             // Scoped by the container the shell asked through, exactly as the platform's guard is.
             const blob = await model.blob(id, url.searchParams.get("containerId") ?? undefined);
-            return blob !== undefined && this.answeredJson(response, route, ahead, blob);
+            return blob !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, blob);
         }
         return false;
     }
@@ -1383,11 +1421,22 @@ export class LocalOrigin {
     private answeredJson(
         response: ServerResponse,
         route: RouteName | undefined,
-        ahead: boolean,
+        ahead: boolean | "whole",
         body: unknown,
         from = "the model"
     ): true {
         this.options.log.debug({ route, ahead }, `answered from ${from}`);
+        if (ahead === "whole") {
+            // The answer, as the server would give it — and **saying what this process believes about
+            // the server**, because the shell takes every response as a report on that (`api.ts`,
+            // `answeringOffline`), and an answer that said nothing while offline would read as online.
+            response.writeHead(200, {
+                "content-type": "application/json",
+                ...(this.seemsOffline() && { [offlineHeader]: "1" })
+            });
+            response.end(JSON.stringify(body));
+            return true;
+        }
         if (ahead) {
             // Early rather than offline: the window must not conclude the server has gone.
             response.writeHead(200, { "content-type": "application/json", [fromCopyHeader]: "1" });
@@ -1410,12 +1459,24 @@ export class LocalOrigin {
      * Returns whether it answered, so the caller falls through to the honest 503 when there is no
      * `containers` — an installation with no local copy — or the route is something else.
      */
-    private answerBatched(request: IncomingMessage, url: URL, response: ServerResponse, ahead = false): boolean {
+    private answerBatched(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ahead = false,
+        /** Only an answer holding every id asked about (ADR 0219). See {@link answerFromModel}. */
+        whole = false
+    ): boolean {
         const containers = this.options.containers;
         if (!containers || (request.method ?? "GET") !== "GET") {
             return false;
         }
         const route = match("GET", url.pathname);
+        // Rows, in full, come from the model and nowhere else: a batch composed from stored answers
+        // is only as fresh as the last time each of them was fetched.
+        if (whole && route === "containerBatch") {
+            return false;
+        }
         if (route === "containerBatch" || route === "containerContents") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
             const answer = route === "containerBatch" ? containers.batch(ids) : containers.contents(ids);
@@ -1430,11 +1491,14 @@ export class LocalOrigin {
             if (answer.items.length === 0 && ids.length > 0) {
                 return false;
             }
+            if (whole && answer.items.length < new Set(ids).size) {
+                return false;
+            }
             this.options.log.debug(
                 { path: url.pathname, asked: ids.length, found: answer.items.length, ahead },
                 "composed a batched read"
             );
-            return this.answeredJson(response, route, ahead, answer, "this machine's own rows");
+            return this.answeredJson(response, route, whole ? "whole" : ahead, answer, "this machine's own rows");
         }
         if (route === "containerContent") {
             // `/api/containers/:id/content` — `match` answers with the route's name, not its
@@ -1444,7 +1508,7 @@ export class LocalOrigin {
             if (text === undefined) {
                 return false;
             }
-            return this.answeredJson(response, route, ahead, { text }, "this machine's own rows");
+            return this.answeredJson(response, route, whole ? "whole" : ahead, { text }, "this machine's own rows");
         }
         return false;
     }

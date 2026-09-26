@@ -349,11 +349,22 @@ const shownRun = computed(() => runs.value.find((run) => run.id === selectedRunI
  * stays here is what only an editor knows — which wire is selected, which run is being replayed, and
  * the two closures a drag needs to write a route.
  */
+/**
+ * On a narrow pane only the **selected** box can be dragged; a finger on any other one pans.
+ *
+ * On a phone the boxes cover most of the canvas, so with every box draggable there was almost nowhere
+ * a swipe moved the view: it picked up whatever box it landed on and moved that instead. vue-flow
+ * leaves `nopan` off a box that cannot be dragged, so a swipe that starts on it pans, and a tap
+ * still selects it (and opens its sheet). Picking a box up then takes two gestures: tap it, then drag it.
+ *
+ * `draggable` is always set, never left out: the library merges what it is handed into the node it
+ * already has, so a box that stopped being selected would otherwise keep the `true` from before.
+ */
 const nodes = computed<Node[]>(() =>
     flowNodes(graph.graph.value, context.value, {
         run: shownRun.value,
         problems: graph.problemsByNode.value
-    })
+    }).map((node) => ({ ...node, draggable: !narrow.value || node.id === selectedNodeId.value }))
 );
 
 const edges = computed<Edge[]>(() =>

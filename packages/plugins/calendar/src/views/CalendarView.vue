@@ -523,7 +523,8 @@ function openPicker(event: MouseEvent): void {
     draft.value = null;
     menu.value = null;
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    picker.value = { x: rect.left, y: rect.bottom + 4 };
+    // The phone's heading is centred in its bar, and the card is centred under it (`align` below).
+    picker.value = { x: compact.value ? rect.left + rect.width / 2 : rect.left, y: rect.bottom + 4 };
 }
 
 /**
@@ -1580,6 +1581,7 @@ function agendaDay(entry: CalendarEntry): string {
             :at="picker"
             :locale="locale"
             :mode="compact ? mode : undefined"
+            :align="compact ? 'center' : 'start'"
             @pick="goToDay"
             @mode="pickMode"
             @today="pickToday"

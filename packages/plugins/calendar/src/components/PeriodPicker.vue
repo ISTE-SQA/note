@@ -37,6 +37,11 @@ const props = defineProps<{
      * is only the go-to it is on the desktop, where the switch sits in the bar.
      */
     mode?: CalendarMode;
+    /**
+     * How the card sits against `at`: under the start of a heading that starts the bar (the desktop),
+     * or centred under one that is centred in it (the phone), so the card reads as coming out of it.
+     */
+    align?: "start" | "center";
 }>();
 
 const emit = defineEmits<{ pick: [day: Date]; cancel: []; mode: [next: CalendarMode]; today: [] }>();
@@ -193,7 +198,7 @@ async function focusActive(event: Event): Promise<void> {
         <PopoverAnchor :reference="reference" />
         <PopoverContent
             class="flex w-[16.5rem] flex-col gap-2 rounded-[var(--radius)] p-2.5 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
-            align="start"
+            :align="align ?? 'start'"
             aria-label="Go to a day"
             @escape-key-down="onEscape"
             @open-auto-focus.prevent="focusActive($event)"

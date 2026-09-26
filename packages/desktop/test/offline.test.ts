@@ -50,6 +50,8 @@ let dir: string;
 let answering = true;
 /** Every path the server was asked for, so a test can say the copy answered without it. */
 let asked: string[] = [];
+/** Set to make a refresh hang: a network that neither answers nor refuses, like a captive portal. */
+let hangRefresh = false;
 
 /** Whoever the server says is signed in. A whole `User`, because that is what the shell is given. */
 const signedIn = {
@@ -70,6 +72,9 @@ async function startUpstream(): Promise<void> {
             return;
         }
         if (request.url === "/api/auth/refresh") {
+            if (hangRefresh) {
+                return;
+            }
             response.writeHead(200, {
                 "content-type": "application/json",
                 // All three, in the order a real sign-in sets them: the session store keeps its own.
@@ -125,6 +130,7 @@ async function startUpstream(): Promise<void> {
 beforeEach(async () => {
     answering = true;
     asked = [];
+    hangRefresh = false;
     await startUpstream();
     dir = tempDir("note-offline-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
@@ -142,6 +148,7 @@ beforeEach(async () => {
 afterEach(async () => {
     await origin?.stop();
     store?.close();
+    upstream?.closeAllConnections();
     await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
 });
 
@@ -537,6 +544,27 @@ describe("the session, asked of this machine first", () => {
         expect(session.user.id).toBe(signedIn.id);
         expect(session.accessToken.startsWith("note-offline.")).toBe(true);
         expect(asked).toEqual([]);
+    });
+
+    /**
+     * A reload while the last refresh is stuck on a network that neither answers nor refuses. The
+     * real refreshes queue, one at a time, because rotation demands it; this one presents no cookie,
+     * and waiting behind a stuck one was a blank window for as long as that took to time out.
+     */
+    it("does not wait behind a refresh that is stuck on the network", async () => {
+        await signedInOnce();
+        hangRefresh = true;
+        const stuck = ask("/api/auth/refresh", { method: "POST" }).catch(() => undefined);
+        await vi.waitFor(() => expect(asked).toEqual(["/api/auth/refresh"]));
+
+        const started = Date.now();
+        const answer = await early("/api/auth/refresh", { method: "POST" });
+        expect(answer.status).toBe(200);
+        expect(((await answer.json()) as { accessToken: string }).accessToken.startsWith("note-offline.")).toBe(true);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(asked).toEqual(["/api/auth/refresh"]);
+        upstream?.closeAllConnections();
+        await stuck;
     });
 
     it("still goes to the server for the refresh the shell asks behind it", async () => {

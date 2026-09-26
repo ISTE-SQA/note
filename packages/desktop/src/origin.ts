@@ -660,10 +660,25 @@ export class LocalOrigin {
      * cookie, so the second signs the installation out. Two windows opening together can do that; so
      * can the Android app's background pass beside its window (ADR 0211). Waiting behind the first is
      * what makes the second carry the cookie the first was answered with.
+     *
+     * **The session this machine remembers does not queue** (ADR 0175). It presents no cookie and
+     * rotates nothing, so it has nothing to wait for — and it waited anyway: a reload while the last
+     * refresh was stuck on a network that neither answers nor refuses (a captive portal, Wi-Fi with
+     * no VPN) was a blank window for as long as that refresh took to time out, measured at 5 s,
+     * with this machine holding everything it needed to be let in at once.
      */
     private async proxy(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
         if (request.method !== "POST" || url.pathname !== "/api/auth/refresh") {
             return this.forward(request, response, url);
+        }
+        if (
+            request.headers[copyFirstHeader] === "1" &&
+            this.options.session.serverUrl() &&
+            // Where there is a copy to be offline with; see the same condition in `forward`.
+            this.options.store !== undefined &&
+            this.answerRefreshOffline(response, true)
+        ) {
+            return;
         }
         const previous = this.refreshing;
         let release!: () => void;

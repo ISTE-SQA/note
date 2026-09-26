@@ -248,3 +248,4 @@ Nothing outstanding.
 | [0215](0215-the-database-has-a-thread-and-the-window-does-not-wait.md)         | The local database has a thread, and the window waits for neither it nor the VPN                         | accepted   |
 | [0217](0217-a-folder-lists-its-mail-one-row-each.md)                           | A folder lists its mail, one row each                                                                    | accepted   |
 | [0218](0218-a-share-lands-where-its-type-says.md)                              | A share from another app lands where its type says, and never sends                                      | accepted   |
+| [0219](0219-a-read-is-answered-once-and-changes-are-pushed.md)                 | A read is answered once, by whoever holds the data, and every change is pushed                           | accepted   |

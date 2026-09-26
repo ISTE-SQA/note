@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-26 — a read is answered once, and changes are pushed (ADR 0219).**
+
+- **The server announces a settled content document** to every reader who may see it (a live
+  `sync/containers` frame with `documents`), across instances. Integration-tested.
+- **The desktop copy answers whole container reads while connected** — listed levels, held rows,
+  held documents — with no second read; anything partial goes to the server. The gateway forwards
+  frames only after the copy applied them, and says changed documents itself.
+- **The shell asks once**: no `refreshLevel`/`refreshRoots`/`refreshRows`, no `onUpdate` in the plugin
+  API, identical concurrent reads shared. Content changes reach plugins as `onChanged` with
+  `change: "content"`; RocketChat's body polling is gone (a timer remains for failed reads only).
+- **The launch reads** (plugin registry, types, workspaces, shares) are still copy-first-then-server:
+  nothing pushes their changes. Next step if they matter.
+- The desktop half reaches installed apps only with a desktop release (ADR 0101); the server and
+  shell halves with the next deploy. An old app with the new shell is correct, just not early.
+
 **2026-09-25 — four phone items: composer Return, touch selection, draggable panels, share target.**
 
 - **Return in a composer** (RC, and the agent chat, which shares `sendOnEnter`) is a new line on the

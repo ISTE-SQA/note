@@ -31,6 +31,7 @@ const topics = {
     presence: "presence.state",
     presenceLeft: "presence.left",
     container: "container.changed",
+    document: "document.settled",
     plugin: "plugin.changed"
 } as const;
 
@@ -110,6 +111,12 @@ export class SyncHub {
      * knows what a change means and owns no way to answer with a container.
      */
     onContainerChanged: ((event: ContainerChangeEvent) => Promise<void> | void) | undefined;
+    /**
+     * Called when **another instance** reports that a document settled, so this one tells its own
+     * readers (ADR 0219). A settle fires only on the instance that accepted the update, which is the
+     * same gap {@link onContainerChanged} closes for rows.
+     */
+    onDocumentSettled: ((containerId: string, kind: DocKind) => Promise<void> | void) | undefined;
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -152,6 +159,16 @@ export class SyncHub {
                         String(message.header.origin ?? ""),
                         undefined
                     );
+                    return;
+                }
+                case topics.document: {
+                    const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
+                    void Promise.resolve(this.onDocumentSettled?.(containerId, kind)).catch((error: unknown) => {
+                        this.log.error(
+                            { err: error, containerId },
+                            "failed to announce a settled document from the bus"
+                        );
+                    });
                     return;
                 }
                 case topics.presence:
@@ -537,6 +554,11 @@ export class SyncHub {
         if (event.change === "aclChanged" || event.change === "moved") {
             await this.revalidateSubtree(event.containerId);
         }
+    }
+
+    /** Tells the other instances that a document settled here. See {@link onDocumentSettled}. */
+    publishDocumentSettled(containerId: string, kind: DocKind): void {
+        this.bus.publish(topics.document, { containerId, kind });
     }
 
     /**

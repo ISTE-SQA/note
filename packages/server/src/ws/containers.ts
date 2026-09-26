@@ -255,18 +255,9 @@ export class ContainerPush {
              */
             this.feed.forgetCopySets();
         }
-        const connections = this.registry.all();
-        if (connections.length === 0) {
+        const byUser = this.connectionsByUser();
+        if (byUser.size === 0) {
             return;
-        }
-        const byUser = new Map<string, Connection[]>();
-        for (const connection of connections) {
-            const list = byUser.get(connection.principal.userId);
-            if (list) {
-                list.push(connection);
-            } else {
-                byUser.set(connection.principal.userId, [connection]);
-            }
         }
 
         /*
@@ -332,7 +323,57 @@ export class ContainerPush {
         }
     }
 
+    /**
+     * A document went quiet after a change: tell everyone who may read it (ADR 0219).
+     *
+     * The live half of the feed's `documents`, which until now only a catch-up carried. A socket
+     * subscribed to the document already has the update itself; what nobody had was the fact, so a
+     * view drawing the **text** of something it was not subscribed to — a transcript's message bodies,
+     * a mailbox's previews, a wiki page beside its category — had no event to re-read on, and asked
+     * the server a second time behind every answer instead, or polled.
+     *
+     * Called on the document's **settle** (400 ms after its last update, once per burst, and only on
+     * the instance that accepted the update), so typing costs one frame per pause rather than one per
+     * keystroke. The row rides along, with this reader's permission, because it is already in hand
+     * from the permission check and it is what tells a receiver where the container is.
+     */
+    async announceDocument(containerId: string, kind: "content" | "tree"): Promise<void> {
+        const byUser = this.connectionsByUser();
+        for (const [userId, sockets] of byUser) {
+            let row: Container;
+            try {
+                row = await this.containers.get(userId, containerId);
+            } catch {
+                // Not readable by this account, or gone: it is told nothing, not even the id.
+                continue;
+            }
+            const frame = this.frame({
+                rows: [row],
+                documents: [{ containerId, kind }],
+                watermark: 0,
+                complete: true,
+                live: true
+            });
+            for (const socket of sockets) {
+                socket.sendRaw(frame);
+            }
+        }
+    }
+
     // --- internals --------------------------------------------------------------------------------
+
+    private connectionsByUser(): Map<string, Connection[]> {
+        const byUser = new Map<string, Connection[]>();
+        for (const connection of this.registry.all()) {
+            const list = byUser.get(connection.principal.userId);
+            if (list) {
+                list.push(connection);
+            } else {
+                byUser.set(connection.principal.userId, [connection]);
+            }
+        }
+        return byUser;
+    }
 
     /** Everything this reader can read, from the ACL-scoped scan (ADR 0136). */
     private async pushEverything(connection: Connection, userId: string): Promise<number> {

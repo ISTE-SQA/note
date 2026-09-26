@@ -618,6 +618,24 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         }
     });
     /**
+     * A content document went quiet: everyone who may read it is told, live (ADR 0219).
+     *
+     * After the text projection is forgotten above, so a reader that re-reads `/text` on hearing this
+     * is composed a fresh one. Content only — a tree document's settle is mirrored into the columns
+     * below, and those changes are announced as rows.
+     */
+    const stopAnnouncingDocuments = crdt.onSettled(async ({ containerId, kind }) => {
+        if (kind !== "content") {
+            return;
+        }
+        sync.publishDocumentSettled(containerId, kind);
+        try {
+            await containerPush.announceDocument(containerId, kind);
+        } catch (error) {
+            server.log.error({ err: error, containerId }, "failed to announce a settled document");
+        }
+    });
+    /**
      * A tree document that has gone quiet: whatever a peer moved, trashed or restored in it is written
      * into the columns here, and only here. The server's own structural changes have already written
      * both, so this finds nothing to do for them — which is what makes it safe to run on every settle
@@ -701,6 +719,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // The promise is handed back rather than dropped: the hub awaits it and sends its nudge behind
     // the row (ADR 0148), and it owns the failure.
     sync.onContainerChanged = (event) => containerPush.announce(event);
+    // And a document that settled on another instance (ADR 0219).
+    sync.onDocumentSettled = (containerId, kind) => containerPush.announceDocument(containerId, kind);
 
     server.get(
         "/api/health",
@@ -800,6 +820,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             stopProjection();
             stopIndexing();
             stopForgetting();
+            stopAnnouncingDocuments();
             stopWorkflowTick();
             stopAgentTick();
             stopSyncingTriggers();

@@ -397,6 +397,53 @@ describe("containers pushed over the socket", () => {
         }
     });
 
+    it("tells a reader that a document's content changed, without it subscribing (ADR 0219)", async () => {
+        /*
+         * The live half of the feed's `documents`. A service writing a mail body or a chat message
+         * reached only the sockets subscribed to that document, so a view drawing the *text* of
+         * containers it had not opened had no event to re-read on — and asked the server twice for
+         * everything, or polled. The settle is what announces it: once per burst, 400 ms after the
+         * last update.
+         */
+        const reader = await connect(owner.token);
+        const stranger = await connect(other.token);
+        try {
+            await copied(reader);
+            await copied(stranger);
+            const page = await containers.create(owner.id, {
+                type: "document",
+                parentId: rootId,
+                title: "written by somebody else",
+                icon: null,
+                config: null
+            });
+            await app.server.contentWriter.write(owner.id, page.id, "document", "Some new words.", "replace");
+
+            await reader.waitFor(
+                (batches) =>
+                    batches.some((batch) =>
+                        batch.documents.some((doc) => doc.containerId === page.id && doc.kind === "content")
+                    ),
+                "the document to be announced"
+            );
+            const announced = reader.batches.find((batch) =>
+                batch.documents.some((doc) => doc.containerId === page.id)
+            )!;
+            expect(announced.live).toBe(true);
+            // The row rides along, so a receiver knows where the container is.
+            expect(announced.rows.map((row) => row.id)).toEqual([page.id]);
+
+            // Given the same time, a reader who may not see it is told nothing, not even the id.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(stranger.batches.some((batch) => batch.documents.some((doc) => doc.containerId === page.id))).toBe(
+                false
+            );
+        } finally {
+            reader.close();
+            stranger.close();
+        }
+    });
+
     it("sends the row before the nudge about it", async () => {
         /*
          * **The nudge must not overtake the row it is about** (ADR 0148).

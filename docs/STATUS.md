@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-26 — the launch reads are pushed too; no blank window behind a stuck refresh (ADR 0220).**
+
+- **Plugin registry, container types, saved workspaces and shares are asked once.** The server sends
+  `notify/readChanged` for workspace writes and per-user plugin settings (coalesced 1 s per person);
+  the desktop gateway revalidates all four on every welcome (four `304`s when nothing moved) and
+  refreshes one into the copy before passing on the frame that names it. `lib/copy-first.ts` is gone.
+  E2E: `e2e-offline/launch-reads.spec.ts` (fails with the server push removed); all 27 offline specs
+  pass.
+- **Measured, warm reload through the harness proxy:** 12–13 requests to the server before, 6–8
+  after, none of them launch reads and **none of them plugin files**. Plugin code already came from
+  the copy (ADRs 0105/0131/0152); the new-version check is the registry version on the welcome. A
+  measurement taken while the dev stack rebuilds plugins (any `@note/protocol` edit rebuilds all
+  15), or before the first copy completes, shows hundreds of plugin files — wait for
+  `pluginCopy.progress().state === "complete"`. Script: `.measure/upstream.mts` (needs the proxy
+  log line re-added to `e2e-offline/harness.ts`; not committed).
+- **The early session no longer queues behind a refresh in flight** (`LocalOrigin.proxy`). A reload
+  on a network that hangs was a 5–10 s blank window; the new unit test shows 9.9 s without the fix.
+- Not done: a workspace deleted elsewhere still leaves the rail only at the next launch (`adopt`
+  cannot tell a server group from a window's unsaved one). Desktop half needs a desktop release.
+- The `convergence-random` seed 3 flake was the test reading its snapshot before the socket closed
+  (fixed in 43289f7cf); not a product bug.
+
 **2026-09-26 — a read is answered once, and changes are pushed (ADR 0219).**
 
 - **The server announces a settled content document** to every reader who may see it (a live
@@ -12,8 +34,7 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 - **The shell asks once**: no `refreshLevel`/`refreshRoots`/`refreshRows`, no `onUpdate` in the plugin
   API, identical concurrent reads shared. Content changes reach plugins as `onChanged` with
   `change: "content"`; RocketChat's body polling is gone (a timer remains for failed reads only).
-- **The launch reads** (plugin registry, types, workspaces, shares) are still copy-first-then-server:
-  nothing pushes their changes. Next step if they matter.
+- **The launch reads** were left copy-first-then-server here; done since in ADR 0220 (above).
 - The desktop half reaches installed apps only with a desktop release (ADR 0101); the server and
   shell halves with the next deploy. An old app with the new shell is correct, just not early.
 

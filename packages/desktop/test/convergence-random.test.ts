@@ -436,7 +436,17 @@ async function structuralWalk(seed: number, steps: number): Promise<void> {
                  * document through `open()` and committed on it, which `LocalDocuments` never heard
                  * about — so the change was not logged, was not counted as unsaved, and `flush()` on
                  * a clean quit skipped it too. A move made on a train did not survive closing the lid.
+                 *
+                 * "Nothing can arrive" holds only once this machine has **seen** its socket close.
+                 * A server stopped a moment after fanning out the other machine's change leaves that
+                 * frame in this machine's receive buffer, and it is folded in during the quit's own
+                 * awaits — so the relaunch correctly knew more than a `before` read too early, one
+                 * run in three, depending on the reconnect jitter. `ws` delivers every message ahead
+                 * of `close`, so after this wait the tree holds everything it will ever get.
                  */
+                if (!running) {
+                    await until(() => !app.gateway.online, `seed ${seed}: a machine to notice the server went`);
+                }
                 const before = running ? undefined : shape(app.documents.open(rootId, "tree"), created);
                 if (next() < 0.5) {
                     await app.quit();

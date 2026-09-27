@@ -450,6 +450,32 @@ describe("mirroring a mailbox", () => {
         expect(asked).toEqual([undefined, undefined, 2]);
     });
 
+    it("starts again when the rebuilt mailbox was still empty when it was first seen", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, asked, state } = fakeProvider([message(1, "One"), message(2, "Two"), message(3, "Three")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        // A restarted GreenMail: new validity and nothing in it yet. The pass that notices has no
+        // mail to move the mark with, so the old one — uid 3 of a mailbox that no longer exists — has
+        // to go with the validity, or everything below it in the new numbering is never read.
+        state.uidValidity = 2;
+        state.messages = [];
+        await mirror.syncAccount(account.id);
+        state.messages = [
+            message(1, "Four", { messageId: "<four@note.test>" }),
+            message(2, "Five", { messageId: "<five@note.test>" })
+        ];
+        await mirror.syncAccount(account.id);
+
+        expect(asked).toEqual([undefined, undefined, undefined]);
+        const subjects = ofType(platform, "mail-message")
+            .map((container) => container.title)
+            .sort();
+        expect(subjects).toEqual(["Five", "Four", "One", "Three", "Two"]);
+    });
+
     it("stores an attachment once, and finishes one a failed pass left behind", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

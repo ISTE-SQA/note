@@ -999,8 +999,13 @@ export class MailMirror {
             // "nothing older here" mark was a statement about different mail, and the flag modseq
             // belongs to a mailbox that has gone. All three are dropped here, in the one place that
             // detects a rebuild, so nothing downstream has to detect it a second time.
+            //
+            // The high-water mark too. It used to be left for the end of this pass to overwrite, which
+            // only happens when the pass files something: a mailbox rebuilt *empty* — a restarted
+            // GreenMail, a server restored before its mail — kept the old mark under the new validity,
+            // and every message below it in the new numbering was never read.
             const kept = { ...configOf(folder) };
-            for (const key of ["oldestUid", "historyComplete", "gapsChecked", "flagModseq", "flagDigest"]) {
+            for (const key of ["lastUid", "oldestUid", "historyComplete", "gapsChecked", "flagModseq", "flagDigest"]) {
                 delete kept[key];
             }
             await this.deps.client.updateContainer(folder.id, {

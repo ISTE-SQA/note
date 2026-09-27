@@ -2,7 +2,7 @@
 import Composer from "../components/Composer.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
-import { readPeople } from "../lib/people";
+import { knownParts, knownPeople, readPeople, rememberParts, samePeople } from "../lib/people";
 import MessageRow from "../components/MessageRow.vue";
 import DiscussionList from "../components/DiscussionList.vue";
 import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
@@ -288,6 +288,7 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
         siblings.value = pages.flat().filter((entry) => entry.type === "rocketchat-channel");
 
         peopleFolder.value = folder?.id ?? "";
+        rememberParts(owner.id, isDiscussion, { peopleFolder: peopleFolder.value, siblings: siblings.value });
         await loadPeople();
     } catch {
         // A face without a dot is the same face. Nothing here is worth failing a conversation for.
@@ -311,12 +312,31 @@ async function loadPeople(): Promise<void> {
     }
     try {
         const found = await readPeople(props.ctx.containers, folderId);
-        if (peopleFolder.value === folderId) {
+        // The same answer is not a change: replacing the map redraws every message in the window.
+        if (peopleFolder.value === folderId && !samePeople(people.value, found)) {
             people.value = found;
         }
     } catch {
         // A face without a dot is the same face.
     }
+}
+
+/**
+ * The people and the rooms beside this one as they were last read on this server, so the first drawing
+ * of the transcript already has its dots and its header; `loadServerParts` reads them again behind it.
+ * Only for a conversation that has none yet — a reload of this one already has the fresher answer.
+ */
+function seedServerParts(owner: Container | undefined, container: Container): void {
+    if (!owner || peopleFolder.value) {
+        return;
+    }
+    const known = knownParts(owner.id, Boolean(readRoom(container).parentRoomId));
+    if (!known) {
+        return;
+    }
+    siblings.value = known.siblings;
+    peopleFolder.value = known.peopleFolder;
+    people.value = knownPeople(known.peopleFolder) ?? people.value;
 }
 
 /** A burst of status changes — a pass refreshing everybody — is one re-read of the people. */
@@ -1332,6 +1352,10 @@ function inSight(): Stored[] {
  */
 async function load(): Promise<void> {
     failure.value = "";
+    // Asked for alongside the room's own row rather than after it: the page needs only the id, and
+    // the two reads are the start of everything the reader is waiting to see.
+    const reading = readPage({});
+    reading.catch(() => undefined);
     try {
         const container = await props.ctx.containers.get(roomId.value);
         reachedStart.value = readRoom(container).reachedStart;
@@ -1343,7 +1367,7 @@ async function load(): Promise<void> {
         // a slow connection was the whole of "the chat loads forever". What changes afterwards
         // arrives as changes, below.
         const [page, owner] = await Promise.all([
-            readPage({}),
+            reading,
             findServer(container).catch((error: unknown) => {
                 props.ctx.log.debug("could not find the server above a room", { error: String(error) });
                 return undefined;
@@ -1353,6 +1377,7 @@ async function load(): Promise<void> {
 
         room.value = container;
         server.value = owner;
+        seedServerParts(owner, container);
         messages.value = page.rows;
         atNewest.value = true;
         // A newest page with nothing above it is the whole room, whatever the room's row says about

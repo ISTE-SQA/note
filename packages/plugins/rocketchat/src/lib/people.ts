@@ -1,4 +1,5 @@
 import { everyChild, type ContainerApi } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
 
 /** Somebody on the server, as the transcript needs them: their container, their dot, their name. */
 export interface Person {
@@ -44,7 +45,62 @@ async function walkPeople(containers: ContainerApi, folderId: string): Promise<M
             });
         }
     }
+    known.set(folderId, found);
     return found;
+}
+
+/**
+ * **What was last read of each folder**, to draw with while it is read again.
+ *
+ * The rail keeps one conversation on screen and replaces it on every click, and each new one used to
+ * start with no people at all: fifty faces without a dot, then — two listings and a walk later — the
+ * whole transcript drawn a second time to add them. The folder does not change because a different
+ * room was picked, so the last answer is the right first answer, and the read that follows it only
+ * redraws anything if a status actually moved ({@link samePeople}).
+ */
+const known = new Map<string, Map<string, Person>>();
+
+export function knownPeople(folderId: string): Map<string, Person> | undefined {
+    return known.get(folderId);
+}
+
+/** Whether two readings of a folder would draw the same dots and names. */
+export function samePeople(left: ReadonlyMap<string, Person>, right: ReadonlyMap<string, Person>): boolean {
+    if (left.size !== right.size) {
+        return false;
+    }
+    for (const [handle, person] of left) {
+        const other = right.get(handle);
+        if (
+            !other ||
+            other.containerId !== person.containerId ||
+            other.status !== person.status ||
+            other.name !== person.name
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * The rest of what a conversation reads off its server — where the people folder is, and the rooms
+ * beside this one — last time it was read, for the same reason as {@link knownPeople}. Keyed by what
+ * was asked as well as by server, because a discussion reads every section and a room reads one.
+ */
+export interface ServerParts {
+    peopleFolder: string;
+    siblings: Container[];
+}
+
+const parts = new Map<string, ServerParts>();
+
+export function knownParts(serverId: string, everySection: boolean): ServerParts | undefined {
+    return parts.get(`${serverId}:${everySection}`);
+}
+
+export function rememberParts(serverId: string, everySection: boolean, value: ServerParts): void {
+    parts.set(`${serverId}:${everySection}`, value);
 }
 
 /**

@@ -13,7 +13,7 @@ import { fullLabel, speakerName, timeLabel, type MessageInfo } from "../lib/conf
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CircleAlert, Clock, Loader2 } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, useTemplateRef } from "vue";
 
 /**
  * One message, drawn the way a chat client draws one: a face, a name, a handle, a time, the words,
@@ -119,6 +119,41 @@ const emit = defineEmits<{
 const busy = ref("");
 /** Whether the reaction palette is open. One message at a time, by construction. */
 const picking = ref(false);
+
+/**
+ * Whether the hover bar has been built — **the first time it could be seen**, not with the row.
+ *
+ * The bar is a popover, its trigger, the palette and four buttons: seven components per message,
+ * every one of them invisible until a pointer is over that row. A room opens fifty rows at once, so
+ * building every bar up front was three hundred and fifty components mounted in the frame the reader
+ * is waiting on, for the one or two rows anybody will hover. It is built on the way in instead — a
+ * pointer entering the row, or focus arriving in it — which is before `group-hover` can show it.
+ *
+ * Tabbing forward into a row used to land on the bar, which comes first in it. Focus arriving from
+ * before the row is therefore handed to the bar once it exists, so the order a keyboard walks is the
+ * one it always was.
+ */
+const barBuilt = ref(false);
+const bar = useTemplateRef<HTMLElement>("bar");
+
+function buildBar(event: PointerEvent | FocusEvent): void {
+    if (barBuilt.value) {
+        return;
+    }
+    barBuilt.value = true;
+    if (!(event instanceof FocusEvent)) {
+        return;
+    }
+    const row = event.currentTarget as HTMLElement;
+    const came = event.relatedTarget;
+    if (
+        came instanceof Node &&
+        !row.contains(came) &&
+        came.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING
+    ) {
+        void nextTick(() => bar.value?.querySelector<HTMLElement>("button")?.focus());
+    }
+}
 
 /** What this account has already reacted with, so the palette can show those as pressed. */
 const reacted = computed(() =>
@@ -414,6 +449,8 @@ const GLYPH = "size-[15px]";
         @pointermove="onPointerMove"
         @pointerup="endPress"
         @pointercancel="endPress"
+        @pointerenter="buildBar"
+        @focusin="buildBar"
     >
         <!--
             What can be done to this message, where RocketChat's own client puts it: riding the top
@@ -429,7 +466,8 @@ const GLYPH = "size-[15px]";
             press on the empty corner it covers went to its buttons instead of the message.
         -->
         <div
-            v-if="!pending"
+            v-if="!pending && barBuilt"
+            ref="bar"
             class="pointer-events-none absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
             :class="menuOpen && 'invisible'"
             data-slot="message-actions"

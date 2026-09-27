@@ -121,6 +121,35 @@ export function readRoom(container: Container): RoomInfo {
 }
 
 /**
+ * A date formatter for these options in the reader's locale, made once.
+ *
+ * `toLocaleTimeString(undefined, options)` builds a new `Intl.DateTimeFormat` on every call, and that
+ * is most of what a call costs. A transcript asks for four labels per message, so opening a room of
+ * fifty spent tens of milliseconds of the first paint making the same four formatters two hundred
+ * times. The output is the same: these are the formatters those methods make.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
+    const key = JSON.stringify(options);
+    let formatter = formatters.get(key);
+    if (!formatter) {
+        formatter = new Intl.DateTimeFormat(undefined, options);
+        formatters.set(key, formatter);
+    }
+    return formatter.format(date);
+}
+
+/** What `toLocaleString()` with no options shows: the date and the clock, with seconds. */
+const EVERYTHING: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric"
+};
+
+/**
  * When a message was sent, in the room a quote or a search hit has for it: the clock for today, and
  * the date with the clock otherwise — never the seconds. The full stamp is its tooltip.
  */
@@ -132,10 +161,10 @@ export function stampLabel(iso: string): string {
     if (date.toDateString() === new Date().toDateString()) {
         return timeLabel(iso);
     }
-    return date.toLocaleString(undefined, {
+    return formatted(date, {
         day: "numeric",
         month: "short",
-        year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+        ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
         hour: "2-digit",
         minute: "2-digit"
     });
@@ -178,13 +207,13 @@ export function timeLabel(iso: string): string {
     if (!iso || Number.isNaN(date.getTime())) {
         return "";
     }
-    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    return formatted(date, { hour: "2-digit", minute: "2-digit" });
 }
 
 /** The full stamp, for the `title` of a message: the reader asking "which Tuesday?" gets an answer. */
 export function fullLabel(iso: string): string {
     const date = new Date(iso);
-    return !iso || Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+    return !iso || Number.isNaN(date.getTime()) ? "" : formatted(date, EVERYTHING);
 }
 
 /**
@@ -209,7 +238,7 @@ export function dayLabel(iso: string): string {
     if (date.toDateString() === yesterday.toDateString()) {
         return "Yesterday";
     }
-    return date.toLocaleDateString(undefined, {
+    return formatted(date, {
         weekday: "long",
         day: "numeric",
         month: "long",
@@ -248,9 +277,9 @@ export function listLabel(iso: string): string {
     // Six days rather than seven: at seven, "Tuesday" is ambiguous between this week and last.
     const days = (Date.now() - date.getTime()) / 86_400_000;
     if (days < 6) {
-        return date.toLocaleDateString(undefined, { weekday: "short" });
+        return formatted(date, { weekday: "short" });
     }
-    return date.toLocaleDateString(undefined, {
+    return formatted(date, {
         day: "numeric",
         month: "numeric",
         ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "2-digit" })

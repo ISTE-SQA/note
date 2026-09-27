@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-28 — dependencies updated inside the two-day cooldown; Node 24.21 on the box.**
+
+- nvm's default is **v24.21.0 (npm 11.19)**, pinned; `engines.node` is `>=24.15.0` (jsdom 30's floor).
+  npm 11.19 is what makes `min-release-age` real — see the npm paragraph above.
+- Everything in range (`npm update`: loro-crdt 1.16.3, vite 8.3, zod 4.6, pdfjs 6.3, fastify 5.12.5, …),
+  the exact pins (electron 44.4.5, oxlint 1.85, oxfmt 0.70 — neither tool changed a file), and these
+  majors: `@fastify/rate-limit` 11.2 with `fastify-plugin` 6 (both key generators now `normalizeIP`,
+  GHSA-grpc-p53c-r64v), `@simplewebauthn` 14 (algorithms pinned to v13's `[-8, -7, -257]` so no
+  ML-DSA passkey is registered while Node calls it experimental), imapflow 2 (and a real bug: an
+  unparseable `Date` header dropped the rest of a folder's search hits), fractional-indexing 4 (keys
+  unchanged for how we call it — `container-model/test/sort-key.test.ts` pins them), vue-router 5,
+  `@electron/asar` 4, vitest 5, jsdom 30.
+- **Held, with the reason:** bullmq 6 (drops its bundled ioredis — the render-service image has none —
+  moves the server to ioredis 6's RESP3, which bullmq does not test, and a v5/v6 mix on shared queues
+  during a rollout is unverified); undici 8 (HTTP/2 on by default in the desktop's connector — needs
+  `allowH2: false` in `tls/verify.ts` and a `test:desktop` + `test:offline` run); `@vueuse/core` 15
+  (reka-ui pins ^14, so every bundle would carry two); excalidraw stays on the `0.18.0-c0ad61c` commit
+  build (0.18.1 is older); TypeScript 7, React 19, the hylimo packages and `@types/node` 26 are
+  deliberate lines, not updates.
+- Verified: build, typecheck, lint, format, `deps:audit`, and the whole vitest run (334 files, 4,084
+  tests). Not run: `test:e2e`, `test:desktop`, `test:offline`.
+- **Flaky, and older than this:** `projection.integration.test.ts` "takes a heading's node out…"
+  fails about one run in three on 1.14.1 and on 1.16.3 alike — its closing `reconcile(rootId)` covers
+  the shared root, including other tests' containers still settling. `accounts.integration.test.ts`
+  compared two snapshot exports byte for byte, which depends on whether the settle hook has opened the
+  tree roots in between; it now compares version and text.
+
 **2026-09-27 — the API's event loop, and what it is given (not deployed yet).**
 
 - **The server is one Node event loop**, and nothing CPU-bound was off it. `worker_threads` appeared

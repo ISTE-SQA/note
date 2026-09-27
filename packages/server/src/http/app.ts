@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import { registerTransport } from "./transport.js";
 import { LogController, fastify, type FastifyInstance, type FastifyRequest } from "fastify";
@@ -341,10 +341,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         // address half does not move.
         //
         // The class goes on the end, which is what makes the two budgets two buckets.
+        //
+        // The address is normalised — an IPv6 address to its /64, an IPv4-mapped one to the IPv4 —
+        // because a client holds a whole /64 and could otherwise rotate through it for a fresh bucket
+        // per request (GHSA-grpc-p53c-r64v, which `normalizeIP` in @fastify/rate-limit 11.2 exists to
+        // close; a custom key generator does not get it unless it asks).
         keyGenerator: (request) => {
             const header = request.headers.authorization;
             const credential = header?.startsWith("Bearer ") ? createHash("sha256").update(header).digest("hex") : "";
-            const caller = credential ? `${request.ip}:${credential}` : request.ip;
+            const address = normalizeIP(request.ip);
+            const caller = credential ? `${address}:${credential}` : address;
             return `${caller}:${reads(request) ? "read" : "write"}`;
         },
         // The probes are how the orchestrator decides whether to restart this process. Rate-limiting

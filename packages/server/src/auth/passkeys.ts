@@ -103,6 +103,7 @@ export class PasskeyService {
             userDisplayName: user.displayName,
             userID: new TextEncoder().encode(user.id),
             attestationType: "none",
+            supportedAlgorithmIDs: passkeyAlgorithms,
             excludeCredentials: existing.map((row) => ({
                 id: row.credentialId,
                 transports: row.transports as never
@@ -138,6 +139,7 @@ export class PasskeyService {
                 expectedChallenge: expected,
                 expectedOrigin: this.origin,
                 expectedRPID: this.rpId,
+                supportedAlgorithmIDs: passkeyAlgorithms,
                 // The authenticator may legitimately not verify the person — a security key with no
                 // PIN is still a valid second way in, and `residentKey: "preferred"` invited it.
                 requireUserVerification: false
@@ -393,3 +395,15 @@ function supportOf(url: URL): PasskeySupport {
         reason: `Passkeys need an https address. This instance is served from ${url.origin}.`
     };
 }
+
+/**
+ * The key types a passkey may be registered with: EdDSA, ES256, RS256 — what @simplewebauthn 13
+ * offered, stated rather than left to the default.
+ *
+ * Version 14 adds ML-DSA-44 at the front of its default whenever the runtime can verify it, and
+ * Node 24 says it can — behind an experimental flag. A passkey registered that way can only ever be
+ * checked by a server that still can, so a rollback, an older replica mid-rollout, or a Node that
+ * drops the experiment would lock its owner out. Every authenticator that offers ML-DSA offers one
+ * of these as well. Widen this deliberately, once the algorithm is stable in the runtime.
+ */
+const passkeyAlgorithms = [-8, -7, -257];

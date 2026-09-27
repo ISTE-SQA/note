@@ -548,7 +548,7 @@ export class ImapMailProvider implements MailProvider {
                         subject: envelope?.subject ?? "(no subject)",
                         from: sender?.name || sender?.address || "",
                         fromAddress: sender?.address ?? "",
-                        date: (envelope?.date ?? new Date(0)).toISOString()
+                        date: envelopeDate(envelope?.date)
                     });
                 }
             } catch (error) {
@@ -986,4 +986,16 @@ function roleOf(specialUse: string | undefined): MailFolderRole | undefined {
 /** The right-hand side of the account's own address, for a `Message-ID` that looks like it belongs. */
 function domainOf(address: string): string {
     return address.split("@")[1]?.trim() || "note.local";
+}
+
+/**
+ * A search hit's date as ISO text, whatever imapflow made of the header.
+ *
+ * imapflow hands back the header's raw string when it cannot parse it — its types have said so since
+ * 2.0 — and calling `toISOString` on that threw inside the loop, which the `catch` around it turned
+ * into the rest of the folder's hits quietly disappearing because one message had a malformed `Date`.
+ */
+function envelopeDate(date: Date | string | undefined): string {
+    const parsed = typeof date === "string" ? new Date(date) : date;
+    return parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : new Date(0).toISOString();
 }

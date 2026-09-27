@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "engines": {
-        "node": ">=24",
+        "node": ">=24.15.0",
         "npm": ">=11.10.0"
     },
     "workspaces": [
@@ -73,11 +73,11 @@
         "@playwright/test": "^1.62.1",
         "@types/node": "^25.3.1",
         "@vitejs/plugin-vue": "^6.0.8",
-        "jsdom": "^29.1.1",
-        "oxfmt": "0.67.0",
-        "oxlint": "1.82.0",
+        "jsdom": "^30.1.1",
+        "oxfmt": "0.70.0",
+        "oxlint": "1.85.0",
         "prettier": "^3.8.1",
         "typescript": "^5.9.3",
-        "vitest": "^4.1.10"
+        "vitest": "^5.0.2"
     }
 }

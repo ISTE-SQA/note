@@ -31,6 +31,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { normalizeIP } from "@fastify/rate-limit";
 import { unauthorized } from "../http/errors.js";
 import {
     downloadCookieName,
@@ -80,9 +81,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                     // signs one account in far more often than a person would.
                     max: app.config.LOGIN_RATE_LIMIT,
                     timeWindow: "1 minute",
+                    // The address normalised as the global limit's is (`http/app.ts`), so rotating
+                    // through an IPv6 /64 is not a fresh set of guesses per address.
                     keyGenerator: (request: { ip: string; body?: unknown }) => {
                         const email = (request.body as { email?: string } | undefined)?.email ?? "";
-                        return `${request.ip}:${email.toLowerCase()}`;
+                        return `${normalizeIP(request.ip)}:${email.toLowerCase()}`;
                     }
                 }
             },

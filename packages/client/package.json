@@ -18,7 +18,7 @@
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",
-        "@simplewebauthn/browser": "^13.3.0",
+        "@simplewebauthn/browser": "^14.0.0",
         "@tailwindcss/vite": "^4.3.3",
         "@types/node": "^25.3.1",
         "@vitejs/plugin-vue": "^6.0.8",
@@ -31,7 +31,7 @@
         "uqr": "^0.1.3",
         "vite": "^8.2.1",
         "vue": "^3.5.41",
-        "vue-router": "^4.6.4",
+        "vue-router": "^5.3.1",
         "vue-sonner": "^2.0.9",
         "vue-tsc": "^3.3.9"
     }

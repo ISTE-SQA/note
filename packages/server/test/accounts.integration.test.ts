@@ -725,7 +725,20 @@ describe("content written by a service", () => {
             headers: auth(owner.token)
         });
         const found = body.items.find((item) => item.id === mine)!;
-        expect(found.snapshot).toBe(alone.json().snapshot);
+        /*
+         * The same document, not the same bytes. Both routes export the one in memory, and its
+         * encoding moves when anything reads it: the settle hook, 400 ms after the write, opens the
+         * tree roots, and an export after that carries three empty maps an export before it does not.
+         * Whether the settle lands between these two requests is timing, so bytes made this flaky;
+         * the version and the text are what the copy relies on.
+         */
+        const decoded = (snapshot: string) => {
+            const doc = new LoroDoc();
+            doc.import(Buffer.from(snapshot, "base64"));
+            return { version: doc.oplogVersion().toJSON(), text: doc.getText("content").toString() };
+        };
+        expect(decoded(found.snapshot)).toEqual(decoded(alone.json().snapshot));
+        expect(decoded(found.snapshot).text).toBe("some words");
 
         const stranger_ = await app.server.inject({
             method: "GET",

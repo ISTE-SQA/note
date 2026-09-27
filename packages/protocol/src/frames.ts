@@ -64,7 +64,17 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
         /** What the platform would have served these bytes as, which is not always what was uploaded. */
         contentType: z.string(),
         /** True on the final piece, and only there. Nothing is written until it arrives. */
-        last: z.boolean()
+        last: z.boolean(),
+        /**
+         * What these bytes are, when the asker said it could take them as stored (`blobFetch.encodings`).
+         *
+         * `zstd`: the object in the bucket as it is — a zstd frame of the file, compressed once, by the
+         * server's sweep, and not again by every machine that copies it. `identity`: the file itself,
+         * and the server has already found it not worth compressing, so the copy need not try either.
+         * Absent: the file itself and nobody has decided — which is also all an older server ever says,
+         * so a receiver treats absence exactly as it always did and compresses for itself.
+         */
+        encoding: z.enum(["identity", "zstd"]).optional()
     })
 ]);
 

@@ -1,3 +1,4 @@
+import { worthAttempting } from "@note/compression";
 import { encodeBinaryFrame, type Blob, type SyncBlobFetch, type SyncBlobs } from "@note/protocol";
 import type { BlobService } from "../blobs/service.js";
 import type { Logger } from "../logger.js";
@@ -199,7 +200,8 @@ export class BlobPush {
             if (connection.socket.readyState !== connection.socket.OPEN) {
                 return;
             }
-            if (!(await this.serveOne(connection, item.blobId, item.containerId, quiet))) {
+            const stored = request.encodings?.includes("zstd") ?? false;
+            if (!(await this.serveOne(connection, item.blobId, item.containerId, quiet, stored))) {
                 return;
             }
         }
@@ -210,7 +212,8 @@ export class BlobPush {
         connection: Connection,
         blobId: string,
         containerId: string,
-        quiet: Quiet
+        quiet: Quiet,
+        stored: boolean
     ): Promise<boolean> {
         const actor = connection.principal.userId;
         let opened: Awaited<ReturnType<BlobService["openContent"]>> | undefined;
@@ -226,7 +229,11 @@ export class BlobPush {
              * server refuses to answer `text/html` for would be that hole reopened on this side of the
              * network.
              */
-            opened = await this.blobs.openContent(actor, blobId, containerId, { download: false });
+            //
+            // `stored` when the asker keeps compressed bytes: then a file the sweep has compressed goes
+            // out as the frame it is in the bucket — no decompression here, no compression there, and
+            // fewer bytes on the wire in between.
+            opened = await this.blobs.openContent(actor, blobId, containerId, { download: false, stored });
         } catch {
             // Not readable through that container, or gone. The asker is told so it can stop waiting.
             connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
@@ -237,9 +244,11 @@ export class BlobPush {
             // Unreachable — nothing above asks conditionally — and here only so the type says so.
             return true;
         }
-        if (opened.contentLength !== undefined && opened.contentLength > largestPushedBytes) {
+        // The file's length, not what is on the wire: the ceiling is what the copy will keep, and it
+        // keeps files. A 100 MiB log that compressed to 10 MiB is still a 100 MiB file there.
+        if (opened.fileLength > largestPushedBytes) {
             opened.body.destroy();
-            this.log.info({ blobId, bytes: opened.contentLength }, "too big to push; left on HTTP");
+            this.log.info({ blobId, bytes: opened.fileLength }, "too big to push; left on HTTP");
             connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
             return true;
         }
@@ -253,13 +262,28 @@ export class BlobPush {
         let heldBytes = 0;
         let total = 0;
 
+        /*
+         * Not deflated by the socket when the bytes are compressed already — a zstd frame, or a JPEG —
+         * because permessage-deflate would spend this process's CPU on every piece to shrink nothing.
+         */
+        const compress = opened.encoding !== "zstd" && worthAttempting(opened.contentType);
+
         /** One frame, and then the peer's leave to send another. False means it has stopped reading. */
         const send = async (payload: Buffer, last: boolean): Promise<boolean> => {
             connection.sendBinary(
                 encodeBinaryFrame(
-                    { channel: "sync", type: "blob", blobId, containerId, contentType: opened.contentType, last },
+                    {
+                        channel: "sync",
+                        type: "blob",
+                        blobId,
+                        containerId,
+                        contentType: opened.contentType,
+                        last,
+                        ...(opened.encoding && { encoding: opened.encoding })
+                    },
                     payload
-                )
+                ),
+                { compress }
             );
             return acknowledged(connection, quiet, this.log, "blobs");
         };

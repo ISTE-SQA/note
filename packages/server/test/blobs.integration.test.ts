@@ -1,3 +1,4 @@
+import { decode } from "@note/compression";
 import type { Blob, UploadTicket } from "@note/protocol";
 import { eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
@@ -931,6 +932,52 @@ describe("compaction", () => {
         await app.server.jobs.idle();
 
         expect(await app.server.blobService.text(blob.id)).toContain(`Compacted ${prefix}`);
+    });
+
+    it("hands a copy that keeps compressed bytes the stored frame, and everybody else the file", async () => {
+        const bytes = compressible(`stored-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+
+        const read = async (stored: boolean) => {
+            const opened = await app.server.blobService.openContent(owner.id, blob.id, folderA, {
+                download: false,
+                stored
+            });
+            if (opened.status === 304) {
+                throw new Error("unexpected 304");
+            }
+            const chunks: Buffer[] = [];
+            for await (const chunk of opened.body) {
+                chunks.push(Buffer.from(chunk as Uint8Array));
+            }
+            return { opened, body: Buffer.concat(chunks) };
+        };
+
+        const kept = await read(true);
+        expect(kept.opened.encoding).toBe("zstd");
+        expect(kept.opened.fileLength).toBe(bytes.length);
+        expect(kept.body.length).toBeLessThan(bytes.length);
+        expect(decode(kept.body, "zstd").equals(Buffer.from(bytes))).toBe(true);
+
+        const plain = await read(false);
+        expect(plain.opened.encoding).toBeUndefined();
+        expect(plain.body.equals(Buffer.from(bytes))).toBe(true);
+    });
+
+    it("tells a copy a swept file is not worth compressing, so it does not try either", async () => {
+        const bytes = randomBytes(8192);
+        const blob = await upload(owner.token, folderA, bytes, "application/octet-stream");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+
+        const opened = await app.server.blobService.openContent(owner.id, blob.id, folderA, {
+            download: false,
+            stored: true
+        });
+        expect(opened.status).toBe(200);
+        expect(opened.status === 200 && opened.encoding).toBe("identity");
     });
 
     it("keeps the object it replaced until the grace period is up, then collects it", async () => {

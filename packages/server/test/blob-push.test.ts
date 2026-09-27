@@ -35,6 +35,8 @@ function blob(id: string, size = 5): Blob {
 function peer() {
     const json: Record<string, unknown>[] = [];
     const binary: Uint8Array[] = [];
+    /** Per binary frame, whether the socket was left to deflate it. */
+    const compressed: boolean[] = [];
     const pongs = new Set<(data: Buffer) => void>();
     const socket = {
         readyState: 1,
@@ -54,9 +56,12 @@ function peer() {
         socket,
         principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
         sendRaw: (message: unknown) => json.push(message as Record<string, unknown>),
-        sendBinary: (frame: Uint8Array) => binary.push(frame)
+        sendBinary: (frame: Uint8Array, options?: { compress?: boolean }) => {
+            binary.push(frame);
+            compressed.push(options?.compress !== false);
+        }
     } as unknown as Connection;
-    return { connection, json, binary };
+    return { connection, json, binary, compressed };
 }
 
 function service(overrides: Partial<BlobService>): BlobService {
@@ -70,7 +75,8 @@ function opened(bytes: Buffer, contentType = "image/png") {
         contentType,
         disposition: "inline",
         status: 200 as const,
-        contentLength: bytes.length
+        contentLength: bytes.length,
+        fileLength: bytes.length
     };
 }
 
@@ -197,6 +203,74 @@ describe("sending the bytes a copy asked for", () => {
         expect(Buffer.concat(frames.map((frame) => Buffer.from(frame.payload)))).toEqual(bytes);
     });
 
+    it("sends a compressed file as it is stored to a copy that asked for that, and plain to one that did not", async () => {
+        // Compressed once, by the server's sweep, and not again by every machine that copies it.
+        const asked: (boolean | undefined)[] = [];
+        const frameOf = Buffer.from("(a zstd frame)");
+        const push = new BlobPush(
+            service({
+                openContent: async (_actor, _id, _container, options) => {
+                    asked.push(options.stored);
+                    return options.stored
+                        ? { ...opened(frameOf, "application/pdf"), fileLength: 4096, encoding: "zstd" as const }
+                        : opened(Buffer.from("the plain file"), "application/pdf");
+                }
+            }),
+            log
+        );
+
+        const modern = peer();
+        await push.serve(modern.connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }],
+            encodings: ["zstd"]
+        });
+        const frame = decodeBinaryFrame(modern.binary[0]!)!;
+        expect(frame.header).toMatchObject({ type: "blob", encoding: "zstd", last: true });
+        expect(Buffer.from(frame.payload)).toEqual(frameOf);
+        // Not deflated a second time by the socket: it cannot shrink a zstd frame.
+        expect(modern.compressed).toEqual([false]);
+
+        // A core from before the field exists asks without it, and gets exactly what it always got.
+        const older = peer();
+        await push.serve(older.connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+        const plain = decodeBinaryFrame(older.binary[0]!)!;
+        expect(plain.header).not.toHaveProperty("encoding");
+        expect(Buffer.from(plain.payload).toString()).toBe("the plain file");
+        expect(older.compressed).toEqual([true]);
+        expect(asked).toEqual([true, false]);
+    });
+
+    it("leaves a PNG to the socket undeflated, since it is compressed already", async () => {
+        const { connection, compressed } = peer();
+        const push = new BlobPush(service({ openContent: async () => opened(Buffer.from("png")) }), log);
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+        expect(compressed).toEqual([false]);
+    });
+
+    it("measures the push ceiling against the file, not the compressed bytes on the wire", async () => {
+        const { connection, json, binary } = peer();
+        const small = { ...opened(Buffer.alloc(10)), fileLength: 200 * 1024 * 1024, encoding: "zstd" as const };
+        const push = new BlobPush(service({ openContent: async () => small }), log);
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }],
+            encodings: ["zstd"]
+        });
+        expect(binary).toEqual([]);
+        expect(json).toEqual([{ channel: "sync", type: "blobMissing", blobId, containerId: container }]);
+    });
+
     it("says the bytes are not coming when the guard refuses them", async () => {
         // Silence would be one slot of the asker's queue held for ever, and a copy that stops making
         // progress with nothing anywhere saying why.
@@ -222,7 +296,7 @@ describe("sending the bytes a copy asked for", () => {
 
     it("refuses a file too big to push, and says so rather than sending part of it", async () => {
         const { connection, json, binary } = peer();
-        const huge = { ...opened(Buffer.alloc(1)), contentLength: 200 * 1024 * 1024 };
+        const huge = { ...opened(Buffer.alloc(1)), contentLength: 200 * 1024 * 1024, fileLength: 200 * 1024 * 1024 };
         const push = new BlobPush(service({ openContent: async () => huge }), log);
 
         await push.serve(connection, {

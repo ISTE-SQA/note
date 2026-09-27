@@ -499,7 +499,7 @@ export class BlobService {
         actor: Actor,
         blobId: string,
         containerId: string,
-        options: { download: boolean; range?: string; ifNoneMatch?: string }
+        options: { download: boolean; range?: string; ifNoneMatch?: string; stored?: boolean }
     ): Promise<
         | {
               body: Readable;
@@ -509,6 +509,14 @@ export class BlobService {
               etag: string;
               contentLength?: number;
               contentRange?: string;
+              /** The file's own length, whatever `body` carries. */
+              fileLength: number;
+              /**
+               * Set only when `stored` was asked: `zstd` when `body` is the compressed object as it is
+               * in the bucket, `identity` when it is the file and the sweep has already decided it
+               * stays that way. Absent means the file, undecided. See `SyncBlobFetch.encodings`.
+               */
+              encoding?: StoredEncoding;
           }
         | { status: 304; etag: string }
     > {
@@ -555,15 +563,29 @@ export class BlobService {
         const contentType = renderable ? row.contentType : "application/octet-stream";
         const download = options.download || !renderable;
 
+        const common = { contentType, disposition: contentDisposition(filename, download), etag, fileLength: row.size };
+
+        // The object as the bucket holds it, for a caller that keeps it compressed (the desktop copy's
+        // file push). Never with a range: a window into a zstd frame is not a window into the file.
+        if (options.stored && !options.range && row.encoding === "zstd") {
+            const object = await this.storage.read(row.storageKey);
+            return {
+                ...common,
+                body: object.body,
+                status: 200,
+                encoding: "zstd",
+                ...(object.contentLength !== undefined && { contentLength: object.contentLength })
+            };
+        }
+
         const object = await this.openStored(row, options.range);
         return {
+            ...common,
             body: object.body,
-            contentType,
-            disposition: contentDisposition(filename, download),
             status: object.contentRange ? 206 : 200,
-            etag,
             ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
-            ...(object.contentRange !== undefined && { contentRange: object.contentRange })
+            ...(object.contentRange !== undefined && { contentRange: object.contentRange }),
+            ...(options.stored && row.encoding === "identity" && row.compactedAt && { encoding: "identity" as const })
         };
     }
 

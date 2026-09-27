@@ -267,7 +267,17 @@ export const syncBlobsSchema = z.object({
 export const syncBlobFetchSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("blobFetch"),
-    items: z.array(z.object({ blobId: idSchema, containerId: idSchema })).max(64)
+    items: z.array(z.object({ blobId: idSchema, containerId: idSchema })).max(64),
+    /**
+     * Stored encodings the asker can keep as they are — so a file the server has already compressed
+     * is sent compressed rather than decompressed here and compressed again there (ADR 0005). Optional
+     * in both directions: an older core never sends it and is sent plain bytes, and an older server
+     * strips it and sends plain bytes, which the asker then compresses itself.
+     */
+    encodings: z
+        .array(z.enum(["zstd"]))
+        .max(4)
+        .optional()
 });
 
 /**

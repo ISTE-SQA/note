@@ -49,7 +49,8 @@ export interface Connection {
     send(message: ServerMessage): void;
     /** Sends an already-serialised frame that the protocol union does not describe (relayed presence). */
     sendRaw(message: unknown): void;
-    sendBinary(frame: Uint8Array): void;
+    /** `compress: false` for bytes that are compressed already, which permessage-deflate cannot shrink. */
+    sendBinary(frame: Uint8Array, options?: { compress?: boolean }): void;
     close(code: number, reason: string): void;
 }
 
@@ -224,9 +225,9 @@ export async function registerWebSocketGateway(
                 socket.send(JSON.stringify(message));
             }
         };
-        const sendBinary = (frame: Uint8Array) => {
+        const sendBinary = (frame: Uint8Array, options: { compress?: boolean } = {}) => {
             if (socket.readyState === socket.OPEN && !overfull(socket, log, connection?.principal.userId)) {
-                socket.send(frame, { binary: true });
+                socket.send(frame, { binary: true, ...(options.compress === false && { compress: false }) });
             }
         };
 

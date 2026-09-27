@@ -2,6 +2,42 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-27 — cluster6 on `v1.0.22`, desktop 1.0.23 and Android 1.0.3.**
+
+- Deployed `image_tag = "v1.0.22"`: twelve images by digest, all thirteen Deployments rolled out,
+  the five `*-v1-0-22` jobs Completed, no pod outside Running/Succeeded, `/api/health` `ok`, the
+  ETag and the `304` round trip still answering. Shell build `5716452c8cf31175`.
+- **Desktop 1.0.23** and **Android 1.0.3**, both built from `f53f2e13` and published. The win-x64
+  feed says `sha512 7fF5e7kr…Fy7Q==`, `size 131265339`; the APK is `sha512 6ScTSPZi…1AQw==`,
+  `size 101234126`. Both were downloaded back through the public name and are byte-identical.
+  Both declare `nativeContract` 5 against a shell that needs 3, which is unchanged. The one-day
+  token is revoked.
+- **The APK upgrades 1.0.2 in place**, checked the same way as last time: the v2 signing block
+  parsed out of both, signer certificates equal at `sha256 3fd7b2b1…b8a6`, and Firebase
+  (`note-5b0c0`) compiled into the new one.
+- `scripts/check-in-docker.sh` passed after the fact — `typecheck` 186 s over the workspace, the
+  client and all fifteen plugins; `lint:check` 2.1 s; `format:check` 25.9 s. Not `--test`.
+
+**Two things that cost time and will again:**
+
+- **The cluster's OIDC token expires and Terraform cannot refresh it.** `kube_context` is fine now,
+  but the first plan died with `kubectl-oidc_login failed with exit code 1` on every namespace read.
+  The exec credential is `interactiveMode: IfAvailable`, and Terraform gives it no tty, so it cannot
+  do the browser flow — while `kubectl` on its own refreshes silently. **One `kubectl get pods`
+  before planning is the whole fix**, and is worth doing unconditionally: the failure arrives after
+  `data.external.image_digests` has already succeeded, so the registry half looks healthy and the
+  error reads like a cluster problem rather than an expired login.
+- **`packages/protocol/dist` goes stale on this workstation every time.** It was three weeks old
+  last session and two days old this one, because nothing here builds the workspace outside the
+  release containers — and `publish-desktop-release.mjs` imports `@note/protocol` from `dist`, so a
+  stale copy is what made `--platform android` fail as an unknown platform. Rebuild it with
+  `tsc -b packages/protocol` before publishing, or the flag disappears again.
+
+**Smaller, and only worth knowing once:** `publish-desktop-release.mjs` pairs every `--dir` with
+both release families, so publishing the desktop dir warns `Nothing in dist\desktop names 1.0.3`
+(the Android version) and vice versa. It is noise — the family that does not match contributes no
+artefact — but `--platform` silences it and makes the intent explicit.
+
 **2026-09-26 — the ADRs are consolidated: 219 records became 77, and a record is now kept current.**
 
 - **The rule changed.** A record states the decision as it stands; a change edits it and adds a

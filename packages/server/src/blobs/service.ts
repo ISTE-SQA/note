@@ -1,6 +1,6 @@
 import {
     decompressStream,
-    encode,
+    encodeAsync,
     parseRange,
     sliceStream,
     worthAttempting,
@@ -692,7 +692,7 @@ export class BlobService {
             existing?.status === "ready"
                 ? undefined
                 : this.config.BLOB_COMPACTION_ENABLED
-                  ? encode(Buffer.from(bytes), contentType)
+                  ? await encodeAsync(Buffer.from(bytes), contentType)
                   : { encoding: "identity" as const, bytes: Buffer.from(bytes) };
         if (written) {
             await this.storage.put(storageKey, written.bytes, contentType);
@@ -956,7 +956,7 @@ export class BlobService {
         }
 
         const plain = Buffer.from(await this.readAll(row));
-        const written = encode(plain, row.contentType);
+        const written = await encodeAsync(plain, row.contentType);
         if (written.encoding === "identity" || !worthKeeping(plain.byteLength, written.bytes.byteLength)) {
             await this.db.update(blobs).set(stamped).where(eq(blobs.id, row.id));
             return undefined;

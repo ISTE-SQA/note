@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
 import type { Logger } from "../logger.js";
 
 /**
@@ -17,6 +19,15 @@ import type { Logger } from "../logger.js";
  * Anything else is `unsupported`, which is a final answer rather than an error — a ZIP archive has no
  * text projection and never will, and retrying it every time the queue drains would be the bug.
  */
+
+/** How long a PDF parse may run before its thread is terminated. The same allowance OCR gets. */
+const pdfTimeoutMs = 120_000;
+/**
+ * The parse thread's heap ceiling. Past it the thread dies with `ERR_WORKER_OUT_OF_MEMORY` and the blob
+ * is recorded as `failed`, where on the main thread the same document would take the pod with it.
+ * Input is at most `EXTRACT_MAX_BYTES` (64 MiB) and an ordinary PDF of that size parses well inside it.
+ */
+const pdfHeapMb = 512;
 
 /** How long an OCR command may run before it is killed. Generous: a scanned page is slow. */
 const ocrTimeoutMs = 120_000;
@@ -49,44 +60,37 @@ export async function extractText(
 }
 
 /**
- * The legacy build is the one that runs outside a browser; the default entry point assumes DOM APIs
- * Node does not have. Imported lazily so a process that never meets a PDF never pays for loading it.
+ * Parses the PDF on a worker thread (`pdf-worker.ts`), one per file, so the API's event loop keeps
+ * answering while it runs and a hostile document meets a heap ceiling and a deadline rather than the
+ * whole process's memory and all the time in the world. A thread costs a few tens of milliseconds to
+ * start, which is nothing beside a parse on a queue nobody is waiting on.
  */
 async function extractPdf(bytes: Uint8Array): Promise<string> {
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const task = pdfjs.getDocument({
-        data: bytes,
-        // None of this is needed for text, and each one is a way for a document nobody has vetted to
-        // reach further than reading it should: no font faces, no system font lookups, no fetch for
-        // standard font data. `verbosity` silences pdfjs's own console writes, which would otherwise
-        // bypass the logger entirely.
-        disableFontFace: true,
-        useSystemFonts: false,
-        useWorkerFetch: false,
-        verbosity: 0
+    // `.ts` beside the source under tsx and vitest, `.js` in `dist` — whichever this module is.
+    const script = new URL(`./pdf-worker${extname(fileURLToPath(import.meta.url))}`, import.meta.url);
+    const worker = new Worker(script, {
+        // Copied, not transferred: the caller still owns its bytes.
+        workerData: bytes,
+        resourceLimits: { maxOldGenerationSizeMb: pdfHeapMb }
     });
     try {
-        const doc = await task.promise;
-        const pages: string[] = [];
-        for (let number = 1; number <= doc.numPages; number += 1) {
-            const page = await doc.getPage(number);
-            let text = "";
-            for (const item of (await page.getTextContent()).items) {
-                // The other kind of item is a marked-content boundary, which carries no glyphs.
-                if ("str" in item) {
-                    text += item.hasEOL ? `${item.str}\n` : item.str;
-                }
-            }
-            pages.push(text.trim());
-            page.cleanup();
-        }
-        return pages
-            .filter((page) => page.length > 0)
-            .join("\n\n")
-            .trim();
+        return await new Promise<string>((resolve, reject) => {
+            const deadline = setTimeout(() => reject(new Error("PDF text extraction timed out")), pdfTimeoutMs);
+            worker.once("message", (text: string) => {
+                clearTimeout(deadline);
+                resolve(text);
+            });
+            worker.once("error", (error) => {
+                clearTimeout(deadline);
+                reject(error);
+            });
+            worker.once("exit", (code) => {
+                clearTimeout(deadline);
+                reject(new Error(`PDF text extraction exited with code ${code} before answering`));
+            });
+        });
     } finally {
-        // Destroying the task tears down the worker with it; a leaked one would keep the process alive.
-        await task.destroy();
+        await worker.terminate();
     }
 }
 

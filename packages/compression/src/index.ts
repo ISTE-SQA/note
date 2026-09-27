@@ -1,8 +1,10 @@
 import { Transform } from "node:stream";
+import { promisify } from "node:util";
 import {
     constants,
     createZstdCompress,
     createZstdDecompress,
+    zstdCompress,
     zstdCompressSync,
     zstdDecompressSync,
     type ZstdOptions
@@ -39,7 +41,13 @@ import {
  * and 181 MiB/s decompressing, against gzip-6's 73.7% at 59 MiB/s and 156 MiB/s. Ratios within a
  * point of each other and roughly three times the speed, so there is no trade to make. Level 9 buys
  * another 4 points at a third of the speed, which is the wrong end for bytes on a path somebody is
- * waiting on. Node's zlib runs these on the threadpool, so neither process blocks its event loop.
+ * waiting on.
+ *
+ * **Which thread pays for it matters as much as how much.** {@link encode} is `zstdCompressSync`, which
+ * runs on the calling thread: measured on 2026-09-27, a 64 MiB file held the event loop for 320 ms on
+ * an unthrottled core, and a server pod with a fraction of a core stretches that several-fold. So the
+ * server — one event loop carrying every request and socket — uses {@link encodeAsync}, which runs the
+ * same compression on libuv's threadpool. The streaming forms below are off-thread already.
  *
  * Both runtimes have it: the server is Node ≥ 24 (`engines`), and Electron 44 embeds Node 24.20.
  */
@@ -195,7 +203,7 @@ export function worthKeeping(plainBytes: number, compressedBytes: number): boole
  * beside it, so a reader never has to guess and never has to sniff.
  */
 export function encode(plain: Buffer, contentType: string): { encoding: StoredEncoding; bytes: Buffer } {
-    if (plain.byteLength < minimumBytes || !worthAttempting(contentType)) {
+    if (!attempted(plain, contentType)) {
         return { encoding: "identity", bytes: plain };
     }
     let squeezed: Buffer;
@@ -206,6 +214,37 @@ export function encode(plain: Buffer, contentType: string): { encoding: StoredEn
         // fallback is the bytes themselves rather than an upload that fails.
         return { encoding: "identity", bytes: plain };
     }
+    return chosen(plain, squeezed);
+}
+
+/**
+ * {@link encode} on libuv's threadpool rather than the calling thread — the same decision, the same
+ * bytes, and an event loop that keeps answering while a large file is compressed.
+ */
+export async function encodeAsync(
+    plain: Buffer,
+    contentType: string
+): Promise<{ encoding: StoredEncoding; bytes: Buffer }> {
+    if (!attempted(plain, contentType)) {
+        return { encoding: "identity", bytes: plain };
+    }
+    let squeezed: Buffer;
+    try {
+        squeezed = await zstdCompressAsync(plain, zstdOptions);
+    } catch {
+        // As in `encode`.
+        return { encoding: "identity", bytes: plain };
+    }
+    return chosen(plain, squeezed);
+}
+
+const zstdCompressAsync = promisify(zstdCompress);
+
+function attempted(plain: Buffer, contentType: string): boolean {
+    return plain.byteLength >= minimumBytes && worthAttempting(contentType);
+}
+
+function chosen(plain: Buffer, squeezed: Buffer): { encoding: StoredEncoding; bytes: Buffer } {
     return worthKeeping(plain.byteLength, squeezed.byteLength)
         ? { encoding: "zstd", bytes: squeezed }
         : { encoding: "identity", bytes: plain };

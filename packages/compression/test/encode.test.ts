@@ -2,6 +2,7 @@ import {
     decode,
     decompressStream,
     encode,
+    encodeAsync,
     essentialType,
     minimumBytes,
     parseRange,
@@ -124,6 +125,26 @@ describe("encode", () => {
     it("decodes an identity blob without touching it", () => {
         const plain = randomBytes(64);
         expect(decode(plain, "identity")).toBe(plain);
+    });
+});
+
+describe("encodeAsync", () => {
+    it("makes the decision encode makes, and its frame decodes to the same file", async () => {
+        // The server uses this form and the desktop the other, and a file the two halves store
+        // differently is exactly the drift this module exists to prevent. Not byte for byte: the
+        // one-shot call writes the content size into the frame header and the threadpool one does
+        // not, so the frames differ by a few header bytes and decode identically.
+        for (const [plain, type] of [
+            [prose(64 * 1024), "text/plain"],
+            [randomBytes(64 * 1024), "application/octet-stream"],
+            [prose(64 * 1024), "image/png"],
+            [prose(minimumBytes - 1), "text/plain"]
+        ] as const) {
+            const sync = encode(plain, type);
+            const off = await encodeAsync(plain, type);
+            expect(off.encoding, type).toBe(sync.encoding);
+            expect(decode(off.bytes, off.encoding).equals(plain), type).toBe(true);
+        }
     });
 });
 

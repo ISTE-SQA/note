@@ -217,18 +217,28 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
         link.setAttribute("rel", "noreferrer noopener");
     }
 
-    /*
-     * The sender's stylesheets, carried into the body.
-     *
-     * Only the body's markup is handed on, and a newsletter's `<style>` is in its `<head>` — so every
-     * class-based rule a mail had was dropped: banners lost their colour, cards their background, and
-     * text meant for a dark banner came out white on the white page around it. A `<style>` is as valid
-     * at the top of the body as in the head, and these have already had their remote URLs removed above.
-     */
+    // The sender's stylesheets have already had their remote URLs removed above.
+    return { html: serialised(parsed), blocked };
+}
+
+/**
+ * A parsed mail back to markup: the body, with the sender's stylesheets carried into it.
+ *
+ * Only the body's markup is handed on, and a newsletter's `<style>` is in its `<head>` — so every
+ * class-based rule a mail had was dropped: banners lost their colour, cards their background, and text
+ * meant for a dark banner came out white on the white page around it. A `<style>` is as valid at the
+ * top of the body as in the head.
+ *
+ * **Every step that parses the markup again has to use this**, because the parser moves those styles
+ * straight back: a `<style>` before anything else in a document is a head element, wherever the string
+ * put it. Putting a mail's pictures back used to return `body.innerHTML`, and a mail with an inline
+ * logo — nearly every Outlook signature — lost its stylesheet the moment the logo arrived.
+ */
+export function serialised(parsed: Document): string {
     const headStyles = Array.from(parsed.head.querySelectorAll("style"))
         .map((style) => style.outerHTML)
         .join("");
-    return { html: headStyles + parsed.body.innerHTML, blocked };
+    return headStyles + parsed.body.innerHTML;
 }
 
 /**
@@ -249,7 +259,7 @@ export function withImages(html: string, images: Map<string, string>): string {
             image.removeAttribute("data-note-blocked-src");
         }
     }
-    return parsed.body.innerHTML;
+    return serialised(parsed);
 }
 
 /**
@@ -272,7 +282,7 @@ export function withInlineParts(html: string, parts: Map<string, string>): strin
             image.setAttribute("src", inline);
         }
     }
-    return parsed.body.innerHTML;
+    return serialised(parsed);
 }
 
 /** The `cid:` references a body makes, so the caller knows which parts it has to fetch. */

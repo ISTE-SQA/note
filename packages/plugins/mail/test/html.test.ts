@@ -6,7 +6,7 @@
 // Testing it against a real parser is the point — a hand-rolled string check would agree with a
 // hand-rolled sanitiser and prove nothing.
 
-import { renderableDocument, sanitiseMailHtml, withImages } from "../src/lib/html";
+import { renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../src/lib/html";
 import { describe, expect, it } from "vitest";
 
 describe("sanitiseMailHtml", () => {
@@ -172,6 +172,26 @@ describe("withImages", () => {
         expect(restored).toContain('src="data:image/png;base64,ZZZ"');
         expect(restored).toContain('data-note-blocked-src="https://b.test/2.png"');
         expect(restored).not.toContain('data-note-blocked-src="https://a.test/1.png"');
+    });
+});
+
+describe("putting a mail's pictures back", () => {
+    // A `<style>` at the start of the markup is a head element to the parser, so a step that parses
+    // the mail again and hands back only the body loses the sender's stylesheet.
+    const mail = sanitiseMailHtml(
+        '<html><head><style>p.MsoNormal{color:#1F1F1F}</style></head><body><p class="MsoNormal">Hi' +
+            '<img src="cid:logo"><img src="https://a.test/1.png"></p></body></html>'
+    ).html;
+
+    it("keeps the stylesheet when the inline parts arrive", () => {
+        const restored = withInlineParts(mail, new Map([["logo", "data:image/png;base64,AA"]]));
+        expect(restored).toContain("p.MsoNormal{color:#1F1F1F}");
+        expect(restored).toContain('src="data:image/png;base64,AA"');
+    });
+
+    it("keeps the stylesheet when remote images are loaded", () => {
+        const restored = withImages(mail, new Map([["https://a.test/1.png", "data:image/png;base64,ZZZ"]]));
+        expect(restored).toContain("p.MsoNormal{color:#1F1F1F}");
     });
 });
 

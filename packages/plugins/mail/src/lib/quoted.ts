@@ -26,6 +26,8 @@
  * back to quoted lines rather than showing an empty row.
  */
 
+import { serialised } from "./html";
+
 /**
  * The wrappers the major clients put their quoted trail in — a shortcut, and not the mechanism.
  *
@@ -709,10 +711,7 @@ export function foldQuotedHtml(html: string): FoldedHtml {
     toggle.textContent = "•••";
     wrappers[0].parentNode?.insertBefore(toggle, wrappers[0]);
 
-    const headStyles = Array.from(parsed.head.querySelectorAll("style"))
-        .map((style) => style.outerHTML)
-        .join("");
-    return { html: headStyles + parsed.body.innerHTML, quoted: true };
+    return { html: serialised(parsed), quoted: true };
 }
 
 /** A markdown body split into what this message says and what it quotes of the ones before it. */

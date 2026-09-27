@@ -1101,7 +1101,9 @@ export class SyncGateway {
         if (!this.upstreamReady || items.length === 0) {
             return false;
         }
-        this.toUpstream(JSON.stringify({ channel: "sync", type: "blobFetch", items }));
+        // `zstd`: a file the server has compressed comes as it is stored and is kept that way, rather
+        // than decompressed there and compressed again here. An older server ignores the field.
+        this.toUpstream(JSON.stringify({ channel: "sync", type: "blobFetch", items, encodings: ["zstd"] }));
         return true;
     }
 

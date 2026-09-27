@@ -678,7 +678,7 @@ function openCopy(account: { id: string; email: string }): void {
     blobCopy = new BlobCopy({
         wanted: () => held.policy().mode === "all" && backgroundAllowed(),
         holds: (paths) => origin?.holdsAll(paths) ?? new Set<string>(),
-        keep: (path, contentType, body) => origin?.keep(path, contentType, body),
+        keep: (path, contentType, body, encoding) => origin?.keep(path, contentType, body, encoding),
         ask: (items) => gateway?.askForBlobs(items) ?? false,
         // From the listings already on disk, which is what lets a connection pick up a copy an
         // earlier one did not finish. `model` reads the projection's own table.

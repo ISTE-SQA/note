@@ -14,11 +14,36 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   `worker_threads` Worker per PDF with a 512 MB heap and a 120 s deadline. Worst stall after: 3-12 ms.
   The desktop store still calls sync `encode` on Electron's main process; untouched.
 - `server_resources.requests.cpu` is **1000m** (was 200m); the limit stays 2.
-- **Still on the loop, not moved:** Loro `export({ mode: "snapshot" })` in `writeSnapshot` and every
-  `import` — the document lives in this thread's memory, so moving it means a second copy per
-  document. Measure a large document's snapshot before deciding. A separate job pod
-  (`WORKERS_ENABLED=false` on the API, a second Deployment with it on) is possible but every job
-  process is also a Loro peer (`server_replicas`' description), so it is not free either.
+- **The file push sends what the bucket holds** (ADR 0005). `blobFetch.encodings: ["zstd"]` from the
+  copy makes the server send a compacted file as its zstd frame (`encoding: "zstd"` on the binary
+  header), and a swept-and-declined one with `encoding: "identity"`; the copy keeps either as it is
+  and compresses only when the header says nothing — which is all an older server says. Pieces of a
+  zstd frame or a denylisted type (a PNG) go out with `compress: false`, so permessage-deflate no
+  longer spends server CPU on them. Both fields are optional and old peers strip them.
+- **The desktop's large rows are off the main process.** `store/codec.ts` + `codec-worker.ts`: at
+  or above 256 KiB, `LocalStore.putAsync` compresses and seals, and `getAsync` opens and
+  decompresses, on a worker thread. 64 MiB measured 300–550 ms for each of the four steps on the
+  main process. `put` stays synchronous on purpose (the document store writes then reads); only the
+  file push, the proxy's kept responses and `immutableBlob` reads use the async forms. A path being
+  packed counts as held, and a per-path generation stops a slow write landing over a newer write or a
+  forget. `npm run test:offline` was **not** run for this — the unit suites (300 desktop tests) were.
+- **Loro, measured (2026-09-27), and not moved yet.** A document is one `LoroText("content")`, so a
+  long, much-edited one is one big fragmented text. Steady typing costs ~0.1 ms per remote keystroke
+  and a snapshot export 1–75 ms. The expensive part is **materialising the text after a load** —
+  Loro imports a snapshot lazily, and the first remote update (or the server's own `toString()` for
+  the text projection) builds the state: 221 ms for 200k keystrokes with 2 % scattered edits, 0.7–1.5
+  s with 10 %, 3.6 s for 800k. Append-only typing is 3 ms at any size. It is paid once per load, and
+  the server evicts a document after 5 idle minutes. A **concurrent** remote edit cost 56–715 ms on
+  1.14.1 and **6–10 ms on loro-crdt 1.16.3** (published 2026-09-21), which does not change the load
+  cost — the upgrade is worth taking and is not done: it is a lockfile change for every image, and
+  this box's npm (11.6.2) does not enforce `min-release-age`. Shallow snapshots make the load
+  _slower_ (1.5–7.5 s), besides ADR 0110. Moving Loro off the loop means a CRDT thread owning every
+  document; `crdt.document()` hands out the live `LoroDoc` in 12 places and `mutate(fn)` runs closures
+  in 6, so that is a redesign of the API, not a move. The same holds on the desktop
+  (`LocalDocuments`, synchronous, `open()` and `edit(fn)`).
+- A separate job pod (`WORKERS_ENABLED=false` on the API, a second Deployment with it on) is
+  possible but every job process is also a Loro peer (`server_replicas`' description), so it is not
+  free either.
 
 **2026-09-27 — cluster6 on `v1.0.22`, desktop 1.0.23 and Android 1.0.3.**
 

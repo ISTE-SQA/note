@@ -1,3 +1,4 @@
+import type { StoredEncoding } from "@note/compression";
 import { url, type Blob } from "@note/protocol";
 import type { Logger } from "../logger.js";
 
@@ -82,8 +83,11 @@ export interface BlobCopyOptions {
      * store answers five hundred at a time (`LocalStore.holdsAll`).
      */
     holds(paths: readonly string[]): Set<string>;
-    /** Writes a body under the URL a client would have fetched it from — the proxy's own `keep`. */
-    keep(path: string, contentType: string, body: Buffer): void;
+    /**
+     * Writes a body under the URL a client would have fetched it from — the proxy's own `keep`.
+     * `encoding`, when set, is the form the server sent the bytes in, to be stored as it is.
+     */
+    keep(path: string, contentType: string, body: Buffer, encoding?: StoredEncoding): void;
     /** Sends a fetch frame, or answers false when there is no server to send it to. */
     ask(items: { blobId: string; containerId: string }[]): boolean;
     /**
@@ -102,6 +106,8 @@ export interface BlobCopyOptions {
 /** One file on its way in. */
 interface Arriving {
     contentType: string;
+    /** As the first piece said. See `encoding` on the binary header. */
+    encoding: StoredEncoding | undefined;
     pieces: Buffer[];
     bytes: number;
 }
@@ -159,7 +165,7 @@ export class BlobCopy {
 
     /** One piece of a file. Kept in memory until the piece marked `last` says the file is whole. */
     piece(
-        header: { blobId: string; containerId: string; contentType: string; last: boolean },
+        header: { blobId: string; containerId: string; contentType: string; last: boolean; encoding?: StoredEncoding },
         payload: Uint8Array
     ): void {
         const key = keyOf(header.blobId, header.containerId);
@@ -168,7 +174,12 @@ export class BlobCopy {
             // after a reset, most likely. Dropped rather than written: what is not wanted is not kept.
             return;
         }
-        const held = this.outstanding.get(key) ?? { contentType: header.contentType, pieces: [], bytes: 0 };
+        const held = this.outstanding.get(key) ?? {
+            contentType: header.contentType,
+            encoding: header.encoding,
+            pieces: [],
+            bytes: 0
+        };
         held.pieces.push(Buffer.from(payload));
         held.bytes += payload.length;
         if (held.bytes > largestBytes) {
@@ -185,7 +196,8 @@ export class BlobCopy {
             this.options.keep(
                 url("blobContent", { id: header.blobId }, { containerId: header.containerId }),
                 held.contentType,
-                held.pieces.length === 1 ? held.pieces[0]! : Buffer.concat(held.pieces, held.bytes)
+                held.pieces.length === 1 ? held.pieces[0]! : Buffer.concat(held.pieces, held.bytes),
+                held.encoding
             );
             this.copied += 1;
             this.bytes += held.bytes;

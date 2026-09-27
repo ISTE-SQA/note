@@ -32,7 +32,7 @@ function blob(id: string, size = 12): Blob {
 const one = blob("019f0000-0000-7000-8000-000000000001");
 const two = blob("019f0000-0000-7000-8000-000000000002");
 
-let kept: { path: string; contentType: string; body: Buffer }[];
+let kept: { path: string; contentType: string; body: Buffer; encoding?: string | undefined }[];
 let asked: { blobId: string; containerId: string }[][];
 let holds: Set<string>;
 let answerAsk: boolean;
@@ -52,7 +52,7 @@ function copy(): BlobCopy {
                 : 0;
             return sorted.slice(from, from + limit);
         },
-        keep: (path, contentType, body) => kept.push({ path, contentType, body }),
+        keep: (path, contentType, body, encoding) => kept.push({ path, contentType, body, encoding }),
         ask: (items) => {
             if (!answerAsk) {
                 return false;
@@ -140,6 +140,20 @@ describe("the files a copy is told about", () => {
         // render, and the copy has to answer the same.
         expect(written?.contentType).toBe("image/png");
         expect(files.progress()).toEqual({ copied: 1, bytes: 5, waiting: 0 });
+    });
+
+    it("keeps a file in the form the server sent it, so a compressed one is not compressed again", () => {
+        const files = copy();
+        files.listings([{ containerId: container, blobs: [one] }]);
+        files.piece(
+            { blobId: one.id, containerId: container, contentType: "text/plain", last: false, encoding: "zstd" },
+            Buffer.from("fra")
+        );
+        files.piece(
+            { blobId: one.id, containerId: container, contentType: "text/plain", last: true, encoding: "zstd" },
+            Buffer.from("me")
+        );
+        expect(kept.find((row) => row.path === contentPath(one.id))).toMatchObject({ encoding: "zstd" });
     });
 
     it("keeps an empty file, because a file of nothing is still a file", () => {

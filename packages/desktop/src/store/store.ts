@@ -1,4 +1,5 @@
 import { decode, encode, type StoredEncoding } from "@note/compression";
+import { RowCodec } from "./codec.js";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -191,6 +192,16 @@ const heldBuiltKey = "held.built";
 const holdsChunk = 500;
 
 /**
+ * The size above which a row's bytes are compressed, sealed, opened and decompressed on the codec's
+ * thread (`codec.ts`) by {@link LocalStore.putAsync} and {@link LocalStore.getAsync}.
+ *
+ * A quarter of a megabyte is one to three milliseconds of all four done in place — the price of the
+ * message to the thread and back is in the same range, so below it there is nothing to win, and above
+ * it the cost grows with the file while the price of the message does not.
+ */
+const offThreadBytes = 256 * 1024;
+
+/**
  * How many of the least recently used rows {@link LocalStore.enforce} looks at in one go.
  *
  * Large enough that a copy well over its limit is brought back in a handful of pages, small enough
@@ -231,6 +242,18 @@ export class LocalStore {
     private readonly statements = new Map<string, StatementSync>();
     /** Whether a write transaction is open, waiting for this turn of the event loop to end. */
     private grouping = false;
+    /** Where large rows are packed and unpacked. Started on the first one. See `codec.ts`. */
+    private readonly codec: RowCodec;
+    /**
+     * A number per path, moved by every write and delete of it, and one for the whole table moved by
+     * {@link clear}. A {@link putAsync} remembers both when it starts and writes only if neither has
+     * moved when its bytes come back — so a slower, older answer never lands on top of a newer one,
+     * and a row that was forgotten while it was being packed stays forgotten.
+     */
+    private readonly generations = new Map<string, number>();
+    private epoch = 0;
+    /** Paths a {@link putAsync} is packing right now, which {@link has} and {@link holdsAll} count as held. */
+    private readonly packing = new Map<string, number>();
 
     constructor(
         file: string,
@@ -238,6 +261,7 @@ export class LocalStore {
         private readonly log: Logger
     ) {
         mkdirSync(dirname(file), { recursive: true });
+        this.codec = new RowCodec(sealer, log);
         this.db = new DatabaseSync(file);
         // WAL so a read while a write is in flight does not block, and so a crash leaves a file that
         // opens. `synchronous = normal` is the WAL-appropriate trade: a power cut can lose the last
@@ -259,6 +283,10 @@ export class LocalStore {
     close(): void {
         // Whatever this turn wrote goes in before the file does.
         this.settle();
+        // A write still being packed is dropped: the row it was going to be is a cached answer, and
+        // the file it was going into is closing.
+        this.epoch += 1;
+        this.codec.close();
         this.db.close();
     }
 
@@ -342,18 +370,7 @@ export class LocalStore {
      * and reported as a miss; see `Sealer.open`.
      */
     get(path: string, options: { touch?: boolean } = {}): CachedResponse | undefined {
-        const row = this.statement(
-            "select status, content_type, body, encoding, fetched_at, etag from response where path = ?"
-        ).get(path) as
-            | {
-                  status: number;
-                  content_type: string;
-                  body: Uint8Array;
-                  encoding: string;
-                  fetched_at: number;
-                  etag: string | null;
-              }
-            | undefined;
+        const row = this.row(path);
         if (!row) {
             return undefined;
         }
@@ -361,27 +378,59 @@ export class LocalStore {
             // Unsealed, then decompressed, which is the order {@link LocalStore.put} wrote them in
             // and the only order that could work: sealed bytes are indistinguishable from random and
             // compressing them would be pure loss.
-            const body = decode(this.sealer.open(Buffer.from(row.body)), row.encoding as StoredEncoding);
-            // Unless the caller is the copy reading itself — the harvest — which is not somebody using
-            // the page. Marking every row used at once would erase the order eviction goes by, and it
-            // was a write per row: 24,000 of them for a rebuild, and a commit at every turn it yielded.
-            if (options.touch !== false) {
-                this.group();
-                this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
-            }
-            return {
-                status: row.status,
-                contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),
-                body,
-                fetchedAt: row.fetched_at,
-                ...(row.etag && { etag: this.sealer.openText(Buffer.from(row.etag, "base64")) })
-            };
+            return this.answer(path, row, decode(this.sealer.open(Buffer.from(row.body)), row.encoding), options);
         } catch (error) {
-            this.log.warn({ err: error, path }, "a stored response could not be opened; dropping it");
-            this.group();
-            this.statement("delete from response where path = ?").run(path);
-            return undefined;
+            return this.unreadable(path, error);
         }
+    }
+
+    /**
+     * {@link get}, with a large body opened and decompressed on the codec's thread rather than this
+     * one. For the reads that serve files — a picture in a chat, a PDF opened offline — which are the
+     * rows big enough for that to be most of what answering them costs.
+     */
+    async getAsync(path: string, options: { touch?: boolean } = {}): Promise<CachedResponse | undefined> {
+        const row = this.row(path);
+        if (!row || row.body.byteLength < offThreadBytes) {
+            return this.get(path, options);
+        }
+        let body: Buffer;
+        try {
+            body = await this.codec.unpack(Buffer.from(row.body), row.encoding);
+        } catch (error) {
+            return this.unreadable(path, error);
+        }
+        return this.answer(path, row, body, options);
+    }
+
+    private row(path: string): StoredRow | undefined {
+        return this.statement(
+            "select status, content_type, body, encoding, fetched_at, etag from response where path = ?"
+        ).get(path) as StoredRow | undefined;
+    }
+
+    private answer(path: string, row: StoredRow, body: Buffer, options: { touch?: boolean }): CachedResponse {
+        // Unless the caller is the copy reading itself — the harvest — which is not somebody using
+        // the page. Marking every row used at once would erase the order eviction goes by, and it
+        // was a write per row: 24,000 of them for a rebuild, and a commit at every turn it yielded.
+        if (options.touch !== false) {
+            this.group();
+            this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
+        }
+        return {
+            status: row.status,
+            contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),
+            body,
+            fetchedAt: row.fetched_at,
+            ...(row.etag && { etag: this.sealer.openText(Buffer.from(row.etag, "base64")) })
+        };
+    }
+
+    /** A row that will not open is deleted and reported as a miss; see `Sealer.open`. */
+    private unreadable(path: string, error: unknown): undefined {
+        this.log.warn({ err: error, path }, "a stored response could not be opened; dropping it");
+        this.forget(path);
+        return undefined;
     }
 
     /**
@@ -400,12 +449,55 @@ export class LocalStore {
      * spent against and what the eviction frees, so a compressed body is a file that fits rather than
      * one that pushes something else out.
      */
-    put(
-        path: string,
-        response: { status: number; contentType: string; body: Buffer; etag?: string | undefined }
-    ): void {
-        const stored = encode(response.body, response.contentType);
-        const sealed = this.sealer.seal(stored.bytes);
+    put(path: string, response: StoredAnswer): void {
+        // Bytes that arrive already in their stored form — the server's own zstd frame, or a file it
+        // has already found not worth compressing — are kept as they are rather than tried again.
+        const stored = response.encoding
+            ? { encoding: response.encoding, bytes: response.body }
+            : encode(response.body, response.contentType);
+        this.moved(path);
+        this.write(path, response, stored.encoding, this.sealer.seal(stored.bytes));
+    }
+
+    /**
+     * {@link put}, with a large body compressed and sealed on the codec's thread rather than this one.
+     *
+     * **The row appears when the bytes come back**, not when this is called — which is why it is its
+     * own method and not what `put` does above a size: a caller that writes and then reads (the
+     * document store saving a snapshot it may reload) must never find the old row. The callers are
+     * the ones that write files: the file push and the proxy keeping what it fetched. For them the
+     * gap is harmless, and {@link has} and {@link holdsAll} count the path as held throughout, so the
+     * copy does not ask for the same file again while it is being written.
+     */
+    async putAsync(path: string, response: StoredAnswer): Promise<void> {
+        if (response.body.byteLength < offThreadBytes) {
+            this.put(path, response);
+            return;
+        }
+        const generation = this.moved(path);
+        const epoch = this.epoch;
+        this.packing.set(path, generation);
+        try {
+            const packed = await this.codec.pack(response.body, response.contentType, response.encoding);
+            if (this.epoch !== epoch || this.generations.get(path) !== generation) {
+                return;
+            }
+            this.write(path, response, packed.encoding, packed.sealed);
+        } finally {
+            if (this.packing.get(path) === generation) {
+                this.packing.delete(path);
+            }
+        }
+    }
+
+    /** Moves `path`'s generation on, and answers the new one. See {@link generations}. */
+    private moved(path: string): number {
+        const next = (this.generations.get(path) ?? 0) + 1;
+        this.generations.set(path, next);
+        return next;
+    }
+
+    private write(path: string, response: StoredAnswer, encoding: StoredEncoding, sealed: Buffer): void {
         this.group();
         const now = this.stamp();
         this.db
@@ -427,7 +519,7 @@ export class LocalStore {
                 response.status,
                 this.sealer.seal(response.contentType).toString("base64"),
                 sealed,
-                stored.encoding,
+                encoding,
                 sealed.length,
                 now,
                 now,
@@ -446,6 +538,7 @@ export class LocalStore {
     }
 
     forget(path: string): void {
+        this.moved(path);
         this.group();
         this.statement("delete from response where path = ?").run(path);
     }
@@ -529,6 +622,7 @@ export class LocalStore {
      * empty anyway.
      */
     clear(): void {
+        this.epoch += 1;
         this.group();
         for (const name of heldTriggerNames) {
             this.db.exec(`drop trigger if exists ${name}`);
@@ -702,7 +796,9 @@ export class LocalStore {
      * every row it touched while it was at it.
      */
     has(path: string): boolean {
-        return this.statement("select 1 from response where path = ?").get(path) !== undefined;
+        return (
+            this.packing.has(path) || this.statement("select 1 from response where path = ?").get(path) !== undefined
+        );
     }
 
     /**
@@ -729,6 +825,11 @@ export class LocalStore {
             const padded = [...chunk, ...new Array(holdsChunk - chunk.length).fill("")] as string[];
             for (const row of this.statement(sql).all(...padded) as { path: string }[]) {
                 found.add(row.path);
+            }
+        }
+        for (const path of paths) {
+            if (this.packing.has(path)) {
+                found.add(path);
             }
         }
         return found;
@@ -799,4 +900,22 @@ export class LocalStore {
             .all(prefix, ceiling(prefix)) as { key: string }[];
         return rows.map((row) => row.key);
     }
+}
+
+/** What {@link LocalStore.put} is given. `encoding`, when set, says `body` is already the stored form. */
+export interface StoredAnswer {
+    status: number;
+    contentType: string;
+    body: Buffer;
+    etag?: string | undefined;
+    encoding?: StoredEncoding | undefined;
+}
+
+interface StoredRow {
+    status: number;
+    content_type: string;
+    body: Uint8Array;
+    encoding: StoredEncoding;
+    fetched_at: number;
+    etag: string | null;
 }

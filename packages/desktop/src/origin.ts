@@ -19,6 +19,7 @@ import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import { servedFromCopy, whyUnavailable } from "./store/offline.js";
 import type { LocalStore } from "./store/store.js";
+import type { StoredEncoding } from "@note/compression";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
@@ -790,7 +791,9 @@ export class LocalOrigin {
             }
         }
         if (store && immutableBlob(url)) {
-            const held = store.get(path);
+            // Opened and decompressed off this thread when it is large: this is the read that serves
+            // a PDF or a photo, and doing it here held every window while it happened.
+            const held = await store.getAsync(path);
             if (held) {
                 // Early, unless this proxy has evidence the server is not there — in which case the
                 // honest word for the same bytes is "offline", and the shell shows it. A blob read is
@@ -1175,16 +1178,18 @@ export class LocalOrigin {
             this.options.projection?.absorb(contentType, body, url.pathname);
         }
         if (keeping && store) {
-            try {
-                store.put(path, {
+            // Off this thread when it is large (`LocalStore.putAsync`): the window already has these
+            // bytes, and the copy having them a few milliseconds later changes nothing it can see.
+            store
+                .putAsync(path, {
                     status: upstream.status,
                     contentType,
                     body,
                     etag: upstream.headers.get("etag") ?? undefined
+                })
+                .catch((error: unknown) => {
+                    this.options.log.warn({ err: error, path }, "could not keep a response");
                 });
-            } catch (error) {
-                this.options.log.warn({ err: error, path }, "could not keep a response");
-            }
             // And into the projection, from the same bytes rather than by reading the row back: the
             // store seals what it keeps, and this would otherwise unseal every response it just wrote.
             this.options.projection?.absorb(contentType, body, path);
@@ -2345,11 +2350,11 @@ export class LocalOrigin {
         const body = Buffer.concat(chunks);
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         if (keep) {
-            try {
-                store.put(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined });
-            } catch (error) {
-                this.options.log.warn({ err: error, path }, "could not keep a response");
-            }
+            store
+                .putAsync(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined })
+                .catch((error: unknown) => {
+                    this.options.log.warn({ err: error, path }, "could not keep a response");
+                });
             this.options.projection?.absorb(contentType, body, path);
         }
         return { status: 200, body, ...(rate && { rate }) };
@@ -2362,17 +2367,19 @@ export class LocalOrigin {
      * single-container route returns, so the walk can fill `/api/containers/<id>` for a page of
      * children without asking for any of them again. That is a third of its requests.
      */
-    keep(path: string, contentType: string, body: Buffer): void {
+    keep(path: string, contentType: string, body: Buffer, encoding?: StoredEncoding): void {
         const store = this.options.store;
         if (!store || this.options.session.policy().mode === "nothing") {
             return;
         }
-        try {
-            store.put(path, { status: 200, contentType, body });
-        } catch (error) {
+        store.putAsync(path, { status: 200, contentType, body, encoding }).catch((error: unknown) => {
             this.options.log.warn({ err: error, path }, "could not keep a response");
+        });
+        // Only bytes that are the answer itself. A zstd frame is a file the server compressed, never a
+        // listing the projection could read, and parsing it would only fail.
+        if (encoding !== "zstd") {
+            this.options.projection?.absorb(contentType, body, path);
         }
-        this.options.projection?.absorb(contentType, body, path);
     }
 
     /** What the copy holds for a path, so a walk can skip fetching what it already has. */

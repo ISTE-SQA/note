@@ -1,3 +1,4 @@
+import { encode } from "@note/compression";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -147,5 +148,61 @@ describe("LocalStore compression", () => {
         store.close();
         expect(rowOf("/api/containers/fresh").encoding).toBe("zstd");
         expect(rowOf("/api/containers/legacy").encoding).toBe("identity");
+    });
+});
+
+describe("large rows, off the main process", () => {
+    it("compresses and seals a large body on the codec's thread, and reads it back either way", async () => {
+        const body = prose(2 * 1024 * 1024);
+        const path = "/api/blobs/large/content?containerId=c";
+        const writing = store.putAsync(path, { status: 200, contentType: "text/plain", body });
+        // Counted as held while it is being packed, so the file push does not ask for it again.
+        expect(store.has(path)).toBe(true);
+        expect(store.holdsAll([path])).toEqual(new Set([path]));
+        await writing;
+
+        expect((await store.getAsync(path))!.body.equals(body)).toBe(true);
+        expect(store.get(path)!.body.equals(body)).toBe(true);
+        store.close();
+        const row = rowOf(path);
+        expect(row.encoding).toBe("zstd");
+        expect(row.bytes).toBeLessThan(body.length / 4);
+    });
+
+    it("keeps bytes the server sent compressed as they are, rather than compressing them again", async () => {
+        const body = prose(1024 * 1024);
+        const frame = encode(body, "text/plain");
+        expect(frame.encoding).toBe("zstd");
+        await store.putAsync("/big", { status: 200, contentType: "text/plain", body: frame.bytes, encoding: "zstd" });
+        store.put("/small", {
+            status: 200,
+            contentType: "text/plain",
+            body: encode(prose(8192), "text/plain").bytes,
+            encoding: "zstd"
+        });
+
+        expect((await store.getAsync("/big"))!.body.equals(body)).toBe(true);
+        expect(store.get("/small")!.body.equals(prose(8192))).toBe(true);
+    });
+
+    it("does not try to compress what the server already found not worth it", () => {
+        // Compressible bytes, deliberately: `identity` from the server is a decision, not a guess.
+        store.put("/decided", { status: 200, contentType: "text/plain", body: prose(8192), encoding: "identity" });
+        store.close();
+        expect(rowOf("/decided").encoding).toBe("identity");
+    });
+
+    it("lets neither a forget nor a newer write be overtaken by a slower write that started first", async () => {
+        const body = prose(1024 * 1024);
+        const forgotten = store.putAsync("/forgotten", { status: 200, contentType: "text/plain", body });
+        store.forget("/forgotten");
+        await forgotten;
+        expect(store.get("/forgotten")).toBeUndefined();
+        expect(store.has("/forgotten")).toBe(false);
+
+        const older = store.putAsync("/raced", { status: 200, contentType: "text/plain", body });
+        store.put("/raced", { status: 200, contentType: "text/plain", body: Buffer.from("newer") });
+        await older;
+        expect(store.get("/raced")!.body.toString()).toBe("newer");
     });
 });

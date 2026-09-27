@@ -19,8 +19,10 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   during a rollout is unverified); undici 8 (HTTP/2 on by default in the desktop's connector — needs
   `allowH2: false` in `tls/verify.ts` and a `test:desktop` + `test:offline` run); `@vueuse/core` 15
   (reka-ui pins ^14, so every bundle would carry two); excalidraw stays on the `0.18.0-c0ad61c` commit
-  build (0.18.1 is older); TypeScript 7, React 19, the hylimo packages and `@types/node` 26 are
-  deliberate lines, not updates.
+  build (0.18.1 is older); TypeScript 7, React 19 and `@types/node` 26 are deliberate lines, not updates. **hylimo is already
+  current** at 3.0.0-alpha.2, the newest release and the newest upstream tag; npm's `latest` tag
+  still names 2.2.4, which is why `npm outdated` lists it. inversify 6, vscode-languageserver 9.0.1
+  and sprotty 1.4 stay where hylimo pins them.
 - Verified: build, typecheck, lint, format, `deps:audit`, and the whole vitest run (334 files, 4,084
   tests). Not run: `test:e2e`, `test:desktop`, `test:offline`.
 - **Flaky, and older than this:** `projection.integration.test.ts` "takes a heading's node out…"

@@ -195,19 +195,32 @@ RUN set -eu; \
 FROM manifests AS pruned
 RUN rm -rf packages/desktop
 
+# `mkdir -p <workspace>/node_modules` after every install, and the runtime stages copy it: npm
+# does not promise a flat tree. A package whose peer set cannot be satisfied at the root is
+# installed into the workspace's own `node_modules` instead, and an image that copies only
+# `/app/node_modules` then ships without it. Not hypothetical: `v1.0.23` shipped a server image
+# with no `drizzle-orm` in it, because a dependency update moved it from `node_modules/drizzle-orm`
+# to `packages/server/node_modules/drizzle-orm` and nothing here was looking at the second place.
+# The only symptom is `ERR_MODULE_NOT_FOUND` out of the migration job at deploy time, long after
+# the build that caused it went green. `mkdir -p` rather than a conditional copy because
+# `COPY --from` fails on a path that does not exist, and an empty directory is what "nothing was
+# nested here" looks like.
 FROM pruned AS server-deps
 RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund \
-    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
+    && mkdir -p packages/server/node_modules
 
 FROM pruned AS render-deps
 RUN npm ci --omit=dev --workspace=@note/render-service --no-audit --no-fund \
-    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
+    && mkdir -p packages/render-service/node_modules
 
 FROM pruned AS plugin-deps
 # Which plugin this image is for. Every plugin directory `<name>` is the package `@note/plugin-<name>`.
 ARG PLUGIN
 RUN npm ci --omit=dev --workspace=@note/plugin-${PLUGIN} --no-audit --no-fund \
-    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
+    && mkdir -p packages/plugins/${PLUGIN}/node_modules
 
 
 # ---------------------------------------------------------------------------------------------
@@ -218,7 +231,8 @@ FROM ${NODE_IMAGE} AS server
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=server-deps /app/node_modules ./node_modules
+COPY --from=server-deps /app/node_modules                     ./node_modules
+COPY --from=server-deps /app/packages/server/node_modules     packages/server/node_modules/
 COPY package.json ./
 
 # The workspace symlinks in node_modules/@note/* point at these directories, so each one needs its
@@ -269,7 +283,8 @@ ENV PLUGIN=${PLUGIN}
 
 RUN npm install -g tsx@4.20.0
 
-COPY --from=plugin-deps /app/node_modules ./node_modules
+COPY --from=plugin-deps /app/node_modules                               ./node_modules
+COPY --from=plugin-deps /app/packages/plugins/${PLUGIN}/node_modules    packages/plugins/${PLUGIN}/node_modules/
 COPY package.json ./
 
 # Only the shared packages a service actually imports: the SDK it is written against, the wire types,
@@ -318,7 +333,8 @@ FROM ${NODE_IMAGE} AS render
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=render-deps /app/node_modules ./node_modules
+COPY --from=render-deps /app/node_modules                          ./node_modules
+COPY --from=render-deps /app/packages/render-service/node_modules  packages/render-service/node_modules/
 COPY package.json ./
 
 # Out of $HOME and into a path of its own, because the process that installs the browser is root and

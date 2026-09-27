@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-27 — the API's event loop, and what it is given (not deployed yet).**
+
+- **The server is one Node event loop**, and nothing CPU-bound was off it. `worker_threads` appeared
+  nowhere; BullMQ's `Worker` is a Redis consumer in the same process. Measured with a 1 ms ticker:
+  blob compaction and uploads called `zstdCompressSync`, which held the loop **320 ms for 64 MiB**
+  (5 ms/MiB on an unthrottled core — and the pod asked for 200m); PDF text extraction held it about
+  **1 s per PDF**, because pdf.js has no real worker under Node and parses on the calling thread.
+- Now: `encodeAsync` in `@note/compression` (libuv threadpool, same decision; the frame lacks the
+  content-size header, which no reader needs) for both server paths, and `blobs/pdf-worker.ts` on a
+  `worker_threads` Worker per PDF with a 512 MB heap and a 120 s deadline. Worst stall after: 3-12 ms.
+  The desktop store still calls sync `encode` on Electron's main process; untouched.
+- `server_resources.requests.cpu` is **1000m** (was 200m); the limit stays 2.
+- **Still on the loop, not moved:** Loro `export({ mode: "snapshot" })` in `writeSnapshot` and every
+  `import` — the document lives in this thread's memory, so moving it means a second copy per
+  document. Measure a large document's snapshot before deciding. A separate job pod
+  (`WORKERS_ENABLED=false` on the API, a second Deployment with it on) is possible but every job
+  process is also a Loro peer (`server_replicas`' description), so it is not free either.
+
 **2026-09-27 — cluster6 on `v1.0.22`, desktop 1.0.23 and Android 1.0.3.**
 
 - Deployed `image_tag = "v1.0.22"`: twelve images by digest, all thirteen Deployments rolled out,

@@ -315,6 +315,11 @@ variable "server_replicas" {
   default     = 1
 }
 
+# A whole core requested, not 200m. The server is one Node event loop carrying every request, every
+# WebSocket and every Loro document, and the request is what the scheduler guarantees under contention:
+# at 200m a node that is busy elsewhere throttles that loop to a fifth of a core, and every stall on it
+# — a CRDT snapshot, a large JSON reply — lasts five times as long for every connected user at once.
+# The limit stays at 2 so libuv's threadpool (zstd, brotli, argon2) has headroom beside the loop.
 variable "server_resources" {
   description = "Requests and limits for the API server."
   type = object({
@@ -322,7 +327,7 @@ variable "server_resources" {
     limits   = map(string)
   })
   default = {
-    requests = { cpu = "200m", memory = "512Mi", "ephemeral-storage" = "256Mi" }
+    requests = { cpu = "1000m", memory = "512Mi", "ephemeral-storage" = "256Mi" }
     limits   = { cpu = "2", memory = "2Gi", "ephemeral-storage" = "2Gi" }
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { adaptDocument, parseComputedColour } from "../src/lib/dark";
+import { adaptDocument, parseComputedColour, undoAdaptation, type Adaptation } from "../src/lib/dark";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -42,6 +42,51 @@ describe("adapting a rendered mail", () => {
         adaptDocument(adapted);
         const card = adapted.getElementById("card")!;
         expect(lightness(card.style.backgroundColor)).toBeLessThan(80);
+    });
+
+    it("leaves a subtree it is told nobody can see", () => {
+        const adapted = page(
+            "",
+            '<div id="said" style="background-color: #ffffff"></div>' +
+                '<div data-note-quoted hidden><p id="quoted" style="background-color: #ffffff"></p></div>'
+        );
+        adaptDocument(adapted, { except: "[data-note-quoted][hidden]" });
+        expect(lightness(adapted.getElementById("said")!.style.backgroundColor)).toBeLessThan(80);
+        expect(adapted.getElementById("quoted")!.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    });
+
+    it("can be taken back, down to the sender's own inline values", () => {
+        const adapted = page(
+            "background-color: rgb(255, 255, 255)",
+            '<p id="text" style="color: rgb(51, 51, 51)">x</p><div style="background-color: rgb(238, 238, 238)"></div>'
+        );
+        const styles = () =>
+            [adapted.body, ...adapted.body.querySelectorAll<HTMLElement>("*")].map((element) => element.style.cssText);
+        const before = styles();
+        const record: Adaptation = [];
+        expect(adaptDocument(adapted, { record })).toBeGreaterThan(0);
+        undoAdaptation(record);
+        expect(record).toHaveLength(0);
+        expect(styles()).toEqual(before);
+    });
+
+    it("ends where adapting everything at once would, when the hidden part is added afterwards", () => {
+        const markup =
+            '<div id="said" style="background-color: #ffffff; color: #222222">x</div>' +
+            '<div data-note-quoted><p id="quoted" style="background-color: #f4f4f4; color: #444444">y</p></div>';
+        const once = page("background-color: #ffffff", markup);
+        adaptDocument(once);
+        const expected = [...once.body.querySelectorAll("*")].map((element) => element.getAttribute("style"));
+
+        const later = page("background-color: #ffffff", markup);
+        const section = later.querySelector("[data-note-quoted]")!;
+        section.setAttribute("hidden", "");
+        const record: Adaptation = [];
+        adaptDocument(later, { except: "[data-note-quoted][hidden]", record });
+        section.removeAttribute("hidden");
+        undoAdaptation(record);
+        adaptDocument(later, { except: "[data-note-quoted][hidden]", record });
+        expect([...later.body.querySelectorAll("*")].map((element) => element.getAttribute("style"))).toEqual(expected);
     });
 
     it("never touches a picture: those pixels are the sender's, not a colour to flip", () => {

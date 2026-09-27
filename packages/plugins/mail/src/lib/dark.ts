@@ -207,6 +207,25 @@ export function declaresDarkSupport(html: string): boolean {
 }
 
 /**
+ * What {@link adaptDocument} overwrote: each inline value it replaced, so {@link undoAdaptation} can
+ * put the mail back exactly as the sender wrote it.
+ */
+export type Adaptation = { element: HTMLElement; property: string; value: string; priority: string }[];
+
+/** What a mail is and how to leave part of it alone. See {@link adaptDocument}. */
+export interface AdaptOptions {
+    /**
+     * A selector for subtrees nobody can see, which are skipped. The folded quote of a long thread is
+     * nearly all of the document and all of it is hidden, and reading a computed style is what makes a
+     * browser style an element it was not otherwise going to style at all: a forty-message Outlook
+     * thread spent 29 ms of its 41 adapting mail nobody had unfolded.
+     */
+    except?: string;
+    /** Where to write down what was overwritten, for {@link undoAdaptation}. */
+    record?: Adaptation;
+}
+
+/**
  * Adapts every element of a rendered mail in place. Returns how many colours it changed.
  *
  * **The page itself is in the walk, and used not to be.** This read `body.querySelectorAll("*")`,
@@ -221,14 +240,16 @@ export function declaresDarkSupport(html: string): boolean {
  * after one forces a recalculation per element — a newsletter of two thousand cells went from one
  * layout to two thousand of them.
  */
-export function adaptDocument(document: Document): number {
+export function adaptDocument(document: Document, options: AdaptOptions = {}): number {
     const view = document.defaultView;
     if (!view) {
         return 0;
     }
     const writes: [HTMLElement, string, string][] = [];
     const page = [document.documentElement, document.body].filter((element) => element !== null);
-    for (const element of [...page, ...Array.from(document.body.querySelectorAll<HTMLElement>("*"))]) {
+    const { except, record } = options;
+    const elements = document.body.querySelectorAll<HTMLElement>(except ? `:not(${except}, ${except} *)` : "*");
+    for (const element of [...page, ...Array.from(elements)]) {
         if (UNTOUCHED.has(element.tagName.toUpperCase()) || !("style" in element)) {
             continue;
         }
@@ -245,7 +266,32 @@ export function adaptDocument(document: Document): number {
         }
     }
     for (const [element, property, value] of writes) {
+        record?.push({
+            element,
+            property,
+            value: element.style.getPropertyValue(property),
+            priority: element.style.getPropertyPriority(property)
+        });
         element.style.setProperty(property, value, "important");
     }
     return writes.length;
+}
+
+/**
+ * Puts back what {@link adaptDocument} overwrote, newest first, and empties the record.
+ *
+ * Adapting part of a mail and then the rest is not the same as adapting it once: a border drawn in
+ * `currentColor` inherits the text colour, and after the first pass that colour is already the adapted
+ * one, so the border would be moved twice. Taking the first pass back and adapting the whole document
+ * again is the one way to end up exactly where adapting it all at once would have.
+ */
+export function undoAdaptation(record: Adaptation): void {
+    for (const { element, property, value, priority } of record.reverse()) {
+        if (value) {
+            element.style.setProperty(property, value, priority);
+        } else {
+            element.style.removeProperty(property);
+        }
+    }
+    record.length = 0;
 }

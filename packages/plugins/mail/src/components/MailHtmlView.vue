@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { adaptDocument, declaresDarkSupport } from "../lib/dark";
+import { adaptDocument, declaresDarkSupport, undoAdaptation, type Adaptation } from "../lib/dark";
 import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../lib/html";
 import { foldQuotedHtml } from "../lib/quoted";
 import { text } from "../lib/config";
@@ -87,12 +87,30 @@ const dark = computed(() => props.ctx.platform.theme.value === "dark" && !props.
  */
 const selfStyled = computed(() => declaresDarkSupport(props.source));
 
-/** Adapts the frame's document for a dark reader, unless the sender did it or this mail is on paper. */
+/** The quoted trail while it is folded (`lib/quoted.ts`), which nobody can see. */
+const FOLDED = "[data-note-quoted][hidden]";
+
+/** What adapting the frame's current document overwrote, so it can be done again from the start. */
+let adaptation: Adaptation = [];
+/** Whether the folded trail has been adapted too — it is left out until somebody unfolds it. */
+let trailAdapted = false;
+
+/**
+ * Adapts the frame's document for a dark reader, unless the sender did it or this mail is on paper.
+ *
+ * **Not the folded trail.** The last mail of a long conversation quotes every mail before it, so the
+ * trail is most of the document, and adapting it was most of the cost of opening a thread in the dark
+ * theme — for text that is hidden and that most readers never unfold. It is adapted when it is
+ * unfolded, by taking this pass back and adapting the whole mail at once (`undoAdaptation` says why
+ * not only the part that appeared).
+ */
 function adaptColours(frameDocument: Document): void {
     if (!dark.value || selfStyled.value) {
         return;
     }
-    adaptDocument(frameDocument);
+    undoAdaptation(adaptation);
+    adaptDocument(frameDocument, { except: FOLDED, record: adaptation });
+    trailAdapted = frameDocument.querySelector(FOLDED) === null;
 }
 
 /**
@@ -231,9 +249,12 @@ function onFrameLoad(): void {
         return;
     }
     // Before the first measurement: adapting writes colours only, but a mail whose look changes is a
-    // mail whose height is best read afterwards. The fold changes the height outright.
-    adaptColours(document);
+    // mail whose height is best read afterwards. The fold changes the height outright, and goes first
+    // so that the adaptation knows which of the trail is hidden — all of it, unless the reader had
+    // unfolded it before this document was drawn.
+    adaptation = [];
     applyFold(document);
+    adaptColours(document);
     measure();
     if (document.body) {
         observer = new ResizeObserver(() => measure());
@@ -301,6 +322,9 @@ function watchForQuotes(frameDocument: Document): void {
         }
         quotedShown.value = !quotedShown.value;
         applyFold(frameDocument);
+        if (quotedShown.value && !trailAdapted) {
+            adaptColours(frameDocument);
+        }
         // The observer would catch this a frame later; measuring now is what keeps the page from
         // jumping when a quote three screens long appears under the pointer.
         measure();

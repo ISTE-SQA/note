@@ -195,32 +195,35 @@ RUN set -eu; \
 FROM manifests AS pruned
 RUN rm -rf packages/desktop
 
-# `mkdir -p <workspace>/node_modules` after every install, and the runtime stages copy it: npm
-# does not promise a flat tree. A package whose peer set cannot be satisfied at the root is
-# installed into the workspace's own `node_modules` instead, and an image that copies only
-# `/app/node_modules` then ships without it. Not hypothetical: `v1.0.23` shipped a server image
-# with no `drizzle-orm` in it, because a dependency update moved it from `node_modules/drizzle-orm`
-# to `packages/server/node_modules/drizzle-orm` and nothing here was looking at the second place.
-# The only symptom is `ERR_MODULE_NOT_FOUND` out of the migration job at deploy time, long after
-# the build that caused it went green. `mkdir -p` rather than a conditional copy because
-# `COPY --from` fails on a path that does not exist, and an empty directory is what "nothing was
-# nested here" looks like.
+# Each runtime stage takes the whole of its `/app` from here, not `/app/node_modules`: npm does not
+# promise a flat tree, and where it puts a package is not something this file can predict. `v1.0.23`
+# shipped a server image with no `drizzle-orm` in it because npm had put it in
+# `packages/server/node_modules`, and the runtime stages copied only the root. Nothing about drizzle
+# conflicted: its *optional* peers include `@op-engineering/op-sqlite`, whose peer `react-native` wants
+# `react@19`, and the root holds excalidraw's `react@18` — npm weighs a peer chain it will never
+# install, finds a conflict at the root, and nests. That chain moves whenever any of those publish, so
+# the next lockfile can put this package, or another, somewhere else again.
+#
+# Copying `/app` ships every `node_modules` the install wrote, wherever it is, and nothing else: this
+# stage holds only the manifests and the install. The lockfile is dropped because nothing at runtime
+# reads it. `check-runtime-deps.mjs` at the end of each runtime stage is the part that notices when an
+# image still cannot resolve what its workspaces declare, and fails the build instead of the deploy.
 FROM pruned AS server-deps
 RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund \
     && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
-    && mkdir -p packages/server/node_modules
+    && rm package-lock.json
 
 FROM pruned AS render-deps
 RUN npm ci --omit=dev --workspace=@note/render-service --no-audit --no-fund \
     && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
-    && mkdir -p packages/render-service/node_modules
+    && rm package-lock.json
 
 FROM pruned AS plugin-deps
 # Which plugin this image is for. Every plugin directory `<name>` is the package `@note/plugin-<name>`.
 ARG PLUGIN
 RUN npm ci --omit=dev --workspace=@note/plugin-${PLUGIN} --no-audit --no-fund \
     && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} + \
-    && mkdir -p packages/plugins/${PLUGIN}/node_modules
+    && rm package-lock.json
 
 
 # ---------------------------------------------------------------------------------------------
@@ -231,23 +234,17 @@ FROM ${NODE_IMAGE} AS server
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=server-deps /app/node_modules                     ./node_modules
-COPY --from=server-deps /app/packages/server/node_modules     packages/server/node_modules/
-COPY package.json ./
+# The install, whole: every `node_modules` npm wrote and every workspace's package.json, which the
+# symlinks in node_modules/@note/* need at the same relative path for resolution to land.
+COPY --from=server-deps /app ./
 
-# The workspace symlinks in node_modules/@note/* point at these directories, so each one needs its
-# package.json present at the same relative path for resolution to land.
-COPY --from=build /app/packages/protocol/package.json        packages/protocol/
+# What those manifests' entry points name. A workspace added to the server's dependencies needs a
+# line here, and `check-runtime-deps.mjs` below fails the build until it has one.
 COPY --from=build /app/packages/protocol/dist                packages/protocol/dist/
-COPY --from=build /app/packages/container-model/package.json packages/container-model/
 COPY --from=build /app/packages/container-model/dist         packages/container-model/dist/
-COPY --from=build /app/packages/editor-model/package.json    packages/editor-model/
 COPY --from=build /app/packages/editor-model/dist            packages/editor-model/dist/
-COPY --from=build /app/packages/search-sql/package.json      packages/search-sql/
 COPY --from=build /app/packages/search-sql/dist              packages/search-sql/dist/
-COPY --from=build /app/packages/compression/package.json     packages/compression/
 COPY --from=build /app/packages/compression/dist             packages/compression/dist/
-COPY --from=build /app/packages/server/package.json          packages/server/
 COPY --from=build /app/packages/server/dist                  packages/server/dist/
 
 # Drizzle needs the migration SQL at runtime, not only at generate time.
@@ -256,6 +253,9 @@ COPY --from=build /app/packages/server/drizzle               packages/server/dri
 
 # The cluster-side bootstrap: the plugin sync and the service-token issuing run from here.
 COPY infra/docker/bootstrap/ bootstrap/
+
+COPY infra/docker/check-runtime-deps.mjs /opt/
+RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/server
 
 USER node
 EXPOSE 8080
@@ -283,24 +283,20 @@ ENV PLUGIN=${PLUGIN}
 
 RUN npm install -g tsx@4.20.0
 
-COPY --from=plugin-deps /app/node_modules                               ./node_modules
-COPY --from=plugin-deps /app/packages/plugins/${PLUGIN}/node_modules    packages/plugins/${PLUGIN}/node_modules/
-COPY package.json ./
+COPY --from=plugin-deps /app ./
 
 # Only the shared packages a service actually imports: the SDK it is written against, the wire types,
 # and the editor model two of them use to project a container to text.
-COPY --from=build /app/packages/protocol/package.json          packages/protocol/
 COPY --from=build /app/packages/protocol/dist                  packages/protocol/dist/
-COPY --from=build /app/packages/editor-model/package.json      packages/editor-model/
 COPY --from=build /app/packages/editor-model/dist              packages/editor-model/dist/
-COPY --from=build /app/packages/plugin-api/package.json        packages/plugin-api/
 COPY --from=build /app/packages/plugin-api/dist                packages/plugin-api/dist/
-COPY --from=build /app/packages/plugin-sdk-server/package.json packages/plugin-sdk-server/
 COPY --from=build /app/packages/plugin-sdk-server/dist         packages/plugin-sdk-server/dist/
 
-COPY --from=build /app/packages/plugins/${PLUGIN}/package.json packages/plugins/${PLUGIN}/
 COPY --from=build /app/packages/plugins/${PLUGIN}/service      packages/plugins/${PLUGIN}/service/
 COPY --from=build /app/packages/plugins/${PLUGIN}/src          packages/plugins/${PLUGIN}/src/
+
+COPY infra/docker/check-runtime-deps.mjs /opt/
+RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/plugins/${PLUGIN}
 
 USER node
 CMD ["sh", "-c", "exec tsx packages/plugins/$PLUGIN/service/main.ts"]
@@ -333,9 +329,7 @@ FROM ${NODE_IMAGE} AS render
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=render-deps /app/node_modules                          ./node_modules
-COPY --from=render-deps /app/packages/render-service/node_modules  packages/render-service/node_modules/
-COPY package.json ./
+COPY --from=render-deps /app ./
 
 # Out of $HOME and into a path of its own, because the process that installs the browser is root and
 # the process that launches it is not. Playwright's own image uses this location for the same reason.
@@ -350,12 +344,12 @@ RUN npx playwright install --with-deps chromium \
     && useradd --create-home --user-group pwuser \
     && chown -R pwuser:pwuser /ms-playwright
 
-COPY --from=build /app/packages/protocol/package.json       packages/protocol/
 COPY --from=build /app/packages/protocol/dist               packages/protocol/dist/
-COPY --from=build /app/packages/editor-model/package.json   packages/editor-model/
 COPY --from=build /app/packages/editor-model/dist           packages/editor-model/dist/
-COPY --from=build /app/packages/render-service/package.json packages/render-service/
 COPY --from=build /app/packages/render-service/dist         packages/render-service/dist/
+
+COPY infra/docker/check-runtime-deps.mjs /opt/
+RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/render-service
 
 USER pwuser
 CMD ["node", "packages/render-service/dist/index.js"]

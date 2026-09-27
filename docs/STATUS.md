@@ -10,20 +10,22 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   `image_tag = "v1.0.22"` and a full apply; thirteen Deployments coherent, health `ok`.
 - **Cause: npm nests what it cannot hoist, and the images only ever copied the root.** The
   dependency update (`aafbedbd`) moved `drizzle-orm` from `node_modules/drizzle-orm` to
-  `packages/server/node_modules/drizzle-orm` — the lockfile says so plainly, and the same commit
-  _added_ `libc` fields, so this is a healthy npm's resolution and not the workstation's broken one.
-  Every runtime stage in `infra/docker/Dockerfile` copied `/app/node_modules` and nothing else.
-  `packages/client` and `packages/desktop` have nested trees too, so this was one dependency update
-  away the whole time.
-- Fixed in `6c6133af`: `mkdir -p <workspace>/node_modules` in each deps stage (because `COPY --from`
-  fails on a path that does not exist) and a second `COPY` in the server, render and plugin runtime
-  stages. Proved by building `--target server` locally and running
-  `node packages/server/dist/cli/migrate.js` in it — it now reaches Postgres and fails on the
-  connection, which is the failure a bogus `DATABASE_URL` is supposed to produce.
-- **Nothing before a deploy catches this.** The build is green, and the image starts fine for
-  anything that does not touch the database. The first sign is a failed `note-migrate-*` Job whose
-  pod the job controller has already deleted — the logs are gone, and re-running the job's pod spec
-  as a bare Pod is how to get them back.
+  `packages/server/node_modules/drizzle-orm`. Nothing about drizzle itself conflicts: npm weighs its
+  _optional_ peers, `@op-engineering/op-sqlite` → `react-native` → `react@19`, against excalidraw's
+  `react@18` at the root, and nests. `npm dedupe` keeps it there. That chain moves with other people's
+  releases, so where a package lands is not something the Dockerfile can predict.
+- Fixed in two steps. `6c6133af` copied `packages/<workspace>/node_modules` for the image's own
+  workspace; the follow-up copies each deps stage's `/app` whole — every `node_modules` npm wrote,
+  including the shared workspaces' (`editor-model`, `container-model`, `protocol`), which the first
+  fix did not cover — and adds `infra/docker/check-runtime-deps.mjs` as the last step of the server,
+  render and plugin-service stages. It resolves every declared dependency of the image's workspace
+  and of each `@note/*` it reaches, and fails the build on a miss. Proved on all ten images, and
+  negatively in the server image: without the nested `drizzle-orm`, without a workspace's `dist`, and
+  without a `node_modules/@note/*` link, each fails with the dependency named. `verify-server` in
+  `.gitlab-ci.yml` runs the same script instead of its list of four imports, which `v1.0.23` passed.
+  The migration CLI in the rebuilt image reaches Postgres.
+- The migration Job's pod is deleted by the job controller when it fails, so its logs go with it;
+  re-running the job's pod spec as a bare Pod is how to get them back.
 - **`v1.0.24` still has to be cut, and not from this box.** `origin` here is GitHub and has tags only
   to `v1.0.19`; `v1.0.20`–`v1.0.23` live on the GitLab remote, which is not configured in this
   checkout. When it is tagged: the registry keeps two tags per image, so `v1.0.24` sweeps `v1.0.22` —

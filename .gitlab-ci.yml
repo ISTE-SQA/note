@@ -250,11 +250,11 @@ verify-server:
   image: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_TAG
   script:
     - node --version
-    # Loading the workspace packages is the check, and importing `index.js` is not: that starts a
-    # server and would hang until the job timed out. These four are the server's own workspace
-    # dependencies, they reach the image only as symlinks under node_modules/@note/, and a
-    # missing one is an image that starts and throws on its first import.
-    - cd /app && node --input-type=module -e "await import('@note/protocol'); await import('@note/container-model'); await import('@note/editor-model'); await import('@note/search-sql')"
+    # Resolving every declared dependency is the check, and importing `index.js` is not: that starts
+    # a server and would hang until the job timed out. The build already ran this script and failed
+    # on a miss; it runs again here against the image the registry actually serves. It replaced a
+    # list of four `@note/*` imports, which is what `v1.0.23` passed with no `drizzle-orm` in it.
+    - cd /app && node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/server
     - test -d /app/packages/server/drizzle
     - test -f /app/packages/server/dist/index.js
     - test -d /app/bootstrap

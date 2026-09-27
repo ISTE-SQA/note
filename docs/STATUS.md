@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-28 — `v1.0.23` does not deploy; the cluster is on `v1.0.22`. Desktop 1.0.24 is out.**
+
+- **`v1.0.23`'s server image has no `drizzle-orm` in it.** The migration job is
+  `ERR_MODULE_NOT_FOUND` and the apply stops there — after `client` and `plugin-origin` had already
+  moved, so the instance spent a few minutes with a new shell against an old server. Rolled back with
+  `image_tag = "v1.0.22"` and a full apply; thirteen Deployments coherent, health `ok`.
+- **Cause: npm nests what it cannot hoist, and the images only ever copied the root.** The
+  dependency update (`aafbedbd`) moved `drizzle-orm` from `node_modules/drizzle-orm` to
+  `packages/server/node_modules/drizzle-orm` — the lockfile says so plainly, and the same commit
+  _added_ `libc` fields, so this is a healthy npm's resolution and not the workstation's broken one.
+  Every runtime stage in `infra/docker/Dockerfile` copied `/app/node_modules` and nothing else.
+  `packages/client` and `packages/desktop` have nested trees too, so this was one dependency update
+  away the whole time.
+- Fixed in `6c6133af`: `mkdir -p <workspace>/node_modules` in each deps stage (because `COPY --from`
+  fails on a path that does not exist) and a second `COPY` in the server, render and plugin runtime
+  stages. Proved by building `--target server` locally and running
+  `node packages/server/dist/cli/migrate.js` in it — it now reaches Postgres and fails on the
+  connection, which is the failure a bogus `DATABASE_URL` is supposed to produce.
+- **Nothing before a deploy catches this.** The build is green, and the image starts fine for
+  anything that does not touch the database. The first sign is a failed `note-migrate-*` Job whose
+  pod the job controller has already deleted — the logs are gone, and re-running the job's pod spec
+  as a bare Pod is how to get them back.
+- **`v1.0.24` still has to be cut, and not from this box.** `origin` here is GitHub and has tags only
+  to `v1.0.19`; `v1.0.20`–`v1.0.23` live on the GitLab remote, which is not configured in this
+  checkout. When it is tagged: the registry keeps two tags per image, so `v1.0.24` sweeps `v1.0.22` —
+  the digest the cluster is pinned to right now, and the only working rollback target. Deploy it
+  promptly, and do not reschedule anything in between.
+- **Desktop 1.0.24 published** (win-x64, 132,002,367 bytes,
+  `sha512 HQ3YVqaXst5mZvzIYYuxzhK8lxI7EsH9UoPL0uCQznRHrIPn74AnIbfpP6E8aSnqsNHZC8cFIKc3zStpGPuqNA==`),
+  feed and a download back through the public address both byte-identical; token revoked. No APK:
+  `packages/android` has not changed since 1.0.3.
+- The apply also picked up `36e75bef` — the API server now requests a whole core rather than 200m.
+
 **2026-09-28 — dependencies updated inside the two-day cooldown; Node 24.21 on the box.**
 
 - nvm's default is **v24.21.0 (npm 11.19)**, pinned; `engines.node` is `>=24.15.0` (jsdom 30's floor).

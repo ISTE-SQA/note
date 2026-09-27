@@ -118,8 +118,8 @@ function hasWords(node: Node): boolean {
  * reply with it. The walk goes in document order and keeps the last element that both matches and
  * contains no matching child, which is the one the sentence is actually written in.
  */
-function attributionMarker(body: HTMLElement): Element | undefined {
-    return deepest(body, endsWithAttribution);
+function attributionMarker(body: HTMLElement, until?: Element): Element | undefined {
+    return deepest(body, endsWithAttribution, until);
 }
 
 /** Whether an element's text *ends* in an attribution, which is where a quote's introduction sits. */
@@ -143,8 +143,8 @@ function endsWithAttribution(element: Element): boolean {
  * and one of them must be `From:`, because two would match any mail that merely mentions a `Subject:`
  * — a bug report, an abuse complaint, a message about a message.
  */
-function headerBlockMarker(body: HTMLElement): Element | undefined {
-    return deepest(body, isHeaderBlock);
+function headerBlockMarker(body: HTMLElement, until?: Element): Element | undefined {
+    return deepest(body, isHeaderBlock, until);
 }
 
 function isHeaderBlock(element: Element): boolean {
@@ -202,9 +202,20 @@ function endsWithTextQuote(element: Element): boolean {
  * the `<p>` that is it, because a `<br>` is all it takes to put the attribution on that wrapper's last
  * line as well. Folding from the wrapper would hide the reply along with the quote, so the walk goes in
  * document order and takes the first element that matches and has no matching child.
+ *
+ * **`until` ends the walk**, and it is what keeps a long conversation from costing a second to open.
+ * Asking a rule about an element reads the text of everything inside it, so a walk over a reply that
+ * quotes forty earlier mails — each nested one level deeper than the last, which is how Gmail and
+ * Apple Mail quote — reads the innermost mail once per level above it. A Gmail thread of eighty
+ * messages took a third of a second here, and twice the messages took eight times as long. The caller
+ * passes the client's own marker when it has one: an answer inside or after it can never be the
+ * earlier of the two, so the walk stops there and reads only the reply, not the conversation.
  */
-function deepest(body: HTMLElement, matches: (element: Element) => boolean): Element | undefined {
+function deepest(body: HTMLElement, matches: (element: Element) => boolean, until?: Element): Element | undefined {
     for (const element of body.querySelectorAll("*")) {
+        if (element === until) {
+            return undefined;
+        }
         if (matches(element) && !Array.from(element.children).some(matches)) {
             return element;
         }
@@ -354,8 +365,10 @@ function earlier(one: Element | undefined, other: Element | undefined): Element 
  */
 function quoteMarker(body: HTMLElement): Element | undefined {
     const client = body.querySelector(CLIENT_MARKERS) ?? undefined;
-    const attribution = attributionMarker(body);
-    const headers = headerBlockMarker(body);
+    // Only what comes before the client's marker is looked through, which is the only place an answer
+    // could beat it (`deepest`). Its ancestors come before it in document order, so they still are.
+    const attribution = attributionMarker(body, client);
+    const headers = headerBlockMarker(body, client);
     const general = earlier(earlier(attribution, headers), trailingQuote(body));
     // Text quoting is the last resort, not a rule asked with the others: the element it lands on is
     // any whose text *ends* in `>` lines, which is also the container around an Outlook header block

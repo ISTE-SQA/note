@@ -361,36 +361,40 @@ function parse(): void {
  *
  * Run again whenever the attachments change, because they are listed asynchronously by the parent and
  * are routinely still empty when this first draws.
+ *
+ * **All at once**, not one after another. A reply from Outlook carries every picture of every mail it
+ * quotes — each signature's logo and its row of social icons, again for each message in the trail —
+ * so the last mail of a long conversation holds dozens of parts, and fetched in turn the mail stayed
+ * drawn without its pictures for one round trip per part.
  */
 async function resolveStored(): Promise<void> {
     const wantedParts = inlineReferences(cleaned.value);
     const parts = new Map<string, string>();
     const images = new Map<string, string>();
 
-    for (const attachment of props.attachments) {
-        const cid = text(attachment, "cid");
-        const remote = text(attachment, "remoteUrl");
-        const wanted = (cid && wantedParts.includes(cid)) || (remote && blocked.value.includes(remote));
-        if (!wanted) {
-            continue;
-        }
-        const blobId = text(attachment, "blobId");
-        if (!blobId) {
-            continue;
-        }
-        try {
-            const bytes = await props.ctx.blobs.bytes(blobId, attachment.id);
-            const inline = await asDataUri(bytes, text(attachment, "contentType"));
-            if (cid) {
-                parts.set(cid, inline);
-            } else {
-                images.set(remote, inline);
+    await Promise.all(
+        props.attachments.map(async (attachment) => {
+            const cid = text(attachment, "cid");
+            const remote = text(attachment, "remoteUrl");
+            const wanted = (cid && wantedParts.includes(cid)) || (remote && blocked.value.includes(remote));
+            const blobId = text(attachment, "blobId");
+            if (!wanted || !blobId) {
+                return;
             }
-        } catch {
-            // A part that will not load leaves its reference in place and draws as a broken image,
-            // which is the honest picture of a mail whose stored bytes have gone missing.
-        }
-    }
+            try {
+                const bytes = await props.ctx.blobs.bytes(blobId, attachment.id);
+                const inline = await asDataUri(bytes, text(attachment, "contentType"));
+                if (cid) {
+                    parts.set(cid, inline);
+                } else {
+                    images.set(remote, inline);
+                }
+            } catch {
+                // A part that will not load leaves its reference in place and draws as a broken
+                // image, which is the honest picture of a mail whose stored bytes have gone missing.
+            }
+        })
+    );
 
     if (parts.size > 0) {
         cleaned.value = withInlineParts(cleaned.value, parts);
@@ -425,11 +429,14 @@ async function loadImages(): Promise<void> {
             payload: { urls: blocked.value }
         })) as { images?: { url: string; blobId: string; containerId: string }[] };
 
+        // Together, for the reason `resolveStored` gives: a newsletter is fifteen pictures.
         const inline = new Map<string, string>();
-        for (const image of result.images ?? []) {
-            const bytes = await props.ctx.blobs.bytes(image.blobId, image.containerId);
-            inline.set(image.url, await asDataUri(bytes));
-        }
+        await Promise.all(
+            (result.images ?? []).map(async (image) => {
+                const bytes = await props.ctx.blobs.bytes(image.blobId, image.containerId);
+                inline.set(image.url, await asDataUri(bytes));
+            })
+        );
         shown.value = withImages(cleaned.value, inline);
         blocked.value = blocked.value.filter((url) => !inline.has(url));
         draw();

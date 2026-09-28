@@ -2,6 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-28 — cluster6 is on `v1.0.24`; the nested-dependency fix holds.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-24` jobs Complete —
+  `note-migrate-v1-0-24` among them, in four seconds, which is the whole point of this release.
+  Nothing outside Running/Succeeded, no errors in the server log, health `ok`, ETag and `304` still
+  answering. `v1.0.22` was swept from the registry by this tag, as expected; the live pair is now
+  `v1.0.23` (broken) and `v1.0.24`, so **there is no working rollback target** until the next release.
+- **Check the image before the apply, not the job afterwards.** A one-off Pod built from the server
+  Deployment's own pod spec, with the image swapped to the tag being deployed, settles it in about
+  thirty seconds and costs nothing:
+
+  ```
+  workingDir: /app/packages/server/dist/cli
+  command: node -e 'import("drizzle-orm").then(...)'
+  ```
+
+  `workingDir`, and not `process.chdir()` in the script — `node -e` fixes its resolution base at
+  start, so a chdir inside the eval resolves from `/app/[eval]` and reports `ERR_MODULE_NOT_FOUND`
+  against a perfectly good image. That false negative cost a few minutes here; the second run, from
+  the directory `migrate.js` actually lives in, printed `root: false nested: true` and 118 exports.
+
+- No desktop or Android release: `packages/desktop` and `packages/android` are untouched since
+  1.0.24 and 1.0.3.
+
 **2026-09-28 — `v1.0.23` does not deploy; the cluster is on `v1.0.22`. Desktop 1.0.24 is out.**
 
 - **`v1.0.23`'s server image has no `drizzle-orm` in it.** The migration job is

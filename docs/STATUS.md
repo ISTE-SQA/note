@@ -35,13 +35,16 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   `sha512 HQ3YVqaXst5mZvzIYYuxzhK8lxI7EsH9UoPL0uCQznRHrIPn74AnIbfpP6E8aSnqsNHZC8cFIKc3zStpGPuqNA==`),
   feed and a download back through the public address both byte-identical; token revoked. No APK:
   `packages/android` has not changed since 1.0.3.
-- **Mail not marked read when opened from the account view** (reported on the deployed instance,
-  works when the container is opened on its own): **not reproduced on the dev stack.** Thread rows,
-  one-mail rows, a three-unread thread and the stacked narrow layout all send `read` and un-bold.
-  `cafa6ef2` fixes the one defect found on the way — any failed call, not only a 403, stopped
-  `markRead` for that thread until a reload — which fits the report but is not proven to be it. If
-  it persists, the mail service's `marked N message(s) read` log line and the `read` RPC's status in
-  the browser are the next two things to look at.
+- **A read-when-opened notification about a mail stayed unread when the mail was opened in the
+  mail client** (the account or folder view), and was read when the mail was opened as a tab of its
+  own. The shell counts as on screen the tab's container plus what its view reports through
+  `ctx.ui.showing`; the chat client reports its room, and `MailList` reported nothing, so the thread
+  in the reading pane was invisible to it. It now reports the conversation in the reader. Reproduced
+  and verified in the browser on the dev stack: a notification inserted about an unread mail stays
+  `read_at` null with the account open and is read the moment the mail is opened in the reader —
+  before the change it stayed null. `cafa6ef2` (a failed `read` RPC no longer stops `markRead` for
+  good) was written while this was misread as the mail's own `\Seen` flag; it is a real defect of
+  its own, but not this one.
 - **Playwright's browsers are stale on this box** after the dependency update (it wants build 1243,
   `~/.cache/ms-playwright` has 1234). `npx playwright install chromium` before `test:e2e`; an ad-hoc
   script can pass `executablePath` at the 1234 headless shell meanwhile.

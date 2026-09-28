@@ -1070,6 +1070,15 @@ const stacked = computed(() => !canSplit.value && reading.value !== undefined);
 /** Two columns: the list at its own width, the conversation beside it. */
 const besides = computed(() => canSplit.value && reading.value !== undefined);
 
+/*
+ * The conversation in the reader, told to the shell. It can see this tab — the account or the
+ * folder — and not what is open inside it, so a notification about a mail being read here, marked
+ * read-when-opened, stayed unread until the mail was opened in a tab of its own. The shell counts a
+ * notification's container or its parent, so the thread covers every message in it.
+ */
+watch(reading, (id) => props.ctx.ui.showing?.(id ? [id] : []), { immediate: true });
+onBeforeUnmount(() => props.ctx.ui.showing?.([]));
+
 /**
  * Back, from a conversation read on its own, goes to the list. Offered for exactly as long as that is
  * what is on screen — closing the conversation, or widening the pane until the list is beside it,

@@ -35,6 +35,16 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   `sha512 HQ3YVqaXst5mZvzIYYuxzhK8lxI7EsH9UoPL0uCQznRHrIPn74AnIbfpP6E8aSnqsNHZC8cFIKc3zStpGPuqNA==`),
   feed and a download back through the public address both byte-identical; token revoked. No APK:
   `packages/android` has not changed since 1.0.3.
+- **Mail not marked read when opened from the account view** (reported on the deployed instance,
+  works when the container is opened on its own): **not reproduced on the dev stack.** Thread rows,
+  one-mail rows, a three-unread thread and the stacked narrow layout all send `read` and un-bold.
+  `cafa6ef2` fixes the one defect found on the way — any failed call, not only a 403, stopped
+  `markRead` for that thread until a reload — which fits the report but is not proven to be it. If
+  it persists, the mail service's `marked N message(s) read` log line and the `read` RPC's status in
+  the browser are the next two things to look at.
+- **Playwright's browsers are stale on this box** after the dependency update (it wants build 1243,
+  `~/.cache/ms-playwright` has 1234). `npx playwright install chromium` before `test:e2e`; an ad-hoc
+  script can pass `executablePath` at the 1234 headless shell meanwhile.
 - The apply also picked up `36e75bef` — the API server now requests a whole core rather than 200m.
 
 **2026-09-28 — dependencies updated inside the two-day cooldown; Node 24.21 on the box.**

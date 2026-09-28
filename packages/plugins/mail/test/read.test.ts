@@ -1,4 +1,4 @@
-import { markRead } from "../src/lib/read";
+import { markRead, RETRY_AFTER_MS } from "../src/lib/read";
 import type { ContainerContext } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
 
@@ -33,6 +33,11 @@ function fakeCtx(answer: (call: Call) => Promise<unknown> = async () => ({ read:
         }
     } as unknown as ContainerContext;
     return { ctx, calls, logged };
+}
+
+/** What the shell throws for a 403: an error with the status on it (`ApiRequestError`). */
+function forbidden(): Error {
+    return Object.assign(new Error("You may not edit that container"), { status: 403 });
 }
 
 /** The module keeps its state per container id, so every test needs an id of its own. */
@@ -81,7 +86,7 @@ describe("markRead", () => {
 
     it("stops asking after the platform refuses, rather than once per redraw", async () => {
         const { ctx, calls, logged } = fakeCtx(async () => {
-            throw new Error("You may not edit that container");
+            throw forbidden();
         });
         const id = anId();
 
@@ -100,7 +105,7 @@ describe("markRead", () => {
         const other = anId();
         const { ctx, calls } = fakeCtx(async (call) => {
             if (call.containerId === refused) {
-                throw new Error("You may not edit that container");
+                throw forbidden();
             }
             return { read: 1 };
         });
@@ -120,5 +125,53 @@ describe("markRead", () => {
         });
 
         expect(() => markRead(ctx, anId())).not.toThrow();
+    });
+
+    it("asks again after a failure that was not a refusal, once the wait is over", async () => {
+        let clock = 1_000_000;
+        let failing = true;
+        const { ctx, calls } = fakeCtx(async () => {
+            if (failing) {
+                throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+            }
+            return { read: 1 };
+        });
+        const id = anId();
+        const now = () => clock;
+
+        // The service restarting under a deploy: the first open fails.
+        markRead(ctx, id, now);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        // Redraws inside the wait send nothing.
+        markRead(ctx, id, now);
+        clock += RETRY_AFTER_MS - 1;
+        markRead(ctx, id, now);
+        expect(calls).toHaveLength(1);
+
+        // Opened again once it is back: asked again, and marked.
+        failing = false;
+        clock += 1;
+        markRead(ctx, id, now);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toHaveLength(2);
+
+        // And the failure is forgotten, so the next unread mail in it is asked for straight away.
+        markRead(ctx, id, now);
+        expect(calls).toHaveLength(3);
+    });
+
+    it("treats a failure with no status — a lost network — as passing, not as a refusal", async () => {
+        let clock = 0;
+        const { ctx, calls } = fakeCtx(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        const id = anId();
+
+        markRead(ctx, id, () => clock);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        clock += RETRY_AFTER_MS;
+        markRead(ctx, id, () => clock);
+
+        expect(calls).toHaveLength(2);
     });
 });

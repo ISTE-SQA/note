@@ -1,4 +1,4 @@
-import { adaptColour, declaresDarkSupport, formatColour, parseComputedColour } from "../src/lib/dark";
+import { adaptColour, declaresDarkSupport, formatColour, parseComputedColour, parseThemeColour } from "../src/lib/dark";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -16,8 +16,11 @@ function luminance(value: string): number {
     return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
 }
 
-function adapt(value: string, role: "text" | "background" | "border"): string | undefined {
-    const adapted = adaptColour(parseComputedColour(value)!, role);
+/** The dark theme's `--background` (`packages/client/src/index.css`), which is `#030712`. */
+const PAGE = parseThemeColour("oklch(0.13 0.028 261.692)")!;
+
+function adapt(value: string, role: "text" | "background" | "border", surface = PAGE): string | undefined {
+    const adapted = adaptColour(parseComputedColour(value)!, role, surface);
     return adapted ? formatColour(adapted) : undefined;
 }
 
@@ -42,10 +45,15 @@ describe("adapting a colour for a dark reader", () => {
         expect(luminance(adapt("rgb(51, 51, 51)", "text")!)).toBeGreaterThan(0.3);
     });
 
-    it("puts a white page on a surface rather than in a hole", () => {
-        // The complaint this answers: a straight flip sends white to black, which reads as a rectangle
-        // cut out of the window. A dark theme's paper is a dark grey — Outlook's is about #262626.
-        const paper = parseComputedColour(adapt("rgb(255, 255, 255)", "background")!)!;
+    it("puts a white page on the reader's own page colour, not on a grey panel", () => {
+        // The complaint this answers: a sender's white came out as #242424 — Outlook's surface — inside
+        // a page that is #030712, a lighter grey rectangle nobody asked for.
+        expect(adapt("rgb(255, 255, 255)", "background")).toBe("rgb(3, 7, 18)");
+    });
+
+    it("puts it on a dark grey rather than in a hole when there is no theme to go by", () => {
+        // A straight flip sends white to black, which reads as a rectangle cut out of the window.
+        const paper = parseComputedColour(formatColour(adaptColour({ r: 255, g: 255, b: 255, a: 1 }, "background")!))!;
         expect(paper.r).toBeGreaterThan(24);
         expect(paper.r).toBeLessThan(56);
     });
@@ -55,6 +63,7 @@ describe("adapting a colour for a dark reader", () => {
         // end into a narrow band would land them on the same grey and flatten the table.
         const white = parseComputedColour(adapt("rgb(255, 255, 255)", "background")!)!;
         const offWhite = parseComputedColour(adapt("rgb(241, 241, 241)", "background")!)!;
+        expect(luminance(formatColour(offWhite))).toBeGreaterThan(luminance(formatColour(white)) * 1.5);
         expect(offWhite.r - white.r).toBeGreaterThanOrEqual(8);
     });
 
@@ -85,6 +94,18 @@ describe("adapting a colour for a dark reader", () => {
 
     it("keeps a colour's transparency", () => {
         expect(parseComputedColour(adapt("rgba(255, 255, 255, 0.5)", "background")!)!.a).toBe(0.5);
+    });
+});
+
+describe("reading the theme's page colour", () => {
+    it("reads oklch, which is how the tokens are written, and the hex and rgb of the fallbacks", () => {
+        const page = parseThemeColour("oklch(0.13 0.028 261.692)")!;
+        expect(page.L).toBeCloseTo(0.13, 5);
+        expect(Math.hypot(page.a, page.b)).toBeCloseTo(0.028, 5);
+        expect(parseThemeColour("oklch(13% 7% 261.692 / 1)")!.L).toBeCloseTo(0.13, 5);
+        expect(parseThemeColour("#101010")!.L).toBeCloseTo(parseThemeColour("rgb(16, 16, 16)")!.L, 5);
+        expect(parseThemeColour("#fff")!.L).toBeCloseTo(1, 3);
+        expect(parseThemeColour("var(--nope)")).toBeUndefined();
     });
 });
 

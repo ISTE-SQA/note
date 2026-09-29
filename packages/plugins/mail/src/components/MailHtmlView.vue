@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { adaptDocument, declaresDarkSupport, undoAdaptation, type Adaptation } from "../lib/dark";
+import { adaptDocument, declaresDarkSupport, parseThemeColour, undoAdaptation, type Adaptation } from "../lib/dark";
 import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../lib/html";
 import { foldQuotedHtml } from "../lib/quoted";
 import { text } from "../lib/config";
@@ -109,7 +109,12 @@ function adaptColours(frameDocument: Document): void {
         return;
     }
     undoAdaptation(adaptation);
-    adaptDocument(frameDocument, { except: FOLDED, record: adaptation });
+    adaptDocument(frameDocument, {
+        except: FOLDED,
+        record: adaptation,
+        // The page the frame sits on, so a sender's white is that page and not a grey panel on it.
+        surface: parseThemeColour(themeColours().background)
+    });
     trailAdapted = frameDocument.querySelector(FOLDED) === null;
 }
 

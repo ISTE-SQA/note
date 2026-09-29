@@ -85,8 +85,40 @@ function fromLinear(value: number): number {
     return Math.round(Math.min(1, Math.max(0, c)) * 255);
 }
 
+/** A colour in OKLab: perceptual lightness 0–1 and the two colour axes. */
+export interface Oklab {
+    L: number;
+    a: number;
+    b: number;
+}
+
+/**
+ * The reader's page colour as the theme writes it, in OKLab — `oklch(…)`, which is how the shell's
+ * tokens are written, or `#hex` and `rgb(…)`, which is what the fallbacks are. `undefined` for
+ * anything else.
+ */
+export function parseThemeColour(value: string): Oklab | undefined {
+    const text = value.trim();
+    const oklch = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)(%?)\s+([\d.]+|none)(?:deg)?\s*(?:\/\s*[\d.]+%?\s*)?\)$/i.exec(text);
+    if (oklch) {
+        const L = Number(oklch[1]) / (oklch[2] ? 100 : 1);
+        // CSS Color 4: a chroma of 100% is 0.4.
+        const C = oklch[4] ? (Number(oklch[3]) / 100) * 0.4 : Number(oklch[3]);
+        const h = oklch[5] === "none" ? 0 : (Number(oklch[5]) * Math.PI) / 180;
+        return { L, a: C * Math.cos(h), b: C * Math.sin(h) };
+    }
+    const hex = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(text);
+    if (hex) {
+        const digits = hex[1]!.length === 3 ? [...hex[1]!].map((digit) => digit + digit).join("") : hex[1]!;
+        const channel = (at: number): number => parseInt(digits.slice(at, at + 2), 16);
+        return toOklab({ r: channel(0), g: channel(2), b: channel(4), a: 1 });
+    }
+    const rgb = parseComputedColour(text);
+    return rgb ? toOklab(rgb) : undefined;
+}
+
 /** sRGB to OKLab (Björn Ottosson's matrices). */
-function toOklab({ r, g, b }: Rgba): { L: number; a: number; b: number } {
+function toOklab({ r, g, b }: Rgba): Oklab {
     const lr = toLinear(r);
     const lg = toLinear(g);
     const lb = toLinear(b);
@@ -118,7 +150,7 @@ export type ColourRole = "text" | "background" | "border";
 /**
  * The darkest a text colour may be, in OKLab lightness.
  *
- * Paired with the background ceiling below so that the worst pair this can produce — the darkest
+ * Paired with {@link BACKGROUND_CEILING} below so that the worst pair this can produce — the darkest
  * allowed text on the lightest allowed background — still reads at about 4.9:1, past the WCAG
  * body-text threshold of 4.5.
  */
@@ -127,16 +159,20 @@ const TEXT_FLOOR = 0.8;
 /**
  * Where a background and a border land, in OKLab lightness.
  *
- * **`floor` is not zero, and that is the whole point.** A straight flip sends the sender's white page
- * to `L = 0` — a pure black rectangle, which is what this produced and what looked so much worse than
- * Outlook beside it. Nobody's dark theme is black: Outlook's message surface is about `#262626`, which
- * is `L ≈ 0.27`. So the light end of the scale is *slid down* onto a surface of that kind rather than
- * being squashed against the bottom.
+ * **A sender's white lands on the reader's own page colour**, the theme's `--background`
+ * ({@link AdaptOptions.surface}). A straight flip sends it to `L = 0`, a black rectangle cut out of
+ * the window; this used to slide it onto a fixed `#242424` instead, Outlook's message surface — which
+ * is not this app's surface. The dark theme's page is a blue-black about half as light, so every
+ * mail that painted itself white came out as a lighter grey panel inside the page, which is exactly
+ * what the reader saw and could not account for. Anchored to the theme, white is the page, and what
+ * is lighter than the page is what the sender drew lighter than white — cards, stripes, rules.
  *
- * The slide is `floor + (1 − L)`, which keeps the **differences** between light tones at full size
+ * The slide is `surface + (1 − L)`, which keeps the **differences** between light tones at full size
  * instead of compressing them: white and the `#F1F1F1` of a zebra-striped table are 0.055 apart before
  * and 0.055 apart after, so the stripes are still stripes. Only once a colour is dark enough to reach
- * the ceiling does the scale flatten, which costs nothing — those are mid tones, and a mail has few.
+ * the top of the band does the scale flatten, which costs nothing — those are mid tones, and a mail
+ * has few. The page's own tint is carried at white and fades out across the band, so a near-white
+ * is the page and a tint keeps its hue.
  *
  * Borders sit in a band of their own, above the background band, and — unlike a background — a border
  * is moved *whatever* it started as. A border's whole job is to divide, and on a dark page both ends
@@ -146,22 +182,33 @@ const TEXT_FLOOR = 0.8;
  * plainly — `scale(l, 0, 1, 0.5, 0.2)`, a mid-tone whatever came in, "unlike backgrounds and text,
  * which preserve relative contrast".
  */
-const BACKGROUND = { floor: 0.26, ceiling: 0.4, damp: 0.75 };
+const BACKGROUND = { band: 0.14, damp: 0.75 };
+/**
+ * No background lands lighter than this, whatever the theme's page is: it is the half of the pairing
+ * with {@link TEXT_FLOOR} that keeps the worst pair readable.
+ */
+const BACKGROUND_CEILING = 0.4;
 const BORDER = { floor: 0.36, ceiling: 0.56, damp: 0.85 };
+
+/**
+ * The surface when no theme says otherwise — a neutral dark grey at `L = 0.26`, which is where this
+ * slid white before it read the theme, and what a caller with no theme to hand still gets.
+ */
+const NEUTRAL_SURFACE: Oklab = { L: 0.26, a: 0, b: 0 };
 
 /**
  * The colour a dark reader should see in place of `colour`, or `undefined` when it is fine as it is.
  *
  * - **Text** darker than the floor is flipped (`1 − L`) and lifted to at least the floor; text that
  *   is already light stays — a white headline on a blue banner is correct in both themes.
- * - **Backgrounds** lighter than the ceiling slide down onto the band described above; one that is
- *   already dark stays, because it was already right for a dark page. Colour is kept but damped a
- *   little, because a saturated tint that was pleasant at L=0.95 is garish at 0.3.
+ * - **Backgrounds** lighter than the top of the band slide down onto it, white landing on `surface`;
+ *   one that is already dark stays, because it was already right for a dark page. Colour is kept but
+ *   damped a little, because a saturated tint that was pleasant at L=0.95 is garish at 0.3.
  * - **Borders** are moved either way, into a band above the backgrounds': a divider is the one thing
  *   that has to be seen against whatever is on both sides of it.
  * - A fully transparent colour is never touched: it paints nothing, and giving it a value would paint.
  */
-export function adaptColour(colour: Rgba, role: ColourRole): Rgba | undefined {
+export function adaptColour(colour: Rgba, role: ColourRole, surface: Oklab = NEUTRAL_SURFACE): Rgba | undefined {
     if (colour.a === 0) {
         return undefined;
     }
@@ -172,11 +219,23 @@ export function adaptColour(colour: Rgba, role: ColourRole): Rgba | undefined {
         }
         return fromOklab(Math.max(TEXT_FLOOR, 1 - L), a, b, colour.a);
     }
-    const { floor, ceiling, damp } = role === "border" ? BORDER : BACKGROUND;
-    if (role === "background" && L <= ceiling) {
+    if (role === "border") {
+        const { floor, ceiling, damp } = BORDER;
+        return fromOklab(Math.min(ceiling, floor + (1 - L)), a * damp, b * damp, colour.a);
+    }
+    const { band, damp } = BACKGROUND;
+    const top = Math.min(BACKGROUND_CEILING, surface.L + band);
+    if (L <= top) {
         return undefined;
     }
-    return fromOklab(Math.min(ceiling, floor + (1 - L)), a * damp, b * damp, colour.a);
+    // How far into the band this lands: 0 at white, which is the page exactly, 1 at the top.
+    const into = Math.min(1, (1 - L) / band);
+    return fromOklab(
+        Math.min(top, surface.L + (1 - L)),
+        a * damp + surface.a * (1 - into),
+        b * damp + surface.b * (1 - into),
+        colour.a
+    );
 }
 
 export function formatColour({ r, g, b, a }: Rgba): string {
@@ -223,6 +282,8 @@ export interface AdaptOptions {
     except?: string;
     /** Where to write down what was overwritten, for {@link undoAdaptation}. */
     record?: Adaptation;
+    /** The reader's page colour, which a sender's white becomes ({@link parseThemeColour}). */
+    surface?: Oklab;
 }
 
 /**
@@ -247,7 +308,7 @@ export function adaptDocument(document: Document, options: AdaptOptions = {}): n
     }
     const writes: [HTMLElement, string, string][] = [];
     const page = [document.documentElement, document.body].filter((element) => element !== null);
-    const { except, record } = options;
+    const { except, record, surface } = options;
     const elements = document.body.querySelectorAll<HTMLElement>(except ? `:not(${except}, ${except} *)` : "*");
     for (const element of [...page, ...Array.from(elements)]) {
         if (UNTOUCHED.has(element.tagName.toUpperCase()) || !("style" in element)) {
@@ -259,7 +320,7 @@ export function adaptDocument(document: Document, options: AdaptOptions = {}): n
                 continue;
             }
             const parsed = parseComputedColour(computed.getPropertyValue(property));
-            const adapted = parsed ? adaptColour(parsed, role) : undefined;
+            const adapted = parsed ? adaptColour(parsed, role, surface) : undefined;
             if (adapted) {
                 writes.push([element, property, formatColour(adapted)]);
             }

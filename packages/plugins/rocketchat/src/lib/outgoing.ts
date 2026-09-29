@@ -165,7 +165,27 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
         return;
     }
     inFlight.add(entry.draft.id);
-    const sending: DraftSending = { ...entry.sending, state: "sending", error: undefined, offline: undefined };
+    /*
+     * **Nothing this window writes about a send may be queued behind it.**
+     *
+     * With no server, the send below is queued in the desktop app's outbox, and so is every write to
+     * the draft — in the order they were made. A "queued" written *after* the send was answered is
+     * therefore delivered after the send, and by then the service has written the upstream ids onto
+     * the draft: the late write replaced them with none, the row went back to waiting on a message
+     * RocketChat already had, and the one fact that stops a retry from posting it twice was gone.
+     *
+     * So the state is decided before the send and written ahead of it: "queued" when there is no
+     * server to be seen, "sending" otherwise. When the send is queued anyway — the network went in
+     * between — the row says so in this window only; the draft goes on saying "sending", which the
+     * service answers once it is delivered.
+     */
+    const expectQueue = ctx.core.reachability.value !== "online";
+    const sending: DraftSending = {
+        ...entry.sending,
+        state: expectQueue ? "queued" : "sending",
+        error: undefined,
+        offline: undefined
+    };
     const current = patch(target.roomId, entry.draft.id, { sending }) ?? { ...entry, sending };
     await persist(ctx, current);
     try {
@@ -199,11 +219,9 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
             }
         })) as { queued?: boolean } | null;
         if (answer?.queued) {
-            // The desktop app has it and will send it when there is a network (ADR 0042).
-            const queued = patch(target.roomId, entry.draft.id, { sending: { ...sending, state: "queued" } });
-            if (queued) {
-                await persist(ctx, queued);
-            }
+            // The desktop app has it and will send it when there is a network (ADR 0042). Not written
+            // to the draft: see above.
+            patch(target.roomId, entry.draft.id, { sending: { ...sending, state: "queued" } });
         }
     } catch (error) {
         const failed = patch(target.roomId, entry.draft.id, {

@@ -182,6 +182,13 @@ export interface GatewayOptions {
         /** Where the copy stands. `0` means it holds nothing and wants everything. */
         since(): number;
         apply(batch: SyncContainers): Promise<void>;
+        /**
+         * The rows of a frame as this machine has them — the server's, with what this machine has
+         * changed and not yet delivered laid over them (`store/pending-edits.ts`). What the windows are
+         * handed, because they keep a store of their own: a frame describing a container before a
+         * queued write would otherwise undo that write on screen until the courier delivered it.
+         */
+        asHeld?(rows: SyncContainers["rows"]): SyncContainers["rows"];
     };
     /**
      * The copy's end of the file push (ADR 0103).
@@ -876,7 +883,7 @@ export class SyncGateway {
                  * in. The documents it names are left out: {@link documentChanged} says those, once
                  * their updates are here. A frame that named nothing else is not forwarded at all.
                  */
-                const forwarded = { ...batch, documents: [] };
+                const forwarded = { ...batch, rows: copy.asHeld?.(batch.rows) ?? batch.rows, documents: [] };
                 if (
                     forwarded.rows.length > 0 ||
                     forwarded.removed.length > 0 ||

@@ -33,6 +33,7 @@ import { LocalSearch } from "../packages/desktop/src/store/search.js";
 import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
+import { batchWithPendingEdits } from "../packages/desktop/src/store/pending-edits.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
 import { pushedPosition, pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
 import { Courier } from "../packages/desktop/src/sync/courier.js";
@@ -526,9 +527,14 @@ async function freePort(): Promise<number> {
     return port;
 }
 
-/** What `main.ts` reads, from the same place: the plugin registry as the local copy last saw it. */
+/**
+ * What `core.ts` reads, from the same place: the plugin registry as the local copy last saw it — the
+ * runtime view, which every account can read, and not the administrative `/api/plugins` this read
+ * until it was noticed that it had drifted: nothing in the harness was deferrable, so a message sent
+ * with no server failed here where the app would have queued it.
+ */
 function deferrableActions(store: LocalStore, pluginId: string): string[] {
-    const cached = store.get("/api/plugins");
+    const cached = store.get("/api/plugins/runtime");
     if (!cached) {
         return [];
     }
@@ -574,6 +580,8 @@ export async function startHarness(): Promise<Harness> {
     const database = new LocalDatabase(dir, sealer, log);
     await database.open();
     const projection = new Projection(database, store, documents, log);
+    // What was changed with no server stays changed until it is delivered, as `core.ts` has it.
+    projection.layOver(() => outbox.pendingEdits());
     documents.onChanged((containerId) => projection.touched(containerId));
     let token: string | undefined;
     const courier = new Courier({ session, outbox, log, token: () => token, store });
@@ -663,8 +671,15 @@ export async function startHarness(): Promise<Harness> {
          * without `apply` the copy held only what a walk had gone and got, and a fixture expanded
          * while online was in no offline listing at all.
          */
+        // And what was queued goes the moment the server is back, as in `core.ts`.
+        onChange: (online) => {
+            if (online) {
+                void courier.drain();
+            }
+        },
         containers: {
             since: () => pushSince(store),
+            asHeld: (rows) => batchWithPendingEdits(rows, outbox.pendingEdits()),
             apply: async (batch) => {
                 await projection.apply(batch.rows.filter((row) => !row.deletedAt));
                 for (const row of batch.rows) {

@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
+import type { PendingEdit } from "./pending-edits.js";
 
 /**
  * What is waiting to be done (ADR 0042).
@@ -130,6 +131,29 @@ export class Outbox {
     /** Everything waiting, oldest first — which is the order it goes out in. */
     pending(): OutboxItem[] {
         return this.read("select * from outbox where state != 'failed' order by queued_at asc");
+    }
+
+    /**
+     * The writes to containers that have not been delivered, by container, oldest first — what the copy
+     * lays over the server's description of each until they are (`store/pending-edits.ts`).
+     *
+     * `PATCH` and `DELETE` of a container itself, and only those: a create has no server row to cover
+     * yet, and a plugin call names the room it is about rather than what it changes. A **failed** item
+     * is not here — the server refused it, so it is not going to happen, and the server's word stands.
+     */
+    pendingEdits(): Map<string, PendingEdit[]> {
+        const edits = new Map<string, PendingEdit[]>();
+        const items = this.read(
+            `select * from outbox
+              where state != 'failed' and method in ('PATCH', 'DELETE') and path = '/api/containers/' || container_id
+              order by queued_at asc`
+        );
+        for (const item of items) {
+            const list = edits.get(item.containerId) ?? [];
+            list.push({ method: item.method as PendingEdit["method"], payload: item.payload });
+            edits.set(item.containerId, list);
+        }
+        return edits;
     }
 
     all(): OutboxItem[] {

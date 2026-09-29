@@ -4,6 +4,7 @@ import type { LocalDatabase } from "./database.js";
 import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
 import type { Logger } from "../logger.js";
+import { batchWithPendingEdits, withPendingEdits, type PendingEdit } from "./pending-edits.js";
 
 /**
  * Turning what the server said into rows (ADR 0041).
@@ -146,6 +147,11 @@ export class Projection {
      */
     private readonly blobRows = new Map<string, string>();
     private timer: ReturnType<typeof setTimeout> | undefined;
+    /**
+     * What this machine has changed and not yet delivered, laid over every row the server describes
+     * until it is (`store/pending-edits.ts`). Set once the outbox exists; nothing is laid over before.
+     */
+    private pendingEdits: () => ReadonlyMap<string, readonly PendingEdit[]> = () => new Map();
     /** Set while {@link rebuild} reads the cache, so what it absorbs is written once, at the end. */
     private sweeping = false;
     private flushing: Promise<void> | undefined;
@@ -156,6 +162,11 @@ export class Projection {
         private readonly documents: LocalDocuments,
         private readonly log: Logger
     ) {}
+
+    /** Where the undelivered writes come from — the outbox. See {@link pendingEdits}. */
+    layOver(source: () => ReadonlyMap<string, readonly PendingEdit[]>): void {
+        this.pendingEdits = source;
+    }
 
     /**
      * Takes one stored response, if it is one that can hold containers.
@@ -338,7 +349,18 @@ export class Projection {
      * row, and a listing read half a second later that does not have it in is the bug this exists to
      * close.
      */
-    async apply(containers: readonly Container[]): Promise<void> {
+    async apply(described: readonly Container[], options: { asserted?: boolean } = {}): Promise<void> {
+        /*
+         * **The server's rows as this machine has them; this machine's own as they are.**
+         *
+         * A pushed row describes a container as the server has it, which may be from before a change
+         * made here that the courier has not delivered — so what is still queued is laid over it
+         * (`store/pending-edits.ts`). A row this machine is asserting (`OfflineContainers`) already
+         * holds every change made here, the newest included, and laying the queue over it would lay
+         * an *older* queued write over a newer one: a folder made and named offline, then renamed,
+         * came back under its first name.
+         */
+        const containers = options.asserted ? described : batchWithPendingEdits(described, this.pendingEdits());
         /*
          * **In batches, and one at a time only when a batch would not go in.**
          *
@@ -608,7 +630,15 @@ export class Projection {
     }
 
     private async drain(): Promise<void> {
-        const containers = [...this.queued.values()];
+        // Answers the server gave, so what is still queued here is laid over them — see {@link apply}.
+        const edits = this.pendingEdits();
+        const containers = [...this.queued.values()].flatMap((entry) => {
+            if (!entry.container || !edits.has(entry.id)) {
+                return [entry];
+            }
+            const held = withPendingEdits(entry.container, edits);
+            return held ? [{ ...entry, title: held.title, icon: held.icon, container: held }] : [];
+        });
         this.queued.clear();
         const stale = [...this.bodies];
         this.bodies.clear();

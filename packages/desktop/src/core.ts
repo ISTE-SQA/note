@@ -11,6 +11,7 @@ import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { byType, type LocalStorageReport } from "./store/usage.js";
 import { Outbox } from "./store/outbox.js";
+import { batchWithPendingEdits } from "./store/pending-edits.js";
 import { Backfill, type BackfillProgress } from "./store/backfill.js";
 import { pushedPosition, pushSince, rememberPush } from "./store/watermarks.js";
 import { PluginAssets } from "./store/plugin-assets.js";
@@ -697,6 +698,13 @@ function openCopy(account: { id: string; email: string }): void {
             host.broadcast("note:server-changed", online);
             if (online) {
                 /*
+                 * **What was queued goes now**, not at the courier's next sweep, up to fifteen seconds
+                 * later: until it does, a message sent with no server says it is waiting on a
+                 * connection the app has just told everybody it has. The welcome is also when the
+                 * courier has a token at all — it is the socket's.
+                 */
+                void courier?.drain();
+                /*
                  * A welcome is the one moment this machine knows it has been away, and a revoke or a
                  * move made while it was away is pushed to nobody (ADR 0103). Not awaited, and bounded
                  * inside — see `store/access-sweep.ts` for what it costs.
@@ -719,6 +727,7 @@ function openCopy(account: { id: string; email: string }): void {
          */
         containers: {
             since: () => pushSince(openedStore),
+            asHeld: (rows) => (outbox ? batchWithPendingEdits(rows, outbox.pendingEdits()) : rows),
             apply: async (batch) => {
                 if (typeof batch.total === "number") {
                     pushTotal = batch.total;
@@ -826,6 +835,10 @@ function openCopy(account: { id: string; email: string }): void {
         }
     });
     outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);
+    // What this machine changed with no server stays changed here until it is delivered, whatever
+    // the server says about the container meanwhile (`store/pending-edits.ts`).
+    const queued = outbox;
+    projection.layOver(() => queued.pendingEdits());
     offlineContainers = new OfflineContainers(store, documents, outbox, log, projection, model);
     courier = new Courier({
         session: held,

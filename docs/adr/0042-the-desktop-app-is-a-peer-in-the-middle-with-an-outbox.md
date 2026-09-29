@@ -132,3 +132,4 @@ workspace patch (`viewGroupUpdate`) is one. The two destructive trash routes are
 - 2026-08-31 — `rocketchat.react` and `rocketchat.edit` became deferrable; reactions had been excluded.
 - 2026-09-08 — Durability made true: snapshot plus log, unsent marks, `edit()` carrier, no eviction of documents, no empty exports (was ADR 0143).
 - 2026-09-08 — A window's `containersSince` held and answered from the copy (0143's amendment); since dropped, the app asks for itself (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
+- 2026-09-29 — An offline update applies its configuration here too; undelivered writes are laid over the server's rows in the copy and in forwarded frames; the courier drains on every welcome.

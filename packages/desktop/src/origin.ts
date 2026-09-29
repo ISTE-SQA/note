@@ -11,6 +11,7 @@ import {
     isContentHashed,
     launchReads,
     match,
+    updateContainerRequestSchema,
     type LaunchRead,
     type RouteName
 } from "@note/protocol";
@@ -1837,7 +1838,11 @@ export class LocalOrigin {
 
         const containerId = single![1]!;
         if (update) {
-            const changed = await containers.update(containerId, parsed as { title?: string; icon?: string | null });
+            const patch = updateContainerRequestSchema.safeParse(parsed);
+            if (!patch.success) {
+                return false;
+            }
+            const changed = await containers.update(containerId, patch.data);
             this.answerJson(
                 response,
                 changed ? 200 : 503,

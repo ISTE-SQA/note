@@ -1,5 +1,6 @@
 import { draftConfig, readSending } from "../src/lib/draft.js";
 import {
+    deliver,
     dropOutgoing,
     isOutgoing,
     outgoingGone,
@@ -9,7 +10,9 @@ import {
     type Outgoing
 } from "../src/lib/outgoing.js";
 import type { Container } from "@note/protocol";
+import type { ContainerContext } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
+import { ref } from "vue";
 
 /**
  * A message on its way (ADR 0025): what a draft says about its sending, and when a row that says
@@ -98,5 +101,61 @@ describe("a sent draft the service has deleted", () => {
         };
         putOutgoing(room, entry);
         expect(isOutgoing(room, "d2")).toBe(true);
+    });
+});
+
+/**
+ * A send made with no server, as the desktop app's outbox replays it: every write to the draft and the
+ * send itself, in the order they were made. A write about the send that lands *after* it replaces what
+ * the service wrote when it made it — the upstream ids — and the row goes back to waiting on a message
+ * RocketChat already has.
+ */
+describe("a send made with no server", () => {
+    function fake(reach: "online" | "offline") {
+        const order: string[] = [];
+        let config: Record<string, unknown> = draftConfig({ threadId: "" });
+        const ctx = {
+            core: { reachability: ref(reach) },
+            log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+            containers: {
+                get: async () => draft(config),
+                update: async (_id: string, patch: { config: Record<string, unknown> }) => {
+                    config = patch.config;
+                    order.push(`write ${(patch.config.sending as { state: string }).state}`);
+                    return draft(config);
+                }
+            },
+            rpc: async () => {
+                order.push("send");
+                return { queued: true };
+            }
+        } as unknown as ContainerContext;
+        return { ctx, order };
+    }
+
+    const target = { roomId: "room-queued", threadId: "", policy: { allow: [], deny: [] } };
+
+    it("writes that it is queued ahead of the send, and nothing after it", async () => {
+        const { ctx, order } = fake("offline");
+        const entry = {
+            ...outgoing({ at: sentAt, state: "sending", messageIds: [] }),
+            draft: { ...draft({}), id: "d3" }
+        };
+        putOutgoing(target.roomId, entry);
+        await deliver(ctx, target, entry);
+        expect(order).toEqual(["write queued", "send"]);
+        expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d3")?.sending.state).toBe("queued");
+    });
+
+    it("says queued in this window only when the send was queued without being expected to be", async () => {
+        const { ctx, order } = fake("online");
+        const entry = {
+            ...outgoing({ at: sentAt, state: "sending", messageIds: [] }),
+            draft: { ...draft({}), id: "d4" }
+        };
+        putOutgoing(target.roomId, entry);
+        await deliver(ctx, target, entry);
+        expect(order).toEqual(["write sending", "send"]);
+        expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d4")?.sending.state).toBe("queued");
     });
 });

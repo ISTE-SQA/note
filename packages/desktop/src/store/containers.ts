@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ContainerTree } from "@note/container-model";
-import type { Container } from "@note/protocol";
+import type { Container, UpdateContainerRequest } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { Outbox } from "./outbox.js";
 import type { Projection } from "./projection.js";
@@ -165,11 +165,16 @@ export class OfflineContainers {
         return container;
     }
 
-    /** A rename. Not structural, so the tree document has nothing to say about it — only the queue. */
-    async update(
-        containerId: string,
-        patch: { title?: string; icon?: string | null }
-    ): Promise<OfflineContainer | undefined> {
+    /**
+     * A rename, a colour, a configuration. Not structural, so the tree document has nothing to say
+     * about it — only the queue.
+     *
+     * **The configuration too**, which this used to leave out: it queued the whole request and wrote
+     * only the title and icon here, so a change to what a container *says* — a chat draft marked as
+     * being sent — went to the server later and was never true on this machine at all. The window
+     * that made it held it in memory, and the first read of the draft from anywhere took it back.
+     */
+    async update(containerId: string, patch: UpdateContainerRequest): Promise<OfflineContainer | undefined> {
         const existing = await this.look(containerId);
         if (!existing) {
             return undefined;
@@ -178,6 +183,8 @@ export class OfflineContainers {
             ...existing,
             ...(patch.title !== undefined && { title: patch.title }),
             ...(patch.icon !== undefined && { icon: patch.icon }),
+            ...(patch.color !== undefined && { color: patch.color }),
+            ...(patch.config !== undefined && { config: patch.config }),
             updatedAt: new Date().toISOString()
         };
         await this.remember(updated);
@@ -526,7 +533,8 @@ export class OfflineContainers {
             contentType: "application/json",
             body: Buffer.from(JSON.stringify(container))
         });
-        await this.projection?.apply([container as Container]);
+        // Asserted: this row already holds every change made here (see `Projection.apply`).
+        await this.projection?.apply([container as Container], { asserted: true });
     }
 
     /**

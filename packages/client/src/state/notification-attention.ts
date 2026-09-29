@@ -77,17 +77,41 @@ export async function onScreen(candidates: readonly Notification[]): Promise<Not
 export const HOLD_MS = 1000;
 
 /**
- * Says a notification out loud unless its subject is on screen in a window in front. A window that is
- * not in front says it at once: nothing is being looked at, so there is nothing to wait for.
+ * How long a notification waits everywhere else — a window behind another, a minimised app, a phone
+ * in a pocket — before it is said out loud, in case it is read somewhere in the meantime.
+ *
+ * Every device used to say it at once, and a notification read on another one was taken back
+ * afterwards (`notificationsRead` closes the toast). Taken back is not unsaid: a message arriving in
+ * the room somebody had open on their laptop still rang the phone, half a chime before the read
+ * reached it. The device being read on marks it read the moment its room is in front
+ * (`readWhenOpened`), well inside this, so the others never ring. The same wait holds a phone's push
+ * on the server (`PushService`, `PUSH_GRACE_MS`), which is the path when the app is not open at all.
+ */
+export const GRACE_MS = 3000;
+
+/**
+ * Says a notification out loud unless it has been dealt with by the time it would be: read or
+ * dismissed on any device, or — in a window in front — its subject on screen here.
  */
 export async function announceUnlessSeen(notification: Notification, announce: () => void): Promise<void> {
-    if (inFront.value && notification.containerId !== null) {
-        await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
-        if ((await onScreen([notification])).length > 0) {
-            return;
-        }
+    const looking = inFront.value && notification.containerId !== null;
+    await new Promise((resolve) => setTimeout(resolve, looking ? HOLD_MS : GRACE_MS));
+    if (!stillUnread(notification.id)) {
+        return;
+    }
+    if (looking && (await onScreen([notification])).length > 0) {
+        return;
     }
     announce();
+}
+
+/**
+ * Whether a notification is still waiting to be read, as this window now holds the list: it arrived in
+ * it before it was announced, and leaves it only when it is dismissed or the list is cleared.
+ */
+function stillUnread(id: string): boolean {
+    const current = notifications.value.find((notification) => notification.id === id);
+    return current !== undefined && current.readAt === null;
 }
 
 /**

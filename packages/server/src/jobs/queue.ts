@@ -54,6 +54,12 @@ export interface JobPayloads {
     /** The periodic sweep: questions nobody answered, turns nothing is carrying any more. */
     "agent.tick": Record<string, never>;
     /**
+     * A notification's push to this person's phones, sent once it has gone unread for a moment
+     * (`PushService`, `PUSH_GRACE_MS`). Keyed by the notification, so a re-raise inside the wait is
+     * one push and not two.
+     */
+    "push.notify": { userId: string; notificationId: string };
+    /**
      * The retention sweep: trash entries whose week is up, deleted for good (ADR 0123).
      *
      * Keyed, like `gc` and for the same reason — several server instances ticking should produce one

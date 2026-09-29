@@ -198,6 +198,16 @@ export class NotificationService {
         return 0;
     }
 
+    /** One of this person's notifications, if it is still there and still unread. */
+    async unreadOne(userId: string, id: string): Promise<Notification | undefined> {
+        const [row] = await this.db
+            .select()
+            .from(notifications)
+            .where(and(eq(notifications.id, id), eq(notifications.userId, userId), isNull(notifications.readAt)))
+            .limit(1);
+        return row ? toDto(row) : undefined;
+    }
+
     async unreadCount(userId: string): Promise<number> {
         const [row] = await this.db
             .select({ value: count() })

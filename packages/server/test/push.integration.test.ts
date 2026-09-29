@@ -11,6 +11,7 @@ import { createDatabase, type Database } from "../src/db/index.js";
 import { identities, pushKeys, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import { open, type Envelope } from "../src/push/envelope.js";
+import { PUSH_GRACE_MS } from "../src/push/service.js";
 
 /**
  * Pushed notifications (ADR 0211), against a Google that lives on loopback.
@@ -305,6 +306,30 @@ describe("a notification, pushed", () => {
         await app.server.notifications.clear(alice.id);
         const [cleared] = (await heard(2)).filter((push) => push.token === `${prefix}-alice-phone`);
         expect(open(secret, cleared!.data as unknown as Envelope)).toEqual({ type: "cleared" });
+    });
+
+    /**
+     * The laptop marks a message read the moment its room is in front; the phone used to ring anyway,
+     * because its push went in the same tick as the notification and the "read" push only took it back
+     * afterwards. Held for `PUSH_GRACE_MS` and asked again, it is never sent.
+     */
+    it("does not ring a phone for a notification read elsewhere within the grace", async () => {
+        const { key } = await register(alice.token, `${prefix}-alice-phone`);
+        const secret = { id: key.id, secret: Buffer.from(key.secret, "base64") };
+        const notification = await app.server.notifications.emit({
+            userId: alice.id,
+            workflowId: uuidv7(),
+            kind: "workflow.notify",
+            containerId: null,
+            title: "Seen on the laptop"
+        });
+        await app.server.notifications.markRead(alice.id, { ids: [notification!.id] });
+        await new Promise((resolve) => setTimeout(resolve, PUSH_GRACE_MS + 1000));
+
+        const told = sent
+            .filter((push) => push.token === `${prefix}-alice-phone`)
+            .map((push) => open(secret, push.data as unknown as Envelope) as { type: string });
+        expect(told.map((message) => message.type)).toEqual(["read"]);
     });
 
     it("forgets a device Google says is gone", async () => {

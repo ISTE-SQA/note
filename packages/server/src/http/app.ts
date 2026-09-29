@@ -220,7 +220,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         db,
         new SecretBox(config),
         account ? new FcmTransport(account, config.FCM_ENDPOINT, server.log) : undefined,
-        server.log
+        server.log,
+        // Held for a moment and sent only if still unread, so a notification read on the device in use
+        // does not ring the phone (`PushService.notified`).
+        { jobs, notifications: notificationService }
     );
     const authService = new AuthService(db, config, server.log);
     const passkeyService = new PasskeyService(db, config, server.log);

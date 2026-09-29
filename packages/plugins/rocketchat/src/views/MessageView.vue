@@ -89,6 +89,12 @@ let failures = 0;
 async function readBody(): Promise<void> {
     clearTimeout(retry);
     const container = props.ctx.container.value;
+    if (!info.value.hasText) {
+        // Nothing to read, and a read would go to the network: the copies hold no document for it.
+        body.value = "";
+        bodyRead.value = true;
+        return;
+    }
     const row = { id: container.id, editedAt: info.value.editedAt, createdAt: container.createdAt };
     const wanted = wantedBodies([row], cache, Date.now());
     let failed = false;

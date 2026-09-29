@@ -11,7 +11,7 @@ import {
     type Logger
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
-import { ChatMirror, roomsToSearch, titleOf, type ImportProgress } from "./mirror.js";
+import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
@@ -510,6 +510,7 @@ async function adopt(
         config: {
             ...configOf(primary),
             hasFile: false,
+            hasText: saysSomething(written),
             written,
             // What RocketChat was sent for it, the text the first upstream message carries.
             sent: payload.markdown ?? "",

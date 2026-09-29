@@ -17,6 +17,7 @@ function row(id: string, at: string, extra: Partial<Stored["info"]> = {}): Store
             authorName: "Anna",
             username: "anna",
             hasFile: false,
+            hasText: true,
             threadId: "",
             replyCount: 0,
             reactions: [],

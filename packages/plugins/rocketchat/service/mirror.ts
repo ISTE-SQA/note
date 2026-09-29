@@ -41,6 +41,17 @@ export interface ChatMessageConfig {
     authorName: string;
     username: string;
     hasFile: boolean;
+    /**
+     * Whether the message says anything — false for a picture posted on its own.
+     *
+     * The same kind of claim as `hasFile`, and there for the same reason: a transcript reads the text of
+     * every message it is about to draw, in one batch, and a message with no text has no content
+     * document for that batch to be answered from. The desktop and Android copies answer the batch
+     * only when they hold every body in it, so one screenshot on a page sent the whole page's texts
+     * over the network on every open. Knowing there is nothing to read is cheaper than asking.
+     * Absent on rows written before it existed, which a reader takes as "may have text".
+     */
+    hasText: boolean;
     /** The message this replies to, when it is inside a thread. */
     threadId?: string;
     replyCount?: number;
@@ -148,8 +159,18 @@ function textAt(container: Container, key: string): string | undefined {
 export function titleOf(message: ChatMessage): string {
     const firstLine = message.markdown.split("\n").find((line) => line.trim().length > 0) ?? "";
     const clipped = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
-    return clipped || (message.file ? message.file.name : "(no text)");
+    return clipped || (message.file ? message.file.name : NO_TEXT);
 }
+
+/** The title of a message that has neither words nor a file. */
+const NO_TEXT = "(no text)";
+
+/**
+ * Stamped on a room once every message in it says whether it has text (`ChatMirror.recordFacts`).
+ * A number, so a later fact can ask for another pass.
+ */
+const FACTS_KEY = "messageFacts";
+const FACTS_VERSION = 1;
 
 /** `#` public, a lock for private, a person for a direct message, a speech bubble for a discussion. */
 function iconOf(room: ChatRoom): string {
@@ -288,6 +309,11 @@ function absorbedIds(container: Container): string[] {
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
+/** Whether a message body has any words in it — what `hasText` records. */
+export function saysSomething(markdown: string): boolean {
+    return markdown.trim().length > 0;
+}
+
 function messageConfig(message: ChatMessage): ChatMessageConfig {
     return {
         messageId: message.id,
@@ -296,6 +322,7 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
         authorName: message.authorName,
         username: message.username,
         hasFile: message.file !== undefined,
+        hasText: saysSomething(message.markdown),
         ...(message.threadId ? { threadId: message.threadId } : {}),
         ...(message.replyCount > 0 ? { replyCount: message.replyCount } : {}),
         ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
@@ -920,6 +947,47 @@ export class ChatMirror {
             await source.close();
         }
         await this.meetSpeakers(serverId, speakers, { settings: true });
+        for (const room of listing.containers) {
+            if (configOf(room)[FACTS_KEY] === FACTS_VERSION) {
+                continue;
+            }
+            // A turn per room, behind everything else: nobody is waiting for this, and a message
+            // arriving must not wait for a room's worth of it.
+            await this.serialize(serverId, () => this.recordFacts(room.id), "later").catch((error: unknown) => {
+                // Unstamped, so the next pass tries this room again.
+                this.deps.logger.warn(`could not record what the messages in ${room.title} carry`, error);
+            });
+        }
+    }
+
+    /**
+     * `hasText` for the messages of one room mirrored before the mirror wrote it — once per room.
+     *
+     * A row without it reads as "may have text", which is right for nearly all of them: the title is
+     * the first line of the text, so only a message titled after its file or `(no text)` can be
+     * saying nothing. Those few are read and marked, and the room is stamped so that no later pass
+     * looks again. The stamp goes on the room and not the server because the service answers a change
+     * to its server container with a whole pass. Every write here is idempotent.
+     */
+    private async recordFacts(roomId: string): Promise<void> {
+        for await (const message of this.deps.client.iterateChildren(roomId)) {
+            const config = configOf(message) as Partial<ChatMessageConfig>;
+            if (message.type !== messageType || typeof config.hasText === "boolean") {
+                continue;
+            }
+            if (config.hasFile !== true && message.title !== NO_TEXT) {
+                continue;
+            }
+            const { text } = await this.deps.client.getContainerText(message.id);
+            await this.deps.client.updateContainer(message.id, {
+                config: { ...configOf(message), hasText: saysSomething(text) }
+            });
+        }
+        // Read again rather than spread from the listing's copy: a turn since has likely moved `lastSync`.
+        const room = await this.deps.client.getContainer(roomId);
+        await this.deps.client.updateContainer(roomId, {
+            config: { ...configOf(room), [FACTS_KEY]: FACTS_VERSION }
+        });
     }
 
     /** The first turn of a pass: every room's row, created, moved or renamed to match the listing. */
@@ -1775,6 +1843,7 @@ export class ChatMirror {
             ? {
                   ...messageConfig(message),
                   hasFile: false,
+                  hasText: saysSomething(held.written ?? ""),
                   written: held.written,
                   ...(typeof held.sent === "string" ? { sent: held.sent } : {}),
                   ...(held.alsoMessageIds?.length ? { alsoMessageIds: held.alsoMessageIds } : {})
@@ -1919,6 +1988,7 @@ export class ChatMirror {
             ? {
                   ...messageConfig(message),
                   hasFile: false,
+                  hasText: saysSomething(written.text),
                   written: written.text,
                   ...(written.sent !== undefined ? { sent: written.sent } : {}),
                   ...(written.alsoMessageIds.length > 0 ? { alsoMessageIds: written.alsoMessageIds } : {})

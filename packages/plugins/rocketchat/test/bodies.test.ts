@@ -35,6 +35,13 @@ describe("the text of a message", () => {
         expect(wantedBodies([row("a")], cache, NOW + 1000)).toEqual([]);
     });
 
+    it("is never asked for when the mirror said there is none", () => {
+        // A picture posted on its own: no document, so asking would take the batch to the network.
+        const picture: BodyRow = { ...row("p"), hasText: false };
+        expect(wantedBodies([row("a"), picture], new Map(), NOW)).toEqual([row("a")]);
+        expect(unsettled([picture], new Map(), NOW)).toBe(false);
+    });
+
     it("is asked for again when the message has been edited", () => {
         const cache = recordBodies([row("a")], new Map(), new Map([["a", "old"]]), NOW);
         const edited = row("a", "2026-09-13T12:01:00Z");

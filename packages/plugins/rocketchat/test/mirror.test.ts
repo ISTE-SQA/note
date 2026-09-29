@@ -161,6 +161,10 @@ function fakePlatform() {
             content.set(id, text);
             return text.length;
         },
+        /** A message's text projection is its body, and a body never written reads as nothing. */
+        async getContainerText(id: string) {
+            return { text: content.get(id) ?? "", source: "document", truncated: false };
+        },
         async uploadBlob() {
             return { id: `b${++nextId}` } as never;
         },
@@ -946,6 +950,75 @@ describe("mirroring a chat server", () => {
         await open(platform, mirror, server);
 
         expect(ofType(platform, "file").map((file) => file.title)).toEqual(["notes.pdf"]);
+    });
+
+    /**
+     * A picture posted on its own has no text and so no content document, and a desktop or Android
+     * copy cannot answer a batch of texts that names it — which sent every text on the page over the
+     * network on each open. The row says so, and the transcript does not ask.
+     */
+    it("says which messages have any text", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Here it is"),
+            message("m2", "2026-08-01T10:01:00.000Z", "", {
+                file: { id: "f1", name: "screenshot.png", contentType: "image/png" }
+            })
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const byId = new Map(ofType(platform, "rocketchat-message").map((entry) => [entry.config?.messageId, entry]));
+        expect(byId.get("m1")!.config).toMatchObject({ hasText: true, hasFile: false });
+        expect(byId.get("m2")!.config).toMatchObject({ hasText: false, hasFile: true });
+    });
+
+    it("says it for the messages mirrored before it did, once, reading only those that can be empty", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const mirror = mirrorFor(platform, fakeSource([]).source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        // As an older mirror left them: no `hasText`, and no stamp on the room.
+        room.config = { ...room.config };
+        delete (room.config as Record<string, unknown>).messageFacts;
+        const talked = platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: "Morning",
+            config: { messageId: "old1", hasFile: false }
+        });
+        platform.content.set(talked.id, "Morning");
+        const pictured = platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: "screenshot.png",
+            config: { messageId: "old2", hasFile: true }
+        });
+        const captioned = platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: "Look",
+            config: { messageId: "old3", hasFile: true }
+        });
+        platform.content.set(captioned.id, "Look");
+
+        await mirror.syncServer(server.id);
+
+        expect(platform.containers.get(pictured.id)!.config).toMatchObject({ hasText: false });
+        expect(platform.containers.get(captioned.id)!.config).toMatchObject({ hasText: true });
+        // Its title is its first line, so it has words, and nothing was read or written for it.
+        expect(platform.containers.get(talked.id)!.config).not.toHaveProperty("hasText");
+        expect(platform.containers.get(room.id)!.config).toMatchObject({ messageFacts: 1 });
+
+        platform.written.length = 0;
+        platform.listings.length = 0;
+        await mirror.syncServer(server.id);
+        expect(platform.written).not.toContain(pictured.id);
+        expect(platform.listings).not.toContain(room.id);
     });
 
     it("runs one pass per server however many ask at once", async () => {

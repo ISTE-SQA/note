@@ -39,10 +39,19 @@ export interface BodyRow {
     editedAt: string;
     /** The container's `createdAt`, which is when the mirror's write of its text was about to happen. */
     createdAt: string;
+    /**
+     * False when the mirror said the message has no words (`MessageInfo.hasText`). Such a row is never
+     * asked about: it has no content document, so the desktop and Android copies cannot answer a batch
+     * that names it, and one screenshot on a page sent every text on it over the network.
+     */
+    hasText?: boolean;
 }
 
 /** Whether this row's text has to be asked for (again). */
 function wants(row: BodyRow, entry: BodyEntry | undefined, now: number): boolean {
+    if (row.hasText === false) {
+        return false;
+    }
     if (!entry || entry.editedAt !== row.editedAt) {
         return true;
     }

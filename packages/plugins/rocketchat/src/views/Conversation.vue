@@ -468,6 +468,8 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
         authorName: selfName.value,
         username: self.value,
         hasFile: false,
+        // Its words are the draft's, which is always read.
+        hasText: true,
         threadId: entry.threadId,
         replyCount: 0,
         reactions: [],
@@ -789,6 +791,11 @@ const drawnThread = computed(() =>
 );
 
 function bodyOf(container: Container): string {
+    // Said by the mirror, and final: an edit that took every word out leaves no text to draw, whatever
+    // an earlier read of it found.
+    if (!readMessage(container).hasText) {
+        return "";
+    }
     return bodies.value.get(container.id)?.text ?? "";
 }
 
@@ -1292,7 +1299,12 @@ async function rereadBodies(): Promise<void> {
 onBeforeUnmount(() => clearTimeout(staleTimer));
 
 function bodyRow(entry: Stored): BodyRow {
-    return { id: entry.container.id, editedAt: entry.info.editedAt, createdAt: entry.container.createdAt };
+    return {
+        id: entry.container.id,
+        editedAt: entry.info.editedAt,
+        createdAt: entry.container.createdAt,
+        hasText: entry.info.hasText
+    };
 }
 
 /**

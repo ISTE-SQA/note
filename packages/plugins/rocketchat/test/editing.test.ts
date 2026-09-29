@@ -21,6 +21,7 @@ function message(over: Partial<MessageInfo> = {}): MessageInfo {
         authorName: "Me",
         username: "me",
         hasFile: false,
+        hasText: true,
         threadId: "",
         replyCount: 0,
         reactions: [],

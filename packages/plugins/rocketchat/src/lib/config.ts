@@ -15,6 +15,12 @@ export interface MessageInfo {
     authorName: string;
     username: string;
     hasFile: boolean;
+    /**
+     * Whether there are words to read. False only where the mirror said so — a picture posted on its
+     * own — because a message whose text is not asked for is drawn without any. A row from before the
+     * mirror said either reads as true.
+     */
+    hasText: boolean;
     /** Set when this message is a reply inside a thread, naming the message it answers. */
     threadId: string;
     /** How many replies hang off this one. Zero for everything that is not a thread's first message. */
@@ -91,6 +97,7 @@ export function readMessage(container: Container): MessageInfo {
         authorName: text(raw, "authorName"),
         username: text(raw, "username"),
         hasFile: raw.hasFile === true,
+        hasText: raw.hasText !== false,
         threadId: text(raw, "threadId"),
         replyCount: count(raw, "replyCount"),
         reactions: reactions.filter((reaction) => typeof reaction?.emoji === "string"),

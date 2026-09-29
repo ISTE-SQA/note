@@ -14,6 +14,7 @@ function info(overrides: Partial<MessageInfo>): MessageInfo {
         authorName: "Anna",
         username: "anna",
         hasFile: false,
+        hasText: true,
         threadId: "",
         replyCount: 0,
         reactions: [],

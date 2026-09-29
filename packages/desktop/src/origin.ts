@@ -859,6 +859,30 @@ export class LocalOrigin {
                     return;
                 }
             }
+            /*
+             * **What a file is a picture of, the same way** (ADR 0135).
+             *
+             * The walk fetches this beside every blob's bytes and every answer that passes through is
+             * kept (`store/offline.ts`), so the copy holds the server's own sentence for nearly every
+             * attachment — and while connected it was asked again anyway. A chat transcript holds its
+             * rows back until each message's files are known, so on a phone that was a round trip in
+             * front of every room with a picture in it, on every open.
+             *
+             * A source is trusted while this copy still holds it. The copy is what this account may
+             * read, and a container deleted or taken out of reach is forgotten here, so a kept answer
+             * naming one that is gone is asked again rather than drawn as an embed nobody can open.
+             * `null` is kept as said: it moves only when the account gains a share, and the walk lets
+             * go of those answers then (`Backfill.settleShares`).
+             */
+            if (route === "blobSource") {
+                const held = store?.get(path);
+                if (held && held.status === 200 && (await this.sourceStillHeld(held.body))) {
+                    this.options.log.debug({ route }, "answered a blob's source from the copy");
+                    this.answerFromStore(path, response, held, {}, "whole");
+                    this.keepTheCopyLevel();
+                    return;
+                }
+            }
         }
 
         if (request.headers[copyFirstHeader] === "1") {
@@ -1473,6 +1497,27 @@ export class LocalOrigin {
      * investigation could see which requests failed and not which of the two halves of the copy had
      * satisfied the rest.
      */
+    /**
+     * Whether a kept `GET /api/blobs/:id/source` answer can still be given: `null`, or a container
+     * this copy holds. Anything unreadable is not an answer.
+     */
+    private async sourceStillHeld(body: Buffer): Promise<boolean> {
+        let named: unknown;
+        try {
+            named = (JSON.parse(body.toString("utf8")) as { containerId?: unknown }).containerId;
+        } catch {
+            return false;
+        }
+        if (named === null) {
+            return true;
+        }
+        const model = this.options.model;
+        if (typeof named !== "string" || !idSchema.safeParse(named).success || !model) {
+            return false;
+        }
+        return (await model.get(named)) !== undefined;
+    }
+
     private answeredJson(
         response: ServerResponse,
         route: RouteName | undefined,

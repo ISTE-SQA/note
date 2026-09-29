@@ -76,6 +76,10 @@ const paperPdf = {
     createdAt: "2026-08-18T10:00:00.000Z"
 };
 
+/** A picture that is the export of something, and what it is the export of — see the source tests. */
+const drawing = "01a00000-0000-7000-8000-000000000d0d";
+let exportedFrom = id(1);
+
 const children = [
     container({ id: id(1), title: "Bread", sortKey: "a1" }),
     container({ id: id(2), title: "apricot", sortKey: "a2" }),
@@ -90,6 +94,7 @@ let store: LocalStore;
 let database: LocalDatabase;
 let projection: Projection;
 let answering = true;
+let session: Session;
 /** Every URL the server was asked, so a test can say the copy answered without it. */
 let asked: string[] = [];
 
@@ -98,6 +103,7 @@ let gateway: { online: boolean; woken: number; handleUpgrade: () => void; server
 
 beforeEach(async () => {
     answering = true;
+    exportedFrom = id(1);
     asked = [];
     upstream = createServer((request, response) => {
         asked.push(request.url ?? "");
@@ -127,6 +133,15 @@ beforeEach(async () => {
             response.end(JSON.stringify({ text: "a loaf", source: "document", truncated: false }));
             return;
         }
+        // What two files are pictures of: nothing, and the first child of the level.
+        if (request.url === `/api/blobs/${paperPdf.id}/source?containerId=${parent}`) {
+            response.end(JSON.stringify({ containerId: null }));
+            return;
+        }
+        if (request.url === `/api/blobs/${drawing}/source?containerId=${parent}`) {
+            response.end(JSON.stringify({ containerId: exportedFrom }));
+            return;
+        }
         // The listing the walk fetches. Never the blob's own row — nothing has ever asked for that.
         if (request.url === `/api/containers/${parent}/blobs`) {
             response.end(JSON.stringify([paperPdf]));
@@ -143,7 +158,7 @@ beforeEach(async () => {
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 
-    const session = new Session(join(dir, "session.json"), box, log);
+    session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl(upstreamUrl);
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
@@ -508,5 +523,76 @@ describe("a file the copy holds", () => {
             error: { code: "offline", message: "This needs the server." },
             copyable: false
         });
+    });
+});
+
+/**
+ * What a file is a picture of, answered from the copy while connected (ADR 0135).
+ *
+ * A chat transcript holds its rows back until every message's files are known, and this read was
+ * forwarded on every open although the walk had kept the server's answer — so on a phone every room
+ * with a picture in it waited a round trip, every time.
+ */
+describe("a blob's source, while connected", () => {
+    async function signedIn(): Promise<(path: string) => Promise<Response>> {
+        const me = "01a00000-0000-7000-8000-0000000000aa";
+        session.rememberUser({
+            id: me,
+            email: "me@note.example.org",
+            displayName: "Me",
+            role: "admin",
+            totpEnabled: false,
+            settings: {},
+            createdAt: "2026-08-01T10:00:00.000Z"
+        });
+        const claims = { sub: me, exp: Math.floor(Date.now() / 1000) + 600 };
+        const token = `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+        return (path) =>
+            fetch(`http://127.0.0.1:${running.port}${path}`, {
+                headers: { [launchHeader]: running.secret, authorization: `Bearer ${token}` }
+            });
+    }
+
+    async function copyTheLevel(): Promise<void> {
+        expect((await ask(`/api/containers/${parent}/children?limit=200`)).status).toBe(200);
+        await projection.flush();
+    }
+
+    it("answers from the server's kept answer, and does not ask again", async () => {
+        const mine = await signedIn();
+        const path = `/api/blobs/${paperPdf.id}/source?containerId=${parent}`;
+        expect(await (await mine(path)).json()).toEqual({ containerId: null });
+        asked = [];
+
+        const again = await mine(path);
+        expect(again.status).toBe(200);
+        expect(again.headers.get(offlineHeader)).toBeNull();
+        expect(await again.json()).toEqual({ containerId: null });
+        expect(asked).toEqual([]);
+    });
+
+    it("answers with a source the copy holds", async () => {
+        const mine = await signedIn();
+        await copyTheLevel();
+        const path = `/api/blobs/${drawing}/source?containerId=${parent}`;
+        await mine(path);
+        asked = [];
+
+        expect(await (await mine(path)).json()).toEqual({ containerId: id(1) });
+        expect(asked).toEqual([]);
+    });
+
+    it("asks the server again when the source it named is not in the copy", async () => {
+        // Deleted, or out of reach since: the copy forgets those, and an embed nobody can open is not
+        // an answer to draw.
+        const mine = await signedIn();
+        await copyTheLevel();
+        exportedFrom = "01a00000-0000-7000-8000-00000000beef";
+        const path = `/api/blobs/${drawing}/source?containerId=${parent}`;
+        await mine(path);
+        asked = [];
+
+        await mine(path);
+        expect(asked).toEqual([path]);
     });
 });

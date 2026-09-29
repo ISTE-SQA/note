@@ -235,6 +235,14 @@ export interface BackfillOptions {
      * has to work the subtree out for itself. Bounded by what was shared.
      */
     descendants?: (containerId: string) => Promise<string[]>;
+    /**
+     * Told when this account has gained a share since the copy last looked.
+     *
+     * Kept answers that were true of what the account could read — "this picture is an export of
+     * nothing you may see" — may be false now, and the origin answers those from the copy while
+     * connected (`LocalOrigin`, `blobSource`). This is where they are let go of.
+     */
+    accessGained?: () => void;
     log: Logger;
     /**
      * Told whenever the numbers move, which is on every request. Optional, and deliberately not an
@@ -883,6 +891,9 @@ export class Backfill {
         }
 
         const gained = withMe.filter((container) => !before.has(container.id));
+        if (gained.length > 0) {
+            this.options.accessGained?.();
+        }
         if (!walkGained) {
             /*
              * A reconnect's sweep in a mode that does not walk (ADR 0103). What it records is what it

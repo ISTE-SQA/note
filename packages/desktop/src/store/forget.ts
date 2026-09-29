@@ -71,3 +71,37 @@ export function forgetContainer(
         store.forget(path);
     }
 }
+
+/**
+ * Lets go of every kept `GET /api/blobs/:id/source` answer that said **nothing**, because the account
+ * has gained a share and one of them may now name a container it can read (see `LocalOrigin`, which
+ * answers these from the copy while connected).
+ *
+ * Only the `null` ones: an answer naming a container stays true for as long as the copy holds that
+ * container, and the origin checks exactly that before it gives one. The next read of each goes to
+ * the server and is kept again.
+ */
+export function forgetUntracedSources(store: {
+    forget(path: string): void;
+    pathsUnder(prefix: string): string[];
+    get(path: string): { body: Buffer } | undefined;
+}): number {
+    let forgotten = 0;
+    for (const path of store.pathsUnder("/api/blobs/")) {
+        if (!/^\/api\/blobs\/[^/]+\/source\?/.test(path)) {
+            continue;
+        }
+        let named: unknown;
+        try {
+            named = (JSON.parse(store.get(path)?.body.toString("utf8") ?? "{}") as { containerId?: unknown })
+                .containerId;
+        } catch {
+            named = null;
+        }
+        if (named === null) {
+            store.forget(path);
+            forgotten += 1;
+        }
+    }
+    return forgotten;
+}

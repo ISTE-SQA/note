@@ -186,3 +186,4 @@ for the copy once per connection.
 - 2026-09-16 — Plugin views may be drawn twice through `onUpdate` (was ADR 0173).
 - 2026-09-26 — A read is answered once; settled documents are announced; the gateway forwards after applying; `onUpdate` removed (was ADR 0219).
 - 2026-09-26 — The launch reads are answered once and kept level by `readChanged`; the early session does not queue (was ADR 0220).
+- 2026-09-29 — A blob's source is answered from the kept server answer while connected, while the copy still holds the container it names; kept `null`s are let go of when a share appears.

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
-import { forgetContainer } from "../src/store/forget.js";
+import { forgetContainer, forgetUntracedSources } from "../src/store/forget.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -181,5 +181,23 @@ describe("the two path questions the store answers", () => {
         store.put("/api/containers/one/text", body("x"));
 
         expect(store.blobsFor("one")).toEqual(["/api/blobs/b/content?containerId=one"]);
+    });
+});
+
+/**
+ * A share appearing: a picture that traced to nothing this account could read may trace now, and the
+ * origin answers these from the copy while connected (`LocalOrigin`, `blobSource`).
+ */
+describe("letting go of blob sources after a share appears", () => {
+    it("forgets the answers that named nothing, and keeps the ones that named something", () => {
+        store.put("/api/blobs/a/source?containerId=one", body(JSON.stringify({ containerId: null })));
+        store.put("/api/blobs/b/source?containerId=one", body(JSON.stringify({ containerId: "diagram" })));
+        store.put("/api/blobs/a/content?containerId=one", body("bytes"));
+
+        expect(forgetUntracedSources(store)).toBe(1);
+
+        expect(store.get("/api/blobs/a/source?containerId=one")).toBeUndefined();
+        expect(store.get("/api/blobs/b/source?containerId=one")).toBeDefined();
+        expect(store.get("/api/blobs/a/content?containerId=one")).toBeDefined();
     });
 });

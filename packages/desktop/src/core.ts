@@ -27,7 +27,7 @@ import { restore, type RestoreProgress } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
-import { forgetContainer as forgetOne } from "./store/forget.js";
+import { forgetContainer as forgetOne, forgetUntracedSources } from "./store/forget.js";
 import { VpnRoute } from "./vpn/tunnel.js";
 import type { VpnMode, VpnSettings } from "./vpn/settings.js";
 
@@ -887,6 +887,11 @@ function openCopy(account: { id: string; email: string }): void {
         // And what a withdrawn share drops, which is the one disappearance no feed reports.
         levelsKnown: async (containerIds) => projection?.markManyListed(containerIds),
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [containerId],
+        // A share appeared: a picture that traced to nothing this account could read may trace now.
+        accessGained: () => {
+            const forgotten = forgetUntracedSources(openedStore);
+            log.info({ forgotten }, "let go of blob sources that named nothing, after a share appeared");
+        },
         // Only the ends of a pass: `report` fires on every request, and a line per request in
         // the log would be the copy's own noise drowning out everything it was copying past.
         onProgress: (progress) => {

@@ -2,7 +2,7 @@ import { desktopBridge } from "@/lib/desktop-update";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { currentUser } from "@/state/auth";
-import { loadedPlugins } from "@/state/plugins";
+import { installedPlugins, pluginRegistryStatus } from "@/state/plugins";
 import { toast } from "vue-sonner";
 
 /**
@@ -80,13 +80,18 @@ function write(seen: Seen): void {
     }
 }
 
-/** The plugins this window is running, by id. */
-function runningPlugins(): Record<string, string> {
-    return Object.fromEntries(loadedPlugins.value.map((plugin) => [plugin.id, plugin.version]));
+/**
+ * The plugins installed for this person, by id — as the registry says, and **not** as this window
+ * managed to load them. It was the loaded ones: a plugin whose code could not be had (an app just
+ * woken, a copy still arriving) was announced as removed, and as added again when it next loaded,
+ * about an instance where nothing had changed at all.
+ */
+function installed(): Record<string, string> {
+    return Object.fromEntries(installedPlugins.value.map((plugin) => [plugin.id, plugin.version]));
 }
 
 function nameOf(id: string): string {
-    return loadedPlugins.value.find((plugin) => plugin.id === id)?.name ?? id;
+    return installedPlugins.value.find((plugin) => plugin.id === id)?.name ?? id;
 }
 
 /**
@@ -102,7 +107,9 @@ export function noticeWhatChanged(): void {
         return;
     }
     const before = read();
-    const now: Seen = { shell: __NOTE_VERSION__, plugins: runningPlugins() };
+    // A registry that did not answer says nothing about what is installed: what was seen before stands.
+    const known = pluginRegistryStatus.value === "ready";
+    const now: Seen = { shell: __NOTE_VERSION__, plugins: known ? installed() : (before?.plugins ?? {}) };
 
     void (async () => {
         const bridge = desktopBridge();

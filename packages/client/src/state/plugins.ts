@@ -160,10 +160,18 @@ const epochs = shallowReactive(new Map<string, number>());
 const failures = shallowRef<PluginFailure[]>([]);
 const status = ref<PluginRegistryStatus>("idle");
 
+/** The registry as it last answered: what is installed and enabled for this person, loaded or not. */
+const registry = shallowRef<PluginRuntime[]>([]);
+
 export const pluginRegistryStatus: ComputedRef<PluginRegistryStatus> = computed(() => status.value);
 export const loadedPlugins: ComputedRef<PluginRuntime[]> = computed(() =>
     [...loaded.values()].map((entry) => entry.runtime)
 );
+/**
+ * What is installed, whether or not its code came up in this window. A plugin that failed to load is
+ * still installed — `what-changed.ts` reported one as removed, and then as added when it next loaded.
+ */
+export const installedPlugins: ComputedRef<PluginRuntime[]> = computed(() => registry.value);
 
 export function containerTypeFor(type: string | undefined): RegisteredContainerType | undefined {
     return type === undefined ? undefined : byContainerType.get(type);
@@ -270,6 +278,7 @@ async function runRefresh(): Promise<void> {
     }
 
     bootMark("registry", { plugins: listing.length });
+    registry.value = listing;
     const wanted = new Map(listing.map((entry) => [entry.id, entry]));
 
     declaredBy.clear();
@@ -327,10 +336,17 @@ async function runRefresh(): Promise<void> {
      * `await` between them, so two plugins claiming one type still produce exactly one winner and one
      * recorded failure. Which of the two won was never defined before either: it was listing order.
      */
-    failures.value = failures.value.filter((failure) => !fresh.some((runtime) => runtime.id === failure.pluginId));
+    /*
+     * A plugin that failed last time keeps its failure while it is tried again, and loses it only when
+     * the try succeeds (`load`). It used to be cleared here, before the import: for as long as the retry
+     * took, the plugin had neither a registration nor a failure, and its views drew "No installed plugin
+     * provides this" — a flash of a claim that was never true. While it is being tried it is pending
+     * (`pluginLoadingFor`), which is what those views now draw instead.
+     */
     for (const runtime of fresh) {
         queued.set(runtime.id, runtime);
     }
+    noteBusy();
     const pool = Array.from({ length: Math.min(loadConcurrency, fresh.length) }, async () => {
         for (;;) {
             const next = queued.values().next();
@@ -365,14 +381,34 @@ const queued = new Map<string, PluginRuntime>();
 /** Plugins being imported now, so a promotion joins one rather than starting a second. */
 const inFlight = new Map<string, Promise<void>>();
 
+/** {@link queued} and {@link inFlight} together, as something a view can watch. */
+const busy = shallowRef<ReadonlySet<string>>(new Set());
+
+function noteBusy(): void {
+    busy.value = new Set([...queued.keys(), ...inFlight.keys()]);
+}
+
+/**
+ * Whether the plugin that draws this container type is being loaded right now — queued in this pass
+ * or importing. A view waiting on it is pending, whatever happened to it last time.
+ */
+export function pluginLoadingFor(type: string | undefined): boolean {
+    const declaring = type ? declaredBy.get(type) : undefined;
+    return declaring !== undefined && busy.value.has(declaring.pluginId);
+}
+
 function startLoad(runtime: PluginRuntime): Promise<void> {
     const already = inFlight.get(runtime.id);
     if (already) {
         return already;
     }
     queued.delete(runtime.id);
-    const running = load(runtime).finally(() => inFlight.delete(runtime.id));
+    const running = load(runtime).finally(() => {
+        inFlight.delete(runtime.id);
+        noteBusy();
+    });
     inFlight.set(runtime.id, running);
+    noteBusy();
     return running;
 }
 
@@ -467,6 +503,8 @@ async function load(runtime: PluginRuntime): Promise<void> {
         }
 
         bumpEpoch(runtime.id);
+        // Only now: a failure from an earlier try stands until this one has come up (`runRefresh`).
+        failures.value = failures.value.filter((failure) => failure.pluginId !== runtime.id);
         logger.info(`loaded plugin ${runtime.id}@${runtime.version}`);
     } catch (error) {
         // Undo whatever got as far as the index, so a half-loaded plugin cannot render.
@@ -579,6 +617,14 @@ function stylesheet(url: string): Promise<CSSStyleSheet> {
         return sheet;
     })();
     sheets.set(url, pending);
+    // A sheet that could not be fetched is not kept: the plugin that asked is unloaded without ever
+    // having been loaded, which is not a path that clears it, so every retry was failed by this map
+    // without a request until the page was reloaded.
+    pending.catch(() => {
+        if (sheets.get(url) === pending) {
+            sheets.delete(url);
+        }
+    });
     return pending;
 }
 
@@ -2084,6 +2130,22 @@ connection.on((message) => {
  * the same second (ADR 0135). A desktop window's socket ends in its own app and does not drop when
  * the server does; the app checks for it on reconnecting and says `readChanged` if anything moved.
  */
+/*
+ * **And when the server comes back, for plugins that failed while it was gone.**
+ *
+ * In the desktop and Android apps the window's socket ends in the app and does not drop with the
+ * server, so the reconnect above never happens there — and a plugin whose code could not be had (a
+ * copy still arriving, an app that had just been woken) stayed failed until the page was reloaded:
+ * "could not be loaded", and a chat that never drew. The app says when the server is back, and that
+ * is the moment to try again.
+ */
+watch(reachability, (now, before) => {
+    const failedPlugins = failures.value.some((failure) => failure.pluginId !== "");
+    if (now === "online" && before !== "online" && started && (failedPlugins || status.value === "error")) {
+        void refreshPluginRegistry();
+    }
+});
+
 let connectedBefore = false;
 watch(connection.state, (state, previous) => {
     if (state === "open" && previous !== "open") {

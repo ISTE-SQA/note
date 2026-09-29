@@ -19,6 +19,7 @@ import {
     declaringPluginFor,
     pluginEpoch,
     pluginFailureFor,
+    pluginLoadingFor,
     prioritisePluginFor,
     pluginRegistryStatus,
     refreshPluginRegistry,
@@ -164,7 +165,11 @@ const pending = computed(
         !registration.value &&
         !coreView.value &&
         !missing.value &&
-        (fetching.value || pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
+        (fetching.value ||
+            pluginRegistryStatus.value === "idle" ||
+            pluginRegistryStatus.value === "loading" ||
+            // Its plugin is being tried (again) right now: neither "not installed" nor last time's error.
+            pluginLoadingFor(container.value?.type))
 );
 
 /**
@@ -192,6 +197,10 @@ const problem = computed(() => {
     const registryFailure = pluginRegistryStatus.value === "error" ? pluginFailureFor("") : undefined;
     if (registryFailure) {
         return { title: "Plugins could not be loaded", pluginId: "", message: registryFailure.message, retry: reload };
+    }
+    // Being tried again: that is pending, not the error from last time (`pending`).
+    if (pluginLoadingFor(container.value?.type)) {
+        return undefined;
     }
     const loadFailure = pluginFailureFor(declaringPluginFor(container.value?.type)?.pluginId);
     return loadFailure

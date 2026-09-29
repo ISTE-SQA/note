@@ -299,7 +299,14 @@ class MainActivity : ComponentActivity() {
                 status.visibility = View.VISIBLE
                 status.text = message.optString("message", getString(R.string.failed))
             }
-            "ready" -> show(message.getString("url"), message.getInt("port"))
+            // A Node that started again — after a crash, or Android stopping it while the phone slept —
+            // has a launch secret of its own, and the page still holds the old one: every request it
+            // made from then on was refused, which drew as plugins that were not there and a chat that
+            // loaded for ever. A new address is a new page; the same one is left alone.
+            "ready" -> {
+                val url = message.getString("url")
+                show(url, message.getInt("port"), force = loaded != null && loaded != url)
+            }
         }
     }
 

@@ -121,6 +121,14 @@ object NodeHost {
     suspend fun stop() {
         val running = process ?: return
         stopping = true
+        // Not ready from here on: a window opening while this one winds down must wait for the next
+        // Node rather than be handed the address of one that is about to be gone.
+        synchronized(this) {
+            if (ready != null) {
+                ready = null
+                readyWaiter = CompletableDeferred()
+            }
+        }
         send(JSONObject().put("type", "stop"))
         withContext(Dispatchers.IO) {
             val deadline = System.currentTimeMillis() + 8_000

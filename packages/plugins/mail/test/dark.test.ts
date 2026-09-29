@@ -107,6 +107,39 @@ describe("reading the theme's page colour", () => {
         expect(parseThemeColour("#fff")!.L).toBeCloseTo(1, 3);
         expect(parseThemeColour("var(--nope)")).toBeUndefined();
     });
+
+    it("reads the lab() the production build turns the tokens into", () => {
+        // What `getComputedStyle` returns for `--background` in the app: lightningcss rewrites the
+        // oklch() token as #030712 plus this lab(). Unread, the surface fell back to #242424, and a
+        // sender's white became a grey panel in the page.
+        const built = parseThemeColour("lab(1.90334% .278696 -5.48866)")!;
+        expect(built.L).toBeCloseTo(PAGE.L, 3);
+        expect(built.a).toBeCloseTo(PAGE.a, 3);
+        expect(built.b).toBeCloseTo(PAGE.b, 3);
+        expect(formatColour(adaptColour({ r: 255, g: 255, b: 255, a: 1 }, "background", built)!)).toBe(
+            formatColour(adaptColour({ r: 255, g: 255, b: 255, a: 1 }, "background", PAGE)!)
+        );
+        expect(parseThemeColour("lab(100% 0 0)")!.L).toBeCloseTo(1, 3);
+    });
+
+    it("reads every notation of one colour as that colour", () => {
+        // `oklch(0.623 0.214 259.815)` and the lab() lightningcss writes for it, as the other forms.
+        const written = parseThemeColour("oklch(0.623 0.214 259.815)")!;
+        for (const other of [
+            "lab(54.1736% 13.3369 -74.6839)",
+            "lch(54.1736 75.8654 280.125)",
+            "lch(54.1736% 50.577% 280.125deg / 1)",
+            "oklab(0.623 -0.03784 -0.21063)",
+            "oklab(62.3% -9.46% -52.6575% / 0.5)"
+        ]) {
+            const parsed = parseThemeColour(other)!;
+            expect(parsed.L, other).toBeCloseTo(written.L, 3);
+            expect(parsed.a, other).toBeCloseTo(written.a, 3);
+            expect(parsed.b, other).toBeCloseTo(written.b, 3);
+        }
+        expect(parseThemeColour("lab(1% 2)")).toBeUndefined();
+        expect(parseThemeColour("lab(a b c)")).toBeUndefined();
+    });
 });
 
 describe("a mail that styled itself for dark", () => {

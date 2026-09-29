@@ -93,19 +93,22 @@ export interface Oklab {
 }
 
 /**
- * The reader's page colour as the theme writes it, in OKLab — `oklch(…)`, which is how the shell's
- * tokens are written, or `#hex` and `rgb(…)`, which is what the fallbacks are. `undefined` for
- * anything else.
+ * The reader's page colour as the browser hands it over, in OKLab. `undefined` for anything else.
+ *
+ * **Not what `index.css` says.** The tokens are written `oklch(…)`, and the production build rewrites
+ * them: `#030712` for a browser without wide-gamut colour, then `lab(1.90334% .278696 -5.48866)` inside
+ * an `@supports` that every current browser passes — so `lab()` is what `getComputedStyle` returns in
+ * the app, and `oklch()` only in a unit test. This read only `oklch`, hex and `rgb`, so the surface
+ * came back `undefined`, the adaptation fell back to {@link NEUTRAL_SURFACE}, and every white mail was
+ * `#242424` in a blue-black page — the grey panel the previous fix was for, back through the one door
+ * its test never opened. Hence every notation the build could plausibly emit: `oklch`, `oklab`,
+ * `lab`, `lch`, hex and `rgb`.
  */
 export function parseThemeColour(value: string): Oklab | undefined {
     const text = value.trim();
-    const oklch = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)(%?)\s+([\d.]+|none)(?:deg)?\s*(?:\/\s*[\d.]+%?\s*)?\)$/i.exec(text);
-    if (oklch) {
-        const L = Number(oklch[1]) / (oklch[2] ? 100 : 1);
-        // CSS Color 4: a chroma of 100% is 0.4.
-        const C = oklch[4] ? (Number(oklch[3]) / 100) * 0.4 : Number(oklch[3]);
-        const h = oklch[5] === "none" ? 0 : (Number(oklch[5]) * Math.PI) / 180;
-        return { L, a: C * Math.cos(h), b: C * Math.sin(h) };
+    const functional = /^(oklch|oklab|lab|lch)\(\s*([^)]*?)\s*\)$/i.exec(text);
+    if (functional) {
+        return parseFunctional(functional[1]!.toLowerCase(), functional[2]!);
     }
     const hex = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(text);
     if (hex) {
@@ -115,6 +118,66 @@ export function parseThemeColour(value: string): Oklab | undefined {
     }
     const rgb = parseComputedColour(text);
     return rgb ? toOklab(rgb) : undefined;
+}
+
+/**
+ * The inside of `oklch(…)`, `oklab(…)`, `lab(…)` or `lch(…)`: three components and an optional alpha,
+ * which a page colour does not need. Percentages are scaled the way CSS Color 4 scales them — a
+ * lightness of 100% is 1 in OK space and 100 in CIE space, a chroma or axis of 100% is 0.4 and 150 or
+ * 125 — and `none` is zero.
+ */
+function parseFunctional(space: string, inside: string): Oklab | undefined {
+    const parts = inside.split("/")[0]!.trim().split(/\s+/);
+    if (parts.length !== 3) {
+        return undefined;
+    }
+    const ok = space.startsWith("ok");
+    const polar = space.endsWith("ch");
+    // Lightness, then chroma and hue for the polar forms or the two axes for the others.
+    const axis = polar ? (ok ? 0.4 : 150) : ok ? 0.4 : 125;
+    const scales = [ok ? 1 : 100, axis, polar ? 1 : axis];
+    const values = parts.map((part, index) => {
+        if (part === "none") {
+            return 0;
+        }
+        const number = Number(part.replace(/%$|deg$/, ""));
+        return part.endsWith("%") ? (number / 100) * scales[index]! : number;
+    });
+    if (values.some((component) => !Number.isFinite(component))) {
+        return undefined;
+    }
+    const [L, first, second] = values as [number, number, number];
+    const [a, b] = polar
+        ? [first * Math.cos((second * Math.PI) / 180), first * Math.sin((second * Math.PI) / 180)]
+        : [first, second];
+    return ok ? { L, a, b } : cieLabToOklab(L, a, b);
+}
+
+/**
+ * CIE Lab (D50, as CSS defines it) to OKLab: Lab to XYZ, Bradford-adapted to D65, then Ottosson's
+ * XYZ-to-LMS matrix. Straight through rather than via 8-bit sRGB, which would round a near-black page
+ * to the nearest step and clamp anything outside sRGB.
+ */
+function cieLabToOklab(L: number, a: number, b: number): Oklab {
+    const kappa = 24389 / 27;
+    const epsilon = 216 / 24389;
+    const fy = (L + 16) / 116;
+    const fx = fy + a / 500;
+    const fz = fy - b / 200;
+    const x = ((fx ** 3 > epsilon ? fx ** 3 : (116 * fx - 16) / kappa) * 0.3457) / 0.3585;
+    const y = L > kappa * epsilon ? fy ** 3 : L / kappa;
+    const z = ((fz ** 3 > epsilon ? fz ** 3 : (116 * fz - 16) / kappa) * (1 - 0.3457 - 0.3585)) / 0.3585;
+    const X = 0.9554734527042182 * x - 0.023098536874261423 * y + 0.0632593086610217 * z;
+    const Y = -0.028369706963208136 * x + 1.0099954580058226 * y + 0.021041398966943008 * z;
+    const Z = 0.012314001688319899 * x - 0.020507696433477912 * y + 1.3303659366080753 * z;
+    const l = Math.cbrt(0.8189330101 * X + 0.3618667424 * Y - 0.1288597137 * Z);
+    const m = Math.cbrt(0.0329845436 * X + 0.9293118715 * Y + 0.0361456387 * Z);
+    const s = Math.cbrt(0.0482003018 * X + 0.2643662691 * Y + 0.633851707 * Z);
+    return {
+        L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+    };
 }
 
 /** sRGB to OKLab (Björn Ottosson's matrices). */

@@ -100,7 +100,13 @@ export function rememberReaction(shortcode: string): void {
         }
     }
     next[shortcode] = (next[shortcode] ?? 0) + FRESH;
-    write(Object.fromEntries(ranked(next).slice(0, KEPT).map((code) => [code, next[code]!])));
+    write(
+        Object.fromEntries(
+            ranked(next)
+                .slice(0, KEPT)
+                .map((code) => [code, next[code]!])
+        )
+    );
 }
 
 /**

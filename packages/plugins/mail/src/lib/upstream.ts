@@ -225,7 +225,11 @@ export async function revealUpstream(
 ): Promise<boolean> {
     let containerId: string;
     try {
-        containerId = await ctx.containers.mirror(ctx.containerId, locator.upstream.locator, locator.upstream.upstreamId);
+        containerId = await ctx.containers.mirror(
+            ctx.containerId,
+            locator.upstream.locator,
+            locator.upstream.upstreamId
+        );
     } catch {
         return false;
     }

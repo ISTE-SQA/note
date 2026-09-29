@@ -79,22 +79,22 @@ export async function searchUpstream(
                 return typeof pageId !== "number" || !mirrored.has(pageId);
             })
             .map((hit) => ({
-            // Prefixed, because this list also holds hits from the index and the two id spaces are
-            // unrelated: a page id of `12` and a container of `12` must not collapse into one row.
-            id: `upstream:${hit.id}`,
-            /**
-             * The container the panel is attached to — the site.
-             *
-             * There is nothing else honest to put here (this page has no container yet) and it is
-             * the right fallback besides: a click that cannot mirror ends with the wiki open, which
-             * is where the page is.
-             */
-            containerId: searched,
-            type: "mediawiki-page",
-            title: hit.title,
-            snippet: hit.snippet,
-            locator: { upstream: { locator: hit.locator, upstreamId: hit.id } } satisfies UpstreamLocator
-        })),
+                // Prefixed, because this list also holds hits from the index and the two id spaces are
+                // unrelated: a page id of `12` and a container of `12` must not collapse into one row.
+                id: `upstream:${hit.id}`,
+                /**
+                 * The container the panel is attached to — the site.
+                 *
+                 * There is nothing else honest to put here (this page has no container yet) and it is
+                 * the right fallback besides: a click that cannot mirror ends with the wiki open, which
+                 * is where the page is.
+                 */
+                containerId: searched,
+                type: "mediawiki-page",
+                title: hit.title,
+                snippet: hit.snippet,
+                locator: { upstream: { locator: hit.locator, upstreamId: hit.id } } satisfies UpstreamLocator
+            })),
         truncated: answer.truncated,
         // What the panel heads this half of the list with. The system's name rather than the host:
         // the reader is inside this wiki already and needs to know these results are somewhere else,

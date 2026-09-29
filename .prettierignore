@@ -11,7 +11,10 @@ infra/tofu/.terraform
 infra/tofu/terraform.tfstate
 infra/tofu/terraform.tfstate.backup
 packages/**/dist
-packages/**/lib
+# Build output only, as in `.gitignore`: `packages/**/lib` also matched every `src/lib`, and oxfmt
+# reads this file too, so the client's and every plugin's `src/lib` was never format-checked.
+/packages/*/lib/
+/packages/plugins/*/lib/
 packages/**/*.tsbuildinfo
 packages/ui/src/components/ui
 packages/server/drizzle

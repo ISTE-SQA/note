@@ -386,29 +386,35 @@ export async function sendPending(input: {
     for (const invitee of recipients) {
         try {
             const answer = await sendInvitation(input.ctx, invitee, invitation);
-            fields = { ...fields, invitees: fields.invitees.map((row) => {
-                if (inviteeKey(row) !== inviteeKey(invitee)) {
-                    return row;
-                }
-                // Which plugin took it is worth writing down even when it was already known: for a
-                // typed address it is the only moment this is ever learned.
-                const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
-                if (answer.containerId) {
-                    // The message that went, when the channel could name it: what the row opens.
-                    next.messageId = answer.containerId;
-                }
-                // Removed rather than set to `undefined`: a spread does not delete a key, and a
-                // failure left behind under a row that now says "invited" is a row contradicting itself.
-                delete next.error;
-                return next;
-            }) };
+            fields = {
+                ...fields,
+                invitees: fields.invitees.map((row) => {
+                    if (inviteeKey(row) !== inviteeKey(invitee)) {
+                        return row;
+                    }
+                    // Which plugin took it is worth writing down even when it was already known: for a
+                    // typed address it is the only moment this is ever learned.
+                    const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
+                    if (answer.containerId) {
+                        // The message that went, when the channel could name it: what the row opens.
+                        next.messageId = answer.containerId;
+                    }
+                    // Removed rather than set to `undefined`: a spread does not delete a key, and a
+                    // failure left behind under a row that now says "invited" is a row contradicting itself.
+                    delete next.error;
+                    return next;
+                })
+            };
             sent += 1;
         } catch (error) {
-            fields = { ...fields, invitees: fields.invitees.map((row) =>
-                inviteeKey(row) === inviteeKey(invitee)
-                    ? { ...row, error: error instanceof Error ? error.message : String(error) }
-                    : row
-            ) };
+            fields = {
+                ...fields,
+                invitees: fields.invitees.map((row) =>
+                    inviteeKey(row) === inviteeKey(invitee)
+                        ? { ...row, error: error instanceof Error ? error.message : String(error) }
+                        : row
+                )
+            };
             failed += 1;
         }
         await input.persist(fields);
@@ -500,26 +506,32 @@ export async function tellInvitees(input: {
     for (const invitee of recipients) {
         try {
             const answer = await sendInvitation(input.ctx, invitee, message);
-            fields = { ...fields, invitees: fields.invitees.map((row) => {
-                if (inviteeKey(row) !== inviteeKey(invitee)) {
-                    return row;
-                }
-                // `sentAt` moves forward, which is what takes this person off the stale list — the
-                // same field the first send writes, for the same reason.
-                const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
-                if (answer.containerId) {
-                    next.messageId = answer.containerId;
-                }
-                delete next.error;
-                return next;
-            }) };
+            fields = {
+                ...fields,
+                invitees: fields.invitees.map((row) => {
+                    if (inviteeKey(row) !== inviteeKey(invitee)) {
+                        return row;
+                    }
+                    // `sentAt` moves forward, which is what takes this person off the stale list — the
+                    // same field the first send writes, for the same reason.
+                    const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
+                    if (answer.containerId) {
+                        next.messageId = answer.containerId;
+                    }
+                    delete next.error;
+                    return next;
+                })
+            };
             sent += 1;
         } catch (error) {
-            fields = { ...fields, invitees: fields.invitees.map((row) =>
-                inviteeKey(row) === inviteeKey(invitee)
-                    ? { ...row, error: error instanceof Error ? error.message : String(error) }
-                    : row
-            ) };
+            fields = {
+                ...fields,
+                invitees: fields.invitees.map((row) =>
+                    inviteeKey(row) === inviteeKey(invitee)
+                        ? { ...row, error: error instanceof Error ? error.message : String(error) }
+                        : row
+                )
+            };
             failed += 1;
         }
         await input.persist(fields);
@@ -533,11 +545,7 @@ export async function tellInvitees(input: {
  * Asked only when there is a rule: an event that happens once has no exceptions, and an exception has
  * none of its own — so the common case costs no request at all.
  */
-async function seriesExceptions(
-    ctx: ContainerContext,
-    fields: EventFields,
-    containerId?: string
-): Promise<IcsEvent[]> {
+async function seriesExceptions(ctx: ContainerContext, fields: EventFields, containerId?: string): Promise<IcsEvent[]> {
     if (!fields.recurrence) {
         return [];
     }

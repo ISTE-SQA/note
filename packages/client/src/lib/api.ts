@@ -12,7 +12,7 @@ import type {
     ChatSummary,
     ChatTranscript,
     ChildrenSort,
-            Container,
+    Container,
     ContainerAction,
     ContainerMirrorRequest,
     ContainerMirrorResponse,
@@ -681,17 +681,21 @@ export class ApiClient {
         } = {}
     ): Promise<ContainerPage> {
         return this.request<ContainerPage>(
-            url("containerChildren", { id }, {
-                after: options.after,
-                limit: options.limit,
-                query: options.query,
-                // Left off for the default order rather than sent as `tree`/`asc`: the desktop's
-                // fallback for a level its model has not seen to the end is the response cache, keyed
-                // by the URL the walk stored it under, and two extra parameters would miss every one.
-                sort: options.sort === "tree" ? undefined : options.sort,
-                dir: options.dir === "asc" ? undefined : options.dir,
-                type: options.type
-            })
+            url(
+                "containerChildren",
+                { id },
+                {
+                    after: options.after,
+                    limit: options.limit,
+                    query: options.query,
+                    // Left off for the default order rather than sent as `tree`/`asc`: the desktop's
+                    // fallback for a level its model has not seen to the end is the response cache, keyed
+                    // by the URL the walk stored it under, and two extra parameters would miss every one.
+                    sort: options.sort === "tree" ? undefined : options.sort,
+                    dir: options.dir === "asc" ? undefined : options.dir,
+                    type: options.type
+                }
+            )
         );
     }
 
@@ -794,9 +798,7 @@ export class ApiClient {
      * There is no route that would give a browser more than this, by design.
      */
     async containerSecretNames(id: string): Promise<string[]> {
-        const status = await this.request<{ names: string[] }>(
-            url("containerSecretsStatus", { id })
-        );
+        const status = await this.request<{ names: string[] }>(url("containerSecretsStatus", { id }));
         return status.names;
     }
 
@@ -806,10 +808,10 @@ export class ApiClient {
      * is what keeps `connect-src 'self'` true.
      */
     async callPlugin(pluginId: string, request: PluginRpcRequestInput): Promise<unknown> {
-        const response = await this.request<{ result?: unknown }>(
-            `/api/plugins/${encodeURIComponent(pluginId)}/rpc`,
-            { method: "POST", body: request }
-        );
+        const response = await this.request<{ result?: unknown }>(`/api/plugins/${encodeURIComponent(pluginId)}/rpc`, {
+            method: "POST",
+            body: request
+        });
         return response.result;
     }
 
@@ -1068,7 +1070,6 @@ export class ApiClient {
         const suffix = query.size > 0 ? `?${query.toString()}` : "";
         return this.request<NotificationListResponse>(`/api/notifications${suffix}`);
     }
-
 
     async markNotificationsRead(request: { ids?: string[]; all?: boolean }): Promise<{ unreadCount: number }> {
         return this.request<{ unreadCount: number }>("/api/notifications/read", { method: "POST", body: request });

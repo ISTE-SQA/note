@@ -1,11 +1,5 @@
 import { url } from "@note/protocol";
-import type {
-    Blob as BlobRecord,
-    BlobSafety,
-    BlobSource,
-    CreateUploadRequest,
-    UploadTicket
-} from "@note/protocol";
+import type { Blob as BlobRecord, BlobSafety, BlobSource, CreateUploadRequest, UploadTicket } from "@note/protocol";
 import { sha256Hex } from "@note/ui/lib/sha256";
 
 /**
@@ -206,7 +200,10 @@ async function putBytes(
             xhr.setRequestHeader(name, value);
         }
         xhr.upload.addEventListener("progress", (event) => {
-            options.onProgress?.({ loaded: event.loaded, total: event.lengthComputable ? event.total : bytes.byteLength });
+            options.onProgress?.({
+                loaded: event.loaded,
+                total: event.lengthComputable ? event.total : bytes.byteLength
+            });
         });
         xhr.addEventListener("load", () => {
             if (xhr.status >= 200 && xhr.status < 300) {

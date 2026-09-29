@@ -54,7 +54,10 @@ export function registerCalendar(ctx: ContainerContext, calendar: RevealableCale
  * it) names the document, and the thing to go to is the appointment it hangs off. The ancestry the
  * server populates on every hit is walked from the inside out, so the nearest event wins.
  */
-export function entryOf(hit: Pick<RevealTarget, "containerId" | "type" | "path">, eventType: string): string | undefined {
+export function entryOf(
+    hit: Pick<RevealTarget, "containerId" | "type" | "path">,
+    eventType: string
+): string | undefined {
     const chain = [...(hit.path ?? []), { id: hit.containerId, type: hit.type }];
     for (let index = chain.length - 1; index >= 0; index -= 1) {
         if (chain[index]!.type === eventType) {

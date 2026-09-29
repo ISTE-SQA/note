@@ -177,7 +177,11 @@ export class Connection {
      */
     private readonly pending = new Map<
         string,
-        { resolve: (answer: SocketAnswer) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+        {
+            resolve: (answer: SocketAnswer) => void;
+            reject: (error: Error) => void;
+            timer: ReturnType<typeof setTimeout>;
+        }
     >();
 
     /**

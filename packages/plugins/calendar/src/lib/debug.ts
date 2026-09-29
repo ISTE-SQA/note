@@ -10,7 +10,11 @@ import type { ContainerContext } from "@note/plugin-api";
  * Turn it on in the browser console with `localStorage.setItem("note.debug.reveal", "1")`, reload, and
  * every line is prefixed `[reveal]` with the milliseconds since the page loaded.
  */
-export function revealTrace(ctx: Pick<ContainerContext, "log">, message: string, detail: Record<string, unknown> = {}): void {
+export function revealTrace(
+    ctx: Pick<ContainerContext, "log">,
+    message: string,
+    detail: Record<string, unknown> = {}
+): void {
     if (traceOn()) {
         ctx.log.warn(`[reveal] ${Math.round(performance.now())}ms ${message}`, detail);
     }

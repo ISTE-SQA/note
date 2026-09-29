@@ -296,8 +296,7 @@ function periodsBefore(anchor: Date, from: Date, freq: Freq, interval: number): 
         case "WEEKLY":
             return Math.floor((from.getTime() - anchor.getTime()) / (7 * day) / interval);
         case "MONTHLY": {
-            const months =
-                (from.getFullYear() - anchor.getFullYear()) * 12 + (from.getMonth() - anchor.getMonth()) - 1;
+            const months = (from.getFullYear() - anchor.getFullYear()) * 12 + (from.getMonth() - anchor.getMonth()) - 1;
             return Math.max(0, Math.floor(months / interval));
         }
         case "YEARLY":
@@ -433,9 +432,7 @@ function untilInstant(value: string): number {
 
 function formatUntil(value: string, locale: string): string {
     const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
-    return Number.isNaN(at.getTime())
-        ? value
-        : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(at);
+    return Number.isNaN(at.getTime()) ? value : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(at);
 }
 
 function weekdayName(code: string, locale: string): string {

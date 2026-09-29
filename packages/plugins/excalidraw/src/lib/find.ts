@@ -39,7 +39,11 @@ function wordsOf(element: StoredElement): string {
  * own first line, which is the only handle it has.
  */
 function nameOf(element: StoredElement, words: string): string {
-    const line = words.split("\n").find((entry) => entry.trim().length > 0)?.trim() ?? "";
+    const line =
+        words
+            .split("\n")
+            .find((entry) => entry.trim().length > 0)
+            ?.trim() ?? "";
     const clipped = line.length > 60 ? `${line.slice(0, 59)}…` : line;
     if (element.type === "frame" || element.type === "magicframe") {
         return clipped ? `Frame “${clipped}”` : "Frame";

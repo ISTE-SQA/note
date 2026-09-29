@@ -68,7 +68,11 @@ function pageTimings(): Record<string, unknown> {
         const slowest = [...resources]
             .sort((left, right) => right.duration - left.duration)
             .slice(0, 5)
-            .map((entry) => ({ path: pathOf(entry.name), ms: Math.round(entry.duration), at: Math.round(entry.startTime) }));
+            .map((entry) => ({
+                path: pathOf(entry.name),
+                ms: Math.round(entry.duration),
+                at: Math.round(entry.startTime)
+            }));
         return {
             navigation: navigation && {
                 html: Math.round(navigation.responseEnd),

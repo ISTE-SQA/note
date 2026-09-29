@@ -59,11 +59,7 @@ function wants(row: BodyRow, entry: BodyEntry | undefined, now: number): boolean
 }
 
 /** The ids among `rows` whose text is missing, out of date, or not yet believable. */
-export function wantedBodies(
-    rows: readonly BodyRow[],
-    cache: ReadonlyMap<string, BodyEntry>,
-    now: number
-): BodyRow[] {
+export function wantedBodies(rows: readonly BodyRow[], cache: ReadonlyMap<string, BodyEntry>, now: number): BodyRow[] {
     return rows.filter((row) => wants(row, cache.get(row.id), now));
 }
 

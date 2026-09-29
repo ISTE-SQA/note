@@ -14,7 +14,9 @@
  * person may not read will not become readable while the list is on screen, and asking again per
  * render would be a request per frame for something that is not there.
  */
-export function batchLoader<T>(fetch: (ids: string[]) => Promise<Map<string, T>>): (id: string) => Promise<T | undefined> {
+export function batchLoader<T>(
+    fetch: (ids: string[]) => Promise<Map<string, T>>
+): (id: string) => Promise<T | undefined> {
     const known = new Map<string, T | undefined>();
     let queue: string[] = [];
     let waiting: { resolve: () => void }[] = [];

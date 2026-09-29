@@ -184,7 +184,11 @@ export function monarchLanguage(
     const fallback = grammar.defaultToken;
 
     /** The rule that matches at `pos`, or undefined. `input` is the whole line. */
-    function match(state: MonarchState, input: string, pos: number): { rule: CompiledRule; length: number } | undefined {
+    function match(
+        state: MonarchState,
+        input: string,
+        pos: number
+    ): { rule: CompiledRule; length: number } | undefined {
         const rules = states.get(state.stack[state.stack.length - 1]!) ?? [];
         for (const rule of rules) {
             rule.regex.lastIndex = pos;

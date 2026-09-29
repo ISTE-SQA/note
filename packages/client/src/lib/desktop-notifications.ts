@@ -28,9 +28,12 @@ export interface NativeNotificationResult {
 
 interface Bridge {
     desktop?: boolean;
-    notify?: (notification: { id: string; title: string; body?: string; silent?: boolean }) => Promise<
-        NativeNotificationResult | undefined
-    >;
+    notify?: (notification: {
+        id: string;
+        title: string;
+        body?: string;
+        silent?: boolean;
+    }) => Promise<NativeNotificationResult | undefined>;
     onNotificationActivated?: (listener: (id: string) => void) => () => void;
     /** Takes toasts away by id, or every one for `null`. Newer apps only; feature-detected. */
     closeNotifications?: (ids: string[] | null) => Promise<void>;

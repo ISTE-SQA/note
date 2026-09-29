@@ -161,7 +161,10 @@ const source: CompletionSource = async (context) => {
         return null;
     }
     // The replaced range starts with a dot exactly when this is a member access.
-    return { ...result, options: readable(result.options, context.state.sliceDoc(result.from, result.from + 1) === ".") };
+    return {
+        ...result,
+        options: readable(result.options, context.state.sliceDoc(result.from, result.from + 1) === ".")
+    };
 };
 
 /**

@@ -112,7 +112,12 @@ export function localSegments(report: LocalStorageReport, label: (type: string) 
         segments.push({ key: "code", label: "Plugin code", documentBytes: report.code.bytes, fileBytes: 0 });
     }
     if (report.other.bytes > 0) {
-        segments.push({ key: "other", label: "Listings and settings", documentBytes: report.other.bytes, fileBytes: 0 });
+        segments.push({
+            key: "other",
+            label: "Listings and settings",
+            documentBytes: report.other.bytes,
+            fileBytes: 0
+        });
     }
     return segments;
 }

@@ -73,7 +73,9 @@ export function planImport(parsed: readonly ParsedEvent[], existing: readonly Ex
             anonymous.push(event);
             continue;
         }
-        const occurrence = event.fields.recurrenceId ? occurrenceKey(event.fields.recurrenceId, event.fields.allDay) : "";
+        const occurrence = event.fields.recurrenceId
+            ? occurrenceKey(event.fields.recurrenceId, event.fields.allDay)
+            : "";
         byKey.set(`${event.uid}\n${occurrence}`, event);
     }
 
@@ -200,7 +202,13 @@ export async function runImport(
     existing: readonly ExistingEvent[],
     onError: (error: unknown) => void = () => undefined
 ): Promise<ImportResult> {
-    const result: ImportResult = { created: 0, updated: 0, unchanged: plan.unchanged, skipped: plan.skipped, failed: 0 };
+    const result: ImportResult = {
+        created: 0,
+        updated: 0,
+        unchanged: plan.unchanged,
+        skipped: plan.skipped,
+        failed: 0
+    };
 
     // Where each series is, by the `UID` its exceptions will quote.
     const series = new Map<string, string>();

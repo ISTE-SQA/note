@@ -263,7 +263,9 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null,
         invitees: readInvitees(raw.invitees),
         recurrence: string(raw.recurrence),
-        exdates: Array.isArray(raw.exdates) ? raw.exdates.filter((entry): entry is string => typeof entry === "string") : [],
+        exdates: Array.isArray(raw.exdates)
+            ? raw.exdates.filter((entry): entry is string => typeof entry === "string")
+            : [],
         recurrenceId: string(raw.recurrenceId),
         uid: string(raw.uid),
         organizer: readOrganizer(raw.organizer),
@@ -555,9 +557,7 @@ export function occurrencesIn(
     // Widened by the event's own length: an occurrence that began before the window may still be
     // running inside it, and a two-day event is not absent from its second day.
     const reach = new Date(from.getTime() - span);
-    const skipped = new Set(
-        [...fields.exdates, ...except].map((entry) => occurrenceKey(entry, fields.allDay))
-    );
+    const skipped = new Set([...fields.exdates, ...except].map((entry) => occurrenceKey(entry, fields.allDay)));
 
     return expand(rule, seed, reach, to)
         .filter((occurrence) => !skipped.has(occurrenceKey(occurrenceStamp(occurrence, fields.allDay), fields.allDay)))

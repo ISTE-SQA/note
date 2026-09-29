@@ -141,10 +141,7 @@ export async function loadEntries(
  * what makes a grant on the series reach them (ADR 0112), and it is the right trade: the alternative
  * puts the replacement outside the thing that was shared.
  */
-async function withOverrides(
-    containers: ContainerApi,
-    entries: readonly CalendarEntry[]
-): Promise<CalendarEntry[]> {
+async function withOverrides(containers: ContainerApi, entries: readonly CalendarEntry[]): Promise<CalendarEntry[]> {
     const series = entries.filter((entry) => entry.fields.recurrence);
     if (series.length === 0) {
         return [...entries];

@@ -136,9 +136,7 @@ export function splitPlan(input: {
     }
 
     const masterRule =
-        rule.count === undefined
-            ? { ...rule, until: lastMomentBefore(at, series.allDay) }
-            : { ...rule, count: before };
+        rule.count === undefined ? { ...rule, until: lastMomentBefore(at, series.allDay) } : { ...rule, count: before };
     const tailRule = rule.count === undefined ? rule : { ...rule, count: Math.max(rule.count - before, 1) };
 
     /*
@@ -218,7 +216,8 @@ export function movedFrom(fields: EventFields, locale: string): string {
     if (!fields.recurrenceId) {
         return "";
     }
-    const from = fields.allDay || isDateOnly(fields.recurrenceId) ? fields.recurrenceId.slice(0, 10) : fields.recurrenceId;
+    const from =
+        fields.allDay || isDateOnly(fields.recurrenceId) ? fields.recurrenceId.slice(0, 10) : fields.recurrenceId;
     if (occurrenceKey(from, fields.allDay) === occurrenceKey(fields.start, fields.allDay)) {
         return "";
     }

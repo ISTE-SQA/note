@@ -73,7 +73,11 @@ export function searchBook(entries: BookEntry[], query: string, limit: number): 
     for (const entry of entries) {
         const address = entry.address.toLowerCase();
         const name = entry.name.toLowerCase();
-        if (address.startsWith(needle) || name.startsWith(needle) || name.split(/\s+/).some((word) => word.startsWith(needle))) {
+        if (
+            address.startsWith(needle) ||
+            name.startsWith(needle) ||
+            name.split(/\s+/).some((word) => word.startsWith(needle))
+        ) {
             starts.push(entry);
         } else if (address.includes(needle) || name.includes(needle)) {
             contains.push(entry);

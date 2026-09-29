@@ -319,7 +319,9 @@ interface WallClock {
 export function zonedToInstant(wall: WallClock, zone: string | undefined): Date {
     const local = (): Date => new Date(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
     if (!zone || zone.toUpperCase() === "UTC") {
-        return zone ? new Date(Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second)) : local();
+        return zone
+            ? new Date(Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second))
+            : local();
     }
     let format: Intl.DateTimeFormat;
     try {
@@ -350,7 +352,14 @@ function offsetAt(format: Intl.DateTimeFormat, instant: number): number {
     const number = (name: string): number => Number.parseInt(parts.get(name) ?? "0", 10);
     // `24` is what some runtimes print for midnight under `hour12: false`.
     const hour = number("hour") % 24;
-    const asUtc = Date.UTC(number("year"), number("month") - 1, number("day"), hour, number("minute"), number("second"));
+    const asUtc = Date.UTC(
+        number("year"),
+        number("month") - 1,
+        number("day"),
+        hour,
+        number("minute"),
+        number("second")
+    );
     return asUtc - instant;
 }
 
@@ -669,9 +678,7 @@ function eventBlock(
         // One line each rather than a comma-separated list: they may be of different kinds after a
         // round trip through another client, and `VALUE=DATE` is a property of the whole line.
         lines.push(
-            isDateOnly(exdate)
-                ? `EXDATE;VALUE=DATE:${compactDay(exdate)}`
-                : `EXDATE:${stampUtc(new Date(exdate))}`
+            isDateOnly(exdate) ? `EXDATE;VALUE=DATE:${compactDay(exdate)}` : `EXDATE:${stampUtc(new Date(exdate))}`
         );
     }
     if (fields.location) {

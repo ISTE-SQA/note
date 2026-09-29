@@ -36,7 +36,5 @@ export function watchDesktopServer(): () => void {
         .then((online) => (desktopServerSocket.value = online ?? undefined))
         .catch((error: unknown) => logger.warn("could not ask the app about its socket", error));
 
-    return (
-        note.onServerChanged?.((online) => (desktopServerSocket.value = online)) ?? (() => {})
-    );
+    return note.onServerChanged?.((online) => (desktopServerSocket.value = online)) ?? (() => {});
 }

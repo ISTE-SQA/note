@@ -292,7 +292,12 @@ export class DocumentStore {
         entry.remoteListeners.clear();
         this.entries.delete(entry.containerId);
         if (entry.subscribed) {
-            this.transport.send({ channel: "sync", type: "unsubscribe", containerId: entry.containerId, kind: "content" });
+            this.transport.send({
+                channel: "sync",
+                type: "unsubscribe",
+                containerId: entry.containerId,
+                kind: "content"
+            });
         }
     }
 
@@ -356,7 +361,10 @@ export class DocumentStore {
 
         if (changed) {
             this.transport.sendBinary(
-                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId, kind: "content" }, payload)
+                encodeBinaryFrame(
+                    { channel: "sync", type: "update", containerId: entry.containerId, kind: "content" },
+                    payload
+                )
             );
         }
     }
@@ -552,7 +560,10 @@ export class DocumentStore {
         entry.dirty = false;
         if (missing) {
             this.transport.sendBinary(
-                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId, kind: "content" }, payload)
+                encodeBinaryFrame(
+                    { channel: "sync", type: "update", containerId: entry.containerId, kind: "content" },
+                    payload
+                )
             );
         }
     }

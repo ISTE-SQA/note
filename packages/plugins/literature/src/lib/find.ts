@@ -64,7 +64,10 @@ export function* findInLibrary(rows: readonly LibraryRow[], query: string): Gene
     if (words.length === 0) {
         return;
     }
-    for (const row of sortRows(rows.filter((row) => matches(row, query)), "author")) {
+    for (const row of sortRows(
+        rows.filter((row) => matches(row, query)),
+        "author"
+    )) {
         yield {
             // The source's own id: this hit **is** a container, so a click that cannot be revealed
             // still opens the right thing.

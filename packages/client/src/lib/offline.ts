@@ -13,10 +13,7 @@ import { ref, type Ref } from "vue";
  * thin reactive mirror of what it says rather than a second copy of the policy.
  */
 
-export type OfflinePolicy =
-    | { mode: "nothing" }
-    | { mode: "recent"; limitBytes: number }
-    | { mode: "all" };
+export type OfflinePolicy = { mode: "nothing" } | { mode: "recent"; limitBytes: number } | { mode: "all" };
 
 /**
  * How the walk behind "Everything" is getting on (ADR 0041).

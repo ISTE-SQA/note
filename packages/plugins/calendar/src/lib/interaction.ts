@@ -70,7 +70,7 @@ export function anchorOf(event: MouseEvent): Anchor {
 /**
  * Where the calendar is drawing the event that is being written, as one box.
  *
- * Both grids mark it the same way — `data-pending` — 
+ * Both grids mark it the same way — `data-pending` —
  * and a run across a week is several of those marks, one per row or column it covers, so the answer is
  * the rectangle around all of them. The question is asked of the DOM rather than recomputed from the
  * dates because the grids have already done that arithmetic, in lanes and percentages that only they

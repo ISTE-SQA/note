@@ -958,8 +958,9 @@ test.describe("the shell", () => {
      * **Double-tap Shift opens the palette** (§6.1) — the quickest door to "open something".
      *
      * Worth a browser to assert, because the tap is not a chord and nothing about it is ordinary: it
-     * is a *state machine* over bare modifier presses (`lib/keybindings.ts`), it has a 400ms window,
-     * and it has to survive the shell's capture-phase listener and a plugin's editor holding focus.
+     * is a *state machine* over bare modifier presses and releases (`lib/keybindings.ts`) that fires
+     * on the second release, and it has to survive the shell's capture-phase listener and a plugin's
+     * editor holding focus.
      * The unit tests cover the machine over synthetic events; this covers the two things they cannot
      * — that a real `Shift` keydown arrives with `shiftKey` already set and still counts as a bare
      * tap, and that typing a capital letter is not a first tap.

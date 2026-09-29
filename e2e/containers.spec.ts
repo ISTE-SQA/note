@@ -344,7 +344,7 @@ test.describe("the container tree", () => {
         expect(await ringOf(names[0]!)).toBe("none");
 
         /*
-         * The click before the range is not padding. Two bare Shift presses inside 400ms are the
+         * The click before the range is not padding. Two bare Shift taps in quick succession are the
          * palette's other shortcut (`Shift Shift`), and the press above was one of them — a mouse
          * press is what tells the key layer that the next Shift belongs to a gesture rather than to a
          * tap, which is the rule `installKeybindings` grew for exactly this. Without it the palette

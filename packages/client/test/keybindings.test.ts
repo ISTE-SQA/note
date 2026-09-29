@@ -1,13 +1,15 @@
 import {
     bindPluginCommands,
     bindings,
-    doubleTapWindowMs,
+    doubleTapStepMs,
     formatKeys,
     installKeybindings,
     matchBinding,
+    matchRelease,
     registerBinding,
     resetKeybindingState,
     shellOwnerId,
+    typingGapMs,
     unregisterBindingsOf,
     type Keybinding,
     type KeyboardEventLike
@@ -40,6 +42,11 @@ function press(key: string, options: Partial<KeyboardEventLike> & { at?: number 
         timeStamp: at ?? 0,
         ...rest
     };
+}
+
+/** A keyup. A modifier coming up no longer carries its own flag, which is how a real one arrives. */
+function release(key: string, options: Partial<KeyboardEventLike> & { at?: number } = {}): KeyboardEventLike {
+    return press(key, { shiftKey: false, ...options });
 }
 
 function binding(overrides: Partial<Keybinding> & Pick<Keybinding, "id" | "keys">): Keybinding {
@@ -136,55 +143,136 @@ describe("double-tap Shift", () => {
     // machine below is why the tap has a describe of its own: it is state, not a chord.
     const palette = binding({ id: "shell.palette.1", keys: "Shift Shift" });
 
-    it("fires on two taps inside the window", () => {
-        expect(matchBinding(press("Shift", { at: 0 }), [palette])).toBeUndefined();
-        expect(matchBinding(press("Shift", { at: 120 }), [palette])).toBe(palette);
+    /** Feeds one event through whichever matcher its direction goes to, and says what fired. */
+    function feed(direction: "down" | "up", key: string, at: number, options: Partial<KeyboardEventLike> = {}) {
+        return direction === "down"
+            ? matchBinding(press(key, { at, ...options }), [palette])
+            : matchRelease(release(key, { at, ...options }), [palette]);
+    }
+
+    /** One tap of Shift: down at `at`, up 60ms later. What the release fired. */
+    function tap(at: number, hold = 60) {
+        expect(feed("down", "Shift", at)).toBeUndefined();
+        return feed("up", "Shift", at + hold);
+    }
+
+    it("fires on the second release, not the second press", () => {
+        expect(tap(0)).toBeUndefined();
+        expect(feed("down", "Shift", 150)).toBeUndefined();
+        expect(feed("up", "Shift", 210)).toBe(palette);
+    });
+
+    it("is a capital letter, not a palette, when the second Shift is for one", () => {
+        // The misfire this machine was rewritten for: Shift let go a moment before the letter, then
+        // pressed again for it. At the second press nothing can tell, and it used to fire there.
+        expect(tap(0)).toBeUndefined();
+        expect(feed("down", "Shift", 150)).toBeUndefined();
+        expect(feed("down", "H", 200, { shiftKey: true })).toBeUndefined();
+        expect(feed("up", "H", 240, { shiftKey: true })).toBeUndefined();
+        expect(feed("up", "Shift", 260)).toBeUndefined();
     });
 
     it("does not fire again on a third tap", () => {
-        matchBinding(press("Shift", { at: 0 }), [palette]);
-        expect(matchBinding(press("Shift", { at: 120 }), [palette])).toBe(palette);
+        tap(0);
+        expect(tap(150)).toBe(palette);
         // The completed pair is consumed; the third tap starts a new pair.
-        expect(matchBinding(press("Shift", { at: 240 }), [palette])).toBeUndefined();
-        expect(matchBinding(press("Shift", { at: 360 }), [palette])).toBe(palette);
+        expect(tap(300)).toBeUndefined();
+        expect(tap(450)).toBe(palette);
     });
 
     it("does not fire when the taps are too far apart", () => {
-        matchBinding(press("Shift", { at: 0 }), [palette]);
-        expect(matchBinding(press("Shift", { at: doubleTapWindowMs + 1 }), [palette])).toBeUndefined();
+        tap(0);
+        // 60ms held, then a gap of one step too many.
+        expect(tap(60 + doubleTapStepMs + 1)).toBeUndefined();
+    });
+
+    it("does not count a Shift held for longer than a tap", () => {
+        // Held while deciding, or while selecting with the arrows: that Shift was for something.
+        expect(tap(0, doubleTapStepMs + 1)).toBeUndefined();
+        expect(tap(doubleTapStepMs + 100)).toBeUndefined();
+    });
+
+    it("starts over from a tap that came too late, rather than dropping it", () => {
+        tap(0);
+        expect(tap(1000)).toBeUndefined();
+        expect(tap(1150)).toBe(palette);
     });
 
     it("does not fire when another key was pressed in between", () => {
         // Shift+A, then Shift: the A is what the user was doing, and its Shift is not a tap.
-        matchBinding(press("Shift", { at: 0 }), [palette]);
-        matchBinding(press("a", { shiftKey: true, at: 40 }), [palette]);
-        expect(matchBinding(press("Shift", { at: 80 }), [palette])).toBeUndefined();
+        feed("down", "Shift", 0);
+        feed("down", "a", 40, { shiftKey: true });
+        feed("up", "a", 80, { shiftKey: true });
+        feed("up", "Shift", 120);
+        expect(tap(400)).toBeUndefined();
         // …and the tap that followed the A is a first tap, so the next one completes.
-        expect(matchBinding(press("Shift", { at: 160 }), [palette])).toBe(palette);
+        expect(tap(550)).toBe(palette);
+    });
+
+    it("does not fire when a key typed before the first tap comes up during it", () => {
+        // Rolling from a letter onto Shift: its release lands after the Shift went down, and that is
+        // typing, as IntelliJ counts it — any other key's event ends the tap, up as well as down.
+        feed("down", "e", 0);
+        feed("down", "Shift", 200);
+        feed("up", "e", 230);
+        feed("up", "Shift", 330);
+        expect(tap(420)).toBeUndefined();
+    });
+
+    it("does not count a Shift straight after typing", () => {
+        feed("down", "o", 0);
+        feed("up", "o", 50);
+        // Inside the gap: the first press is not a tap, so the pair after it is only one tap.
+        expect(tap(50 + typingGapMs - 10)).toBeUndefined();
+        expect(tap(250)).toBeUndefined();
+        // The tap that did count is the first of the next pair.
+        expect(tap(400)).toBe(palette);
+    });
+
+    it("counts a Shift once the typing has paused", () => {
+        feed("down", "o", 0);
+        feed("up", "o", 50);
+        tap(50 + typingGapMs);
+        expect(tap(50 + typingGapMs + 150)).toBe(palette);
+    });
+
+    it("counts a Shift straight after Escape or Tab, which end the typing", () => {
+        feed("down", "Escape", 0);
+        feed("up", "Escape", 20);
+        tap(40);
+        expect(tap(190)).toBe(palette);
     });
 
     it("does not fire on auto-repeat of a held Shift", () => {
-        expect(matchBinding(press("Shift", { at: 0 }), [palette])).toBeUndefined();
-        expect(matchBinding(press("Shift", { repeat: true, at: 40 }), [palette])).toBeUndefined();
-        expect(matchBinding(press("Shift", { repeat: true, at: 80 }), [palette])).toBeUndefined();
+        expect(feed("down", "Shift", 0)).toBeUndefined();
+        expect(feed("down", "Shift", 40, { repeat: true })).toBeUndefined();
+        expect(feed("down", "Shift", 80, { repeat: true })).toBeUndefined();
+        expect(feed("up", "Shift", 120)).toBeUndefined();
     });
 
     it("does not treat a modifier pressed on top of another one as a tap", () => {
         // Ctrl held, Shift pressed: a chord in progress, not the start of a double-tap.
-        matchBinding(press("Shift", { ctrlKey: true, at: 0 }), [palette]);
-        expect(matchBinding(press("Shift", { at: 60 }), [palette])).toBeUndefined();
+        feed("down", "Shift", 0, { ctrlKey: true });
+        feed("up", "Shift", 60, { ctrlKey: true });
+        expect(tap(150)).toBeUndefined();
     });
 
     it("is not confused by a tap of a different modifier", () => {
-        matchBinding(press("Shift", { at: 0 }), [palette]);
-        matchBinding(press("Alt", { shiftKey: false, altKey: true, at: 40 }), [palette]);
-        expect(matchBinding(press("Shift", { at: 80 }), [palette])).toBeUndefined();
+        tap(0);
+        feed("down", "Alt", 100, { shiftKey: false, altKey: true });
+        feed("up", "Alt", 140, { shiftKey: false });
+        expect(tap(200)).toBeUndefined();
     });
 
     it("forgets a half-finished tap when the window loses focus", () => {
-        matchBinding(press("Shift", { at: 0 }), [palette]);
+        tap(0);
         resetKeybindingState();
-        expect(matchBinding(press("Shift", { at: 60 }), [palette])).toBeUndefined();
+        expect(tap(150)).toBeUndefined();
+    });
+
+    it("never fires a chord on a release", () => {
+        const search = binding({ id: "shell.search", keys: "Mod+K" });
+        expect(matchRelease(release("k", { ctrlKey: true }), [search], { mac: false })).toBeUndefined();
     });
 });
 
@@ -357,6 +445,18 @@ class FakeTarget implements EventTarget {
 
     /** Feeds the capture-phase keydown listener the way the window would. */
     keydown(event: KeyboardEventLike): { defaultPrevented: boolean; propagationStopped: boolean } {
+        return this.key("keydown", event);
+    }
+
+    /** And the keyup one, which is where a double-tap completes. */
+    keyup(event: KeyboardEventLike): { defaultPrevented: boolean; propagationStopped: boolean } {
+        return this.key("keyup", event);
+    }
+
+    private key(
+        type: "keydown" | "keyup",
+        event: KeyboardEventLike
+    ): { defaultPrevented: boolean; propagationStopped: boolean } {
         const record = { defaultPrevented: false, propagationStopped: false };
         const dispatched = {
             ...event,
@@ -367,7 +467,7 @@ class FakeTarget implements EventTarget {
                 record.propagationStopped = true;
             }
         };
-        for (const entry of this.listeners.filter((candidate) => candidate.type === "keydown")) {
+        for (const entry of this.listeners.filter((candidate) => candidate.type === type)) {
             entry.listener(dispatched as unknown as Event);
         }
         return record;
@@ -379,11 +479,12 @@ describe("installKeybindings", () => {
         const target = new FakeTarget();
         const uninstall = installKeybindings(target);
 
-        const keydown = target.listeners.find((entry) => entry.type === "keydown");
-        expect(keydown?.capture).toBe(true);
+        for (const type of ["keydown", "keyup"]) {
+            expect(target.listeners.find((entry) => entry.type === type)?.capture).toBe(true);
+        }
 
         uninstall();
-        expect(target.listeners.filter((entry) => entry.type === "keydown")).toHaveLength(0);
+        expect(target.listeners.filter((entry) => entry.type.startsWith("key"))).toHaveLength(0);
     });
 
     it("runs the binding and stops the event before a plugin's editor can see it", () => {
@@ -393,7 +494,10 @@ describe("installKeybindings", () => {
         registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", run: () => ran.push("palette") }));
 
         expect(target.keydown(press("Shift", { at: 0 })).propagationStopped).toBe(false);
-        const second = target.keydown(press("Shift", { at: 100 }));
+        expect(target.keyup(release("Shift", { at: 60 })).propagationStopped).toBe(false);
+        expect(target.keydown(press("Shift", { at: 150 })).propagationStopped).toBe(false);
+        expect(ran).toEqual([]);
+        const second = target.keyup(release("Shift", { at: 210 }));
 
         expect(ran).toEqual(["palette"]);
         expect(second.defaultPrevented).toBe(true);
@@ -404,8 +508,8 @@ describe("installKeybindings", () => {
 
     it("does not read a Shift-click and the next Shift-click as a double-tap", () => {
         /*
-         * The sidebar's range selection is Shift-click, Shift-click — two bare Shift presses well
-         * inside the 400ms window, with a mouse press between them that the key layer cannot see. It
+         * The sidebar's range selection is Shift-click, Shift-click — two bare Shift taps well
+         * inside the window, with a mouse press between them that the key layer cannot see. It
          * opened the command palette in the middle of selecting a run of rows, which is why the
          * pointer listener exists.
          */
@@ -416,14 +520,18 @@ describe("installKeybindings", () => {
 
         target.keydown(press("Shift", { at: 0 }));
         target.pointerdown();
-        target.keydown(press("Shift", { at: 100 }));
+        target.keyup(release("Shift", { at: 60 }));
+        target.keydown(press("Shift", { at: 150 }));
         target.pointerdown();
+        target.keyup(release("Shift", { at: 210 }));
 
         expect(ran).toEqual([]);
 
         // And the tap itself still works when it really is two taps.
-        target.keydown(press("Shift", { at: 200 }));
         target.keydown(press("Shift", { at: 300 }));
+        target.keyup(release("Shift", { at: 360 }));
+        target.keydown(press("Shift", { at: 450 }));
+        target.keyup(release("Shift", { at: 510 }));
         expect(ran).toEqual(["palette"]);
 
         uninstall();

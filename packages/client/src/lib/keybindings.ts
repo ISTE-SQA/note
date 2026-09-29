@@ -5,7 +5,8 @@ import { computed, shallowReactive, watch, type ComputedRef } from "vue";
 /**
  * The shell's global keybinding layer (Note.md §2.4.4, PLAN Milestone 5.3).
  *
- * One `keydown` listener, on the window, on the **capture phase**. That is the whole point of the
+ * One `keydown` listener, on the window, on the **capture phase** — and a `keyup` one beside it, which
+ * only the double-tap reads (see {@link advanceTapState}). That is the whole point of the
  * module: a container view is mounted inside a shadow root and its editor binds keys itself —
  * CodeMirror takes Ctrl-K — so a bubbling listener would never see the key at all. Capture means the
  * shell gets first refusal on its own shortcuts, and a match stops propagation so the plugin does not
@@ -51,8 +52,18 @@ export interface Keybinding {
 /** The owner whose bindings win every conflict. */
 export const shellOwnerId = "shell";
 
-/** How long a second tap has to arrive within to count as a double-tap. */
-export const doubleTapWindowMs = 400;
+/**
+ * The longest each step of a double-tap may take — press, release, press, release, each within this
+ * of the one before. IntelliJ's number (`ModifierKeyDoubleClickHandler`), and so also the longest a
+ * tap may be held: a Shift held longer than this was held for something.
+ */
+export const doubleTapStepMs = 300;
+
+/**
+ * How soon after typing a modifier press stops counting as a tap. IntelliJ's number too: a Shift that
+ * lands this close behind a letter is the typist reaching for the next capital, not a shortcut.
+ */
+export const typingGapMs = 100;
 
 /** Lets a caller — a test, mostly — say which platform to resolve `Mod` and the labels for. */
 export interface PlatformOptions {
@@ -166,7 +177,7 @@ async function runCommand(command: ShellCommand): Promise<void> {
 }
 
 /**
- * Attaches the one listener. `target` is injectable so the tests can hand it something that is not a
+ * Attaches the listeners. `target` is injectable so the tests can hand it something that is not a
  * window; nothing else about the shell's behaviour changes with it.
  */
 export function installKeybindings(target: EventTarget = window): () => void {
@@ -175,7 +186,19 @@ export function installKeybindings(target: EventTarget = window): () => void {
         if (typeof keyEvent.key !== "string") {
             return;
         }
-        const binding = matchBinding(keyEvent, bindings.value);
+        fire(keyEvent, matchBinding(keyEvent, bindings.value));
+    }
+
+    /** The second release of a double-tap, which is the only thing a key coming up can fire. */
+    function onKeyup(event: Event): void {
+        const keyEvent = event as KeyboardEvent;
+        if (typeof keyEvent.key !== "string") {
+            return;
+        }
+        fire(keyEvent, matchRelease(keyEvent, bindings.value));
+    }
+
+    function fire(keyEvent: KeyboardEvent, binding: Keybinding | undefined): void {
         if (!binding) {
             return;
         }
@@ -199,10 +222,10 @@ export function installKeybindings(target: EventTarget = window): () => void {
      * **A mouse press ends a half-finished double-tap**, for the same reason a keypress does: a
      * modifier held while something else happens is a chord, not a tap.
      *
-     * {@link advanceTapState}'s first rule already says this about the keyboard, and the state machine
+     * {@link advanceTapState}'s second rule already says this about the keyboard, and the state machine
      * cannot see the mouse — so Shift-clicking two rows in the sidebar, which is one range selection
-     * and the most ordinary Shift gesture there is, was two bare Shift presses inside 400ms and opened
-     * the command palette. Nothing about the click reached the machine to say otherwise.
+     * and the most ordinary Shift gesture there is, was two bare Shift taps inside the window and
+     * opened the command palette. Nothing about the click reached the machine to say otherwise.
      *
      * `pointerdown` rather than `mousedown` so a pen or a touch counts, and on capture so a handler
      * that stops the event does not also decide what the keyboard layer knows.
@@ -212,23 +235,26 @@ export function installKeybindings(target: EventTarget = window): () => void {
     }
 
     target.addEventListener("keydown", onKeydown, true);
+    target.addEventListener("keyup", onKeyup, true);
     target.addEventListener("pointerdown", onPointerDown, true);
     target.addEventListener("blur", onBlur);
 
     return () => {
         target.removeEventListener("keydown", onKeydown, true);
+        target.removeEventListener("keyup", onKeyup, true);
         target.removeEventListener("pointerdown", onPointerDown, true);
         target.removeEventListener("blur", onBlur);
     };
 }
 
 /**
- * The binding this event fires, if any. Shell bindings are considered before every other owner's,
+ * The chord this keydown fires, if any. Shell bindings are considered before every other owner's,
  * whatever order the candidates arrive in, and a binding whose `when` says no is skipped so a
  * lower-precedence candidate can still have the key.
  *
- * Not free of side effects: this is where the double-tap state machine advances, so every event the
- * layer sees must be passed through here exactly once.
+ * Never a double-tap: that fires on the release ({@link matchRelease}). Not free of side effects
+ * either — this is where the double-tap state machine sees the press, so every keydown the layer sees
+ * must be passed through here exactly once.
  */
 export function matchBinding(
     event: KeyboardEventLike,
@@ -242,18 +268,34 @@ export function matchBinding(
     }
 
     const mac = options.mac ?? isMacPlatform();
-    const doubleTapped = advanceTapState(event);
+    advanceTapState(event, "down");
+    return firstAllowed(candidates, (parsed) => parsed.kind === "chord" && chordMatches(parsed, event, mac));
+}
 
+/**
+ * The double-tap this keyup completes, if any — and, like {@link matchBinding}, the state machine's
+ * view of the release, so every keyup must be passed through here exactly once.
+ */
+export function matchRelease(
+    event: KeyboardEventLike,
+    candidates: Keybinding[],
+    options: PlatformOptions = {}
+): Keybinding | undefined {
+    const doubleTapped = advanceTapState(event, "up");
+    if (doubleTapped === undefined) {
+        return undefined;
+    }
+    const mac = options.mac ?? isMacPlatform();
+    return firstAllowed(
+        candidates,
+        (parsed) => parsed.kind === "doubleTap" && doubleTapped === modifierKeyName(parsed.modifier, mac)
+    );
+}
+
+function firstAllowed(candidates: Keybinding[], hits: (parsed: ParsedKeys) => boolean): Keybinding | undefined {
     for (const binding of byPrecedence(candidates)) {
         const parsed = parseKeys(binding.keys);
-        if (!parsed) {
-            continue;
-        }
-        const hit =
-            parsed.kind === "doubleTap"
-                ? doubleTapped !== undefined && doubleTapped === modifierKeyName(parsed.modifier, mac)
-                : chordMatches(parsed, event, mac);
-        if (hit && allowed(binding)) {
+        if (parsed && hits(parsed) && allowed(binding)) {
             return binding;
         }
     }
@@ -283,46 +325,89 @@ function rank(binding: Keybinding): number {
 /* Double-tap                                                                 */
 /* -------------------------------------------------------------------------- */
 
-/** The modifier tapped once, waiting for its second tap. */
-let pendingTap: { key: string; at: number } | undefined;
+/**
+ * How far a double-tap has got: the modifier, which of its four steps was the last, and when.
+ * `undefined` between taps.
+ */
+let tap: { key: string; step: "firstDown" | "firstUp" | "secondDown"; at: number } | undefined;
+
+/** When a key that is not a modifier last went down or came up — the typing a tap must not follow. */
+let typedAt: number | undefined;
 
 /** Forgets a half-finished double-tap. The installer calls it on blur; tests call it between cases. */
 export function resetKeybindingState(): void {
-    pendingTap = undefined;
+    tap = undefined;
+    typedAt = undefined;
 }
 
 /**
- * The IntelliJ double-tap (§6.1's agent shortcut), as a three-rule state machine:
+ * The IntelliJ double-tap (`ModifierKeyDoubleClickHandler`): **press, release, press, release**, and
+ * it fires on the second release.
  *
- * 1. A press of anything that is not a bare modifier clears the pending tap — that is what makes
- *    `Shift+A` then `Shift` a first tap rather than a second one. So does a modifier pressed while
- *    another modifier is held, which is a chord in progress, not a tap.
- * 2. A bare modifier press matching the pending tap within {@link doubleTapWindowMs} completes it,
- *    and clears the state so a third tap starts over rather than firing again.
- * 3. Anything else becomes the new pending tap.
+ * It used to fire on the second *press*, and that is the misfire somebody writing prose kept hitting:
+ * Shift pressed for a capital and let go a moment too early, then pressed again for the capital — and
+ * the palette was open before the letter arrived, because nothing at the second keydown can know a
+ * letter is coming. On the release it can: a key pressed while the second Shift was down has already
+ * cancelled the tap, so "Shift, Shift+H" is a capital H and never a palette. The palette appears when
+ * the key comes up rather than when it goes down, a difference of a tap's length.
  *
- * Auto-repeat never gets here — {@link matchBinding} drops repeats before calling — because a held
- * key is one press however many events it produces.
+ * The rules, IntelliJ's but for one detail in the first:
+ *
+ * 1. **Every step within {@link doubleTapStepMs} of the last.** That bounds the gap between the taps
+ *    and also how long each is held — a Shift held while deciding, or while selecting with the
+ *    arrows, is not a tap. A step too late starts over, as a first press if it is one — IntelliJ
+ *    drops that press and waits for the next, which makes "Shift … Shift Shift" need a fourth.
+ * 2. **Anything else cancels it.** Any other key, pressed *or released*: the letter typed just before
+ *    the first Shift and let go after it is typing, and so is a modifier pressed on top of another,
+ *    which is a chord in progress. A mouse press does too, from the installer (`onPointerDown`).
+ * 3. **Not straight after typing.** A modifier event within {@link typingGapMs} of another key does
+ *    not count, because that is the hand moving on to the next word. Escape and Tab are exempt: they
+ *    end what was being typed rather than continuing it.
+ *
+ * Auto-repeat never gets here — {@link matchBinding} drops repeats before calling — and a held key is
+ * refused by rule 1 anyway. Returns the modifier on the release that completes a double-tap.
  */
-function advanceTapState(event: KeyboardEventLike): string | undefined {
+function advanceTapState(event: KeyboardEventLike, phase: "down" | "up"): string | undefined {
+    const at = event.timeStamp ?? Date.now();
     const own = modifierFlag(event.key);
     if (!own) {
-        pendingTap = undefined;
+        tap = undefined;
+        typedAt = event.key === "Escape" || event.key === "Tab" ? undefined : at;
         return undefined;
     }
     if (heldOtherModifier(event, own)) {
-        pendingTap = undefined;
+        tap = undefined;
         return undefined;
     }
-
-    const at = event.timeStamp ?? Date.now();
-    const elapsed = at - (pendingTap?.at ?? 0);
-    if (pendingTap && pendingTap.key === event.key && elapsed >= 0 && elapsed <= doubleTapWindowMs) {
-        pendingTap = undefined;
-        return event.key;
+    if (typedAt !== undefined) {
+        // Asked once, of the first modifier event after the typing, as IntelliJ asks it.
+        const since = at - typedAt;
+        typedAt = undefined;
+        if (since >= 0 && since < typingGapMs) {
+            tap = undefined;
+            return undefined;
+        }
     }
-    pendingTap = { key: event.key, at };
-    return undefined;
+    if (tap && (tap.key !== event.key || at < tap.at || at - tap.at > doubleTapStepMs)) {
+        tap = undefined;
+    }
+
+    if (phase === "down") {
+        tap =
+            tap?.step === "firstUp"
+                ? { key: event.key, step: "secondDown", at }
+                : tap
+                  ? undefined
+                  : { key: event.key, step: "firstDown", at };
+        return undefined;
+    }
+    if (tap?.step === "firstDown") {
+        tap = { key: event.key, step: "firstUp", at };
+        return undefined;
+    }
+    const completed = tap?.step === "secondDown";
+    tap = undefined;
+    return completed ? event.key : undefined;
 }
 
 type ModifierFlag = "ctrlKey" | "altKey" | "shiftKey" | "metaKey";

@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-29, later — `Shift Shift` fires on the second release, as IntelliJ's does.**
+
+Reported as the palette opening in the middle of writing a document. The machine fired on the second
+Shift **press**, so "Shift, let go a moment early, Shift+H for the capital" opened the palette before
+the H arrived — nothing at that keydown can know a letter is coming. It now follows IntelliJ's
+`ModifierKeyDoubleClickHandler`: press, release, press, release, firing on the second
+release; every step within 300 ms of the last (so a held Shift is not a tap); any other key's press
+_or release_ cancels it; and a Shift within 100 ms of typing does not count (Escape and Tab exempt).
+This closes the item left open on 2026-09-06 ("deferring it to the second release"). Checked in a
+real editor: Shift, Shift+W types a W; a deliberate double tap after a pause opens the palette; one
+straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
+declined.
+
 **2026-09-29 — cluster6 on `v1.0.25`, desktop 1.0.25 and Android 1.0.4.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-25` jobs Complete,

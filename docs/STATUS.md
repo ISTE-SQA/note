@@ -2,6 +2,17 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-29, last — a white mail was grey in the dark theme because the built CSS says `lab()`.**
+
+Found from a capture of the deployed instance (`capture-mail-frame.js`, one level above the repo):
+the theme's `--background` reads `lab(1.90334% .278696 -5.48866)` in the app, because lightningcss
+rewrites every `oklch()` token as a hex fallback plus `lab()` under `@supports`. `parseThemeColour`
+read oklch, hex and rgb only, so the dark adaptation fell back to its neutral `#242424` and every
+sender's white came out as that grey. It now reads `lab`, `lch` and `oklab` too; the tests use the
+values lightningcss emits. **Any code that reads a theme token with `getComputedStyle` gets `lab()`,
+not what `index.css` says.** Separately, `.prettierignore`'s `packages/**/lib` had hidden every
+`src/lib` from `oxfmt --check` (31 files had drifted); it is now the build-output-only form.
+
 **2026-09-29, later — `Shift Shift` fires on the second release, as IntelliJ's does.**
 
 Reported as the palette opening in the middle of writing a document. The machine fired on the second

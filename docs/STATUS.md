@@ -2,6 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-29 — cluster6 on `v1.0.25`, desktop 1.0.25 and Android 1.0.4.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-25` jobs Complete,
+  nothing outside Running/Succeeded, no errors in the server log, health `ok`. The image was
+  pre-checked for the nested `drizzle-orm` before the apply, as the entry below describes —
+  `root: false nested: true`, 118 exports — which is now cheap enough to be routine.
+- **Both app halves shipped, because both changed.** The desktop core gained held-and-replayed
+  offline edits (`store/pending-edits.ts`), a clean forget, and the backfill, projection, outbox and
+  sync gateway that follow; Android's `NodeHost` answers a page that outlives a restarted runtime.
+  Neither reaches anyone without an installer, so a deploy alone would have been half the release.
+- Windows 1.0.25: 132,007,872 bytes,
+  `sha512 qBN/f/CYCauEPFgp0VRPSquRQGae9o9fcoEkG5x1fJxZubTdI+ozonFcu1M/u3/jsORkFr0IcxyyJCmZVhIHNg==`.
+  Android 1.0.4 (`versionCode` 5): 102,225,170 bytes,
+  `sha512 8G7faF4mNvfaeYfAT+06kpuxwZEXP7iv6sS1885mHccBi6Ncro0Fk1yl3xeQFA8b+LFDV4MCsF4hvUfRJEH9KA==`.
+  Both records match, both downloads back through the public address are byte-identical, both declare
+  `nativeContract` 5. Token revoked.
+- The APK's v2 signer is `3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`, the same
+  certificate as 1.0.3, so it upgrades in place. There is no v1 JAR signature to read, so this comes
+  from parsing the APK Signing Block directly — pair id `0x7109871a`, first certificate, SHA-256.
+- **Android has no `latest.yml`.** `/api/desktop/updates/android/latest.yml` is a 404 by design;
+  `GET /api/desktop/releases` is where an APK's record is, and its `platform` query parameter is not
+  honoured — the list comes back newest-first for every platform at once.
+- The registry's live pair is now `v1.0.24` and `v1.0.25`, so there is a working rollback target
+  again: `v1.0.23`, the broken one, has been swept.
+
 **2026-09-28 — cluster6 is on `v1.0.24`; the nested-dependency fix holds.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-24` jobs Complete —

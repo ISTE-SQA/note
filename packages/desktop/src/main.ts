@@ -497,7 +497,9 @@ const listening = new Set<number>();
 
 function activateInShell(id: string): void {
     const window = primaryWindow();
-    if (window && listening.has(window.webContents.id) && !window.webContents.isLoading()) {
+    // The main frame only: a frame inside the page loading — a mail, a plugin view — is not the shell
+    // going away, and waiting on it parked the click for a subscription that would never come.
+    if (window && listening.has(window.webContents.id) && !window.webContents.isLoadingMainFrame()) {
         window.webContents.send("note:notification-activated", id);
         return;
     }
@@ -708,11 +710,26 @@ function registerHandlers(): void {
         const contents = event.sender;
         if (!listening.has(contents.id)) {
             listening.add(contents.id);
+            /*
+             * **A new document in the main frame is a new shell that has not subscribed yet** — and
+             * nothing else is.
+             *
+             * This was `did-start-loading`, which Electron fires for the whole page: any frame
+             * starting to load, the mail reader's frame and every plugin view that draws in one
+             * included. So the first mail opened unsubscribed the shell for the rest of the session,
+             * and from then on a click on a notification brought the window forward and parked the
+             * id for a subscription that never came — "clicking a notification only opens Note".
+             */
+            const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+                if (details.isMainFrame && !details.isSameDocument) {
+                    forget();
+                }
+            };
             const forget = (): void => {
                 listening.delete(contents.id);
+                contents.off("did-start-navigation", navigated);
             };
-            // A reload is a new shell that has not subscribed yet.
-            contents.once("did-start-loading", forget);
+            contents.on("did-start-navigation", navigated);
             contents.once("destroyed", forget);
         }
         const pending = pendingActivation;

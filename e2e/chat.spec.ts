@@ -24,6 +24,8 @@ import { adminApi, adminEmail, adminPassword, createContainer, testsRootId, type
 const MESSAGES = 260;
 /** `lib/window.ts`. Duplicated rather than imported: a spec asserting the bound must not read it. */
 const MOUNTED_MAX = 200;
+/** `lib/window.ts` again: how many messages the room opens on. */
+const PAGE = 50;
 
 async function signIn(page: Page): Promise<void> {
     await page.goto("/login");
@@ -133,6 +135,28 @@ test.describe("a room bigger than the window", () => {
 
         // And the oldest message is nowhere near mounted.
         await expect(rowFor(page, room.ids[0]!)).toHaveCount(0);
+    });
+
+    /**
+     * A room opens on the screenful of its newest messages, and the rest of its first page is drawn
+     * above them afterwards (ADR 0179, 2026-09-29). What must hold is that the page does get drawn,
+     * all of it, and that drawing it above the reader did not move what the reader is looking at.
+     */
+    test("draws the rest of the first page above the newest messages, where the reader is", async ({ page }) => {
+        await signIn(page);
+        await page.goto(`/c/${room.roomId}`);
+        await expect(rowFor(page, room.ids.at(-1)!)).toBeVisible();
+
+        // The oldest message of the first page is drawn in the end, and the one before it is not:
+        // it is the page that was read, drawn late, not more of the room.
+        await expect(rowFor(page, room.ids.at(-PAGE)!)).toHaveCount(1);
+        await expect(rowFor(page, room.ids.at(-PAGE - 1)!)).toHaveCount(0);
+
+        await expect(rowFor(page, room.ids.at(-1)!)).toBeInViewport();
+        const fromBottom = await log(page).evaluate(
+            (element) => element.scrollHeight - element.scrollTop - element.clientHeight
+        );
+        expect(fromBottom).toBeLessThan(2);
     });
 
     test("drops what is off the bottom as the reader goes up", async ({ page }) => {

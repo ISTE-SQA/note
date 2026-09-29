@@ -39,6 +39,38 @@ export const PAGE = 50;
  */
 export const MOUNTED_MAX = 200;
 
+/**
+ * How many of a room's newest messages are drawn before anything else, when it opens.
+ *
+ * A page is fifty messages and a screen is ten to twenty, and on a phone-speed CPU drawing the other
+ * thirty or so — their rows, their markdown, their layout — was most of the time a room spent behind
+ * "Loading…" before anybody could read it. So a room opens on its newest messages, as many more as it
+ * takes to fill the pane, and the rest are drawn above them straight afterwards (`Conversation.vue`,
+ * `drawnFrom`).
+ */
+export const FIRST_DRAWN = 12;
+
+/** How many more messages are drawn at a time after those, from the window already in memory. */
+export const DRAWN_STEP = 5;
+
+/**
+ * The oldest message to draw once `count` more are drawn above `from` — or `undefined` when that
+ * reaches the start of `rows`, meaning all of them are drawn.
+ *
+ * Without `from`, nothing is drawn yet and the count is taken from the newest end. A `from` that is
+ * not in `rows` any more — deleted, or trimmed off the window — says nothing about what is drawn,
+ * and the answer is all of it: drawing too much costs a moment, hiding a row somebody is reading
+ * would be a fault.
+ */
+export function drawnFrom(rows: Stored[], count: number, from?: string): string | undefined {
+    const at = from === undefined ? rows.length : rows.findIndex((row) => row.container.id === from);
+    if (at === -1) {
+        return undefined;
+    }
+    const start = at - count;
+    return start > 0 ? rows[start]!.container.id : undefined;
+}
+
 /** Which end of the window a page was added to, and therefore which end gets trimmed. */
 export type End = "older" | "newer";
 

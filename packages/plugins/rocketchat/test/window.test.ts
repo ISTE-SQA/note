@@ -1,6 +1,6 @@
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
-import { absorb, extend, MOUNTED_MAX, transcriptRows, type Stored } from "../src/lib/window.js";
+import { absorb, drawnFrom, extend, MOUNTED_MAX, transcriptRows, type Stored } from "../src/lib/window.js";
 
 /**
  * ADR 0179. The window is the virtualisation: what the reader can see is what is mounted, and paging
@@ -123,5 +123,30 @@ describe("what the transcript draws", () => {
             row("m2", "2026-01-01T00:03:00.000Z")
         ];
         expect(transcriptRows(rows).map((entry) => entry.container.id)).toEqual(["m1", "m2"]);
+    });
+});
+
+describe("drawing a page from its newest end", () => {
+    const page = run(50);
+
+    it("starts that many messages back from the newest", () => {
+        expect(drawnFrom(page, 15)).toBe("m35");
+    });
+
+    it("draws the next few above what is drawn", () => {
+        expect(drawnFrom(page, 10, "m35")).toBe("m25");
+    });
+
+    it("is all of it once that reaches the oldest", () => {
+        expect(drawnFrom(page, 10, "m5")).toBeUndefined();
+        expect(drawnFrom(page, 10, "m10")).toBeUndefined();
+        expect(drawnFrom(run(12), 15)).toBeUndefined();
+        expect(drawnFrom(run(12), 12)).toBeUndefined();
+    });
+
+    it("is all of it when the top drawn has left the window", () => {
+        // Deleted or trimmed: what is drawn is unknown, and hiding a row somebody is reading is worse
+        // than drawing a few too many.
+        expect(drawnFrom(page, 10, "gone")).toBeUndefined();
     });
 });

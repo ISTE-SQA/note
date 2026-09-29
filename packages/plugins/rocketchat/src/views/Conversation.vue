@@ -36,7 +36,17 @@ import {
     type Outgoing
 } from "../lib/outgoing";
 import { recordBodies, settledBodies, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
-import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../lib/window";
+import {
+    absorb,
+    DRAWN_STEP,
+    drawnFrom,
+    extend,
+    FIRST_DRAWN,
+    PAGE,
+    transcriptRows,
+    type End,
+    type Stored
+} from "../lib/window";
 import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
@@ -530,23 +540,52 @@ watch(
 
 /** Everything in the window that belongs in the transcript — see `lib/window.ts` for what does not. */
 const channel = computed(() => transcriptRows(messages.value).filter((row) => !becoming.value.has(row.info.messageId)));
-/** Whether anything above what is drawn can still be reached. */
-const hasOlder = computed(() => !atOldest.value);
+
+/**
+ * **The oldest message drawn** — `undefined` when every message in the window is.
+ *
+ * A room opens on its newest messages rather than its whole first page ({@link drawFirstScreen}), and
+ * the rest of the page is drawn above them straight afterwards ({@link drawTheRest}), a few at a time.
+ * Measured at phone speed, drawing the fifty rows of a page was most of what opening a room cost:
+ * each is a component, its markdown and its share of the layout, and the reader could see fifteen.
+ *
+ * The window is unchanged by this — it is still the page that was read, and everything that reads
+ * `messages` sees all of it. Only the drawing lags.
+ */
+const topDrawn = shallowRef<string>();
+/** Where in {@link channel} drawing starts. A top that has left the window means all of it is drawn. */
+const drawnStart = computed(() => {
+    const top = topDrawn.value;
+    const at = top === undefined ? 0 : channel.value.findIndex((row) => row.container.id === top);
+    return Math.max(at, 0);
+});
+
+/** Whether anything above what is drawn can still be reached — in memory or by paging. */
+const hasOlder = computed(() => !atOldest.value || drawnStart.value > 0);
 /** Whether the reader has paged away from the present, and can be taken back to it. */
 const hasNewer = computed(() => !atNewest.value);
 
+/**
+ * The messages drawn, as the template's rows.
+ *
+ * Grouped and dated against the **whole** window before it is cut, so the oldest row drawn already
+ * knows whether the message above it — not drawn yet — shares its author and its day. Cut first, it
+ * would carry a name and a date until the rows above arrived, and then lose them.
+ */
 const transcript = computed<Entry[]>(() => {
     const rows = channel.value;
-    return rows.map((entry, index) => ({
-        container: entry.container,
-        info: entry.info,
-        run: continues(rows[index - 1]?.info, entry.info),
-        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
-    }));
+    return rows
+        .map((entry, index) => ({
+            container: entry.container,
+            info: entry.info,
+            run: continues(rows[index - 1]?.info, entry.info),
+            day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
+        }))
+        .slice(drawnStart.value);
 });
 
 /** The transcript as drawn: its messages, then what was sent from here and is not a message yet. */
-const drawn = computed(() => withOutgoing(channel.value, outgoingHere.value));
+const drawn = computed(() => withOutgoing(channel.value, outgoingHere.value).slice(drawnStart.value));
 
 /**
  * Waiting on RocketChat with **nothing yet to show for it** — the state this pane has to say out loud.
@@ -634,30 +673,48 @@ watch(
         if (arriving.length === 0) {
             return;
         }
-        const room = roomId.value;
-        const batch = (async () => {
-            await nextTick();
-            await settle(
-                () => arriving.map((id) => messageRow(id)).filter((row): row is HTMLElement => row !== undefined),
-                { cancelled: () => roomId.value !== room }
-            );
-        })();
-        batches.add(batch);
-        void batch.finally(() => {
-            batches.delete(batch);
-            if (roomId.value !== room) {
-                return;
-            }
-            const next = new Set(settling.value);
-            for (const id of arriving) {
-                next.delete(id);
-            }
-            settling.value = next;
-        });
+        if (opening) {
+            opening.push(...arriving);
+            return;
+        }
+        showWhenSettled(arriving);
     },
     // Before the render, so a new row's first paint is already the hidden one.
     { flush: "pre" }
 );
+
+/**
+ * **The rows of a room's first screen, while it is being drawn** ({@link drawFirstScreen}).
+ *
+ * That screen is drawn in steps — the newest few messages, then more until the pane is full — and it
+ * is shown as **one** batch once it is. Each step shown as it settled would reveal the bottom of the
+ * screen while the rows above were still hidden, or the reverse, for a frame or two: the first thing
+ * the reader sees of a room would be half of it.
+ */
+let opening: string[] | undefined;
+
+/** Hidden rows, shown together once `lib/settle.ts` says they have stopped changing. */
+function showWhenSettled(ids: string[]): void {
+    const room = roomId.value;
+    const batch = (async () => {
+        await nextTick();
+        await settle(() => ids.map((id) => messageRow(id)).filter((row): row is HTMLElement => row !== undefined), {
+            cancelled: () => roomId.value !== room
+        });
+    })();
+    batches.add(batch);
+    void batch.finally(() => {
+        batches.delete(batch);
+        if (roomId.value !== room) {
+            return;
+        }
+        const next = new Set(settling.value);
+        for (const id of ids) {
+            next.delete(id);
+        }
+        settling.value = next;
+    });
+}
 
 /** Whether this message is drawn in the place of a draft that was already on screen. */
 function wasPending(containerId: string): boolean {
@@ -1040,6 +1097,7 @@ async function land(containerId: string): Promise<void> {
  * to something out of reach has always done here.
  */
 async function jumpTo(containerId: string): Promise<void> {
+    await drawDownTo(containerId);
     const row = rowFor(containerId);
     const viewport = row ? scrollerFor(row) : undefined;
     if (!row || !viewport) {
@@ -1132,6 +1190,7 @@ async function revealMessage(containerId: string): Promise<boolean> {
      */
     pinned.value = false;
 
+    await drawDownTo(containerId);
     await nextTick();
     const row = await settles(() => rowFor(containerId));
     const viewport = row ? scrollerFor(row) : undefined;
@@ -1220,6 +1279,8 @@ async function loadAround(containerId: string): Promise<Stored | undefined> {
     ]);
     const rows = [...before.rows, target, ...after.rows];
     await loadBodies(rows);
+    // Drawn whole: the message is in the middle of it, and the reader is taken there, not to an end.
+    topDrawn.value = undefined;
     messages.value = rows;
     atOldest.value = !before.more;
     atNewest.value = !after.more;
@@ -1341,8 +1402,9 @@ onBeforeUnmount(() => clearTimeout(bodyRetry));
 /**
  * The messages that will be on screen: the window, plus whatever an open thread holds.
  *
- * Since ADR 0179 the window *is* what is drawn, so this no longer has to work out a tail — the only
- * thing it adds is the panel, whose replies are deliberately not in the transcript.
+ * Since ADR 0179 the window *is* what gets drawn — all of it, if not all at once ({@link topDrawn}) —
+ * so this no longer has to work out a tail. The only thing it adds is the panel, whose replies are
+ * deliberately not in the transcript.
  */
 function inSight(): Stored[] {
     const rows = messages.value;
@@ -1395,16 +1457,117 @@ async function load(): Promise<void> {
         room.value = container;
         server.value = owner;
         seedServerParts(owner, container);
+        // A page sharing nothing with what is drawn — a room being opened, the present gone back to —
+        // is drawn from its newest end. One that does (a refresh, the read after a first fetch) keeps
+        // what is drawn, and its new messages arrive the way messages do.
+        const drawnNow = new Set(transcript.value.map((entry) => entry.container.id));
+        const fresh = !page.rows.some((row) => drawnNow.has(row.container.id));
+        const firstScreen: string[] = [];
+        if (fresh) {
+            opening = firstScreen;
+        }
         messages.value = page.rows;
+        if (fresh) {
+            topDrawn.value = drawnFrom(channel.value, FIRST_DRAWN);
+        }
         atNewest.value = true;
         // A newest page with nothing above it is the whole room, whatever the room's row says about
         // how far back the mirror has been.
         atOldest.value = !page.more;
         void loadServerParts(owner);
+        if (fresh) {
+            await drawFirstScreen(firstScreen);
+        }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         loading.value = false;
+    }
+}
+
+/**
+ * A room's first screen: its newest messages and as many more as it takes to fill the pane, shown
+ * together once they have settled ({@link opening}) — then the rest of the page, above them.
+ *
+ * Filled by measuring rather than by counting, because a row is anything from one line to a
+ * screenshot, and a first screen that fell short would have its rows pushed down the moment the ones
+ * above arrived: the transcript is laid out from the top. Measuring is safe here, as it is for
+ * settling, because hidden rows still take their space. Filled means what {@link fillTheView} calls
+ * enough to scroll: a reader who scrolls up reaches {@link NEAR_TOP}, and that draws the next step.
+ */
+async function drawFirstScreen(rows: string[]): Promise<void> {
+    const room = roomId.value;
+    try {
+        await nextTick();
+        while (topDrawn.value !== undefined && roomId.value === room && !paneFilled()) {
+            topDrawn.value = drawnFrom(channel.value, DRAWN_STEP, topDrawn.value);
+            await nextTick();
+        }
+    } finally {
+        if (opening === rows) {
+            opening = undefined;
+        }
+    }
+    if (roomId.value !== room) {
+        return;
+    }
+    if (rows.length > 0) {
+        showWhenSettled(rows);
+    }
+    void drawTheRest(room);
+}
+
+/** Whether what is drawn can be scrolled, as {@link fillTheView} means it. A pane not laid out counts as full. */
+function paneFilled(): boolean {
+    const element = log.value;
+    return !element || element.scrollHeight > element.clientHeight + NEAR_TOP;
+}
+
+/** Bumped by each run of {@link drawTheRest}, so an older run stops. */
+let drawing = 0;
+
+/**
+ * The rest of the window, above the first screen, a few messages at a time.
+ *
+ * Each step waits for the one before it to settle — a frame at the least — so the reader can scroll
+ * and type while this runs, and every step is placed against real heights. A reader who scrolls up
+ * into what is not drawn yet does not wait for it: reaching the top draws the next step at once
+ * ({@link pageTowards}).
+ */
+async function drawTheRest(room: string): Promise<void> {
+    const run = ++drawing;
+    while (topDrawn.value !== undefined) {
+        await whenSettled();
+        if (drawing !== run || roomId.value !== room) {
+            return;
+        }
+        await drawOlder();
+    }
+}
+
+/** The next few messages above what is drawn, from the window in memory, the reader kept where they are. */
+async function drawOlder(): Promise<void> {
+    if (topDrawn.value === undefined) {
+        return;
+    }
+    const held = pinned.value ? undefined : captureAnchor();
+    topDrawn.value = drawnFrom(channel.value, DRAWN_STEP, topDrawn.value);
+    await nextTick();
+    if (held) {
+        anchor = held;
+        holdAnchor();
+    }
+}
+
+/**
+ * A message in the window that is not drawn yet, drawn — with everything below it — so there is a
+ * row to go to. A quote or a search hit can point above what the rest of the page has reached.
+ */
+async function drawDownTo(containerId: string): Promise<void> {
+    const at = channel.value.findIndex((row) => row.container.id === containerId);
+    if (at !== -1 && at < drawnStart.value) {
+        topDrawn.value = at === 0 ? undefined : containerId;
+        await nextTick();
     }
 }
 
@@ -1555,6 +1718,12 @@ async function pull(): Promise<boolean> {
 async function pageTowards(end: End): Promise<boolean> {
     if (paging.value || loading.value) {
         return false;
+    }
+    if (end === "older" && topDrawn.value !== undefined) {
+        // What is above is in memory and only not drawn yet ({@link drawTheRest}): drawn now, no request.
+        await drawOlder();
+        void nextTick(() => checkEdges());
+        return true;
     }
     if (end === "older" ? atOldest.value : atNewest.value) {
         return false;
@@ -2293,6 +2462,8 @@ watch(roomId, () => {
     readerAt = 0;
     anchor = undefined;
     settling.value = new Set();
+    topDrawn.value = undefined;
+    opening = undefined;
     // A refusal belongs to the room it was refused for: the rail shows one room after another
     // through this same component, and a shared account among them is the normal case.
     markRefused = false;

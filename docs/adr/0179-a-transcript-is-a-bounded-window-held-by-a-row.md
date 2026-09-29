@@ -98,10 +98,13 @@ until its rows have settled; the indicator is an overlay, not a line in the tran
 - Scrolling up stops at what was imported and offers a re-import rather than fetching ([0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md)).
 - A reveal can still fail — a message not in this room, or discarded by an import — and the shell opens it
   in a tab, without the six-second wait.
-- Opening a room shows "Loading…" over an empty pane until its first page settles (about 0.3 s locally
-  with seven embeds and six quotes, 0.6 s at 300 ms added latency), then the newest message with no
-  movement. A reader flinging faster than a page settles sees blank space where rows are still hidden —
-  chosen over rows moving under them.
+- Opening a room shows "Loading…" over an empty pane until its first **screen** settles (about 0.3 s
+  locally with seven embeds and six quotes, 0.6 s at 300 ms added latency), then the newest message with
+  no movement. The first screen is the newest 12 messages and 5 more at a time until the pane can be
+  scrolled; the rest of the page is drawn above it afterwards, 5 at a time, each step once the one before
+  has settled. Reaching the top draws the next step at once, before any page is asked for. A reader
+  flinging faster than a step settles sees blank space where rows are still hidden — chosen over rows
+  moving under them.
 - **The pending markers are a contract.** Anything new that loads late inside a message must mark itself
   `data-chat-pending` or be caught by the quiet period; the cap is the backstop, not the mechanism.
 - A service older than `importStatus` answers with an error, read as "no import".
@@ -119,3 +122,6 @@ until its rows have settled; the indicator is an overlay, not a line in the tran
   settled (was ADR 0186).
 - (undated in the records) — Drafts are listed with the children route's `type` filter rather than every
   child of the room (see [0216](0216-what-the-wire-carries-is-compressed-and-sent-once.md)).
+- 2026-09-29 — A room opens on the screenful of its newest messages, and the rest of the first page is
+  drawn above it afterwards: at phone speed, drawing all fifty rows was most of the time before a room
+  could be read.

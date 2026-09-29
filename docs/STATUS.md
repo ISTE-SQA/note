@@ -26,6 +26,19 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-09-30 — cluster6 on `v1.0.26`. No app release: both native halves are untouched.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-26` jobs Complete,
+  nothing outside Running/Succeeded, no errors in the server log, health `ok`, shell build
+  `index-4vNzA8-e`. Image pre-checked for the nested `drizzle-orm` before the apply as usual.
+- **Checked after the pull, not before it.** `packages/desktop` and `packages/android` have no
+  changes since the 1.0.25 / 1.0.4 bump, and `native-contract.ts`, `shell-source.ts` and
+  `preload.cjs` are untouched, so the installed apps still provide contract 5 against a shell that
+  still asks for what they have. Everything in this release — the mail row that opens one expanded
+  conversation, the paste-into-a-quote fix, Shift Shift on the second release, the `lab()` theme
+  token, the RocketChat read mark — is client or server, and reaches every app on its next launch.
+- The live registry pair is `v1.0.25` and `v1.0.26`; the rollback target is `v1.0.25`.
+
 **2026-09-29 — cluster6 on `v1.0.25`, desktop 1.0.25 and Android 1.0.4.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-25` jobs Complete,

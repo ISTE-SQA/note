@@ -1018,6 +1018,10 @@ const rpc = serveRpc({
          *
          * Ordered upstream-first for that reason. A server that refuses leaves the count where it
          * was, which is the truth — the conversation is still unread everywhere else.
+         *
+         * The local half is the mirror's, in its queue (`ChatMirror.markRead`): written here from the
+         * room as it was read on the way in, it put back the preview of every message that arrived
+         * while RocketChat was being told.
          */
         read: async (envelope: PluginRpcEnvelope) => {
             const room = await service.client.getContainer(envelope.containerId);
@@ -1029,18 +1033,8 @@ const rpc = serveRpc({
                 throw new Error("That channel has no upstream id");
             }
             const server = await serverOf(room.id);
-            const source = await connect(server);
-            try {
-                await source.markRead(channelId);
-            } finally {
-                await source.close();
-            }
-            const config = (room.config as Record<string, unknown> | null) ?? {};
-            // Only when there is something to change: an update writes a revision and wakes every
-            // browser watching this room, and a room opened twice must not do that twice.
-            if (config.unread !== 0) {
-                await service.client.updateContainer(room.id, { config: { ...config, unread: 0 } });
-            }
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
+            await mirror.markRead(server, room.id, channelId);
             return { unread: 0 };
         },
 

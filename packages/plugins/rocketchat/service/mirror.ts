@@ -839,6 +839,44 @@ export class ChatMirror {
     }
 
     /**
+     * "I have read this room" (the `read` action): told to RocketChat, then `unread` zeroed on the
+     * room's container — **in this server's queue, on the room as it is by then**.
+     *
+     * The write replaces the room's whole configuration, and so does every other write to it; that is
+     * safe only because every other one is made in a turn of the queue, from a copy read inside it.
+     * This one used to be made from a copy read **before** the upstream call, outside the queue. The
+     * call is one request — or up to a minute, once RocketChat's limiter has spent the endpoint's ten a
+     * minute and `limited` waits for the window — and every message that arrived over the socket in
+     * the meantime had its time and preview written by {@link applyHints}, and then put back to what
+     * they were by `{ ...stale, unread: 0 }`. Nothing wrote them again: the frame RocketChat sends
+     * for the read says the count is 0, which it already was. So the conversation showed the message
+     * and the rail's row under it went on saying the one before — seen on a phone, where going back
+     * from the room *is* the rail — until the next full pass, fifteen minutes on.
+     *
+     * The upstream call stays **outside** the queue. It can wait out the limiter, and holding the
+     * queue for it would hold every message arriving on this server behind a badge.
+     */
+    async markRead(server: Container, roomContainerId: string, channelId: string): Promise<void> {
+        const secrets = await this.deps.client.getSecrets(server.id);
+        const settings = readSettings(configOf(server), secrets);
+        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        try {
+            await source.markRead(channelId);
+        } finally {
+            await source.close();
+        }
+        await this.serialize(server.id, async () => {
+            const room = await this.deps.client.getContainer(roomContainerId);
+            const config = configOf(room);
+            // Only when there is something to change: an update writes a revision and wakes every
+            // browser watching this room, and a room opened twice must not do that twice.
+            if (config.unread !== 0) {
+                await this.deps.client.updateContainer(room.id, { config: { ...config, unread: 0 } });
+            }
+        });
+    }
+
+    /**
      * Somebody's status, as the server just announced it (`user-status`, ADR 0069's socket).
      *
      * Only for a person already in the people folder. The stream carries every account on the server,

@@ -1706,6 +1706,43 @@ describe("fetching a whole room", () => {
         expect((room.config as { unread?: number }).unread).toBe(4);
     });
 
+    /**
+     * An open room marks itself read whenever its count moves, and telling RocketChat so can take a
+     * minute once its limiter has spent the endpoint. The count used to be zeroed on the room as it was
+     * read *before* that call, which put back the time and preview of every message that arrived during
+     * it: the conversation showed the message, and the rail's row went on saying the one before.
+     */
+    it("keeps the row of a message that arrived while the room was being marked read", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, read } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        await mirror.syncOneRoom(server.id, "GENERAL", { unread: 2 }, { read: false });
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const upstream = gate();
+        const markRead = source.markRead;
+        source.markRead = async (roomId) => {
+            await upstream.opened;
+            return markRead(roomId);
+        };
+        const reading = mirror.markRead(server, room.id, "GENERAL");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const said = message("m2", "2099-08-01T10:05:00.000Z", "Said while it was being read", { authorName: "Ben" });
+        await mirror.applyMessages(server.id, "GENERAL", [said]);
+        upstream.open();
+        await reading;
+
+        expect(read).toEqual(["GENERAL"]);
+        const config = platform.containers.get(room.id)!.config as Record<string, unknown>;
+        expect(config.unread).toBe(0);
+        expect(config.lastAt).toBe("2099-08-01T10:05:00.000Z");
+        expect(config.lastText).toBe("Said while it was being read");
+        expect(config.lastBy).toBe("Ben");
+    });
+
     it("stores what the account said and reacted itself, and announces only other people", async () => {
         // A message you wrote — here or in any other RocketChat client — is not news to you, and a
         // workflow that notifies on new messages must not tell you about your own.

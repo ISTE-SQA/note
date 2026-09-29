@@ -1,5 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { pasteSource } from "./clipboard.js";
 import { FRAGMENT_MIME, readFragment } from "@note/editor-model";
 import type { IconName } from "./icons.js";
 import { openMenu } from "./menu.js";
@@ -71,7 +72,7 @@ async function paste(view: EditorView): Promise<void> {
     if (source === null) {
         return;
     }
-    view.dispatch(view.state.replaceSelection(source), { scrollIntoView: true });
+    view.dispatch(pasteSource(view.state, source), { scrollIntoView: true });
     view.focus();
 }
 

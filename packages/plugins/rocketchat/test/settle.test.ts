@@ -57,6 +57,24 @@ describe("settling", () => {
         expect(performance.now() - started).toBeLessThan(500);
     });
 
+    it("shows a picture that has loaded after one look, without waiting for stillness", async () => {
+        // No `src`, so jsdom calls it complete: a picture that has arrived and has its shape.
+        const picture = row('<img data-slot="chat-image">');
+        expect(pendingIn(picture)).toBe(false);
+        const started = performance.now();
+        await settle(() => [picture], { quiet: 1000, interval: 20, cap: 5000 });
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it("still waits for stillness around an embed, whose plugin says nothing while it grows", async () => {
+        const embed = row('<div class="note-embed"><div class="note-embed-host"></div></div>');
+        embed.querySelector<HTMLElement>(".note-embed-host")!.attachShadow({ mode: "open" }).innerHTML = "<p>drawn</p>";
+        expect(pendingIn(embed)).toBe(false);
+        const started = performance.now();
+        await settle(() => [embed], { quiet: 300, interval: 20, cap: 5000 });
+        expect(performance.now() - started).toBeGreaterThanOrEqual(290);
+    });
+
     it("gives up at the cap on something that never finishes", async () => {
         const stuck = row('<div data-chat-pending=""></div>');
         const started = performance.now();

@@ -594,8 +594,13 @@ const unshown = computed(
  * other, in two different places. Now the two are one wait, said once, in the pill; and said only
  * once it has lasted {@link WAIT_SHOWN_AFTER}, because a room read from this machine's copy is on
  * screen before the word would be legible.
+ *
+ * Half a second rather than the 300 ms it was: measured on a phone-speed CPU, a room read from the
+ * copy is drawn in 300–450 ms, so at 300 the pill came up for a tenth of a second on most opens —
+ * a flicker, which reads as something going wrong. A room that really is waiting (its first page
+ * coming from RocketChat) takes seconds and still says so.
  */
-const WAIT_SHOWN_AFTER = 300;
+const WAIT_SHOWN_AFTER = 500;
 const waiting = computed(() => loading.value || unshown.value);
 const waitShown = ref(false);
 let waitTimer: ReturnType<typeof setTimeout> | undefined;

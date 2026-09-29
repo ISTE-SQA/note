@@ -17,7 +17,8 @@
  *   an embed keeps everything.
  * - **Stillness**, for everything nobody marks: a plugin inside an embed fetching its own content.
  *   Stillness cannot tell "finished" from "not started yet" (`@note/ui/lib/reveal`), which is why it
- *   only counts once nothing is known to be pending, and only for rows that can grow at all.
+ *   only counts once nothing is known to be pending, and only for rows holding an embed. A row whose
+ *   growth is all marked — pictures, a file listing — needs its height to hold for one look.
  *
  * And a **cap**, so a picture whose bytes never come cannot hide a message for ever.
  */
@@ -73,6 +74,19 @@ export function mayGrow(root: Element): boolean {
     return root.querySelector(".note-embed, img[data-slot=chat-image], [data-chat-pending]") !== null;
 }
 
+/**
+ * Whether a row holds something that can grow **without saying so**: an embed, whose plugin fetches
+ * its own content and marks none of it. Only such a row needs the quiet period.
+ *
+ * A picture is not one. It is pending until it has loaded (`pendingIn`), and a loaded picture has its
+ * final shape — `MessageBody` sizes the frame from it in the same turn — so once nothing is pending a
+ * row of pictures needs its height to hold for one look, not for {@link SETTLE_QUIET}. Waiting the
+ * full period anyway was most of the time a room with a screenshot in it spent behind "Loading…".
+ */
+export function growsUnannounced(root: Element): boolean {
+    return root.querySelector(".note-embed") !== null;
+}
+
 /** Resolves once every element given has settled, or the cap has passed. */
 export async function settle(read: () => Element[], options: SettleOptions = {}): Promise<void> {
     const quiet = options.quiet ?? SETTLE_QUIET;
@@ -112,7 +126,9 @@ export async function settle(read: () => Element[], options: SettleOptions = {})
         if (growing.length === 0) {
             return;
         }
-        if (!growing.some((element) => pendingIn(element)) && now - changedAt >= quiet) {
+        // Held for one look at the least, so a height that moved as the last thing finished is seen.
+        const needed = growing.some(growsUnannounced) ? quiet : interval;
+        if (!growing.some((element) => pendingIn(element)) && now - changedAt >= needed) {
             return;
         }
         await new Promise<void>((resolve) => setTimeout(resolve, interval));

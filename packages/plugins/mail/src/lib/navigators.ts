@@ -111,8 +111,18 @@ export async function showFolder(target: MailTarget): Promise<boolean> {
 
 /** One conversation on screen, wherever it is drawn: a tab of its own, or a folder's reading pane. */
 export interface ThreadNavigator {
-    /** Expands `messageId` and scrolls to it. `false` when this conversation does not hold it. */
-    show(messageId: string): boolean;
+    /**
+     * Expands `messageId` and scrolls to it. `false` when this conversation does not hold it.
+     *
+     * `only` collapses everything else: a row of a folder was clicked, and that row is one mail — the
+     * one sent in March, not the reply that arrived since. A search hit leaves the rest as it was,
+     * because it is a place to look inside a conversation somebody may already be reading.
+     */
+    show(messageId: string, options?: RevealOptions): boolean;
+}
+
+export interface RevealOptions {
+    only?: boolean;
 }
 
 /**
@@ -145,7 +155,7 @@ export function registerThread(containerId: string, navigator: ThreadNavigator):
  * for it with a timer, the request is left here and the conversation picks it up as it loads. A live
  * conversation is told directly; this is only for the one that is not there yet.
  */
-const pending = new Map<string, { messageId: string; at: number }>();
+const pending = new Map<string, { messageId: string; only: boolean; at: number }>();
 
 /**
  * Long enough to cover a mount over a websocket, short enough that a request nobody consumed cannot
@@ -161,9 +171,9 @@ const PENDING_TTL = 30_000;
  * mounts have to happen first — or it is on screen and does not hold that message at all. The first
  * wants {@link queueMessage}; the second wants the shell's fallback.
  */
-export function showInThread(threadId: string, messageId: string): boolean {
+export function showInThread(threadId: string, messageId: string, options: RevealOptions = {}): boolean {
     for (const navigator of threads.get(threadId) ?? []) {
-        if (navigator.show(messageId)) {
+        if (navigator.show(messageId, options)) {
             return true;
         }
     }
@@ -171,18 +181,18 @@ export function showInThread(threadId: string, messageId: string): boolean {
 }
 
 /** Leaves the request for a conversation that has not been drawn yet. Replaces any earlier one. */
-export function queueMessage(threadId: string, messageId: string): void {
-    pending.set(threadId, { messageId, at: Date.now() });
+export function queueMessage(threadId: string, messageId: string, options: RevealOptions = {}): void {
+    pending.set(threadId, { messageId, only: options.only === true, at: Date.now() });
 }
 
 /** What was asked for while this conversation was still mounting. Consumed once. */
-export function takeRevealed(threadId: string): string | undefined {
+export function takeRevealed(threadId: string): { messageId: string; only: boolean } | undefined {
     const request = pending.get(threadId);
     if (!request) {
         return undefined;
     }
     pending.delete(threadId);
-    return Date.now() - request.at < PENDING_TTL ? request.messageId : undefined;
+    return Date.now() - request.at < PENDING_TTL ? { messageId: request.messageId, only: request.only } : undefined;
 }
 
 /**

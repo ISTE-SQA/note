@@ -10,7 +10,7 @@ import { readMessage, type MessageInfo } from "../lib/config";
 import { previewOf } from "../lib/preview";
 import { justStarted } from "../lib/draft";
 import { markRead } from "../lib/read";
-import { registerThread, takeRevealed } from "../lib/navigators";
+import { registerThread, takeRevealed, type RevealOptions } from "../lib/navigators";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -133,12 +133,21 @@ const scrollEl = computed(
  * `false` when this conversation does not hold that message — the caller then falls back to opening
  * it on its own, and to leaving the request for a conversation that has not been drawn yet.
  */
-function show(messageId: string): boolean {
+function show(messageId: string, options: RevealOptions = {}): boolean {
     const entry = entries.value.find((candidate) => candidate.container.id === messageId);
     if (!entry) {
         return false;
     }
-    if (!entry.open) {
+    if (options.only) {
+        // A row of a folder was clicked, and the row is this mail: the rest of the exchange is one
+        // line each, however recent or unread — clicking the mail you sent in March is not asking for
+        // the reply that arrived yesterday.
+        for (const candidate of entries.value) {
+            candidate.open = candidate === entry;
+        }
+        opened.value = [messageId];
+        entries.value = [...entries.value];
+    } else if (!entry.open) {
         entry.open = true;
         opened.value = [...opened.value, messageId];
         entries.value = [...entries.value];
@@ -212,7 +221,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         // mounts ago. See `lib/navigators.ts`.
         const wanted = takeRevealed(props.ctx.containerId);
         if (wanted) {
-            show(wanted);
+            show(wanted.messageId, { only: wanted.only });
         } else if (start && !options.quiet && rows.length > 1) {
             /*
              * Opened from the list: taken to the mail worth reading. It never scrolled — the newest mail

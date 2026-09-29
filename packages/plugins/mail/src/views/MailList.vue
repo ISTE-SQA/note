@@ -1170,11 +1170,11 @@ function openThread(row: Row): void {
     // subject that was on the row you clicked.
     selectedSubject.value = row.subject;
     // A row is one mail, and the conversation opens **at** it: the mail you sent, in the exchange
-    // that has since gone on past it. Told directly when that conversation is already drawn, left for
-    // it to pick up as it mounts otherwise.
+    // that has since gone on past it — and only it, not the reply that came after it as well. Told
+    // directly when that conversation is already drawn, left for it to pick up as it mounts otherwise.
     if (row.container.type === "mail-message" && row.reference !== row.container.id) {
-        if (!showInThread(row.reference, row.container.id)) {
-            queueMessage(row.reference, row.container.id);
+        if (!showInThread(row.reference, row.container.id, { only: true })) {
+            queueMessage(row.reference, row.container.id, { only: true });
         }
     }
 }

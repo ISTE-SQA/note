@@ -84,7 +84,7 @@ describe("the conversation registry", () => {
         const show = vi.fn().mockReturnValue(true);
         const stop = registerThread("t", { show });
         expect(showInThread("t", "m")).toBe(true);
-        expect(show).toHaveBeenCalledWith("m");
+        expect(show).toHaveBeenCalledWith("m", {});
         stop();
         expect(showInThread("t", "m")).toBe(false);
     });
@@ -99,8 +99,20 @@ describe("the conversation registry", () => {
 
     it("hands a queued request to the conversation that mounts next, once", () => {
         queueMessage("t", "m");
-        expect(takeRevealed("t")).toBe("m");
+        expect(takeRevealed("t")).toEqual({ messageId: "m", only: false });
         expect(takeRevealed("t")).toBeUndefined();
+    });
+
+    it("carries a clicked row's request to open that mail alone", () => {
+        // A row of `Sent` is the mail you sent, and opening its conversation must not expand the reply
+        // that came after it as well — whether the conversation is on screen already or still mounting.
+        const show = vi.fn().mockReturnValue(true);
+        const stop = registerThread("t", { show });
+        showInThread("t", "m", { only: true });
+        expect(show).toHaveBeenCalledWith("m", { only: true });
+        stop();
+        queueMessage("t", "m", { only: true });
+        expect(takeRevealed("t")).toEqual({ messageId: "m", only: true });
     });
 
     it("drops a request nobody consumed, so it cannot jump a thread opened by hand later", () => {

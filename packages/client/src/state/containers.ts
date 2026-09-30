@@ -6,7 +6,7 @@ import { sharedRead } from "@/lib/shared-read";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
-import { record, type Reversible } from "@/state/undo";
+import { asOneGesture, record, type Reversible } from "@/state/undo";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
 import type { ChildrenSort, Container, ContainerPage, LabelColor, SortDirection, SyncContainers } from "@note/protocol";
 import {
@@ -1040,6 +1040,28 @@ export async function restore(id: string): Promise<boolean> {
     }
 }
 
+/**
+ * Containers something other than {@link create} made for one gesture — a drop of files from the
+ * desktop, which goes through plugins and capabilities that never touch the undo stack — recorded as
+ * one step, and offered back in a toast.
+ *
+ * Taken back to the **trash**, like any create ({@link wasCreated} says why), and brought back from
+ * it rather than made again: a redo of an upload that re-read the desktop would need the files, and
+ * the drop is over. Only the top of what was made is named — a dropped folder goes to the trash with
+ * everything inside it.
+ */
+export async function recordAdded(label: string, rows: readonly { id: string; title: string }[]): Promise<void> {
+    await asOneGesture(
+        label,
+        async () => {
+            for (const row of rows) {
+                record(wasAdded(row));
+            }
+        },
+        { offer: true }
+    );
+}
+
 // --- taking a gesture back ---------------------------------------------------------------------------
 
 /*
@@ -1092,6 +1114,16 @@ function wasDeleted(row: Container): Reversible {
         changed: (action) => (action === "undo" ? gone(row.id) : present(row.id)),
         undo: () => must(restore(row.id)),
         redo: () => must(remove(row.id))
+    };
+}
+
+function wasAdded(row: { id: string; title: string }): Reversible {
+    return {
+        label: `Added “${named(row)}”`,
+        subject: row.id,
+        changed: (action) => (action === "undo" ? present(row.id) : gone(row.id)),
+        undo: () => must(remove(row.id)),
+        redo: () => must(restore(row.id))
     };
 }
 

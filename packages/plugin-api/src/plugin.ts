@@ -309,6 +309,16 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     acceptShare?(content: SharedContent, ctx: ContainerContext): Promise<ShareResult | void>;
     /**
+     * Fills a container of this type that has just been made from a dropped file — the half of the
+     * manifest's `imports` declaration that does the work.
+     *
+     * Called headless, with a context on the **new, empty** container: the shell has created it,
+     * titled it after the file and will trash it again if this throws, keeping the file as a plain
+     * `file` instead. So a file this type cannot read after all is a thing to throw on, not to half
+     * write.
+     */
+    importFile?(file: File, ctx: ContainerContext): Promise<void>;
+    /**
      * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
      * account must not block on fetching every folder. Omitted when SQL children are the whole story,
      * which is the case for anything whose children are real containers.

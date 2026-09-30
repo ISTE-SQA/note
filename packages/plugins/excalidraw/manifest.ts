@@ -39,6 +39,9 @@ export const manifest = {
             requiresConfiguration: false,
             structural: false,
             crdt: { schema: "excalidraw@1" },
+            // A scene saved from excalidraw.com, dropped on the sidebar: a drawing to go on with, not a
+            // JSON file to download. `src/lib/import.ts` reads it with Excalidraw's own loader.
+            imports: { extensions: [".excalidraw"] },
             agentSchema: {
                 create: {
                     type: "object",

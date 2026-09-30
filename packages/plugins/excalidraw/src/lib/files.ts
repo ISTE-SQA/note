@@ -151,7 +151,7 @@ export function encodeDataUrl(bytes: ArrayBuffer, mimeType: string): DataURL {
     return `data:${mimeType};base64,${btoa(binary)}` as DataURL;
 }
 
-function extensionFor(mimeType: string): string {
+export function extensionFor(mimeType: string): string {
     const known: Record<string, string> = {
         "image/png": ".png",
         "image/jpeg": ".jpg",

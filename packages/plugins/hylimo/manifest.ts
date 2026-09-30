@@ -109,6 +109,9 @@ export const manifest = {
             requiresConfiguration: false,
             structural: false,
             crdt: { schema: "hylimo@1" },
+            // A diagram saved from HyLiMo's own editor is its SyncScript, which is this type's whole
+            // document: dropped on the sidebar, it is a diagram and not a file to download.
+            imports: { extensions: [".hyl", ".hylimo"] },
             capabilities: [
                 {
                     name: "hylimo.setSource",

@@ -159,6 +159,31 @@ export const containerShareDeclarationSchema = z.object({
 
 export type ContainerShareDeclaration = z.infer<typeof containerShareDeclarationSchema>;
 
+/**
+ * The files a type can be **made from** — see `containerTypeManifestSchema.imports`.
+ *
+ * By extension and not by MIME type, because the one a browser reports for a dropped file is the
+ * desktop's guess: a `.md` arrives as `text/markdown`, `text/x-markdown` or nothing at all depending
+ * on the machine, and a `.hyl` or an `.excalidraw` is a type no desktop has heard of.
+ */
+export const containerImportDeclarationSchema = z.object({
+    /**
+     * Lower case, with the dot, matched against the end of the name — so `.excalidraw.svg` may be
+     * named apart from `.svg`, and the longest one that matches decides between two types.
+     */
+    extensions: z
+        .array(
+            z
+                .string()
+                .max(40)
+                .regex(/^(\.[a-z0-9]+)+$/, "Extensions look like `.md`")
+        )
+        .min(1)
+        .max(20)
+});
+
+export type ContainerImportDeclaration = z.infer<typeof containerImportDeclarationSchema>;
+
 export const containerTypeManifestSchema = z.object({
     type: z
         .string()
@@ -426,7 +451,16 @@ export const containerTypeManifestSchema = z.object({
      * never sends anything: a share into a room or a mail account is a **draft**, which the person
      * then sends — the same line the agent is held to (CLAUDE.md §4.5), for the same reason.
      */
-    share: containerShareDeclarationSchema.optional()
+    share: containerShareDeclarationSchema.optional(),
+    /**
+     * Which files dropped on the sidebar become a container of this type rather than a `file`.
+     *
+     * A markdown file dropped into a folder is a page somebody wants to go on writing, not an
+     * attachment to download and open elsewhere — and the same goes for a diagram's source or a
+     * drawing saved from excalidraw.com. Declared so the shell can choose without loading every plugin
+     * to ask; the reading itself is the type's `importFile`, and a type with none is not chosen.
+     */
+    imports: containerImportDeclarationSchema.optional()
 });
 
 export type ContainerTypeManifest = z.infer<typeof containerTypeManifestSchema>;

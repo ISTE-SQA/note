@@ -108,6 +108,7 @@ Nothing outstanding.
 | [0073](0073-a-lookup-fills-the-gaps-and-a-title-is-a-question.md)             | A lookup fills the gaps, and a title is a question                                                     |
 | [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md) | A plugin's version is its build, the platform adopts it unasked, and the copy fetches all of it        |
 | [0121](0121-a-stored-config-is-not-text.md)                                   | A stored config is not text, and a mirror that writes on every pass never stops                        |
+| [0221](0221-a-dropped-file-becomes-the-type-that-can-read-it.md)              | A dropped file becomes the type that can read it, and a folder becomes a directory                     |
 
 ### The assistant and workflows
 

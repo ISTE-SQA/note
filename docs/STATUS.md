@@ -2,6 +2,22 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-30, later — files dropped on the sidebar become what they are (ADR 0221).**
+
+A `.md`/`.markdown`/`.txt` dropped on the tree is a document, a `.hyl`/`.hylimo` a HyLiMo diagram, an
+`.excalidraw` a drawing; everything else is still a `file`. A type opts in with `imports` in its
+manifest and `importFile` in its plugin; the shell makes, titles, places and (on failure) trashes the
+container, keeping the file as a `file` instead. Also in the same change: folders become directories
+(hidden entries inside skipped, >200 files asks first), a row that holds no files sends the drop to its
+parent, the whole drop is one Ctrl-Z, and a drop in the first seconds after opening waits for the
+plugins to load. That last one was a real race the browser check found: plugins took 5–6 s here, the
+capability lookup gives up at 4, and a `.hyl` became a file while PDFs were refused outright.
+
+Checked on the dev stack with synthetic drops (Playwright). **Not checked by hand: a real folder
+dragged from a file manager**. A synthetic `DataTransfer` has no entries, so only the unit tests cover
+the folder walk. Imported markdown keeps its pipe tables until the page is focused, and relative links
+in a dropped vault are not rewritten.
+
 **2026-09-30 — pasting a page of tables: a crash, fourteen undo steps, and a container per undo.**
 
 Reported against `v1.0.26` with a 33 KB markdown file of thirteen tables. Three faults, all in

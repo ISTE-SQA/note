@@ -48,7 +48,7 @@ import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, typeIcon } from "./icons";
 import { activeDrag, dragPayload, dropIndicator, endDrag, isContainerDrag } from "@/state/drag";
-import { carriesExternalFiles, uploadFilesInto } from "./uploads";
+import { addDropped, carriesExternalFiles, fileDropTarget, readDrop } from "./uploads";
 import { clearMarks, markedCount } from "./selection";
 
 /**
@@ -271,6 +271,14 @@ async function pasteLinkHere(): Promise<void> {
 const droppingHere = dropIndicator(false);
 
 /**
+ * Files dropped on a row that holds none land in the level it is in (`fileTargetFor`), and for a row
+ * at the top that level is this one — so the ring goes round the tree, not round the row.
+ */
+const droppingFilesHere = computed(
+    () => fileDropTarget.value !== undefined && fileDropTarget.value === homeContainer.value?.id
+);
+
+/**
  * Whether the pointer is over *this* level rather than over one of its rows or inside one of them.
  *
  * Drag events bubble, so a drop that a row has already dealt with — moved into it, ordered before it
@@ -306,6 +314,9 @@ function onDragOver(event: DragEvent): void {
     const external = carriesExternalFiles(event.dataTransfer);
     if (!external && !isContainerDrag(event)) {
         return;
+    }
+    if (external) {
+        fileDropTarget.value = homeContainer.value?.id;
     }
     const drag = activeDrag.value;
     // `null` is a tab with no container behind it; nothing here has anything to do with one.
@@ -355,6 +366,7 @@ function outcomeFor(dragged: string, linkOnly: boolean): { link: boolean } | und
 
 function onDragLeave(): void {
     droppingHere.value = false;
+    fileDropTarget.value = undefined;
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
@@ -365,9 +377,11 @@ async function onDrop(event: DragEvent): Promise<void> {
     }
     event.preventDefault();
 
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length > 0) {
-        await uploadFilesInto(home.id, files);
+    if (carriesExternalFiles(event.dataTransfer)) {
+        // Read before anything is awaited: the transfer is emptied when this handler returns.
+        const dropped = readDrop(event.dataTransfer);
+        fileDropTarget.value = undefined;
+        await addDropped(home.id, await dropped);
         return;
     }
 
@@ -442,11 +456,11 @@ async function onDrop(event: DragEvent): Promise<void> {
                         <div
                             ref="rowsElement"
                             class="flex flex-1 flex-col gap-0.5 px-1.5 pt-1 pb-1.5"
-                            :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
+                            :class="(droppingHere || droppingFilesHere) && 'rounded-md ring-1 ring-brand ring-inset'"
                             role="tree"
                             aria-label="Containers"
                             data-testid="container-tree"
-                            :data-dropping="droppingHere || undefined"
+                            :data-dropping="droppingHere || droppingFilesHere || undefined"
                             @dragover="onDragOver"
                             @dragleave="onDragLeave"
                             @drop="onDrop"

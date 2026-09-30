@@ -15,6 +15,7 @@ import type {
     NotePlugin,
     SearchScope
 } from "@note/plugin-api";
+import { readTextFile } from "@note/plugin-api";
 import type { Component } from "vue";
 
 /**
@@ -157,6 +158,22 @@ const document: ContainerTypeImpl = {
     async acceptShare(content, ctx) {
         await writeShared(ctx, ctx.containerId, content);
         return { open: ctx.containerId };
+    },
+
+    /**
+     * A markdown or text file dropped on the sidebar, as the page's source (the manifest's `imports`).
+     *
+     * Nothing is converted, because nothing needs to be: the file is markdown and so is a document.
+     * The one thing that is not a document any more is a pipe table, and it stays pipes here — the
+     * import is headless, and `table-import.ts` turns tables into containers in the editor somebody
+     * has focused, which is the first time this page is opened and clicked into.
+     */
+    async importFile(file, ctx) {
+        const text = await readTextFile(file);
+        const handle = await ctx.document(ctx.containerId);
+        await handle.ready;
+        documentText(handle.doc).insert(0, text);
+        handle.doc.commit();
     },
 
     /**

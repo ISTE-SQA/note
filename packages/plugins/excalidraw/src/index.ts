@@ -2,6 +2,7 @@ import DrawingPreview from "./views/DrawingPreview.vue";
 import DrawingView from "./views/DrawingView.vue";
 import { readElements, sceneToText } from "./lib/scene.js";
 import { canvasFor } from "./lib/canvases.js";
+import { importDrawing } from "./lib/import.js";
 import { isElementLocator, searchDrawing } from "./lib/find.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
@@ -66,6 +67,9 @@ const drawing: ContainerTypeImpl = {
     reveal(ctx, hit) {
         return isElementLocator(hit.locator) ? (canvasFor(ctx)?.select(hit.locator.elementId) ?? false) : false;
     },
+
+    /** An `.excalidraw` file dropped on the sidebar, as this drawing (`lib/import.ts`). */
+    importFile: importDrawing,
 
     /** The text projection (§5): everything written on the canvas, in z-order. */
     async toText(ctx) {

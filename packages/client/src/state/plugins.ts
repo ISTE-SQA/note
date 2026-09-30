@@ -2102,6 +2102,41 @@ export async function placeShare(containerId: string, content: SharedContent): P
     }
 }
 
+/**
+ * The types a dropped file can become (the manifest's `imports`) **and** whose plugin loaded with an
+ * `importFile` to do it — for the same reason as {@link shareTargetTypes}: a declaration with nothing
+ * behind it would turn a file that uploads fine into one that fails.
+ *
+ * **Waits for the whole load pass, unbounded.** A drop in the first seconds after opening the app —
+ * which is when somebody who opened it *to* drop something does it — arrived before the plugins had
+ * finished loading: a `.hyl` became a file, and with the file plugin not there yet either, a PDF was
+ * refused as "no installed plugin provides a file container type". {@link whenPluginsSettled} gives
+ * up after four seconds so that a plugin asking from inside its own activation cannot deadlock;
+ * nothing inside the pass drops files, so this waits for it to end.
+ */
+export async function importingTypes(): Promise<{ type: string; extensions: string[] }[]> {
+    await queue.catch(() => undefined);
+    return [...byContainerType.values()].flatMap((entry) =>
+        entry.manifest?.imports && entry.impl.importFile
+            ? [{ type: entry.type, extensions: entry.manifest.imports.extensions }]
+            : []
+    );
+}
+
+/** Fills the just-created `containerId` from `file`, through its type's `importFile`, on a context nothing mounts. */
+export async function importInto(containerId: string, type: string, file: File): Promise<void> {
+    const entry = containerTypeFor(type);
+    if (!entry?.impl.importFile) {
+        throw new Error(`Nothing can read a file into a ${type}.`);
+    }
+    const { ctx, dispose } = await openContainerContext({ pluginId: entry.pluginId, containerId });
+    try {
+        await entry.impl.importFile(file, ctx);
+    } finally {
+        dispose();
+    }
+}
+
 export const shellCapabilities: CapabilityRegistry = createCapabilityRegistry(
     { pluginId: "shell" },
     openContainerContext,

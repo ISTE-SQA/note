@@ -1,9 +1,9 @@
 import DiagramExport from "./views/DiagramExport.vue";
 import DiagramView from "./views/DiagramView.vue";
-import { readSource } from "./lib/source.js";
+import { readSource, writeSource } from "./lib/source.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { readTextFile, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
 import { IMAGE_SVG, defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Component } from "vue";
 
@@ -60,6 +60,19 @@ const diagram: ContainerTypeImpl = {
         const handle = await ctx.document(ctx.containerId);
         await handle.ready;
         return readSource(handle.doc);
+    },
+
+    /**
+     * A `.hyl` dropped on the sidebar — a diagram written in HyLiMo's own editor, or checked in beside
+     * the code it describes — as this diagram's source (the manifest's `imports`). The file *is* the
+     * diagram, so there is nothing to read out of it but the text.
+     */
+    async importFile(file, ctx) {
+        const source = await readTextFile(file);
+        const handle = await ctx.document(ctx.containerId);
+        await handle.ready;
+        writeSource(handle.doc, source);
+        handle.doc.commit();
     },
 
     /**

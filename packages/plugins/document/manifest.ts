@@ -58,6 +58,9 @@ export const manifest = {
             openCapture: true,
             // Shared from another app: text as a paragraph at the end, files as embeds under it.
             share: { accepts: ["text", "files"], label: "Add to the end" },
+            // Dropped on the sidebar: markdown is this type's source (ADR 0001), so a `.md` is a page
+            // already, and a `.txt` is one with no markup in it. `importFile` in `src/index.ts`.
+            imports: { extensions: [".md", ".markdown", ".txt"] },
             capabilities: [],
             crdt: { schema: "document@1" },
             agentSchema: {

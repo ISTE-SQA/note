@@ -108,7 +108,7 @@ import {
     leftElement,
     springLoaded
 } from "@/state/drag";
-import { carriesExternalFiles, uploadFilesInto } from "./uploads";
+import { addDropped, carriesExternalFiles, fileDropTarget, fileTargetFor, readDrop } from "./uploads";
 import { GUIDE_OFFSET, INDENT, ROW_GAP, rowBody, rowHeight } from "./flatten";
 import { compact } from "@/state/compact";
 import {
@@ -1020,19 +1020,24 @@ function positionFor(event: DragEvent): DropPosition | undefined {
  * flavour rather than by the absence of a payload, because a drag that started in another tab
  * of the same app looks like an external drag from here too, and only one of the two carries bytes.
  *
- * Files always go *into* the row, never between two rows: "before" and "after" are about sort order
- * among siblings, and a file that has not been created yet has no place in that order to argue about.
+ * Files always go *into* a container, never between two rows: "before" and "after" are about sort
+ * order among siblings, and a file that has not been created yet has no place in that order to argue
+ * about. Which container is {@link fileTargetFor}'s answer — this row when it holds files, the one it
+ * is in when it does not — and the ring goes on that one, wherever it is drawn.
  */
-const droppingFiles = dropIndicator(false);
+const droppingFiles = computed(() => fileDropTarget.value === props.container.id);
 
 function onDragOver(event: DragEvent): void {
     if (carriesExternalFiles(event.dataTransfer)) {
-        droppingFiles.value = canEdit.value;
-        if (!canEdit.value) {
+        const target = fileTargetFor(props.container);
+        fileDropTarget.value = target;
+        if (!target) {
             return;
         }
         event.preventDefault();
-        springOpen();
+        if (target === props.container.id) {
+            springOpen();
+        }
         if (event.dataTransfer) {
             // `copy`, not `move`: the file stays on the desktop. A file drag arrives with
             // `effectAllowed: "all"`, so `copy` is in it — but a drop target whose `dropEffect` is
@@ -1087,19 +1092,24 @@ function onDragLeave(event: DragEvent): void {
         return;
     }
     dropPosition.value = undefined;
-    droppingFiles.value = false;
+    // The row being entered has already said where its files go, and says it again on its next
+    // `dragover` — both before anything is painted — so this only ever clears a ring for real when
+    // the drag leaves the tree.
+    fileDropTarget.value = undefined;
     cancelSpring(`row:${openKey.value}`);
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
 
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length > 0) {
-        droppingFiles.value = false;
+    if (carriesExternalFiles(event.dataTransfer)) {
+        // Read before anything is awaited: the transfer is emptied when this handler returns.
+        const dropped = readDrop(event.dataTransfer);
+        const target = fileTargetFor(props.container);
+        fileDropTarget.value = undefined;
         dropPosition.value = undefined;
-        if (canEdit.value) {
-            await uploadFilesInto(props.container.id, files);
+        if (target) {
+            await addDropped(target, await dropped);
         }
         return;
     }
@@ -1236,8 +1246,9 @@ function onChildrenDragOver(event: DragEvent): void {
         return;
     }
     if (carriesExternalFiles(event.dataTransfer)) {
-        droppingInChildren.value = canEdit.value;
-        if (!canEdit.value) {
+        const target = fileTargetFor(props.container);
+        fileDropTarget.value = target;
+        if (!target) {
             return;
         }
         event.preventDefault();
@@ -1276,10 +1287,12 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
     // a race rather than a rule.
     event.stopPropagation();
 
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length > 0) {
-        if (canEdit.value) {
-            await uploadFilesInto(props.container.id, files);
+    if (carriesExternalFiles(event.dataTransfer)) {
+        const dropped = readDrop(event.dataTransfer);
+        const target = fileTargetFor(props.container);
+        fileDropTarget.value = undefined;
+        if (target) {
+            await addDropped(target, await dropped);
         }
         return;
     }

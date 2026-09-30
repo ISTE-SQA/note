@@ -1,9 +1,10 @@
 import type { ContainerCommandOptions } from "./containers.js";
+import { amendsStep, loroChanges } from "./crdt.js";
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { encodeEmbed, findMarkdownTables, tableCells, type MarkdownTable } from "@note/editor-model";
-import type { ContainerContext } from "@note/plugin-api";
+import type { CapabilityHandle, ContainerContext } from "@note/plugin-api";
 
 /**
  * Markdown tables, converted into table containers on arrival (§2.5, §7.1).
@@ -52,9 +53,20 @@ import type { ContainerContext } from "@note/plugin-api";
  */
 export function tableImport(ctx: ContainerContext, options: ContainerCommandOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
+    const declined = new Set<string>();
     let busy = false;
 
     return EditorView.updateListener.of((update) => {
+        // Pipes an undo or a redo brought back are pipes the person asked for, like a word Ctrl-Z
+        // took back from autocorrect. Converting them again was a loop with a server round trip in
+        // it: each undo made a new container, and the redo stack was gone before the next keypress.
+        // They stay pipes until somebody edits them, which changes their text and so their key.
+        if (update.transactions.some((transaction) => transaction.annotation(loroChanges) === "undo")) {
+            for (const table of found(update.state)) {
+                declined.add(table.source);
+            }
+            return;
+        }
         if (busy || !(update.docChanged || update.focusChanged) || !update.view.hasFocus) {
             return;
         }
@@ -64,11 +76,24 @@ export function tableImport(ctx: ContainerContext, options: ContainerCommandOpti
         if (update.state.readOnly || (ctx.permission.value !== "edit" && ctx.permission.value !== "admin")) {
             return;
         }
-        if (!firstTable(update.state)) {
+        const tables = found(update.state);
+        // Forgotten once they are gone, so the same table pasted again later is a table again.
+        for (const source of declined) {
+            if (!tables.some((table) => table.source === source)) {
+                declined.delete(source);
+            }
+        }
+        if (!tables.some((table) => !declined.has(table.source))) {
             return;
         }
+        // A table that arrived by this person's own edit — a paste, the last `|` typed — is part of
+        // that edit, and becoming a container finishes it rather than being a step of its own. One
+        // found on focus in an older document, or written by somebody else, has no edit to finish.
+        const amend = update.transactions.some(
+            (transaction) => transaction.docChanged && transaction.annotation(loroChanges) === undefined
+        );
         busy = true;
-        void convertAll(ctx, into, update.view).finally(() => {
+        void convertAll(ctx, into, update.view, declined, amend).finally(() => {
             busy = false;
         });
     });
@@ -104,45 +129,88 @@ function found(state: EditorState): MarkdownTable[] {
     return findMarkdownTables(state.doc.toString(), { skip: fencedRanges(state) });
 }
 
+/** How many tables are being made at once. The socket answers `busy` beyond sixteen in flight. */
+const concurrency = 8;
+
 /**
- * One table per pass, re-found after the await.
+ * Every table in the document, made at once and put in with one transaction, re-found after the await.
  *
- * Creating the container is asynchronous, and the document is live while it happens — a colleague's
+ * It was one table per pass, each waiting for the last and each its own transaction — thirteen
+ * round trips and thirteen redraws of the page for a document with thirteen tables, which took
+ * twelve seconds, and thirteen steps on the undo stack for what was one paste.
+ *
+ * Creating the containers is asynchronous, and the document is live while it happens — a colleague's
  * keystroke three lines up moves every offset. Rather than mapping positions through changes that
- * may not have arrived yet, the document is scanned again and the table is matched by its text; if
- * it is gone or has changed, the conversion is abandoned rather than applied to the wrong span.
+ * may not have arrived yet, the document is scanned again and each table is matched by its text; one
+ * that is gone or has changed is left alone rather than replaced at the wrong span.
  */
-async function convertAll(ctx: ContainerContext, into: string, view: EditorView): Promise<void> {
-    // Each conversion is its own transaction, and the `docChanged` it raises arrives while this is
-    // still running and is skipped by the busy flag. Looping here rather than waiting to be called
-    // again is what converts a document with four tables in one pass instead of one.
-    // Bounded so that a bug which fails to remove the table cannot spin forever.
-    for (let converted = 0; converted < 100; converted++) {
-        if (!(await convertOne(ctx, into, view))) {
+async function convertAll(
+    ctx: ContainerContext,
+    into: string,
+    view: EditorView,
+    declined: ReadonlySet<string>,
+    amend: boolean
+): Promise<void> {
+    // Looping rather than waiting to be called again catches a table that arrived during the await,
+    // which the busy flag kept the listener from seeing. Bounded so that a bug which fails to remove a
+    // table cannot spin forever.
+    for (let round = 0; round < 10; round++) {
+        const tables = found(view.state).filter((table) => !declined.has(table.source));
+        if (tables.length === 0) {
+            return;
+        }
+        const capability = await ctx.capabilities.get("table.fromCells");
+        if (!capability) {
+            return;
+        }
+        const made = await eachLimited(tables, concurrency, (table) => create(ctx, into, capability, table));
+
+        // Matched by text, in order, so two identical tables each get a container of their own.
+        const waiting = new Map<string, string[]>();
+        for (const [index, table] of tables.entries()) {
+            const containerId = made[index];
+            if (containerId) {
+                waiting.set(table.source, [...(waiting.get(table.source) ?? []), containerId]);
+            }
+        }
+        const changes = found(view.state).flatMap((table) => {
+            const containerId = waiting.get(table.source)?.shift();
+            return containerId
+                ? [{ from: table.from, to: table.to, insert: encodeEmbed({ containerId, mode: "embed" }) }]
+                : [];
+        });
+        const lost = [...waiting.values()].reduce((sum, ids) => sum + ids.length, 0);
+        if (lost > 0) {
+            ctx.log.warn("a table changed while it was being converted; leaving it alone", { tables: lost });
+        }
+        if (changes.length === 0) {
+            return;
+        }
+        view.dispatch({
+            changes,
+            userEvent: "input.table.import",
+            annotations: amendsStep.of(amend)
+        });
+        // Whatever failed is still there, and the next round would only fail at it again.
+        if (made.some((containerId) => containerId === undefined)) {
             return;
         }
     }
 }
 
-async function convertOne(ctx: ContainerContext, into: string, view: EditorView): Promise<boolean> {
-    const table = found(view.state)[0];
-    if (!table) {
-        return false;
-    }
-
-    const capability = await ctx.capabilities.get("table.fromCells");
-    if (!capability) {
-        return false;
-    }
-
+/** One table's container, or `undefined` when it could not be made and the pipes should stay. */
+async function create(
+    ctx: ContainerContext,
+    into: string,
+    capability: CapabilityHandle,
+    table: MarkdownTable
+): Promise<string | undefined> {
     const cells = tableCells(table);
     if (cells.length === 0) {
-        return false;
+        return undefined;
     }
-
-    let result: unknown;
     try {
-        result = await capability.invoke({
+        const result = await capability.invoke({
             cells,
             // The capability runs against the container being written in, which is the ACL check as
             // well as the parent: a draft's table is the draft's, and goes when the draft does.
@@ -151,29 +219,23 @@ async function convertOne(ctx: ContainerContext, into: string, view: EditorView)
             title: cells[0]?.find((cell) => cell.trim() !== "")?.trim() || "Table",
             headerRow: true
         });
+        return (result as { containerId?: string } | null)?.containerId ?? undefined;
     } catch (error) {
         ctx.log.warn("a markdown table could not be converted", { error: String(error) });
-        return false;
+        return undefined;
     }
+}
 
-    const containerId = (result as { containerId?: string } | null)?.containerId;
-    if (!containerId) {
-        return false;
-    }
-
-    const still = found(view.state)[0];
-    if (!still || still.source !== table.source) {
-        ctx.log.warn("the table moved while it was being converted; leaving it alone", {});
-        return false;
-    }
-
-    view.dispatch({
-        changes: {
-            from: still.from,
-            to: still.to,
-            insert: encodeEmbed({ containerId, mode: "embed" })
-        },
-        userEvent: "input.table.import"
-    });
-    return true;
+/** `run` over every item with at most `limit` in flight, answers in the items' order. */
+async function eachLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+    const results: R[] = [];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+        while (next < items.length) {
+            const index = next++;
+            results[index] = await run(items[index]!);
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
 }

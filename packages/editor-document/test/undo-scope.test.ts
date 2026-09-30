@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { CONTENT, documentText } from "../src/editor/collab";
-import { loroCollab } from "../src/editor/crdt";
+import { amendsStep, loroCollab } from "../src/editor/crdt";
 import { EditorView } from "@codemirror/view";
 import type { LoroText } from "loro-crdt";
 import { LoroDoc } from "loro-crdt";
@@ -138,6 +138,33 @@ describe("one page, two documents", () => {
         // And then the prose's, from the same key in the same editor.
         undo(proseView);
         expect(documentText(prose).toString()).toBe("");
+    });
+
+    it("folds an amendment into the step before it without adding one to the page", async () => {
+        const host = page();
+        const prose = made("");
+        const cell = made("");
+        const proseView = open(prose, documentText, host);
+        const cellView = open(cell, documentText, host);
+
+        type(proseView, 0, "a paragraph");
+        type(cellView, 0, "a cell");
+        type(proseView, 11, " | pipes |");
+        // What the table importer dispatches once the server has made the table, a while later.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        proseView.dispatch({ changes: { from: 11, to: 21, insert: " [table]" }, annotations: amendsStep.of(true) });
+
+        // The paste and what became of it go together, and the next Ctrl-Z is the cell's: a step noted
+        // for the amendment would have reached into the prose again and taken "a paragraph".
+        undo(proseView);
+        expect(documentText(prose).toString()).toBe("a paragraph");
+        undo(proseView);
+        expect(documentText(cell).toString()).toBe("");
+        expect(documentText(prose).toString()).toBe("a paragraph");
+
+        redo(proseView);
+        redo(proseView);
+        expect(documentText(prose).toString()).toBe("a paragraph [table]");
     });
 
     it("redoes back up the same order", () => {

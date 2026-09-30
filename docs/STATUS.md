@@ -2,6 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-30 — pasting a page of tables: a crash, fourteen undo steps, and a container per undo.**
+
+Reported against `v1.0.26` with a 33 KB markdown file of thirteen tables. Three faults, all in
+`@note/editor-document`:
+
+- **A Windows clipboard crashed the paste** ("Selection points outside of document"). `pasteSource`
+  placed the caret by the length of the source, `\r\n` and all, and CodeMirror counts `\r\n` as one
+  character. Inside a quote it never showed, because re-quoting split the lines. Line endings are now
+  normalised first.
+- **Each table was its own undo step, and undoing one made another container.** Ctrl-Z took a table
+  back to pipes, the importer converted the pipes again, and every undo and redo after that created
+  one more `table@1` (22 containers for 13 tables in the repro). The conversion now carries
+  `amendsStep`, which `UndoHub.committing("amend")` folds into the step before it, and which notes no
+  step on the page, so one Ctrl-Z takes back the whole paste and redo brings back the same containers.
+  Pipes that an undo brings back, from a typed table for instance, are left alone until they are edited.
+- **The tables were made one at a time**, each its own round trip and redraw. They are now made eight at
+  once and put in with one transaction. The creates finish in about 3 s instead of 11; the rest of the
+  wait is the table plugin mounting a CodeMirror editor per cell (ADR 0072), about 300 of them here,
+  which also makes each undo/redo of such a paste cost about 3 s of main thread. Not addressed.
+
+The reported "server offline" was **not reproduced**. The local server stayed flat (+40 MB) under
+repeated undo/redo, and a 4.5 s main-thread stall does not trip the client heartbeat in Chromium. The
+error message itself is what a create frame in flight gets when the socket drops. Whether the pod
+restarted is for `kubectl -n note get pods` on cluster6, which this box cannot reach.
+
 **2026-09-29, last — a white mail was grey in the dark theme because the built CSS says `lab()`.**
 
 Found from a capture of the deployed instance (`capture-mail-frame.js`, one level above the repo):

@@ -67,8 +67,15 @@ export function clipboard(): Extension {
  * The one thing that cannot go inside is a table: `table-import.ts` turns pipes into a table container
  * only at the top level (`tables.ts`), so a quoted table would stay a block of pipes for good. It is
  * set between the quote and its continuation, a blank line either side, and becomes a table there.
+ *
+ * Line endings are made `\n` first, because the caret is placed by the length of what is inserted
+ * and CodeMirror counts a `\r\n` as one character. A clipboard filled on Windows has them on every
+ * line, so a page pasted into an empty document put the caret one character past the end per line,
+ * and the transaction was refused with "Selection points outside of document". Inside a quote it
+ * never showed, because re-quoting splits and rejoins the lines anyway.
  */
-export function pasteSource(state: EditorState, source: string): TransactionSpec {
+export function pasteSource(state: EditorState, pasted: string): TransactionSpec {
+    const source = pasted.replace(/\r\n?/g, "\n");
     return state.changeByRange((range) => {
         const line = state.doc.lineAt(range.to);
         const rest = state.doc.sliceString(range.to, line.to).trim() !== "";
@@ -105,13 +112,12 @@ function requote(source: string, prefix: string, rest: boolean): string {
     if (prefix === "") {
         return source;
     }
-    const text = source.replace(/\r\n?/g, "\n");
-    const tables = findMarkdownTables(text);
+    const tables = findMarkdownTables(source);
     const bare = prefix.trimEnd();
     const out: string[] = [];
     let from = 0;
     let wasTable = false;
-    for (const [index, line] of text.split("\n").entries()) {
+    for (const [index, line] of source.split("\n").entries()) {
         const table = tables.some((found) => from >= found.from && from <= found.to);
         from += line.length + 1;
         if (table) {

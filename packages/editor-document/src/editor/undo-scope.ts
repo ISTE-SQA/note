@@ -155,6 +155,12 @@ export function incomingWrite(): IncomingWrite | undefined {
 }
 
 /**
+ * What an edit about to be committed is to the undo stack: `typing` may join typing, a `step` stands
+ * alone, and an `amend` finishes the step before it. See {@link UndoHub.committing}.
+ */
+export type CommitKind = "typing" | "step" | "amend";
+
+/**
  * What a hub needs from an editor bound to its document.
  *
  * Implemented by `UndoBinding`, which keeps the parts that are genuinely a view's: the caret, the diff
@@ -195,6 +201,8 @@ export class UndoHub implements UndoStep {
     private popped: Cursor[] = [];
     /** Whether the last edit committed was typing, which is the one thing the next may join. */
     private typing = false;
+    /** Whether the commit about to happen amends the step before it. See {@link committing}. */
+    private amending = false;
 
     constructor(
         doc: LoroDoc,
@@ -206,9 +214,10 @@ export class UndoHub implements UndoStep {
             // Called for **every** commit, including one Loro then merges into the item below it —
             // so a scope can hold more steps for this document than the manager holds items. That is
             // harmless: a surplus step reaches a manager with nothing left, answers false, and
-            // `PageScope.step` drops it and moves on. Measured, 2026-09-21.
+            // `PageScope.step` drops it and moves on. Measured, 2026-09-21. An amendment is known to
+            // merge, so it notes nothing: its surplus step would be on top, where it is not harmless.
             onPush: () => {
-                if (!this.running) {
+                if (!this.running && !this.amending) {
                     this.active?.scope()?.noteStep(this);
                 }
                 return { value: null, cursors: this.active?.cursors() ?? [] };
@@ -260,10 +269,32 @@ export class UndoHub implements UndoStep {
      * anything.** A paste, a drop, a removal, a width, a menu — each is its own step, and the keystroke
      * after one starts a new step rather than disappearing into it. Set per commit rather than once,
      * because the interval is read when the step is recorded, and what may merge depends on both sides.
+     *
+     * **An amendment joins the step before it however long ago that was**, and is not a step on the
+     * page. It is for an edit the editor makes *in answer to* the person's, and one that has to wait
+     * for the server first: a pasted markdown table becoming a table container (`table-import.ts`).
+     * As a step of its own, Ctrl-Z took the table back to pipes, the importer saw pipes and made
+     * another container, and every undo and redo after that made one more — and a page of thirteen
+     * tables was fourteen steps to take back one paste.
      */
-    committing(typing: boolean): void {
-        this.manager.setMergeInterval(typing && this.typing ? this.mergeInterval : 0);
+    committing(kind: CommitKind): void {
+        const typing = kind === "typing";
+        // Only when there is a step to finish: amending an empty stack would make a step of its own,
+        // and `onPush` would keep it off the page's order, where no Ctrl-Z could reach it.
+        this.amending = kind === "amend" && this.manager.canUndo();
+        this.manager.setMergeInterval(
+            this.amending ? Number.MAX_SAFE_INTEGER : typing && this.typing ? this.mergeInterval : 0
+        );
         this.typing = typing;
+        if (this.amending) {
+            // The interval stays set after the commit, and a write that does not come through an
+            // editor — nothing calls this before it — would join the step too, however much later.
+            // The commit this is for happens in the same dispatch, so a microtask is after it.
+            queueMicrotask(() => {
+                this.amending = false;
+                this.manager.setMergeInterval(0);
+            });
+        }
     }
 
     /**

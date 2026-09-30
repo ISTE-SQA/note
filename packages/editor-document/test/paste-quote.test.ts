@@ -81,3 +81,18 @@ describe("pasting into a quote", () => {
         expect(state.update(pasteSource(state, "x\ny")).state.doc.toString()).toBe("> ax\n> y\n\nbx\ny");
     });
 });
+
+describe("pasting Windows line endings", () => {
+    const crlf = "# Title\r\n\r\nfirst\r\nsecond\r\n";
+
+    it("puts the caret at the end of what landed in an empty document", () => {
+        // The caret was placed by the length of the source with its `\r`s, one character past the end
+        // per line, and CodeMirror refused the transaction: "Selection points outside of document".
+        expect(paste("|", crlf)).toBe("# Title\n\nfirst\nsecond\n|");
+    });
+
+    it("does the same inside a quote and before text that goes on", () => {
+        expect(paste("> |", "a\r\nb")).toBe("> a\n> b|");
+        expect(paste("x|y", "a\r\nb\rc")).toBe("xa\nb\nc|y");
+    });
+});

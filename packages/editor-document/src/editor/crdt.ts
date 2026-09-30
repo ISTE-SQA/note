@@ -56,6 +56,14 @@ import {
  */
 export const loroChanges = Annotation.define<"remote" | "undo">();
 
+/**
+ * Marks an edit that finishes the person's last step rather than being one: undo takes both back
+ * together, and redo puts both back. For a change the editor makes in answer to one — a pasted table
+ * becoming a table container once the server has made it (`table-import.ts`). See
+ * `UndoHub.committing`.
+ */
+export const amendsStep = Annotation.define<boolean>();
+
 /** The origin Loro stamps on the commit an undo or a redo makes. */
 const UNDO_ORIGIN = "undo";
 
@@ -310,9 +318,16 @@ class UndoBinding implements PluginValue, UndoParticipant {
             // This editor is the one writing, so it is the one the shared manager should ask for a
             // caret when the step it is about to record is pushed.
             this.hub.editing(this);
-            // And whether what it is about to record may join the step before, which only typing may
-            // (`UndoHub.committing`). Said here because this runs just ahead of the commit.
-            this.hub.committing(update.transactions.every(isTyping));
+            // And whether what it is about to record may join the step before, which only typing may,
+            // and an amendment must (`UndoHub.committing`). Said here because this runs just ahead of
+            // the commit.
+            this.hub.committing(
+                update.transactions.some((transaction) => transaction.annotation(amendsStep))
+                    ? "amend"
+                    : update.transactions.every(isTyping)
+                      ? "typing"
+                      : "step"
+            );
         }
     }
 

@@ -8,6 +8,7 @@ import MobileSearchDialog from "@/components/mobile/MobileSearchDialog.vue";
 import MobileTabs from "@/components/mobile/MobileTabs.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
+import { keyboardOpen, watchKeyboard } from "@/state/keyboard";
 import { ensureViewGroupsLoaded, promoteTab } from "@/state/layout";
 import { barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
 import { centreOpen } from "@/state/notifications";
@@ -27,6 +28,9 @@ import { onMounted, onBeforeUnmount, ref, watch } from "vue";
 onMounted(() => {
     void ensureViewGroupsLoaded();
 });
+
+/** The bottom bar goes while the keyboard is up, and every screen takes its room (see the template). */
+const stopKeyboard = watchKeyboard();
 
 /**
  * The screens whose job is to open something come away when they have: the page comes forward as soon
@@ -84,17 +88,22 @@ onBeforeUnmount(() => {
     // Back to the desktop's shell, e.g. a window widened past the breakpoint: nothing of this carries over.
     mobileScreen.value = "page";
     barsHidden.value = false;
+    stopKeyboard();
 });
 </script>
 
 <template>
     <!--
-        The three lengths every piece of this shell is placed by. The header matches the desktop pane's
-        top bar (`--note-head`), and the bar adds the phone's gesture area under its 56px, which is zero
-        in a browser and the home indicator on a device drawn edge to edge.
+        The lengths every piece of this shell is placed by. The header matches the desktop pane's top
+        bar (`--note-head`), and the bar adds the phone's gesture area under its 56px, which is zero in
+        a browser and the home indicator on a device drawn edge to edge. `--mobile-bar` is the room the
+        screens leave for the bar, and is nothing while the keyboard is up and the bar is away; the
+        bar's own height is `--mobile-bar-height` either way.
     -->
     <div
-        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)]"
+        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar-height:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)]"
+        :class="keyboardOpen ? '[--mobile-bar:0px]' : '[--mobile-bar:var(--mobile-bar-height)]'"
+        :data-keyboard="keyboardOpen || undefined"
         data-testid="mobile-shell"
         :data-screen="mobileScreen"
     >

@@ -2,6 +2,7 @@
 import WorkspaceTile from "@/components/mobile/WorkspaceTile.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
 import { cornerButtons } from "@/state/corner";
+import { keyboardOpen } from "@/state/keyboard";
 import { activeGroup } from "@/state/layout";
 import { barsHidden, frontTab, mobileScreen, showScreen, toggleScreen } from "@/state/mobile";
 import { ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
@@ -91,12 +92,12 @@ const current = "text-brand";
     <nav
         :class="
             cn(
-                'absolute inset-x-0 bottom-0 z-20 flex h-(--mobile-bar) border-t bg-background px-1 pb-(--mobile-safe-bottom)',
+                'absolute inset-x-0 bottom-0 z-20 flex h-(--mobile-bar-height) border-t bg-background px-1 pb-(--mobile-safe-bottom)',
                 'transition-transform duration-200 ease-out motion-reduce:transition-none',
-                barsHidden && 'translate-y-full'
+                (barsHidden || keyboardOpen) && 'translate-y-full'
             )
         "
-        :inert="barsHidden"
+        :inert="barsHidden || keyboardOpen"
         aria-label="Shell"
         data-testid="mobile-bar"
     >

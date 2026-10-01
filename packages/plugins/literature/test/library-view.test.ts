@@ -119,7 +119,7 @@ async function mount(kept: Record<string, unknown> = {}): Promise<ContainerConte
 /** Opens the sort menu from the keyboard, as reka's trigger expects in a DOM with no pointer, and picks one. */
 async function chooseSort(label: string): Promise<void> {
     document
-        .querySelector("[data-testid=library-sort]")!
+        .querySelector("[data-slot=list-sort-field]")!
         .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(
@@ -158,7 +158,24 @@ describe("the library's list", () => {
         expect(drawnRows()).toHaveLength(200);
         await chooseSort("Year");
         expect(drawnRows()).toHaveLength(100);
-        expect(document.querySelector("[data-testid=library-sort]")?.textContent).toContain("Year");
+        expect(document.querySelector("[data-slot=list-sort-field]")?.textContent).toContain("Year");
+    });
+
+    it("turns the order round with the direction button, and starts a new field its own way round", async () => {
+        await mount();
+        const first = (): string | undefined => drawnRows()[0]?.dataset.source;
+        // By author, A to Z: "Writer s0001" first.
+        expect(first()).toBe("s0001");
+        const flip = (): HTMLButtonElement => document.querySelector("[data-slot=list-sort-direction]")!;
+        expect(flip().getAttribute("aria-label")).toContain("A to Z");
+        flip().click();
+        await settle();
+        expect(first()).toBe(`s${String(TOTAL).padStart(4, "0")}`);
+        expect(flip().getAttribute("aria-label")).toContain("Z to A");
+
+        // A year reads newest first whatever the last field was turned to.
+        await chooseSort("Year");
+        expect(flip().getAttribute("aria-label")).toContain("Newest first");
     });
 
     it("draws far enough to show a source revealed from past the window", async () => {

@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import ImportBox from "../components/ImportBox.vue";
-import { describeRow, matches, sortRows, typeFacets, type LibraryRow, type SortKey } from "../lib/library";
+import {
+    describeRow,
+    matches,
+    naturalDirection,
+    sortRows,
+    typeFacets,
+    type LibraryRow,
+    type SortDirection,
+    type SortKey
+} from "../lib/library";
 import { entryLabel, hasAuthor, toBibtex } from "../lib/model";
 import { provideHost, type SourceControls } from "../lib/host";
 import { Button } from "@note/ui/button";
 import {
     DropdownMenu,
     DropdownMenuContent,
-    DropdownMenuLabel,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
-import { ArrowDownUp, ArrowLeft, Check, ChevronDown, ExternalLink, Pencil, Plus, X } from "@lucide/vue";
-import { Input } from "@note/ui/input";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, Pencil, Plus, X } from "@lucide/vue";
+import { ListSearch, ListSort, type SortField } from "@note/ui/container-list";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
@@ -54,6 +62,10 @@ const copying = ref(false);
 /** What this view is *doing*, kept in the view so splitting a pane does not reset it (ADR 0008). */
 const query = props.ctx.view.ref("query", "");
 const sort = props.ctx.view.ref<SortKey>("sort", "author");
+const direction = props.ctx.view.ref<SortDirection>("direction", naturalDirection[sort.value]);
+// A field chosen anew reads its own way round first — a year newest first, a name A to Z — and the
+// button beside it flips from there.
+watch(sort, (key) => (direction.value = naturalDirection[key]));
 const onlyType = props.ctx.view.ref<string | undefined>("onlyType", undefined);
 /** One author's papers, chosen from a source's byline (`lib/host.ts`). Matched by `hasAuthor`, not by text. */
 const onlyAuthor = props.ctx.view.ref<string | undefined>("onlyAuthor", undefined);
@@ -73,7 +85,7 @@ const shown = computed(() => {
             (!onlyAuthor.value || hasAuthor(row.source.fields.author ?? "", onlyAuthor.value)) &&
             matches(row, query.value)
     );
-    return sortRows(filtered, sort.value);
+    return sortRows(filtered, sort.value, direction.value);
 });
 
 /**
@@ -90,7 +102,7 @@ const drawn = computed(() => shown.value.slice(0, rendered.value));
 const growWithin = 800;
 
 // A different filter or order is a different list, and it starts at its top.
-watch([query, onlyType, onlyAuthor, sort], () => {
+watch([query, onlyType, onlyAuthor, sort, direction], () => {
     rendered.value = windowStep;
     // Put there too: left scrolled down, the clamp to the shorter list fires a scroll near its end and
     // the window grows straight back (the same trap `MailList` names).
@@ -120,13 +132,13 @@ function onScroll(): void {
     }
 }
 
-const sorts: { key: SortKey; label: string }[] = [
-    { key: "author", label: "Author" },
-    { key: "year", label: "Year" },
-    { key: "title", label: "Title" },
-    { key: "added", label: "Added" }
-];
-const sortLabel = computed(() => sorts.find((option) => option.key === sort.value)?.label ?? "Author");
+/** The shell's own sort control (`ListSort`), given a bibliography's fields instead of a folder's. */
+const sortFields: Record<SortKey, SortField> = {
+    author: { label: "Author", asc: "A to Z", desc: "Z to A" },
+    year: { label: "Year", asc: "Oldest first", desc: "Newest first" },
+    title: { label: "Title", asc: "A to Z", desc: "Z to A" },
+    added: { label: "Added", asc: "Oldest first", desc: "Newest first" }
+};
 
 /** The type menu's model: reka's radio group wants a string, and "" is "every type". */
 const typeChoice = computed({
@@ -578,25 +590,27 @@ onMounted(() => {
                 wherever in that list somebody has got to.
             -->
             <!--
-                Two lines: what you type, then how the list is cut. Sorting and the type filter used to be
-                two rows of chips under the bar, which is four words and up to ten types permanently
-                spent on a question asked once a session; a menu each keeps the answer on show and the
-                choices one press away.
+                Two lines: what you type and how the list is ordered, as every listing in the shell has
+                them (`@note/ui/container-list` — the same search field and the same sort, given this
+                list's fields), then how the list is cut.
             -->
-            <header class="flex flex-none flex-col gap-1.5 bg-background px-5 pt-4 pb-2" data-slot="library-bar">
-                <div class="flex items-center gap-2">
-                    <Input
+            <header
+                class="flex flex-none flex-col gap-1 border-b border-border bg-background px-5 pt-3 pb-1.5"
+                data-slot="library-bar"
+            >
+                <div class="flex items-center gap-1">
+                    <ListSearch
                         v-model="query"
-                        class="h-8 min-w-0 flex-1"
-                        type="search"
+                        class="min-w-0 flex-1"
                         placeholder="Search this library"
-                        aria-label="Search this library"
+                        :show-count="false"
                     />
+                    <ListSort v-model:sort="sort" v-model:direction="direction" :fields="sortFields" />
                     <Button
                         v-if="canEdit"
                         size="sm"
                         type="button"
-                        class="data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
+                        class="ml-1 data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
                         :data-selected="adding || undefined"
                         :aria-expanded="adding"
                         data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
@@ -606,36 +620,11 @@ onMounted(() => {
                         Add
                     </Button>
                 </div>
-                <div class="flex min-w-0 flex-wrap items-center gap-1 text-[0.8125rem]">
+                <div class="flex min-w-0 flex-wrap items-center gap-1 text-xs">
                     <span class="mr-1 whitespace-nowrap text-muted-foreground tabular-nums select-none">
                         <template v-if="shown.length !== rows.length">{{ shown.length }} of </template>{{ rows.length }}
                         {{ rows.length === 1 ? "source" : "sources" }}
                     </span>
-
-                    <DropdownMenu>
-                        <DropdownMenuTrigger as-child>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                type="button"
-                                class="h-7 gap-1 px-2 text-[0.8125rem] font-normal"
-                                aria-label="Sort by"
-                                data-testid="library-sort"
-                            >
-                                <ArrowDownUp class="size-3.5 text-muted-foreground" aria-hidden="true" />
-                                {{ sortLabel }}
-                                <ChevronDown class="size-3 text-muted-foreground" aria-hidden="true" />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" class="w-40">
-                            <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-                            <DropdownMenuRadioGroup v-model="sort">
-                                <DropdownMenuRadioItem v-for="option in sorts" :key="option.key" :value="option.key">
-                                    {{ option.label }}
-                                </DropdownMenuRadioItem>
-                            </DropdownMenuRadioGroup>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
 
                     <!-- The one useful cut of a bibliography, with its counts, so the shelf says what is on it. -->
                     <DropdownMenu v-if="facets.length > 1">
@@ -644,7 +633,7 @@ onMounted(() => {
                                 variant="ghost"
                                 size="sm"
                                 type="button"
-                                class="h-7 gap-1 px-2 text-[0.8125rem] font-normal data-[selected]:bg-accent data-[selected]:font-semibold"
+                                class="h-7 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground data-[selected]:bg-accent data-[selected]:text-foreground"
                                 :data-selected="onlyType || undefined"
                                 aria-label="Filter by entry type"
                                 data-testid="library-type"
@@ -670,7 +659,7 @@ onMounted(() => {
                     <!-- Set from a source's byline; says what is hiding the rest of the shelf, and undoes it. -->
                     <span
                         v-if="onlyAuthor"
-                        class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md bg-accent pr-0.5 pl-2 text-accent-foreground"
+                        class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md bg-accent pr-0.5 pl-2 text-xs text-accent-foreground"
                         data-testid="library-author"
                     >
                         <span class="truncate">by {{ onlyAuthor }}</span>
@@ -685,11 +674,17 @@ onMounted(() => {
                         </button>
                     </span>
 
+                    <!--
+                        Not on a phone: a whole bibliography on a phone's clipboard has nowhere to go —
+                        nobody runs LaTeX there — and the row is short of room. `data-phone` is the
+                        shell's, on the shadow host this view is mounted in (`ContainerHost`). A single entry's
+                        BibTeX is still on the source's own page.
+                    -->
                     <Button
                         variant="ghost"
                         size="sm"
                         type="button"
-                        class="ml-auto h-7 px-2 text-[0.8125rem] font-normal"
+                        class="ml-auto h-7 px-2 text-xs font-normal text-muted-foreground hover:text-foreground [:host([data-phone])_&]:hidden"
                         :disabled="copying || shown.length === 0"
                         data-tip="Copy every entry shown as one .bib file"
                         @click="copyBibtex"

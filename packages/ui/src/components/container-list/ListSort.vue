@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Field extends string = ChildrenSort">
 import { Button } from "@note/ui/button";
 import {
     DropdownMenu,
@@ -8,6 +8,7 @@ import {
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
 import type { ChildrenSort, SortDirection } from "@note/protocol";
+import type { SortField } from "./sort.js";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide } from "@lucide/vue";
 import { computed } from "vue";
 
@@ -26,8 +27,13 @@ import { computed } from "vue";
  * The direction is worth naming rather than assuming: `asc` on a name is A→Z and on a date is oldest
  * first, which is the same sentence — smallest first — but reads as two opposite defaults. So the
  * label says what this ordering *does* ("Oldest first") rather than what it is called.
+ *
+ * **Any list's fields, not only a folder's.** `fields` replaces the container listing's four with
+ * another list's own — a library sorts by author and year, which no folder has — so a list that is not
+ * a page of children still gets this control rather than a lookalike of it.
  */
-const sort = defineModel<ChildrenSort>("sort", { required: true });
+const props = defineProps<{ fields?: Record<Field, SortField> }>();
+const sort = defineModel<Field>("sort", { required: true });
 const direction = defineModel<SortDirection>("direction", { required: true });
 
 /**
@@ -37,16 +43,17 @@ const direction = defineModel<SortDirection>("direction", { required: true });
  * value: `@note/protocol` reaches this package as types only, and one runtime import of it here would
  * pull zod into every plugin bundle that draws a listing.
  */
-const fields: Record<ChildrenSort, { label: string; asc: string; desc: string }> = {
+const listingFields: Record<ChildrenSort, SortField> = {
     tree: { label: "Order", asc: "Tree order", desc: "Reversed" },
     title: { label: "Name", asc: "A to Z", desc: "Z to A" },
     updated: { label: "Edited", asc: "Oldest first", desc: "Newest first" },
     created: { label: "Created", asc: "Oldest first", desc: "Newest first" }
 };
 
-const choices = Object.entries(fields) as [ChildrenSort, (typeof fields)[ChildrenSort]][];
+const fields = computed(() => (props.fields ?? listingFields) as Record<Field, SortField>);
+const choices = computed(() => Object.entries(fields.value) as [Field, SortField][]);
 
-const current = computed(() => fields[sort.value]);
+const current = computed(() => fields.value[sort.value]);
 
 const directionLabel = computed(() => (direction.value === "asc" ? current.value.asc : current.value.desc));
 

@@ -79,36 +79,47 @@ function sortableAuthor(row: LibraryRow): string {
     return row.authors.toLowerCase() || "￿";
 }
 
+export type SortDirection = "asc" | "desc";
+
 /**
- * Sorted the four ways a bibliography is read.
- *
- * `year` descending because "what is recent" is the question people ask of a year column, and `added`
- * descending for the same reason — the source you just imported is the one you are about to open. The
- * two alphabetical orders ascend, because a shelf does.
- *
- * Ties break on title, always, so the order is total: two papers from the same year by the same author
- * must not swap places between two draws of the same list.
+ * Which way round each field reads first, before anybody flips it: `year` and `added` newest first,
+ * because "what is recent" is the question people ask of a date, and the source just imported is the
+ * one about to be opened; the two alphabetical orders A to Z, because a shelf does.
  */
-export function sortRows(rows: LibraryRow[], key: SortKey): LibraryRow[] {
+export const naturalDirection: Record<SortKey, SortDirection> = {
+    author: "asc",
+    year: "desc",
+    title: "asc",
+    added: "desc"
+};
+
+/**
+ * Sorted the four ways a bibliography is read, either way round.
+ *
+ * Ties break on title, always ascending and whichever way the field is turned, so the order is total:
+ * two papers from the same year by the same author must not swap places between two draws of the same
+ * list, nor between "newest first" and "oldest first".
+ */
+export function sortRows(
+    rows: LibraryRow[],
+    key: SortKey,
+    direction: SortDirection = naturalDirection[key]
+): LibraryRow[] {
     const byTitle = (left: LibraryRow, right: LibraryRow): number => left.title.localeCompare(right.title);
-    const sorted = [...rows];
-    switch (key) {
-        case "author":
-            return sorted.sort(
-                (left, right) => sortableAuthor(left).localeCompare(sortableAuthor(right)) || byTitle(left, right)
-            );
-        case "year":
-            return sorted.sort(
-                (left, right) => (right.year || "").localeCompare(left.year || "") || byTitle(left, right)
-            );
-        case "title":
-            return sorted.sort(byTitle);
-        case "added":
-            return sorted.sort(
-                (left, right) =>
-                    Date.parse(right.container.createdAt) - Date.parse(left.container.createdAt) || byTitle(left, right)
-            );
-    }
+    const field = (left: LibraryRow, right: LibraryRow): number => {
+        switch (key) {
+            case "author":
+                return sortableAuthor(left).localeCompare(sortableAuthor(right));
+            case "year":
+                return (left.year || "").localeCompare(right.year || "");
+            case "title":
+                return byTitle(left, right);
+            case "added":
+                return Date.parse(left.container.createdAt) - Date.parse(right.container.createdAt);
+        }
+    };
+    const sign = direction === "asc" ? 1 : -1;
+    return [...rows].sort((left, right) => sign * field(left, right) || byTitle(left, right));
 }
 
 export interface TypeFacet {

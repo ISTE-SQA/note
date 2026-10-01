@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ImportBox from "../components/ImportBox.vue";
 import SourceReader from "../components/SourceReader.vue";
-import { findHost, type LibraryHost } from "../lib/host";
+import { findHost, type LibraryHost, type TitleFit } from "../lib/host";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { carriesFiles, uploadInto } from "../lib/files";
 import {
@@ -25,7 +25,7 @@ import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document/render";
 import { ProseField } from "@note/editor-document/prose";
 import { Check } from "@lucide/vue";
-import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A source, as a tab (§7.10).
@@ -105,11 +105,32 @@ function onFormKeydown(event: KeyboardEvent): void {
 
 const rootEl = useTemplateRef<HTMLElement>("rootEl");
 const host = shallowRef<LibraryHost>();
+/** How the title sits in its row, as the reader measures it — what the library lays its icons out by. */
+const titleFit = ref<TitleFit>({ title: 0, row: 0 });
+/**
+ * Whether a library is drawing this view's Edit and Done in its own group, beside open and close. It
+ * then decides whether that group is a row or a column, which only one view can do (`lib/host.ts`).
+ */
+const adopted = ref(false);
+let release: (() => void) | undefined;
 onMounted(() => {
-    if (rootEl.value) {
-        host.value = findHost(rootEl.value);
+    if (!rootEl.value) {
+        return;
+    }
+    host.value = findHost(rootEl.value);
+    if (host.value) {
+        release = host.value.adopt({
+            canEdit,
+            editing,
+            canFinish: computed(() => !isEmpty.value),
+            fit: titleFit,
+            edit: startEditing,
+            done: doneEditing
+        });
+        adopted.value = true;
     }
 });
+onBeforeUnmount(() => release?.());
 
 /** Fields the form has no box for — imported from BibTeX and kept rather than dropped. */
 const otherFields = computed(() =>
@@ -430,7 +451,9 @@ async function applyBibtex(): Promise<void> {
                         :files="files"
                         :host="host"
                         :fetching-pdf="fetchingPdf"
+                        :own-controls="!adopted"
                         @edit="startEditing"
+                        @fit="titleFit = $event"
                         @fetch-pdf="fetchPdf"
                     >
                         <section v-if="files.length > 0 || canEdit">
@@ -501,7 +524,7 @@ async function applyBibtex(): Promise<void> {
                             @input="schedule"
                         />
                         <Button
-                            v-if="!isEmpty"
+                            v-if="!isEmpty && !adopted"
                             size="sm"
                             type="button"
                             class="flex-none"

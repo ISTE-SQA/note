@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { authorNames, entryLabel, formatCitation, knownFields, toBibtex, type SourceFields } from "../lib/model";
 import { linkify, sourceLinks } from "../lib/links";
-import type { LibraryHost } from "../lib/host";
+import type { LibraryHost, TitleFit } from "../lib/host";
 import { Button } from "@note/ui/button";
 import { copyText } from "@note/ui/lib/clipboard";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document/render";
 import { Copy, ExternalLink, FileDown, FileText, Pencil } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
  * A source, read (§7.10).
@@ -33,9 +33,39 @@ const props = defineProps<{
     /** The library this source is being read in, when it is — its byline then filters the shelf. */
     host?: LibraryHost;
     fetchingPdf?: boolean;
+    /** False when a library draws the Edit button with its own (`lib/host.ts`). */
+    ownControls?: boolean;
 }>();
 
-const emit = defineEmits<{ edit: []; fetchPdf: [] }>();
+const emit = defineEmits<{ edit: []; fetchPdf: []; fit: [TitleFit] }>();
+
+/**
+ * The title's width on one line and its row's, for a library deciding whether its icons fit beside it
+ * in a row. A hidden copy in the same type is the one-line width — the visible title is already
+ * wrapped, by whatever the icons left it — and the row by the article it spans, whose width no inset
+ * changes: measured from the row itself, a column's gutter would narrow the very thing it is decided by.
+ */
+const rowEl = useTemplateRef<HTMLElement>("articleEl");
+const measureEl = useTemplateRef<HTMLElement>("measureEl");
+let fitObserver: ResizeObserver | undefined;
+onMounted(() => {
+    if (!rowEl.value || !measureEl.value || typeof ResizeObserver === "undefined") {
+        return;
+    }
+    const report = (): void =>
+        emit("fit", {
+            title: measureEl.value?.getBoundingClientRect().width ?? 0,
+            row: rowEl.value?.getBoundingClientRect().width ?? 0
+        });
+    fitObserver = new ResizeObserver(report);
+    fitObserver.observe(rowEl.value);
+    fitObserver.observe(measureEl.value);
+    report();
+});
+onBeforeUnmount(() => {
+    fitObserver?.disconnect();
+    emit("fit", { title: 0, row: 0 });
+});
 
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 const fields = computed(() => props.source.fields);
@@ -120,20 +150,29 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
 </script>
 
 <template>
-    <article class="flex flex-col gap-5" data-slot="source-reader">
-        <header class="flex flex-col gap-2">
+    <article ref="articleEl" class="flex flex-col gap-5" data-slot="source-reader">
+        <!-- A column of a library's icons is a gutter beside the whole header, not only its first line. -->
+        <header class="flex flex-col gap-2 pe-[var(--reader-gutter-end,0px)]">
             <!-- Inset at either end by whatever a library has floated over this row (`LibraryView`). -->
             <div
-                class="flex items-start gap-3 ps-[var(--reader-inset-start,0px)] pe-[var(--reader-inset-end,0px)]"
+                class="relative flex items-start gap-3 ps-[var(--reader-inset-start,0px)] pe-[var(--reader-inset-end,0px)]"
                 data-slot="source-title-row"
             >
+                <!-- In a box of no size that clips it: a one-line copy must not widen the page. -->
+                <span class="invisible absolute top-0 left-0 size-0 overflow-hidden" aria-hidden="true"
+                    ><span
+                        ref="measureEl"
+                        class="inline-block text-[1.125rem]/[1.35] font-semibold whitespace-nowrap"
+                        >{{ title || "Untitled source" }}</span
+                    ></span
+                >
                 <!-- `pt-1`: 18px at 1.35 is a 24px line, centred on the 32px icon buttons at the row's top. -->
                 <h1 class="m-0 min-w-0 flex-1 pt-1 text-[1.125rem]/[1.35] font-semibold text-balance">
                     {{ title || "Untitled source" }}
                 </h1>
                 <!-- An icon, like the open and close a library floats beside it: one row of controls. -->
                 <Button
-                    v-if="canEdit"
+                    v-if="canEdit && ownControls !== false"
                     variant="ghost"
                     size="icon"
                     type="button"

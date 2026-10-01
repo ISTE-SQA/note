@@ -2,7 +2,7 @@
 import ImportBox from "../components/ImportBox.vue";
 import { describeRow, matches, sortRows, typeFacets, type LibraryRow, type SortKey } from "../lib/library";
 import { entryLabel, hasAuthor, toBibtex } from "../lib/model";
-import { provideHost } from "../lib/host";
+import { provideHost, type SourceControls } from "../lib/host";
 import { Button } from "@note/ui/button";
 import {
     DropdownMenu,
@@ -12,7 +12,7 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
-import { ArrowDownUp, ArrowLeft, ChevronDown, ExternalLink, Plus, X } from "@lucide/vue";
+import { ArrowDownUp, ArrowLeft, Check, ChevronDown, ExternalLink, Pencil, Plus, X } from "@lucide/vue";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { everyChild } from "@note/plugin-api";
@@ -272,17 +272,65 @@ const readingTitle = computed(() => {
     return row ? row.title || "Untitled source" : "";
 });
 
+// --- the controls over the source's title row ------------------------------------------------------
+
+/** The source's Edit and Done, drawn in this view's group beside open and close (`lib/host.ts`). */
+const adopted = shallowRef<SourceControls>();
+const editIcon = computed(() => Boolean(adopted.value?.canEdit.value && !adopted.value.editing.value));
+const doneButton = computed(() => Boolean(adopted.value?.editing.value && adopted.value.canFinish.value));
+
+/** The group, measured: Done is a labelled button, and its width is the font's business. */
+const controlsEl = ref<HTMLElement>();
+const controlsWidth = ref(0);
+
 /**
- * How much of the source's title row the buttons over it take, at each end: back on one column, open
- * and close beside the list. Read by the source as `--reader-inset-start` / `--reader-inset-end`.
+ * The geometry, in px, of what floats over the source's title row.
  *
- * Measured from the source's own content edge, which is its `px-5` (1.25rem) in from the pane: the
- * group is `right-2` (0.5rem) plus a 2rem button each and a 0.125rem gap, so the end inset leaves the
- * source's own icon (Edit) the same 0.125rem short of them — one row of icons, not two groups.
+ * Measured from the source's content edge, which is its `px-5` in from the pane; the group sits at
+ * `right-2`, its icons are `size-8` with a `gap-0.5`, and `air` is the room left between the title and
+ * the nearest button. In rem and multiplied out, so a reader with a larger default font still gets a
+ * title that stops short of the buttons.
+ */
+const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+const ICON = 2 * rem;
+const GAP = 0.125 * rem;
+const EDGE = 0.5 * rem;
+const AIR = 0.75 * rem;
+const PAD = 1.25 * rem;
+
+const iconCount = computed(() => (stacked.value ? 1 : 2) + (editIcon.value ? 1 : 0));
+const rowInset = computed(() => {
+    const group = doneButton.value ? controlsWidth.value : iconCount.value * ICON + (iconCount.value - 1) * GAP;
+    return group + EDGE + AIR - PAD;
+});
+const columnInset = ICON + EDGE + AIR - PAD;
+const startInset = computed(() => (stacked.value ? 2.5 * rem : 0));
+
+/**
+ * Whether the icons stand in a column rather than a row: when the title would wrap beside the row.
+ *
+ * Decided against the **row's** room, not against whatever the title has now — in a column it has
+ * more, and a title that fits there would put the icons back in a row, where it would not fit, and the
+ * two would take turns for ever. Never while editing: the form's title is one line in a box.
+ */
+const controlsColumn = computed(() => {
+    const controls = adopted.value;
+    if (!controls || controls.editing.value || iconCount.value < 2) {
+        return false;
+    }
+    const { title, row } = controls.fit.value;
+    return title > 0 && row > 0 && title > row - startInset.value - rowInset.value + 0.5;
+});
+
+/**
+ * Read by the source: `--reader-inset-*` is how much of its title row to leave, and
+ * `--reader-gutter-end` how much of its whole header — a column of icons is taller than one line, and
+ * the authors under the title would otherwise run beneath it.
  */
 const readerInsets = computed(() => ({
-    "--reader-inset-start": stacked.value ? "2.5rem" : "0px",
-    "--reader-inset-end": stacked.value ? "1.375rem" : "3.5rem"
+    "--reader-inset-start": `${startInset.value}px`,
+    "--reader-inset-end": `${controlsColumn.value ? 0 : rowInset.value}px`,
+    "--reader-gutter-end": `${controlsColumn.value ? columnInset : 0}px`
 }));
 
 function closeReader(): void {
@@ -438,6 +486,14 @@ onMounted(() => {
                     if (stacked.value) {
                         closeReader();
                     }
+                },
+                adopt(controls) {
+                    adopted.value = controls;
+                    return () => {
+                        if (adopted.value === controls) {
+                            adopted.value = undefined;
+                        }
+                    };
                 }
             })
         );
@@ -455,6 +511,24 @@ onMounted(() => {
         }
     });
     props.ctx.onDispose(stop);
+
+    // The group comes and goes with the reading pane, so it is watched for as long as it is there.
+    const groupObserver = new ResizeObserver((entries) => {
+        controlsWidth.value = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? entries[0]?.contentRect.width ?? 0;
+    });
+    watch(
+        controlsEl,
+        (element, previous) => {
+            if (previous) {
+                groupObserver.unobserve(previous);
+            }
+            if (element) {
+                groupObserver.observe(element);
+            }
+        },
+        { immediate: true }
+    );
+    props.ctx.onDispose(() => groupObserver.disconnect());
 
     const observer = new ResizeObserver((entries) => {
         paneWidth.value = entries[0]?.contentRect.width ?? 0;
@@ -748,7 +822,43 @@ onMounted(() => {
                     <ArrowLeft class="size-4" aria-hidden="true" />
                 </Button>
             </div>
-            <div class="absolute top-5 right-2 z-10 flex gap-0.5 rounded-md bg-background/90">
+            <!--
+                One group for every icon over the title: the source's Edit (adopted, `lib/host.ts`), open,
+                close. A row beside a title that fits; a column, reversed so that the corner keeps the
+                button nearest it, beside one that would wrap.
+            -->
+            <div
+                ref="controlsEl"
+                class="absolute top-5 right-2 z-10 flex items-center gap-0.5 rounded-md bg-background/90"
+                :class="controlsColumn ? 'flex-col-reverse' : 'flex-row'"
+                :data-column="controlsColumn || undefined"
+                data-slot="library-reader-controls"
+            >
+                <Button
+                    v-if="editIcon"
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 text-muted-foreground"
+                    type="button"
+                    aria-label="Edit"
+                    data-tip="Edit this record"
+                    data-testid="source-edit"
+                    @click="adopted!.edit()"
+                >
+                    <Pencil class="size-4" aria-hidden="true" />
+                </Button>
+                <Button
+                    v-else-if="doneButton"
+                    size="sm"
+                    type="button"
+                    class="mr-0.5"
+                    data-tip="Back to reading (Esc). Changes are saved as you type."
+                    data-testid="source-done"
+                    @click="adopted!.done()"
+                >
+                    <Check class="size-3.5" aria-hidden="true" />
+                    Done
+                </Button>
                 <Button
                     variant="ghost"
                     size="icon"

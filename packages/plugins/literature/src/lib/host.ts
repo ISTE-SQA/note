@@ -12,11 +12,40 @@
  * draw that needs it.
  */
 
+import type { Ref } from "vue";
+
 export const HOST_EVENT = "literature-host";
+
+/** How wide the source's title is on one line, and how wide the row it sits in is — both in px. */
+export interface TitleFit {
+    title: number;
+    row: number;
+}
+
+/**
+ * The source's own controls, handed to a library so that it can draw them **with** its own.
+ *
+ * The source's Edit and the library's open and close are one row of icons in the reading pane, but
+ * they belong to two views in two shadow roots, so neither can lay out the other's: they were placed
+ * side by side by arithmetic and could not wrap together. Drawn in one group by the library they are
+ * one flex container — a row beside a title that fits, a column beside one that would wrap.
+ */
+export interface SourceControls {
+    canEdit: Readonly<Ref<boolean>>;
+    editing: Readonly<Ref<boolean>>;
+    /** Whether there is anything to go back to reading: a blank record stays in the form. */
+    canFinish: Readonly<Ref<boolean>>;
+    /** Measured by the source's reader; zeros while it is not drawn (the form is showing). */
+    fit: Readonly<Ref<TitleFit>>;
+    edit(): void;
+    done(): void;
+}
 
 export interface LibraryHost {
     /** Narrows the shelf to this author's sources. */
     showAuthor(name: string): void;
+    /** Draws the source's controls in the library's own group. Returns the way to take them back. */
+    adopt(controls: SourceControls): () => void;
 }
 
 export interface HostRequest {

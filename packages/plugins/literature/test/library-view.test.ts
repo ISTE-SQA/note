@@ -2,7 +2,7 @@
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, ref, type App } from "vue";
+import { computed, createApp, h, nextTick, ref, type App } from "vue";
 import { findHost } from "../src/lib/host";
 import { shelfFor } from "../src/lib/shelves";
 import LibraryView from "../src/views/LibraryView.vue";
@@ -251,6 +251,49 @@ describe("the library's list", () => {
             expect.any(HTMLElement),
             expect.objectContaining({ mode: "full" })
         );
+    });
+
+    it("draws an adopted source's Edit with its own icons, in a row or, beside a title that would wrap, a column", async () => {
+        const ctx = await mount();
+        expect(shelfFor(ctx)!.show("s0002")).toBe(true);
+        await settle();
+        const reader = document.querySelector("[data-slot=library-reader] > div:last-child")!;
+        const host = findHost(reader.appendChild(document.createElement("div")))!;
+
+        const editing = ref(false);
+        const fit = ref({ title: 200, row: 600 });
+        const edit = vi.fn(() => (editing.value = true));
+        const release = host.adopt({
+            canEdit: computed(() => true),
+            editing,
+            canFinish: computed(() => true),
+            fit,
+            edit,
+            done: () => (editing.value = false)
+        });
+        await nextTick();
+        const group = (): HTMLElement => document.querySelector("[data-slot=library-reader-controls]")!;
+        expect(group().dataset.column).toBeUndefined();
+        const insets = (): string => (reader as HTMLElement).getAttribute("style") ?? "";
+        expect(insets()).toContain("--reader-gutter-end: 0px");
+
+        // Wider than the row less the three icons: a column, and a gutter beside the whole header.
+        fit.value = { title: 590, row: 600 };
+        await nextTick();
+        expect(group().dataset.column).toBe("true");
+        expect(insets()).toContain("--reader-inset-end: 0px");
+        expect(insets()).not.toContain("--reader-gutter-end: 0px");
+
+        group().querySelector<HTMLButtonElement>("[data-testid=source-edit]")!.click();
+        await nextTick();
+        expect(edit).toHaveBeenCalled();
+        // The form's title is one line in a box: never a column while editing, and Done replaces Edit.
+        expect(group().dataset.column).toBeUndefined();
+        expect(group().querySelector("[data-testid=source-done]")).not.toBeNull();
+
+        release();
+        await nextTick();
+        expect(group().querySelector("[data-testid=source-done], [data-testid=source-edit]")).toBeNull();
     });
 
     it("answers nobody outside it: a source in a tab finds no library", () => {

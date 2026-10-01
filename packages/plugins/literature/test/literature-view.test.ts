@@ -171,6 +171,43 @@ describe("a source's page", () => {
         expect(form()!.querySelector("[data-slot=import-box]")).not.toBeNull();
     });
 
+    it("hands its Edit and Done to a library around it, and draws neither itself", async () => {
+        const adopt = vi.fn(() => () => {});
+        const around = document.createElement("div");
+        around.addEventListener("literature-host", (event) => {
+            (event as CustomEvent<{ host?: unknown }>).detail.host = { showAuthor: vi.fn(), adopt };
+        });
+        document.body.append(around);
+        const ctx = {
+            containerId: resnet.id,
+            container: ref(resnet),
+            mode: "full",
+            permission: ref("edit"),
+            view: { ref: <T>(_key: string, initial: T) => ref(initial) },
+            containers: {
+                children: vi.fn(async () => ({ items: [], nextCursor: null })),
+                update: vi.fn(async () => resnet),
+                onChanged: () => () => {}
+            },
+            ui: { open: vi.fn(), toast: vi.fn(), embed: vi.fn(async () => () => {}) },
+            log: { warn: vi.fn(), debug: vi.fn() },
+            rpc: vi.fn(),
+            onDispose: () => {}
+        } as unknown as ContainerContext;
+        const mountPoint = around.appendChild(document.createElement("div"));
+        app = createApp(() => h(LiteratureView, { ctx }));
+        app.mount(mountPoint);
+        await settle();
+
+        expect(adopt).toHaveBeenCalledTimes(1);
+        expect(reader()!.querySelector("[data-testid=source-edit]")).toBeNull();
+        const controls = (adopt.mock.calls[0] as unknown as [{ edit(): void; editing: { value: boolean } }])[0];
+        controls.edit();
+        await nextTick();
+        expect(controls.editing.value).toBe(true);
+        expect(form()!.querySelector("[data-testid=source-done]")).toBeNull();
+    });
+
     it("offers no Edit to somebody who may only read it, and no form even for a blank record", async () => {
         await mount(resnet, "view");
         expect(reader()!.querySelector("[data-testid=source-edit]")).toBeNull();

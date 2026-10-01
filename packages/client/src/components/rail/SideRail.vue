@@ -281,9 +281,17 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
 
 <template>
     <!-- `w-14`, not `w-12`: a folder has to be visibly wider than a workspace to read as a box holding
-         them, and 44 pixels of box needs a column of 56 to sit in. -->
+         them, and 44 pixels of box needs a column of 56 to sit in.
+
+         The border goes clear, rather than away, while the sidebar is closed. The sidebar's divider
+         stays rendered so it can be dragged back out, and with no sidebar between them it stood right
+         beside this border: two hairlines, an edge twice as heavy as every other divider. The one
+         kept is the divider, because it is the one that answers the pointer, and the border keeps
+         its pixel so the column — and every tile centred in it — does not shift by half of one when
+         the sidebar is toggled. -->
     <nav
         class="flex w-14 shrink-0 flex-col items-center gap-1 border-r py-1.5"
+        :class="!sidebarVisible && 'border-r-transparent'"
         aria-label="Workspaces"
         data-testid="side-rail"
         @dragenter="allowDrop"

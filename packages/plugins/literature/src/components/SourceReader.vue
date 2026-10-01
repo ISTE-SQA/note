@@ -130,18 +130,19 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
                 <h1 class="m-0 min-w-0 flex-1 text-[1.375rem]/[1.3] font-semibold text-balance">
                     {{ title || "Untitled source" }}
                 </h1>
+                <!-- An icon, like the open and close a library floats beside it: one row of controls. -->
                 <Button
                     v-if="canEdit"
-                    variant="outline"
-                    size="sm"
+                    variant="ghost"
+                    size="icon"
                     type="button"
-                    class="flex-none"
-                    data-tip="Change the fields of this record"
+                    class="size-8 flex-none text-muted-foreground"
+                    aria-label="Edit"
+                    data-tip="Edit this record"
                     data-testid="source-edit"
                     @click="emit('edit')"
                 >
-                    <Pencil class="size-3.5" aria-hidden="true" />
-                    Edit
+                    <Pencil class="size-4" aria-hidden="true" />
                 </Button>
             </div>
 

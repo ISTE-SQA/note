@@ -275,10 +275,14 @@ const readingTitle = computed(() => {
 /**
  * How much of the source's title row the buttons over it take, at each end: back on one column, open
  * and close beside the list. Read by the source as `--reader-inset-start` / `--reader-inset-end`.
+ *
+ * Measured from the source's own content edge, which is its `px-5` (1.25rem) in from the pane: the
+ * group is `right-2` (0.5rem) plus a 2rem button each and a 0.125rem gap, so the end inset leaves the
+ * source's own icon (Edit) the same 0.125rem short of them — one row of icons, not two groups.
  */
 const readerInsets = computed(() => ({
     "--reader-inset-start": stacked.value ? "2.5rem" : "0px",
-    "--reader-inset-end": stacked.value ? "2.5rem" : "4.75rem"
+    "--reader-inset-end": stacked.value ? "1.375rem" : "3.5rem"
 }));
 
 function closeReader(): void {

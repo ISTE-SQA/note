@@ -879,6 +879,7 @@ const guides = computed(() => Array.from({ length: props.depth }, (_, level) => 
 function onPointerDown(event: PointerEvent): void {
     if (event.pointerType === "touch") {
         event.stopPropagation();
+        pressedAt = { x: event.clientX, y: event.clientY };
     }
 }
 
@@ -893,23 +894,41 @@ function onPointerDown(event: PointerEvent): void {
  * being dropped on. (DevTools' touch emulation is not a phone here: it ends its drag the moment the menu
  * mounts, so a hold there can open the menu or drag, not both. Measured, 2026-10-01.)
  *
- * Closing waits for the drag to be a drag — {@link DRAG_SLOP} from where it began — and never comes
- * sooner than {@link MIN_SHOWN_MS} after the menu appeared, so a hold that turns straight into a drag
- * does not flash the panel up and away. It is instant once it comes, without the exit animation:
- * reka holds `pointer-events: none` on the page until the menu has gone, and the dim is in the way.
+ * Closing waits for the drag to be a drag — {@link DRAG_SLOP} from where the finger came down — and
+ * never comes sooner than {@link MIN_SHOWN_MS} after the menu appeared, so a hold that turns straight
+ * into a drag does not flash the panel up and away. It is instant once it comes, without the exit
+ * animation: reka holds `pointer-events: none` on the page until the menu has gone, and the dim is in
+ * the way.
+ *
+ * **What it may not assume**, because the first version did and closed nothing on an Android device:
+ * the order (Chrome on Android opens the menu on its `contextmenu` and starts the drag only once the
+ * finger moves, so `dragstart` can come after the menu as easily as before it), or a position on
+ * `drag` (where Chrome reports 0,0 for its last event and a platform may for every one). So the
+ * starting point is the `pointerdown`'s, every drag event that does carry a position is measured —
+ * `dragstart` itself, the row's `drag`, and the document's `dragover`, which the drop targets depend
+ * on and is the one a platform cannot leave blank — and a drag that has said nowhere where it is by
+ * the time it started is taken at its word: a drag.
  */
 const LONG_PRESS_MS = 500;
 const DRAG_SLOP = 16;
 const MIN_SHOWN_MS = 150;
 
-/** Whether this row's menu is showing, and since when — reka's `ContextMenuRoot` reports it, and has no `open` to set. */
+/** When this row's menu opened, while it is open — reka's `ContextMenuRoot` reports it, and has no `open` to set. */
 let menuOpenedAt: number | undefined;
-/** Where a drag began under the open menu; cleared once it has closed the menu. */
-let dragFrom: { x: number; y: number } | undefined;
+/** Where the finger came down on this row. */
+let pressedAt: { x: number; y: number } | undefined;
+/** A drag from this row is under way, and has not yet closed the menu. */
+let heldDrag = false;
+/** That drag began without saying where — so only the drag itself can say it moved. */
+let unplaced = false;
 let closing: ReturnType<typeof setTimeout> | undefined;
 
 function onMenuOpen(open: boolean): void {
     menuOpenedAt = open ? performance.now() : undefined;
+    // The menu came after a drag that could not be measured: the drag is the move.
+    if (open && heldDrag && unplaced) {
+        giveWay();
+    }
     if (!open) {
         clearTimeout(closing);
         closing = undefined;
@@ -927,24 +946,48 @@ function closeMenu(): void {
     }
 }
 
-function onDrag(event: DragEvent): void {
-    // The last `drag` of a gesture reports 0,0 in Chrome; it is not a position.
-    if (!dragFrom || menuOpenedAt === undefined || closing || (event.clientX === 0 && event.clientY === 0)) {
+/** The drag has moved: the menu goes, as soon as it has been seen. */
+function giveWay(): void {
+    if (menuOpenedAt === undefined || closing) {
         return;
     }
-    if (Math.hypot(event.clientX - dragFrom.x, event.clientY - dragFrom.y) < DRAG_SLOP) {
-        return;
-    }
-    dragFrom = undefined;
+    heldDrag = false;
     closing = setTimeout(closeMenu, Math.max(0, MIN_SHOWN_MS - (performance.now() - menuOpenedAt)));
 }
+
+/** Measures one drag event against where the finger came down. A position of 0,0 is no position. */
+function onDragMoved(event: DragEvent): void {
+    if (!heldDrag || (event.clientX === 0 && event.clientY === 0)) {
+        return;
+    }
+    unplaced = false;
+    if (menuOpenedAt === undefined || !pressedAt) {
+        return;
+    }
+    if (Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) >= DRAG_SLOP) {
+        giveWay();
+    }
+}
+
+onBeforeUnmount(() => {
+    clearTimeout(closing);
+    document.removeEventListener("dragover", onDragMoved, true);
+});
 
 function onDragStart(event: DragEvent): void {
     if (renaming.value) {
         event.preventDefault();
         return;
     }
-    dragFrom = menuOpenedAt === undefined ? undefined : { x: event.clientX, y: event.clientY };
+    heldDrag = true;
+    unplaced = event.clientX === 0 && event.clientY === 0;
+    document.addEventListener("dragover", onDragMoved, true);
+    if (unplaced) {
+        // Nowhere to measure from: the platform's own drag gesture is the evidence of a move.
+        giveWay();
+    } else {
+        onDragMoved(event);
+    }
     /**
      * **A drag of a marked row carries the whole selection**, and a drag of any other row is that row
      * alone — which means dropping the marks first, the way every file manager does. Picking up
@@ -973,7 +1016,9 @@ function onDragStart(event: DragEvent): void {
 }
 
 function onDragEnd(): void {
-    dragFrom = undefined;
+    heldDrag = false;
+    unplaced = false;
+    document.removeEventListener("dragover", onDragMoved, true);
     endDrag();
     dropPosition.value = undefined;
 }
@@ -1470,7 +1515,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     @focusin="onFocusIn"
                     @focusout="onFocusOut"
                     @dragstart="onDragStart"
-                    @drag="onDrag"
+                    @drag="onDragMoved"
                     @dragend="onDragEnd"
                     @dragenter="onDragOver"
                     @dragover="onDragOver"

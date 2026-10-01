@@ -1,5 +1,7 @@
 import type { MessageInfo } from "../src/lib/config";
 import { draftFor, parseAddresses, prefixed, quote } from "../src/lib/compose";
+import { quotedTrail, readDraft } from "../src/lib/draft";
+import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 const message: MessageInfo = {
@@ -91,6 +93,70 @@ describe("quote", () => {
         expect(quoted).toContain("> two");
         // An unmarked blank line inside a quote ends the block quote in most markdown renderers.
         expect(quoted).not.toMatch(/\n\n> two/);
+    });
+});
+
+describe("quotedTrail", () => {
+    const answered = {
+        id: "m3",
+        type: "mail-message",
+        title: "Lunch",
+        config: { ...message }
+    } as unknown as Container;
+    const original = "Thursday at 12?\n\n> On Monday, Alice wrote:\n> Lunch this week?";
+
+    function ctxWith(containers: Container[], bodies: Record<string, string>) {
+        return {
+            containers: {
+                get: async (id: string) => {
+                    const found = containers.find((entry) => entry.id === id);
+                    if (!found) {
+                        throw new Error("not found");
+                    }
+                    return found;
+                }
+            },
+            document: async (id: string) => ({
+                ready: Promise.resolve(),
+                doc: { getText: () => ({ toString: () => bodies[id] ?? "" }) }
+            })
+        } as never;
+    }
+
+    function draft(config: Record<string, unknown>) {
+        return readDraft({ id: "d", type: "mail-draft", title: "Re: Lunch", config } as unknown as Container);
+    }
+
+    it("quotes the answered message under a reply, with the trail that was already inside it", async () => {
+        const trail = await quotedTrail(
+            ctxWith([answered], { m3: original }),
+            draft({ mode: "reply", answering: "m3" })
+        );
+        expect(trail).toContain("**From:** Bob Fischer <bob@note.test>");
+        expect(trail).toContain("**Subject:** Lunch");
+        expect(trail).toContain("> Thursday at 12?");
+        // The conversation before it goes along too: it was quoted inside the message being answered.
+        expect(trail).toContain("> > Lunch this week?");
+    });
+
+    it("quotes under a reply-all the same way", async () => {
+        const trail = await quotedTrail(
+            ctxWith([answered], { m3: original }),
+            draft({ mode: "replyAll", answering: "m3" })
+        );
+        expect(trail).toContain("> Thursday at 12?");
+    });
+
+    it("adds nothing to a forward, which already carries its quote, or to a new mail", async () => {
+        const ctx = ctxWith([answered], { m3: original });
+        expect(await quotedTrail(ctx, draft({ mode: "forward", answering: "m3" }))).toBe("");
+        expect(await quotedTrail(ctx, draft({ mode: "new" }))).toBe("");
+        // A draft the agent created has no headers at all.
+        expect(await quotedTrail(ctx, draft({}))).toBe("");
+    });
+
+    it("never refuses a reply because the answered mail has gone", async () => {
+        expect(await quotedTrail(ctxWith([], {}), draft({ mode: "reply", answering: "m3" }))).toBe("");
     });
 });
 

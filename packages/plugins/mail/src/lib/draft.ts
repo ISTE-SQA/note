@@ -1,5 +1,5 @@
-import { draftFor, type ComposeMode } from "./compose.js";
-import { text, type MessageInfo } from "./config.js";
+import { draftFor, quote, type ComposeMode } from "./compose.js";
+import { readMessage, text, type MessageInfo } from "./config.js";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT } from "@note/editor-document";
@@ -152,8 +152,8 @@ export interface StartedDraft {
  * Starting a reply, a reply-all or a forward: the conversation, then the draft in it.
  *
  * The body is written straight into the draft's document, which is where a forward's quotation goes.
- * A reply starts empty on purpose — quoting the whole message above a two-word answer is a habit mail
- * clients have and nobody asked for; the conversation is on screen directly above the composer.
+ * A reply starts empty: the conversation is on screen directly above the composer, so the quote is
+ * added when it is sent rather than written into the box ({@link quotedTrail}).
  */
 export async function startDraft(
     ctx: ContainerContext,
@@ -187,6 +187,44 @@ export async function startDraft(
         await writeBody(ctx, draft.id, prepared.body);
     }
     return { draft, thread };
+}
+
+/**
+ * What a reply carries under the words somebody typed: the message it answers, quoted in full, with
+ * its own trail inside it — which is the whole conversation, and what every other mail client sends.
+ *
+ * It used to send nothing. A reply started empty because the thread is drawn right above the
+ * composer, and that reasoning held for the person writing and for nobody else: the recipient got
+ * "Yes, Thursday works" with no record of the question, anyone added on Cc got a conversation that
+ * began in the middle, and the Outlook user at the other end — who expects the history under every
+ * answer and replies above it — got a thread that lost its past one reply at a time.
+ *
+ * **Added at the send, not written into the draft.** The composer stays the two lines being written,
+ * with the conversation above it where it already is; "nothing in this one yet" and "throw this away?"
+ * keep reading what was typed; and a draft the agent writes cannot drop or mangle the quote, because
+ * the quote is not in what it edits. The cost is that it cannot be trimmed by hand, which is the trade
+ * Gmail makes too.
+ *
+ * Empty for a forward (its quote is already in the body, because there it *is* the content), for a
+ * new message, and for an answered mail that has gone: a reply is never refused for want of a quote.
+ */
+export async function quotedTrail(ctx: ContainerContext, fields: DraftFields): Promise<string> {
+    if ((fields.mode !== "reply" && fields.mode !== "replyAll") || !fields.answering) {
+        return "";
+    }
+    const message = await ctx.containers.get(fields.answering).catch(() => undefined);
+    if (!message) {
+        return "";
+    }
+    let body = "";
+    try {
+        const handle = await ctx.document(message.id);
+        await handle.ready;
+        body = handle.doc.getText(CONTENT).toString();
+    } catch {
+        // The headers alone still say what this answers, which is most of what a quote is for.
+    }
+    return quote(readMessage(message), message.title || fields.subject, body);
 }
 
 /** The quoted original goes in as text; everything after that is typed into the live document. */

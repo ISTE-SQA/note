@@ -61,6 +61,9 @@ export interface DocumentAst {
     blocks: Block[];
 }
 
+/** An autolink with no scheme that is an address: no `:` or `/` before the `@`, a dot after it. */
+const EMAIL = /^[^\s:/@]+@[^\s@/]+\.[^\s@/]+$/;
+
 /**
  * Nodes that carry markup rather than content. They are dropped wherever inline content is
  * collected; the content between them is what the reader sees.
@@ -326,7 +329,10 @@ function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
         case "Autolink":
         case "URL": {
             const href = decodeEntities(source.slice(node.from, node.to).replace(/^<|>$/g, ""));
-            const safe = safeUrl(href);
+            // `<alice@note.test>` is CommonMark's email autolink, and its destination is `mailto:`.
+            // Taken verbatim it was a relative URL, which a mail client resolves to nothing — every
+            // address in a quoted mail header went out as a link that went nowhere.
+            const safe = safeUrl(EMAIL.test(href) ? `mailto:${href}` : href);
             if (!safe) {
                 return { kind: "text", ...span, value: href };
             }

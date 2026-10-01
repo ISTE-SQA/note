@@ -16,7 +16,7 @@ export interface Draft {
     to: string[];
     cc: string[];
     subject: string;
-    /** Pre-filled body. Empty for a reply; the quoted original for a forward. */
+    /** Pre-filled body. The quoted original for a forward; empty for a reply, which quotes at the send. */
     body: string;
     /** Set for a reply, so the far end threads it. Never set for a forward: it starts a conversation. */
     inReplyTo?: string;

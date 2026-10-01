@@ -156,6 +156,16 @@ describe("inline content", () => {
         expect(inlinesOf(only("see https://x.dev now"))[1]).toMatchObject({ kind: "link", href: "https://x.dev" });
     });
 
+    it("points an address autolink at mailto:, and keeps the address as its text", () => {
+        expect(inlinesOf(only("<alice@note.test>"))[0]).toMatchObject({
+            kind: "link",
+            href: "mailto:alice@note.test",
+            children: [{ kind: "text", value: "alice@note.test" }]
+        });
+        expect(inlinesOf(only("<mailto:alice@note.test>"))[0]).toMatchObject({ href: "mailto:alice@note.test" });
+        expect(inlinesOf(only("<https://bob@x.dev/a>"))[0]).toMatchObject({ href: "https://bob@x.dev/a" });
+    });
+
     it("reads images", () => {
         expect(inlinesOf(only('![alt](a.png "T")'))[0]).toMatchObject({
             kind: "image",

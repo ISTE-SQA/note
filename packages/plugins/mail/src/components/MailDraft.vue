@@ -3,7 +3,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import AddressField, { type AddressSuggestion } from "./AddressField.vue";
 import { addressBook, searchBook, suggestionCount } from "../lib/address-book";
-import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
+import { ancestorOfType, draftConfig, quotedTrail, readDraft } from "../lib/draft";
 import { parseAddresses } from "../lib/compose";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -484,13 +484,19 @@ async function send(): Promise<void> {
             throw new Error("This draft is not inside a mail account");
         }
 
+        // The conversation goes under the reply here, at the send, so the box above stays what was
+        // typed. Inside the export rather than after it, so the text and the html both carry it — and
+        // after a blank line, because a `---` directly under a line of text makes that line a heading.
+        const trail = await quotedTrail(props.ctx, fields.value);
+        const outgoing = trail ? `${markdown.trimEnd()}\n${trail}` : markdown;
+
         // Every embedded container becomes a file on the way out, stored under the draft — which is
         // where it belongs and, more to the point, a container this plugin's service may read: the
         // send handler is given ids and fetches the bytes server-side rather than making this browser
         // upload a forwarded attachment twice (ADR 0010).
         // A table or a picture is written into the body where it stands, which needs no export at all;
         // everything else is exported and attached (ADR 0025).
-        const outbound = await exportEmbeds(props.ctx, markdown, {
+        const outbound = await exportEmbeds(props.ctx, outgoing, {
             storeIn: props.draft.id,
             accepts: ACCEPTS,
             asFiles: true,

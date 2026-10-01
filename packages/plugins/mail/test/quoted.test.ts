@@ -5,6 +5,8 @@
 // string implementation and prove nothing. The cases below are the markup the four clients that send
 // most of the world's mail actually emit.
 
+import { astToHtml, toAst } from "@note/editor-model";
+import { quote } from "../src/lib/compose";
 import { foldQuotedHtml, splitQuoted } from "../src/lib/quoted";
 import { describe, expect, it } from "vitest";
 
@@ -495,5 +497,45 @@ describe("splitQuoted", () => {
         );
         expect(said.trim()).toBe("Works for me.");
         expect(quoted).toContain("On Tue, 3 Jun 2026");
+    });
+});
+
+describe("a reply this plugin sent, read back from Sent", () => {
+    // The shape `quotedTrail` puts under a reply at the send, rendered the way the send renders it.
+    const markdown = [
+        "Thursday works.",
+        quote(
+            {
+                uid: 1,
+                messageId: "<a@note.test>",
+                threadKey: "<a@note.test>",
+                from: "bob@note.test",
+                fromName: "Bob",
+                to: ["alice@note.test"],
+                cc: [],
+                date: "2026-09-30T10:00:00.000Z",
+                seen: true,
+                hasAttachments: false,
+                preview: ""
+            },
+            "Lunch",
+            "Thursday at 12?"
+        )
+    ].join("\n");
+
+    it("folds the header block and the quote, and leaves the answer", () => {
+        const folded = foldQuotedHtml(`<html><body>${astToHtml(toAst(markdown))}</body></html>`);
+        expect(folded.quoted).toBe(true);
+        const body = new DOMParser().parseFromString(folded.html, "text/html").body;
+        const toggle = body.querySelector("[data-note-quote-toggle]");
+        const visible = body.innerHTML.slice(0, body.innerHTML.indexOf(toggle!.outerHTML));
+        expect(visible).toContain("Thursday works.");
+        expect(visible).not.toContain("From:");
+    });
+
+    it("splits the text part the same way", () => {
+        const split = splitQuoted(markdown);
+        expect(split.said.trim()).toBe("Thursday works.");
+        expect(split.quoted).toContain("**From:** Bob");
     });
 });

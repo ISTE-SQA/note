@@ -3,6 +3,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref, type App } from "vue";
+import { findHost } from "../src/lib/host";
 import { shelfFor } from "../src/lib/shelves";
 import LibraryView from "../src/views/LibraryView.vue";
 
@@ -48,6 +49,15 @@ beforeAll(() => {
         unobserve(): void {}
         disconnect(): void {}
     } as unknown as typeof ResizeObserver;
+    // The sort and type menus are reka poppers, which watch their anchor move.
+    globalThis.IntersectionObserver ??= class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+        takeRecords(): [] {
+            return [];
+        }
+    } as unknown as typeof IntersectionObserver;
     // Wide enough to split, so `show` selects rather than refusing.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
         width: 1400,
@@ -71,13 +81,13 @@ afterEach(() => {
 
 const fromBibtex = vi.fn(async () => ({ ids: ["n1", "n2"], skipped: 1 }));
 
-function context(): ContainerContext {
+function context(kept: Record<string, unknown> = {}): ContainerContext {
     const items = Array.from({ length: TOTAL }, (_, index) => source(index + 1));
     return {
         containerId: "library",
         mode: "full",
         permission: ref("edit"),
-        view: { ref: <T>(_key: string, initial: T) => ref(initial) },
+        view: { ref: <T>(key: string, initial: T) => ref(key in kept ? (kept[key] as T) : initial) },
         containers: {
             children: vi.fn(async () => ({ items, nextCursor: null })),
             onChanged: () => () => {}
@@ -96,14 +106,27 @@ async function settle(): Promise<void> {
     }
 }
 
-async function mount(): Promise<ContainerContext> {
-    const ctx = context();
+async function mount(kept: Record<string, unknown> = {}): Promise<ContainerContext> {
+    const ctx = context(kept);
     const host = document.createElement("div");
     document.body.append(host);
     app = createApp(() => h(LibraryView, { ctx }));
     app.mount(host);
     await settle();
     return ctx;
+}
+
+/** Opens the sort menu from the keyboard, as reka's trigger expects in a DOM with no pointer, and picks one. */
+async function chooseSort(label: string): Promise<void> {
+    document
+        .querySelector("[data-testid=library-sort]")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(
+        (element) => element.textContent?.trim() === label
+    );
+    item!.click();
+    await settle();
 }
 
 const drawnRows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>("[data-source]")];
@@ -133,13 +156,9 @@ describe("the library's list", () => {
         viewport().dispatchEvent(new Event("scroll"));
         await nextTick();
         expect(drawnRows()).toHaveLength(200);
-        const byYear = [...document.querySelectorAll<HTMLButtonElement>("[aria-pressed]")].find(
-            (button) => button.textContent?.trim() === "Year"
-        );
-        byYear!.click();
-        await nextTick();
-        await nextTick();
+        await chooseSort("Year");
         expect(drawnRows()).toHaveLength(100);
+        expect(document.querySelector("[data-testid=library-sort]")?.textContent).toContain("Year");
     });
 
     it("draws far enough to show a source revealed from past the window", async () => {
@@ -199,6 +218,44 @@ describe("the library's list", () => {
             .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await nextTick();
         expect(box()).toBeNull();
+    });
+
+    it("narrows the shelf to an author picked in the source beside it, and says so until undone", async () => {
+        const ctx = await mount();
+        expect(shelfFor(ctx)!.show("s0002")).toBe(true);
+        await settle();
+
+        // What the shell mounts the source into; the source's own root is somewhere inside it.
+        const reader = document.querySelector("section[aria-label='Selected source'] > div:last-child")!;
+        const sourceRoot = reader.appendChild(document.createElement("div"));
+        const host = findHost(sourceRoot);
+        expect(host).toBeDefined();
+        // Written the other way round from the record, which says "Writer s0002".
+        host!.showAuthor("s0002, Writer");
+        await settle();
+
+        expect(drawnRows().map((row) => row.dataset.source)).toEqual(["s0002"]);
+        const chip = document.querySelector<HTMLElement>("[data-testid=library-author]")!;
+        expect(chip.textContent).toContain("s0002, Writer");
+        chip.querySelector("button")!.click();
+        await settle();
+        expect(drawnRows()).toHaveLength(100);
+        expect(document.querySelector("[data-testid=library-author]")).toBeNull();
+    });
+
+    it("shows the source it was left on, when it opens with one already chosen", async () => {
+        // A reload, or the shell remounting the view for a phone's layout: the choice is in the view.
+        const ctx = await mount({ selected: "s0003" });
+        expect(ctx.ui.embed).toHaveBeenCalledWith(
+            "s0003",
+            expect.any(HTMLElement),
+            expect.objectContaining({ mode: "full" })
+        );
+    });
+
+    it("answers nobody outside it: a source in a tab finds no library", () => {
+        const loose = document.body.appendChild(document.createElement("div"));
+        expect(findHost(loose)).toBeUndefined();
     });
 
     it("keeps the search bar out of the scroller, so the scrollbar runs beside the rows only", async () => {

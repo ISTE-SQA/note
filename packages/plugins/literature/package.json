@@ -13,6 +13,7 @@
         "@note/protocol": "^1.0.0"
     },
     "devDependencies": {
+        "@lucide/vue": "^1.48.0",
         "@note/editor-document": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/ui": "^1.0.0",

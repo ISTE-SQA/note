@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ImportBox from "../components/ImportBox.vue";
+import SourceReader from "../components/SourceReader.vue";
+import { findHost, type LibraryHost } from "../lib/host";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { carriesFiles, uploadInto } from "../lib/files";
 import {
@@ -9,7 +11,6 @@ import {
     mergeSource,
     readSource,
     sourceConfig,
-    sourceUrl,
     toBibtex,
     type SourceFields
 } from "../lib/model";
@@ -23,24 +24,34 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document/render";
 import { ProseField } from "@note/editor-document/prose";
-import { computed, ref, shallowRef, watch } from "vue";
+import { Check } from "@lucide/vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A source, as a tab (§7.10).
  *
+ * **Read first, edit on request.** A record's fields are typed once — usually by an import — and then
+ * read for years, so the page opens on the paper (`SourceReader`): the title, the authors, the venue,
+ * and every identifier as a link. The form below is behind an Edit button and comes back out with
+ * Done or `Esc`. What is *not* behind it is the comment and the files: those are what we keep adding
+ * to a paper, and putting them behind a mode would make the common thing the awkward one.
+ *
+ * Saving does not change with the mode. Every keystroke in the form is written as it was before, after
+ * a pause; Done writes whatever is still waiting and goes back to reading. There is no Cancel, because
+ * there is nothing held back to cancel.
+ *
  * **The import box leads, and the form follows.** Filling twelve fields by hand is not how a
  * bibliography is made — pasting a DOI is (JabRef's "new entry from ID", which is what §7.10's
- * comparison is really about). So a source that is still empty shows the box and nothing else that
- * matters; one that has been filled keeps it behind a line of text, because by then it is the
- * exception rather than the way in.
+ * comparison is really about). So a source that is still empty opens in the form with the box and
+ * nothing else that matters, and a filled one keeps it behind a line of text.
  *
- * **The BibTeX box stays**, and is an editor rather than a display: everything typed above appears
- * in it and anything pasted into it fills the fields, because there is one model underneath
+ * **The BibTeX box** is an editor in the form and a code block in the reader: everything typed above
+ * appears in it and anything pasted into it fills the fields, because there is one model underneath
  * (`model.ts`) and neither view is the truth.
  *
- * **Files land here.** Dropping PDFs anywhere on this view — or choosing them — attaches them as
- * `file` containers under the source, through the `file.create` capability. This plugin never sees
- * the bytes.
+ * **Files land here**, in either mode. Dropping PDFs anywhere on this view — or choosing them —
+ * attaches them as `file` containers under the source, through the `file.create` capability. This
+ * plugin never sees the bytes.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -51,7 +62,6 @@ const source = ref<SourceFields>(readSource(props.ctx.container.value.config, pr
 const files = shallowRef<Container[]>([]);
 
 const citation = computed(() => formatCitation(source.value, title.value));
-const url = computed(() => sourceUrl(source.value));
 
 /**
  * Whether this source is still a blank one. Not "has no title": a container created from the New…
@@ -60,6 +70,46 @@ const url = computed(() => sourceUrl(source.value));
  */
 const isEmpty = computed(() => Object.keys(source.value.fields).filter((name) => name !== "title").length === 0);
 const showImport = ref(false);
+
+/**
+ * Whether the form is showing. Not kept in the view: a record reopened next week should open on the
+ * paper, not on whatever mode it was left in. A blank one opens in the form, since there is nothing
+ * yet to read.
+ */
+const editingWanted = ref(isEmpty.value);
+const editing = computed(() => canEdit.value && editingWanted.value);
+
+function startEditing(): void {
+    editingWanted.value = true;
+}
+
+function doneEditing(): void {
+    if (pending) {
+        clearTimeout(timer);
+        void write();
+    }
+    editingBibtex.value = false;
+    showImport.value = false;
+    editingWanted.value = false;
+}
+
+/** `Esc` in the form is Done — unless something inside it (a listbox, the import box) took it first. */
+function onFormKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        doneEditing();
+    }
+}
+
+// --- the library around it, if there is one --------------------------------------------------------
+
+const rootEl = useTemplateRef<HTMLElement>("rootEl");
+const host = shallowRef<LibraryHost>();
+onMounted(() => {
+    if (rootEl.value) {
+        host.value = findHost(rootEl.value);
+    }
+});
 
 /** Fields the form has no box for — imported from BibTeX and kept rather than dropped. */
 const otherFields = computed(() =>
@@ -167,6 +217,39 @@ function onDrop(event: DragEvent): void {
     void attach(event.dataTransfer?.files ?? null);
 }
 
+/**
+ * The manifest's "Fetch the PDF" (`service/main.ts`), from the reader's chip: the service works out
+ * where the paper is from the record's own arXiv id or link. The new file arrives through `onChanged`.
+ */
+const fetchingPdf = ref(false);
+
+async function fetchPdf(): Promise<void> {
+    if (fetchingPdf.value || !canEdit.value) {
+        return;
+    }
+    fetchingPdf.value = true;
+    try {
+        const result = (await props.ctx.rpc({
+            containerId: props.ctx.containerId,
+            action: "fetchPdf",
+            permission: "edit"
+        })) as { ok?: boolean; attached?: boolean; message?: string };
+        if (result?.ok) {
+            props.ctx.ui.toast(result.message ?? "The PDF is attached", { kind: "success" });
+            await loadFiles();
+        } else {
+            props.ctx.ui.toast("The PDF could not be fetched", { kind: "warning", description: result?.message });
+        }
+    } catch (error) {
+        props.ctx.ui.toast("The PDF could not be fetched", {
+            kind: "warning",
+            description: error instanceof Error ? error.message : undefined
+        });
+    } finally {
+        fetchingPdf.value = false;
+    }
+}
+
 // --- writing ---------------------------------------------------------------------------------------
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -226,10 +309,15 @@ function setField(name: string, value: string): void {
  */
 async function onImported(imported: SourceFields, importedTitle: string): Promise<void> {
     const merged = mergeSource(source.value, title.value, imported, importedTitle);
+    const wasEmpty = isEmpty.value;
     source.value = merged.source;
     title.value = merged.title;
     showImport.value = false;
     await write();
+    // A blank record that has just been filled is one to read: the lookup is what it says now.
+    if (wasEmpty) {
+        editingWanted.value = false;
+    }
 
     if (merged.kept.length > 0) {
         props.ctx.ui.toast(
@@ -316,105 +404,143 @@ async function applyBibtex(): Promise<void> {
     <!--
         The drop target is the pane, and what scrolls is inside it.
 
-        Those are two different elements now and were one before: a form long enough to scroll is a
-        form whose bottom half you cannot drop a PDF onto if the target scrolls away with it, and the
+        Those are two different elements now and were one before: a page long enough to scroll is a
+        page whose bottom half you cannot drop a PDF onto if the target scrolls away with it, and the
         outline that says "let go here" has to be drawn around the pane rather than around the part
-        of the form that happens to be in view. `scroll-area-fill` is what makes the empty space under
-        the last field still part of the form.
+        of the page that happens to be in view. `scroll-area-fill` is what makes the empty space under
+        the last section still part of the page.
     -->
     <div
+        ref="rootEl"
         class="literature flex h-full min-h-0 flex-col bg-background text-foreground"
         :class="dropping && 'rounded-md outline-1 -outline-offset-1 outline-brand'"
+        :data-editing="editing || undefined"
         @dragover="onDragOver"
         @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <ScrollArea class="scroll-area-fill min-h-0 flex-1">
-            <div class="flex flex-1 flex-col gap-3 p-4">
-                <input
-                    v-model="title"
-                    class="border-0 border-b border-b-transparent bg-transparent py-0.5 text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
-                    type="text"
-                    :readonly="!canEdit"
-                    aria-label="Title"
-                    placeholder="Untitled source"
-                    @input="schedule"
-                />
+            <div class="flex w-full max-w-[52rem] flex-1 flex-col gap-5 px-5 pt-5 pb-10">
+                <!-- What the files and the comment are drawn between, in both modes. -->
+                <template v-if="!editing">
+                    <SourceReader
+                        :ctx="ctx"
+                        :source="source"
+                        :title="title"
+                        :files="files"
+                        :host="host"
+                        :fetching-pdf="fetchingPdf"
+                        @edit="startEditing"
+                        @fetch-pdf="fetchPdf"
+                    >
+                        <section v-if="files.length > 0 || canEdit">
+                            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">
+                                Files
+                            </h2>
+                            <ul v-if="files.length > 0" class="m-0 flex list-none flex-wrap gap-1.5 p-0">
+                                <li v-for="file in files" :key="file.id">
+                                    <button
+                                        class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                                        type="button"
+                                        @click="ctx.ui.open(file.id)"
+                                    >
+                                        {{ file.title }}
+                                    </button>
+                                </li>
+                            </ul>
+                            <p v-if="canEdit" class="mt-1.5 mb-0 flex items-center gap-2">
+                                <Button as="label" variant="outline" size="sm" class="cursor-pointer">
+                                    {{ uploading ? "Uploading…" : "Add files" }}
+                                    <input
+                                        type="file"
+                                        multiple
+                                        hidden
+                                        @change="attach(($event.target as HTMLInputElement).files)"
+                                    />
+                                </Button>
+                                <span class="text-[0.75rem] text-muted-foreground select-none"
+                                    >or drop them anywhere on this page</span
+                                >
+                            </p>
+                        </section>
 
-                <!-- Empty: the way in. Filled: one line, out of the way of the thing you came to read. -->
-                <ImportBox
-                    v-if="canEdit && (isEmpty || showImport)"
-                    :ctx="ctx"
-                    :dense="!isEmpty"
-                    :closable="!isEmpty"
-                    @applied="onImported"
-                    @close="showImport = false"
-                />
-                <button
-                    v-else-if="canEdit"
-                    class="cursor-pointer self-start border-0 bg-transparent p-0 text-[0.75rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                    type="button"
-                    @click="showImport = true"
-                >
-                    Fill in from a DOI, arXiv id, ISBN or link…
-                </button>
-
-                <p v-if="!isEmpty" class="text-[0.9375rem]/[1.5]">{{ citation }}</p>
-                <a
-                    v-if="url"
-                    class="text-[0.8125rem] text-primary [overflow-wrap:anywhere]"
-                    :href="url"
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    >{{ url }}</a
-                >
-
-                <section class="[&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-1.5 [&_ul]:p-0">
-                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">Files</h2>
-                    <ul v-if="files.length > 0">
-                        <li v-for="file in files" :key="file.id">
-                            <button
-                                class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
-                                type="button"
-                                @click="ctx.ui.open(file.id)"
-                            >
-                                {{ file.title }}
-                            </button>
-                        </li>
-                    </ul>
-                    <p v-if="canEdit" class="mt-1.5 flex items-center gap-2">
-                        <Button as="label" variant="outline" size="sm" class="cursor-pointer">
-                            {{ uploading ? "Uploading…" : "Add files" }}
-                            <input
-                                type="file"
-                                multiple
-                                hidden
-                                @change="attach(($event.target as HTMLInputElement).files)"
+                        <!-- What you actually came here to write: the reading notes, the argument with the
+                             paper, the figure worth stealing. A page of its own (ADR 0021), so it can hold
+                             an embed — and editable while reading, because it is ours and not the paper's. -->
+                        <section class="flex flex-col">
+                            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">
+                                Comment
+                            </h2>
+                            <ProseField
+                                :ctx="ctx"
+                                title="Comment"
+                                :known-id="source.commentId ?? undefined"
+                                :editable="canEdit"
+                                add-label="Write a comment"
+                                @created="rememberComment"
+                                @removed="rememberComment(null)"
                             />
-                        </Button>
-                        <span class="text-[0.75rem] text-muted-foreground select-none"
-                            >or drop them anywhere on this page</span
-                        >
-                    </p>
-                    <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground select-none">
-                        No files.
-                    </p>
-                </section>
+                        </section>
+                    </SourceReader>
+                </template>
 
-                <details
-                    class="max-w-[52rem] [&>summary]:mb-2 [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground"
-                    :open="!isEmpty"
-                >
-                    <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Fields</summary>
-                    <div class="grid max-w-[52rem] grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2.5">
-                        <!--
-                    Not a `<label>`: the control below is a button and a portalled listbox, not a
-                    native `<select>`, so wrapping it would put a label around a trigger that already
-                    labels itself. `SelectTrigger` carries the association instead.
+                <!--
+                    The form. Its own bar says which mode this is and how to leave it — the reader's
+                    Edit button is where Done sits, so the way out is where the way in was.
                 -->
+                <div v-else class="flex flex-col gap-4" data-slot="source-form" @keydown="onFormKeydown">
+                    <div class="flex items-center gap-3">
+                        <input
+                            v-model="title"
+                            class="min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-[1.25rem] font-semibold text-foreground focus:border-ring focus:outline-none"
+                            type="text"
+                            aria-label="Title"
+                            placeholder="Untitled source"
+                            @input="schedule"
+                        />
+                        <Button
+                            v-if="!isEmpty"
+                            size="sm"
+                            type="button"
+                            class="flex-none"
+                            data-tip="Back to reading (Esc). Changes are saved as you type."
+                            data-testid="source-done"
+                            @click="doneEditing"
+                        >
+                            <Check class="size-3.5" aria-hidden="true" />
+                            Done
+                        </Button>
+                    </div>
+
+                    <!-- Empty: the way in. Filled: one line, out of the way of the fields. -->
+                    <ImportBox
+                        v-if="isEmpty || showImport"
+                        :ctx="ctx"
+                        :dense="!isEmpty"
+                        :closable="!isEmpty"
+                        @applied="onImported"
+                        @close="showImport = false"
+                    />
+                    <button
+                        v-else
+                        class="cursor-pointer self-start border-0 bg-transparent p-0 text-[0.75rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                        type="button"
+                        @click="showImport = true"
+                    >
+                        Fill in from a DOI, arXiv id, ISBN or link…
+                    </button>
+
+                    <p v-if="!isEmpty" class="m-0 text-[0.875rem]/[1.5] text-muted-foreground">{{ citation }}</p>
+
+                    <div class="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2.5">
+                        <!--
+                            Not a `<label>`: the control below is a button and a portalled listbox, not a
+                            native `<select>`, so wrapping it would put a label around a trigger that
+                            already labels itself. `SelectTrigger` carries the association instead.
+                        -->
                         <Field>
                             <FieldLabel id="literature-type-label">Type</FieldLabel>
-                            <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
+                            <Select v-model="source.entryType" @update:model-value="schedule">
                                 <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
                                     <SelectValue />
                                 </SelectTrigger>
@@ -431,7 +557,6 @@ async function applyBibtex(): Promise<void> {
                                 id="literature-citation-key"
                                 v-model="source.citationKey"
                                 type="text"
-                                :readonly="!canEdit"
                                 @input="schedule"
                             />
                         </Field>
@@ -444,8 +569,7 @@ async function applyBibtex(): Promise<void> {
                                 :id="`literature-${name}`"
                                 class="resize-y"
                                 :model-value="source.fields[name] ?? ''"
-                                rows="4"
-                                :readonly="!canEdit"
+                                rows="6"
                                 @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
                             />
                             <Input
@@ -453,7 +577,6 @@ async function applyBibtex(): Promise<void> {
                                 :id="`literature-${name}`"
                                 :model-value="source.fields[name] ?? ''"
                                 type="text"
-                                :readonly="!canEdit"
                                 @input="setField(name, ($event.target as HTMLInputElement).value)"
                             />
                         </Field>
@@ -464,56 +587,40 @@ async function applyBibtex(): Promise<void> {
                                 :id="`literature-${name}`"
                                 :model-value="source.fields[name] ?? ''"
                                 type="text"
-                                :readonly="!canEdit"
                                 @input="setField(name, ($event.target as HTMLInputElement).value)"
                             />
                         </Field>
                     </div>
-                </details>
 
-                <!-- What you actually came here to write: the reading notes, the argument with the paper,
-             the figure worth stealing. A page of its own (ADR 0021), so it can hold an embed. -->
-                <section class="flex max-w-[52rem] flex-col">
-                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">Comment</h2>
-                    <ProseField
-                        :ctx="ctx"
-                        title="Comment"
-                        :known-id="source.commentId ?? undefined"
-                        :editable="canEdit"
-                        add-label="Write a comment"
-                        @created="rememberComment"
-                        @removed="rememberComment(null)"
-                    />
-                </section>
-
-                <details
-                    class="max-w-[52rem] [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground [&_textarea]:w-full [&_textarea]:max-w-[52rem] [&_textarea]:font-mono [&_textarea]:text-xs"
-                >
-                    <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">BibTeX</summary>
                     <!-- A rendering of the fields above, not a second place to keep them: copied far more
-                 often than it is edited, so it is a code block first and a text box on request. -->
-                    <template v-if="!editingBibtex">
-                        <MarkdownView class="max-w-[52rem] text-[0.8125rem] [&_pre]:w-full" :source="bibtexBlock" />
-                        <div v-if="canEdit" class="mt-1.5 flex gap-1.5">
-                            <Button variant="outline" size="sm" type="button" @click="editBibtex">Edit</Button>
-                        </div>
-                    </template>
-                    <template v-else>
-                        <Textarea
-                            v-model="draft"
-                            class="resize-y font-mono"
-                            rows="10"
-                            spellcheck="false"
-                            aria-label="BibTeX"
-                        />
-                        <div class="mt-1.5 flex gap-1.5">
-                            <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
-                            <Button variant="outline" size="sm" type="button" @click="editingBibtex = false"
-                                >Cancel</Button
-                            >
-                        </div>
-                    </template>
-                </details>
+                         often than it is edited, so it is a code block first and a text box on request. -->
+                    <section class="flex flex-col [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+                        <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">BibTeX</h2>
+                        <template v-if="!editingBibtex">
+                            <MarkdownView class="text-[0.8125rem] [&_pre]:w-full" :source="bibtexBlock" />
+                            <div class="mt-1.5 flex gap-1.5">
+                                <Button variant="outline" size="sm" type="button" @click="editBibtex"
+                                    >Edit the BibTeX</Button
+                                >
+                            </div>
+                        </template>
+                        <template v-else>
+                            <Textarea
+                                v-model="draft"
+                                class="resize-y font-mono"
+                                rows="10"
+                                spellcheck="false"
+                                aria-label="BibTeX"
+                            />
+                            <div class="mt-1.5 flex gap-1.5">
+                                <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
+                                <Button variant="outline" size="sm" type="button" @click="editingBibtex = false"
+                                    >Cancel</Button
+                                >
+                            </div>
+                        </template>
+                    </section>
+                </div>
             </div>
         </ScrollArea>
     </div>

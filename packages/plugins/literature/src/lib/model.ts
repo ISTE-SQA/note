@@ -62,6 +62,24 @@ export const entryTypes = [
     "misc"
 ] as const;
 
+const entryLabels: Record<string, string> = {
+    article: "Journal article",
+    book: "Book",
+    inbook: "Book chapter",
+    incollection: "Chapter in a collection",
+    inproceedings: "Conference paper",
+    conference: "Conference paper",
+    mastersthesis: "Master's thesis",
+    phdthesis: "PhD thesis",
+    techreport: "Technical report",
+    unpublished: "Unpublished"
+};
+
+/** What an entry type is called by somebody who does not write BibTeX. `misc` says nothing, so it is "". */
+export function entryLabel(entryType: string): string {
+    return entryLabels[entryType.toLowerCase()] ?? "";
+}
+
 export function readSource(config: unknown, title = ""): SourceFields {
     const raw = (config ?? {}) as Record<string, unknown>;
     const fields: Record<string, string> = {};
@@ -235,10 +253,7 @@ export function toBibtex(source: SourceFields, title: string): string {
  * which is why it is here with tests rather than inline in a component.
  */
 export function formatAuthors(author: string): string {
-    const people = author
-        .split(/\s+and\s+/i)
-        .map((name) => name.trim())
-        .filter(Boolean);
+    const people = splitAuthors(author);
     if (people.length === 0) {
         return "";
     }
@@ -248,6 +263,60 @@ export function formatAuthors(author: string): string {
         return shown[0] + rest;
     }
     return `${shown.slice(0, -1).join(", ")} & ${shown[shown.length - 1]}${rest}`;
+}
+
+/** One author string's people, in order, as they were written. */
+function splitAuthors(author: string): string[] {
+    return author
+        .split(/\s+and\s+/i)
+        .map((name) => name.trim())
+        .filter(Boolean);
+}
+
+function nameParts(name: string): { surname: string; given: string } {
+    if (name.includes(",")) {
+        const [surname = "", ...rest] = name.split(",").map((part) => part.trim());
+        return { surname, given: rest.join(" ").trim() };
+    }
+    const words = name.split(/\s+/);
+    return { surname: words.pop() ?? name, given: words.join(" ") };
+}
+
+/**
+ * Every author, in full and the way they are read aloud — "Richard S. Sutton", not "Sutton, R." —
+ * for the read view's byline, where there is room for the whole list and nobody is counting
+ * characters. BibTeX's `others` ("… and others") is the citation's own "et al." and is kept as such.
+ */
+export function authorNames(author: string): string[] {
+    return splitAuthors(author).map((name) => {
+        if (name.toLowerCase() === "others") {
+            return "et al.";
+        }
+        const { surname, given } = nameParts(name);
+        return given ? `${given} ${surname}` : surname;
+    });
+}
+
+/**
+ * Who a name is, for telling whether two records share an author: the surname and the first initial,
+ * folded. A shelf imported from three publishers has "He, Kaiming", "Kaiming He" and "K. He" for one
+ * person, and all three must find each other.
+ */
+export function authorKey(name: string): string {
+    const { surname, given } = nameParts(name.trim());
+    const fold = (text: string): string =>
+        text
+            .normalize("NFD")
+            .replace(/\p{M}/gu, "")
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}]/gu, "");
+    return `${fold(surname)}|${fold(given).slice(0, 1)}`;
+}
+
+/** Whether `name` is one of the record's authors, by {@link authorKey}. */
+export function hasAuthor(author: string, name: string): boolean {
+    const wanted = authorKey(name);
+    return splitAuthors(author).some((person) => authorKey(person) === wanted);
 }
 
 function shortName(name: string): string {

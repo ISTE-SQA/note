@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import ImportBox from "../components/ImportBox.vue";
 import { describeRow, matches, sortRows, typeFacets, type LibraryRow, type SortKey } from "../lib/library";
-import { toBibtex } from "../lib/model";
+import { entryLabel, hasAuthor, toBibtex } from "../lib/model";
+import { provideHost } from "../lib/host";
 import { Button } from "@note/ui/button";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuLabel,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
+    DropdownMenuTrigger
+} from "@note/ui/dropdown-menu";
+import { ArrowDownUp, ArrowLeft, ChevronDown, ExternalLink, Plus, X } from "@lucide/vue";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { everyChild } from "@note/plugin-api";
@@ -45,6 +55,8 @@ const copying = ref(false);
 const query = props.ctx.view.ref("query", "");
 const sort = props.ctx.view.ref<SortKey>("sort", "author");
 const onlyType = props.ctx.view.ref<string | undefined>("onlyType", undefined);
+/** One author's papers, chosen from a source's byline (`lib/host.ts`). Matched by `hasAuthor`, not by text. */
+const onlyAuthor = props.ctx.view.ref<string | undefined>("onlyAuthor", undefined);
 const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
 const listWidth = props.ctx.view.ref("listWidth", 460);
 /** Whether the import box is showing. In the view, so it survives a pane being split or restored. */
@@ -56,7 +68,10 @@ const rows = computed<LibraryRow[]>(() => sources.value.map(describeRow));
 const facets = computed(() => typeFacets(rows.value));
 const shown = computed(() => {
     const filtered = rows.value.filter(
-        (row) => (!onlyType.value || (row.source.entryType || "misc") === onlyType.value) && matches(row, query.value)
+        (row) =>
+            (!onlyType.value || (row.source.entryType || "misc") === onlyType.value) &&
+            (!onlyAuthor.value || hasAuthor(row.source.fields.author ?? "", onlyAuthor.value)) &&
+            matches(row, query.value)
     );
     return sortRows(filtered, sort.value);
 });
@@ -75,7 +90,7 @@ const drawn = computed(() => shown.value.slice(0, rendered.value));
 const growWithin = 800;
 
 // A different filter or order is a different list, and it starts at its top.
-watch([query, onlyType, sort], () => {
+watch([query, onlyType, onlyAuthor, sort], () => {
     rendered.value = windowStep;
     // Put there too: left scrolled down, the clamp to the shorter list fires a scroll near its end and
     // the window grows straight back (the same trap `MailList` names).
@@ -111,6 +126,14 @@ const sorts: { key: SortKey; label: string }[] = [
     { key: "title", label: "Title" },
     { key: "added", label: "Added" }
 ];
+const sortLabel = computed(() => sorts.find((option) => option.key === sort.value)?.label ?? "Author");
+
+/** The type menu's model: reka's radio group wants a string, and "" is "every type". */
+const typeChoice = computed({
+    get: () => onlyType.value ?? "",
+    set: (value: string) => (onlyType.value = value || undefined)
+});
+const typeName = (type: string): string => entryLabel(type) || type;
 
 async function load(): Promise<void> {
     failure.value = "";
@@ -287,6 +310,7 @@ onBeforeUnmount(
             if (!shown.value.some((row) => row.container.id === sourceId)) {
                 query.value = "";
                 onlyType.value = undefined;
+                onlyAuthor.value = undefined;
             }
             selected.value = sourceId;
             void (async () => {
@@ -341,7 +365,10 @@ async function mountReader(containerId: string | undefined): Promise<void> {
     }
 }
 
-watch(reading, (containerId) => void mountReader(containerId));
+// `immediate`: the selection is kept in the view, so a library that opens with one — reloaded, or
+// remounted by the shell for a phone's layout — has a source to show before anything changes, and
+// without it the reading pane came up as an empty box under the source's name.
+watch(reading, (containerId) => void mountReader(containerId), { immediate: true });
 
 onBeforeUnmount(() => {
     readerGeneration += 1;
@@ -388,6 +415,21 @@ function nudge(by: number): void {
 onMounted(() => {
     void load();
 
+    // The source in the reading pane asks whether it is in a library; this is the answer. A name in
+    // its byline narrows the shelf — and on one column, where the source covers the list, uncovers it.
+    if (paneEl.value) {
+        props.ctx.onDispose(
+            provideHost(paneEl.value, {
+                showAuthor(name) {
+                    onlyAuthor.value = name;
+                    if (stacked.value) {
+                        closeReader();
+                    }
+                }
+            })
+        );
+    }
+
     const stop = props.ctx.containers.onChanged((event) => {
         // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
         if (event.change === "content") {
@@ -410,13 +452,6 @@ onMounted(() => {
     }
     props.ctx.onDispose(() => observer.disconnect());
 });
-
-/**
- * One control for both rows. Sorting and filtering are different questions, but they are asked the
- * same way — a word you press — and giving them two appearances would say they are not.
- */
-const chip =
-    "inline-flex cursor-pointer items-center gap-[0.3rem] rounded-full border border-transparent bg-none px-2 py-[0.15rem] text-[0.8125rem] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring data-[selected]:border-border data-[selected]:bg-accent data-[selected]:font-semibold data-[selected]:text-foreground";
 </script>
 
 <template>
@@ -455,48 +490,126 @@ const chip =
                 Outside the scroller. It filters the list under it, so it has to be reachable from
                 wherever in that list somebody has got to.
             -->
-            <header class="flex flex-none items-center gap-2 bg-background px-5 pt-4 pb-2" data-slot="library-bar">
-                <Input
-                    v-model="query"
-                    class="h-8 min-w-0 flex-1"
-                    type="search"
-                    placeholder="Search this library"
-                    aria-label="Search this library"
-                />
-                <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums select-none">
-                    {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
-                </span>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    type="button"
-                    :disabled="copying || shown.length === 0"
-                    data-tip="Copy every entry shown as one .bib file"
-                    @click="copyBibtex"
-                >
-                    BibTeX
-                </Button>
-                <Button
-                    v-if="canEdit"
-                    size="sm"
-                    type="button"
-                    class="data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
-                    :data-selected="adding || undefined"
-                    :aria-expanded="adding"
-                    data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
-                    @click="toggleAdding()"
-                >
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            d="M12 5v14M5 12h14"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                    Add
-                </Button>
+            <!--
+                Two lines: what you type, then how the list is cut. Sorting and the type filter used to be
+                two rows of chips under the bar, which is four words and up to ten types permanently
+                spent on a question asked once a session; a menu each keeps the answer on show and the
+                choices one press away.
+            -->
+            <header class="flex flex-none flex-col gap-1.5 bg-background px-5 pt-4 pb-2" data-slot="library-bar">
+                <div class="flex items-center gap-2">
+                    <Input
+                        v-model="query"
+                        class="h-8 min-w-0 flex-1"
+                        type="search"
+                        placeholder="Search this library"
+                        aria-label="Search this library"
+                    />
+                    <Button
+                        v-if="canEdit"
+                        size="sm"
+                        type="button"
+                        class="data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
+                        :data-selected="adding || undefined"
+                        :aria-expanded="adding"
+                        data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
+                        @click="toggleAdding()"
+                    >
+                        <Plus class="size-3.5" aria-hidden="true" />
+                        Add
+                    </Button>
+                </div>
+                <div class="flex min-w-0 flex-wrap items-center gap-1 text-[0.8125rem]">
+                    <span class="mr-1 whitespace-nowrap text-muted-foreground tabular-nums select-none">
+                        <template v-if="shown.length !== rows.length">{{ shown.length }} of </template>{{ rows.length }}
+                        {{ rows.length === 1 ? "source" : "sources" }}
+                    </span>
+
+                    <DropdownMenu>
+                        <DropdownMenuTrigger as-child>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                class="h-7 gap-1 px-2 text-[0.8125rem] font-normal"
+                                aria-label="Sort by"
+                                data-testid="library-sort"
+                            >
+                                <ArrowDownUp class="size-3.5 text-muted-foreground" aria-hidden="true" />
+                                {{ sortLabel }}
+                                <ChevronDown class="size-3 text-muted-foreground" aria-hidden="true" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" class="w-40">
+                            <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                            <DropdownMenuRadioGroup v-model="sort">
+                                <DropdownMenuRadioItem v-for="option in sorts" :key="option.key" :value="option.key">
+                                    {{ option.label }}
+                                </DropdownMenuRadioItem>
+                            </DropdownMenuRadioGroup>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <!-- The one useful cut of a bibliography, with its counts, so the shelf says what is on it. -->
+                    <DropdownMenu v-if="facets.length > 1">
+                        <DropdownMenuTrigger as-child>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                class="h-7 gap-1 px-2 text-[0.8125rem] font-normal data-[selected]:bg-accent data-[selected]:font-semibold"
+                                :data-selected="onlyType || undefined"
+                                aria-label="Filter by entry type"
+                                data-testid="library-type"
+                            >
+                                {{ onlyType ? typeName(onlyType) : "All types" }}
+                                <ChevronDown class="size-3 text-muted-foreground" aria-hidden="true" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" class="w-56">
+                            <DropdownMenuRadioGroup v-model="typeChoice">
+                                <DropdownMenuRadioItem value="">
+                                    All types
+                                    <span class="ml-auto text-muted-foreground tabular-nums">{{ rows.length }}</span>
+                                </DropdownMenuRadioItem>
+                                <DropdownMenuRadioItem v-for="facet in facets" :key="facet.type" :value="facet.type">
+                                    {{ typeName(facet.type) }}
+                                    <span class="ml-auto text-muted-foreground tabular-nums">{{ facet.count }}</span>
+                                </DropdownMenuRadioItem>
+                            </DropdownMenuRadioGroup>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <!-- Set from a source's byline; says what is hiding the rest of the shelf, and undoes it. -->
+                    <span
+                        v-if="onlyAuthor"
+                        class="inline-flex h-7 min-w-0 items-center gap-1 rounded-md bg-accent pr-0.5 pl-2 text-accent-foreground"
+                        data-testid="library-author"
+                    >
+                        <span class="truncate">by {{ onlyAuthor }}</span>
+                        <button
+                            class="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-muted-foreground hover:text-foreground"
+                            type="button"
+                            :aria-label="`Show every author, not only ${onlyAuthor}`"
+                            data-tip="Show every author"
+                            @click="onlyAuthor = undefined"
+                        >
+                            <X class="size-3.5" aria-hidden="true" />
+                        </button>
+                    </span>
+
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        class="ml-auto h-7 px-2 text-[0.8125rem] font-normal"
+                        :disabled="copying || shown.length === 0"
+                        data-tip="Copy every entry shown as one .bib file"
+                        @click="copyBibtex"
+                    >
+                        Copy BibTeX
+                    </Button>
+                </div>
             </header>
 
             <ScrollArea class="library-scroller min-h-0 flex-1" @scroll.capture="onScroll">
@@ -513,57 +626,6 @@ const chip =
                         @created="created"
                         @close="toggleAdding(false)"
                     />
-
-                    <!--
-                Two rows of controls and no more. Sorting is four words rather than a select, because a
-                select hides three of the four answers behind a click and there is room for all of them;
-                the type facets are the one useful cut of a bibliography and carry their own counts, so
-                the shelf says what is on it before anything is filtered.
-            -->
-                    <div class="flex flex-none flex-col gap-1.5">
-                        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Sort by">
-                            <span class="mr-0.5 text-muted-foreground select-none">Sort</span>
-                            <button
-                                v-for="option in sorts"
-                                :key="option.key"
-                                :class="chip"
-                                type="button"
-                                :data-selected="sort === option.key || undefined"
-                                :aria-pressed="sort === option.key"
-                                @click="sort = option.key"
-                            >
-                                {{ option.label }}
-                            </button>
-                        </div>
-                        <div
-                            v-if="facets.length > 1"
-                            class="flex flex-wrap items-center gap-1"
-                            role="group"
-                            aria-label="Filter by entry type"
-                        >
-                            <button
-                                :class="chip"
-                                type="button"
-                                :data-selected="!onlyType || undefined"
-                                :aria-pressed="!onlyType"
-                                @click="onlyType = undefined"
-                            >
-                                All
-                            </button>
-                            <button
-                                v-for="facet in facets"
-                                :key="facet.type"
-                                :class="chip"
-                                type="button"
-                                :data-selected="onlyType === facet.type || undefined"
-                                :aria-pressed="onlyType === facet.type"
-                                @click="onlyType = onlyType === facet.type ? undefined : facet.type"
-                            >
-                                {{ facet.type }}
-                                <span class="font-normal text-muted-foreground tabular-nums">{{ facet.count }}</span>
-                            </button>
-                        </div>
-                    </div>
 
                     <p v-if="failure" class="mx-[0.6rem] my-2 text-destructive">{{ failure }}</p>
                     <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground select-none">Loading…</p>
@@ -595,25 +657,24 @@ const chip =
                                 :aria-current="row.container.id === reading ? 'true' : undefined"
                                 @click="open(row)"
                             >
-                                <span class="flex items-baseline gap-2">
-                                    <span class="min-w-0 flex-1 truncate font-semibold">{{
-                                        row.authors || "Unattributed"
-                                    }}</span>
+                                <!-- Title first: a shelf is scanned for the paper, and the authors say whose. -->
+                                <span class="line-clamp-2 font-semibold">{{ row.title || "Untitled source" }}</span>
+                                <span class="flex items-baseline gap-2 text-[0.8125rem]">
+                                    <span class="min-w-0 flex-1 truncate">{{ row.authors || "Unattributed" }}</span>
                                     <span v-if="row.year" class="flex-none text-muted-foreground tabular-nums">{{
                                         row.year
                                     }}</span>
                                 </span>
-                                <span class="line-clamp-2">{{ row.title || "Untitled source" }}</span>
                                 <span
-                                    class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.8125rem] text-muted-foreground [&>:first-child]:before:m-0 [&>:first-child]:before:content-none"
+                                    class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem] text-muted-foreground [&>:first-child]:before:m-0 [&>:first-child]:before:content-none"
                                 >
-                                    <span v-if="row.venue" class="truncate">{{ row.venue }}</span>
-                                    <span class="before:mr-[0.4rem] before:content-['·']">{{
-                                        row.source.entryType || "misc"
+                                    <span v-if="row.venue" class="truncate italic">{{ row.venue }}</span>
+                                    <span class="whitespace-nowrap before:mr-[0.4rem] before:content-['·']">{{
+                                        typeName(row.source.entryType || "misc")
                                     }}</span>
                                     <span
                                         v-if="row.source.citationKey"
-                                        class="font-mono whitespace-nowrap before:mr-[0.4rem] before:content-['·']"
+                                        class="truncate font-mono before:mr-[0.4rem] before:content-['·']"
                                         >{{ row.source.citationKey }}</span
                                     >
                                 </span>
@@ -647,14 +708,14 @@ const chip =
             aria-label="Selected source"
         >
             <!--
-                The source's name, beside the way back and the way out — what the strip is about, as
-                the mail reader's subject is. The view below still opens with the title as an editable
-                field, because that is how a record is renamed; this is the label, one line and quiet,
-                and it follows a rename.
+                The way back and the way out. The source's name is here only on one column, where the
+                list it was chosen from is covered and this is the one line saying what replaced it;
+                beside the list, the source's own page opens on its title, and a second copy of it one
+                line above was the title twice.
             -->
             <header
-                class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2"
-                :class="stacked ? 'pl-1' : 'pl-[0.9rem]'"
+                class="flex flex-none items-center gap-1 py-1 pr-2"
+                :class="stacked ? 'border-b border-border pl-1' : 'justify-end pl-2'"
             >
                 <!-- In one column the way out is back to the list, and it sits where back always does. -->
                 <Button
@@ -668,18 +729,10 @@ const chip =
                     data-testid="library-reader-back"
                     @click="closeReader"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="m12 19-7-7 7-7M19 12H5"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <ArrowLeft class="size-4" aria-hidden="true" />
                 </Button>
                 <span
+                    v-if="stacked"
                     class="min-w-0 flex-1 truncate font-semibold"
                     :data-tip="readingTitle"
                     data-testid="library-reader-title"
@@ -694,16 +747,7 @@ const chip =
                     data-tip="Open in a tab"
                     @click="ctx.ui.open(reading!)"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <ExternalLink class="size-4" aria-hidden="true" />
                 </Button>
                 <Button
                     v-if="!stacked"
@@ -715,15 +759,7 @@ const chip =
                     data-tip="Close"
                     @click="closeReader"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M18 6 6 18M6 6l12 12"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
+                    <X class="size-4" aria-hidden="true" />
                 </Button>
             </header>
             <div ref="readerEl" class="min-h-0 flex-1 overflow-hidden"></div>

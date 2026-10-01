@@ -181,35 +181,62 @@ export class CrdtService {
         peer: string | undefined
     ): Promise<AppliedUpdate> {
         const entry = await this.entry(containerId, kind);
-        return this.withLock(entry, async () => {
-            entry.doc.import(payload);
-            entry.view = undefined;
+        return this.withLock(entry, () => this.append(entry, payload, peer));
+    }
 
-            const [row] = await this.db
-                .insert(crdtUpdates)
-                .values({
-                    containerId,
-                    docKind: kind,
-                    peer: peer ?? null,
-                    payload
-                })
-                .returning({ seq: crdtUpdates.seq });
+    /**
+     * The first update of a document that has none — a container's content, written by the create
+     * that made it a moment ago (ADR 0223).
+     *
+     * {@link applyUpdate} would load the document first, which is two queries — the snapshot and the
+     * log — that cannot find anything for a container whose row was inserted in this request, and
+     * thirteen pasted tables paid for twenty-six of them. Nothing can have written the document in
+     * between, because nobody has been told the container exists. A document this process already
+     * holds is not new, whatever the caller thinks, and goes the ordinary way.
+     */
+    async begin(
+        containerId: string,
+        kind: DocKind,
+        payload: Uint8Array,
+        peer: string | undefined
+    ): Promise<AppliedUpdate> {
+        if (this.entries.has(key(containerId, kind))) {
+            return this.applyUpdate(containerId, kind, payload, peer);
+        }
+        const entry = this.blank(containerId, kind);
+        this.entries.set(key(containerId, kind), entry);
+        return this.withLock(entry, () => this.append(entry, payload, peer));
+    }
 
-            entry.throughSeq = row!.seq;
-            entry.updatesSinceSnapshot += 1;
-            entry.firstUnsnapshottedAt ??= Date.now();
-            entry.lastAccess = Date.now();
+    /** Applies and persists one update, inside the entry's lock — {@link applyUpdate} and {@link begin}. */
+    private async append(entry: Entry, payload: Uint8Array, peer: string | undefined): Promise<AppliedUpdate> {
+        entry.doc.import(payload);
+        entry.view = undefined;
 
-            if (this.shouldSnapshot(entry)) {
-                // Deliberately not awaited: the caller is on the hot path of a keystroke.
-                void this.writeSnapshot(entry).catch((error: unknown) => {
-                    this.log.error({ err: error, containerId }, "snapshot failed");
-                });
-            }
-            this.scheduleSettle(entry);
+        const [row] = await this.db
+            .insert(crdtUpdates)
+            .values({
+                containerId: entry.containerId,
+                docKind: entry.kind,
+                peer: peer ?? null,
+                payload
+            })
+            .returning({ seq: crdtUpdates.seq });
 
-            return { seq: row!.seq, payload };
-        });
+        entry.throughSeq = row!.seq;
+        entry.updatesSinceSnapshot += 1;
+        entry.firstUnsnapshottedAt ??= Date.now();
+        entry.lastAccess = Date.now();
+
+        if (this.shouldSnapshot(entry)) {
+            // Deliberately not awaited: the caller is on the hot path of a keystroke.
+            void this.writeSnapshot(entry).catch((error: unknown) => {
+                this.log.error({ err: error, containerId: entry.containerId }, "snapshot failed");
+            });
+        }
+        this.scheduleSettle(entry);
+
+        return { seq: row!.seq, payload };
     }
 
     /**
@@ -343,14 +370,9 @@ export class CrdtService {
 
     // --- internals ---------------------------------------------------------------------------------
 
-    private async entry(containerId: string, kind: DocKind): Promise<Entry> {
-        const existing = this.entries.get(key(containerId, kind));
-        if (existing) {
-            existing.lastAccess = Date.now();
-            return existing;
-        }
-
-        const entry: Entry = {
+    /** An empty document's entry, not yet registered. */
+    private blank(containerId: string, kind: DocKind): Entry {
+        return {
             doc: new LoroDoc(),
             containerId,
             kind,
@@ -363,6 +385,16 @@ export class CrdtService {
             settling: Promise.resolve(),
             view: undefined
         };
+    }
+
+    private async entry(containerId: string, kind: DocKind): Promise<Entry> {
+        const existing = this.entries.get(key(containerId, kind));
+        if (existing) {
+            existing.lastAccess = Date.now();
+            return existing;
+        }
+
+        const entry = this.blank(containerId, kind);
         // Registered before loading so two concurrent callers share one load rather than racing.
         this.entries.set(key(containerId, kind), entry);
 

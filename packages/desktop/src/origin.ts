@@ -7,6 +7,7 @@ import { connectVerified } from "./tls/verify.js";
 import {
     acceptsEncodingHeader,
     childrenQuerySchema,
+    decodeBase64,
     idSchema,
     isContentHashed,
     launchReads,
@@ -1830,7 +1831,8 @@ export class LocalOrigin {
                 type,
                 parentId,
                 title: typeof parsed.title === "string" ? parsed.title : "",
-                icon: typeof parsed.icon === "string" ? parsed.icon : null
+                icon: typeof parsed.icon === "string" ? parsed.icon : null,
+                crdt: typeof parsed.crdt === "string" ? decodeBase64(parsed.crdt) : undefined
             });
             this.answerJson(response, 200, made);
             return true;

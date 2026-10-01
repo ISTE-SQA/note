@@ -163,8 +163,8 @@ export function decodeBinaryFrame(data: Uint8Array): BinaryFrame | undefined {
     return { header: parsed.data, payload: data.subarray(3 + headerLength) };
 }
 
-/** Version vectors cross the wire as base64 because they live in JSON control frames. */
-export function encodeVersion(bytes: Uint8Array): string {
+/** Bytes as base64, for the places binary has to ride inside JSON. */
+export function encodeBase64(bytes: Uint8Array): string {
     let binary = "";
     for (const byte of bytes) {
         binary += String.fromCharCode(byte);
@@ -172,7 +172,7 @@ export function encodeVersion(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
-export function decodeVersion(value: string): Uint8Array | undefined {
+export function decodeBase64(value: string): Uint8Array | undefined {
     try {
         const binary = atob(value);
         const bytes = new Uint8Array(binary.length);
@@ -184,3 +184,7 @@ export function decodeVersion(value: string): Uint8Array | undefined {
         return undefined;
     }
 }
+
+/** Version vectors cross the wire as base64 because they live in JSON control frames. */
+export const encodeVersion = encodeBase64;
+export const decodeVersion = decodeBase64;

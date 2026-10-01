@@ -6,6 +6,8 @@ import { findInGrid, isCellRange, searchTable, type CellRange } from "./lib/find
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { encodeBase64 } from "@note/protocol";
+import { LoroDoc } from "loro-crdt";
 import type { Component } from "vue";
 
 /**
@@ -167,14 +169,17 @@ const table: ContainerTypeImpl = {
                     title?: string;
                     headerRow?: boolean;
                 };
+                // Filled here and sent with the create (ADR 0223). Creating it empty and then opening
+                // it was two more round trips, one of them asking the server for a document it had
+                // made blank a moment before, and a paste of a dozen tables waited on all of them.
+                const doc = new LoroDoc();
+                fillFromCells(doc, cells, { headerRow: headerRow !== false });
                 const container = await ctx.containers.create({
                     type: "table",
                     parentId: parentId ?? null,
-                    title: title ?? "Table"
+                    title: title ?? "Table",
+                    crdt: encodeBase64(doc.export({ mode: "update" }))
                 });
-                const handle = await ctx.document(container.id);
-                await handle.ready;
-                fillFromCells(handle.doc, cells, { headerRow: headerRow !== false });
                 return { containerId: container.id };
             }
         }

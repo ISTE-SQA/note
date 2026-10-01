@@ -331,7 +331,21 @@ export const createContainerRequestSchema = z.object({
      * straight away read it empty — a chat message arrived blank and filled in two seconds later.
      * The same text a `PUT /api/containers/:id/content` would write, with the same limit.
      */
-    content: z.string().max(4_000_000).optional()
+    content: z.string().max(4_000_000).optional(),
+    /**
+     * The container's first content document, as a Loro update in base64 — `content` for a type whose
+     * layout is its plugin's own (ADR 0223).
+     *
+     * A pasted markdown table is the reason. Making a `table@1` was a create, then a subscribe to the
+     * document just made, then the cells: three round trips, the middle one asking the server for a
+     * document it had created empty a moment before. With the cells in the create, a table is one
+     * request and is never seen empty by anybody.
+     *
+     * Not with `content`, not for a link, not for a type the platform writes itself
+     * (`serverAuthored`), and from a plugin service only for its own types — the rule
+     * `PUT /api/containers/:id/crdt` keeps. The same limit as that route, too.
+     */
+    crdt: z.string().min(1).max(8_000_000).optional()
 });
 
 export type CreateContainerRequest = z.infer<typeof createContainerRequestSchema>;

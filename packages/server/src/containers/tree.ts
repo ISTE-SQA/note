@@ -54,6 +54,15 @@ interface RegionRow {
     targetTrashed: boolean;
 }
 
+/** A create waiting for its tree document — see `TreeService.place`. */
+interface QueuedPlacement {
+    containerId: string;
+    parentId: string;
+    index: number | undefined;
+    resolve: (sortKey: string) => void;
+    reject: (error: unknown) => void;
+}
+
 export interface TreeDeps {
     db: Database;
     crdt: CrdtService;
@@ -122,7 +131,78 @@ export class TreeService {
         // node there" that way made every create pay for the size of the whole tree. The answer
         // it protected against is the same one {@link placing} already recovers from: a parent the
         // document does not know is caught, rebuilt and retried there.
-        return this.placing(docId, containerId, parentId, index);
+        return new Promise((resolve, reject) => {
+            const queued = this.queued.get(docId) ?? [];
+            queued.push({ containerId, parentId, index, resolve, reject });
+            this.queued.set(docId, queued);
+            if (!this.draining.has(docId)) {
+                void this.drain(docId);
+            }
+        });
+    }
+
+    /**
+     * **Placements that arrive while a tree document is being written go in together** (ADR 0223).
+     *
+     * Every create in a tree takes that tree's document lock twice — once to catch up with the log,
+     * once to write and append to it — and each hold is a database round trip. A paste of thirteen
+     * tables is thirteen creates under one root, so they queued behind each other and the last waited
+     * 370 ms for the twelve before it. Now the first goes alone, everything that arrives while it is
+     * being written waits, and that whole queue is one catch-up, one write and one log entry.
+     */
+    private readonly queued = new Map<string, QueuedPlacement[]>();
+    private readonly draining = new Set<string>();
+
+    private async drain(docId: string): Promise<void> {
+        this.draining.add(docId);
+        try {
+            for (let batch = this.queued.get(docId); batch?.length; batch = this.queued.get(docId)) {
+                this.queued.delete(docId);
+                await this.placeAll(docId, batch);
+            }
+        } finally {
+            this.draining.delete(docId);
+        }
+    }
+
+    private async placeAll(docId: string, batch: QueuedPlacement[]): Promise<void> {
+        const settle = (one: QueuedPlacement): Promise<void> =>
+            this.placing(docId, one.containerId, one.parentId, one.index).then(one.resolve, one.reject);
+        if (batch.length === 1) {
+            return settle(batch[0]!);
+        }
+        let placed: (string | undefined)[];
+        try {
+            placed = await this.write(docId, (tree) => {
+                const refused = new Set<number>();
+                for (const [position, one] of batch.entries()) {
+                    try {
+                        tree.place(one.containerId, one.parentId, this.loroIndex(tree, one.parentId, one.index));
+                    } catch {
+                        refused.add(position);
+                    }
+                }
+                // Read after all of them are in, so each answer is the key the document ended on.
+                return batch.map((one, position) =>
+                    refused.has(position) ? undefined : (tree.placementOf(one.containerId)?.sortKey ?? unorderedSortKey)
+                );
+            });
+        } catch (error) {
+            for (const one of batch) {
+                one.reject(error);
+            }
+            return;
+        }
+        for (const [position, one] of batch.entries()) {
+            const sortKey = placed[position];
+            if (sortKey === undefined) {
+                // One at a time, through the path that repairs a document missing the parent and
+                // that says why a placement was refused.
+                await settle(one);
+            } else {
+                one.resolve(sortKey);
+            }
+        }
     }
 
     /**

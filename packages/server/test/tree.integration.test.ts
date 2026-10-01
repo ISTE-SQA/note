@@ -134,6 +134,34 @@ describe("the document decides", () => {
         expect((await columns(id)).sortKey).toBe(inDocument?.sortKey);
     });
 
+    /**
+     * A paste of a dozen tables is a dozen creates under one root at once (ADR 0223). They are
+     * written together rather than queued behind each other, and each still ends up exactly where
+     * the document says it is.
+     */
+    it("places a burst of creates together, each with the key the document gave it", async () => {
+        const parent = await makeDirectory(rootId, "Burst");
+        const logged = async (): Promise<number> => {
+            const [row] = await db.execute<{ count: string }>(
+                sql`select count(*) as count from crdt_update where container_id = ${rootId} and doc_kind = 'tree'`
+            );
+            return Number(row!.count);
+        };
+        const before = await logged();
+
+        const made = await Promise.all(Array.from({ length: 12 }, (_, index) => makeDirectory(parent, `b${index}`)));
+
+        const inDocument = await placements(rootId);
+        for (const id of made) {
+            expect(inDocument.get(id)?.parentId).toBe(parent);
+            expect((await columns(id)).sortKey).toBe(inDocument.get(id)?.sortKey);
+        }
+        expect(new Set(made.map((id) => inDocument.get(id)?.sortKey)).size).toBe(12);
+        expect((await order(parent)).sort()).toEqual([...made].sort());
+        // The first goes alone and the rest wait for it, so twelve creates are far fewer writes.
+        expect((await logged()) - before).toBeLessThan(12);
+    });
+
     it("orders siblings by what the document says, not by insertion", async () => {
         const parent = await makeDirectory(rootId, "Ordered");
         const first = await makeDirectory(parent, "one");

@@ -1025,6 +1025,87 @@ describe("a layout of a plugin's own, written by a service", () => {
     });
 });
 
+/**
+ * The same bytes, carried by the create (ADR 0223): a pasted table is made filled, in one request,
+ * rather than made empty, subscribed to and then written.
+ */
+describe("a layout of a plugin's own, written as the container is made", () => {
+    function cells(text: string): string {
+        const doc = new LoroDoc();
+        doc.getText("cell").insert(0, text);
+        doc.commit();
+        return Buffer.from(doc.export({ mode: "update" })).toString("base64");
+    }
+
+    async function readCell(id: string): Promise<string> {
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${id}/crdt`,
+            headers: auth(owner.token)
+        });
+        expect(read.statusCode).toBe(200);
+        const back = new LoroDoc();
+        back.import(Uint8Array.from(Buffer.from(read.json().snapshot as string, "base64")));
+        return back.getText("cell").toString();
+    }
+
+    it("is there before anybody reads it, made by a person or by the plugin's service", async () => {
+        const { accountId } = await makeAccount();
+        for (const token of [owner.token, await serviceToken()]) {
+            const created = await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-grid", parentId: accountId, title: "Figures", crdt: cells("Paris") }
+            });
+            expect(created.statusCode).toBe(201);
+            expect(await readCell(created.json().id as string)).toBe("Paris");
+        }
+    });
+
+    it("refuses bytes that are not a document, and makes no empty container", async () => {
+        const { accountId } = await makeAccount();
+        const refused = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: {
+                type: "acct-grid",
+                parentId: accountId,
+                title: "Garbage",
+                crdt: Buffer.from("not a loro update").toString("base64")
+            }
+        });
+        expect(refused.statusCode).toBe(400);
+        const children = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/children`,
+            headers: auth(owner.token)
+        });
+        expect(children.json().items).toEqual([]);
+    });
+
+    it("takes markdown or a document, not both, and nothing for a type the platform writes", async () => {
+        const { accountId } = await makeAccount();
+        const both = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "acct-message", parentId: accountId, title: "Both", content: "hi", crdt: cells("hi") }
+        });
+        expect(both.statusCode).toBe(400);
+
+        const { rootId } = await makeAccount();
+        const chat = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "chat", parentId: rootId, title: "Rewritten", crdt: cells("I never said this") }
+        });
+        expect(chat.statusCode).toBe(400);
+    });
+});
+
 describe("calling a plugin service", () => {
     it("checks the caller's permission, then forwards with the service's own token", async () => {
         const { accountId } = await makeAccount();

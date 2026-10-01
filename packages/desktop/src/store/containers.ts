@@ -116,6 +116,8 @@ export class OfflineContainers {
         parentId: string;
         title: string;
         icon: string | null;
+        /** Its first document, when the create carries one (ADR 0223). */
+        crdt?: Uint8Array | undefined;
     }): Promise<OfflineContainer> {
         const id = randomUUID();
         const now = new Date().toISOString();
@@ -148,6 +150,12 @@ export class OfflineContainers {
         // {@link putInParentListing}.
         await this.rememberChildren(id, []);
         await this.putInParentListing(container);
+        if (request.crdt) {
+            // As this peer's own work: a window that opens the container meanwhile finds it filled,
+            // and it goes up as an update once the queued create has made the row. The queued call
+            // below leaves it out, because the update is how it travels.
+            this.documents.applyLocal(id, "content", request.crdt);
+        }
         this.outbox.add({
             method: "POST",
             path: "/api/containers",

@@ -72,15 +72,16 @@ Nothing outstanding.
 
 ### Containers and storage
 
-| #                                                                          | Decision                                                                                  |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [0003](0003-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a Loro movable tree per root, and every placement goes through it |
-| [0005](0005-a-blob-is-content-addressed-and-goes-through-the-platform.md)  | A blob is content-addressed, verified by the platform, and every byte goes through it     |
-| [0021](0021-a-records-fields-are-configuration-and-its-prose-is-a-page.md) | A record's fields are configuration, and its prose is a page under it                     |
-| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, and a service reads and writes its own layout  |
-| [0123](0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md)          | The trash is a week long, and then the row is gone                                        |
-| [0163](0163-storage-is-counted-by-triggers.md)                             | Storage is counted by triggers into a delta log, and Settings → Storage shows both halves |
-| [0184](0184-a-mirrored-thing-keeps-its-own-dates.md)                       | A mirrored thing keeps its own dates                                                      |
+| #                                                                          | Decision                                                                                     |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [0003](0003-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a Loro movable tree per root, and every placement goes through it    |
+| [0005](0005-a-blob-is-content-addressed-and-goes-through-the-platform.md)  | A blob is content-addressed, verified by the platform, and every byte goes through it        |
+| [0021](0021-a-records-fields-are-configuration-and-its-prose-is-a-page.md) | A record's fields are configuration, and its prose is a page under it                        |
+| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, and a service reads and writes its own layout     |
+| [0123](0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md)          | The trash is a week long, and then the row is gone                                           |
+| [0163](0163-storage-is-counted-by-triggers.md)                             | Storage is counted by triggers into a delta log, and Settings → Storage shows both halves    |
+| [0184](0184-a-mirrored-thing-keeps-its-own-dates.md)                       | A mirrored thing keeps its own dates                                                         |
+| [0223](0223-a-container-can-be-created-with-its-document.md)               | A container can be created with its document, and creates under one root are placed together |
 
 ### The shell
 

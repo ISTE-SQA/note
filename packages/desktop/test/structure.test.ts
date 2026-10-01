@@ -359,6 +359,29 @@ describe("making a container with no server", () => {
         expect(queued[0]?.payload).toMatchObject({ id: made.id, title: "Queued" });
     });
 
+    /**
+     * A create that carries its document (ADR 0223) — a table pasted on a train. The bytes go into
+     * this peer's copy as its own work, so the table opens filled and the update travels once there
+     * is a server; the queued call is the row and nothing else.
+     */
+    it("keeps the document a create carries, and does not queue it twice", async () => {
+        const doc = new LoroDoc();
+        doc.getText("content").insert(0, "| a | b |");
+        doc.commit();
+        const made = (await (
+            await call("POST", "/api/containers", {
+                type: "document",
+                parentId: folderId,
+                title: "Carried",
+                crdt: Buffer.from(doc.export({ mode: "update" })).toString("base64")
+            })
+        ).json()) as Container;
+
+        expect(documents.text(made.id)).toBe("| a | b |");
+        expect(documents.unsent().some((held) => held.containerId === made.id)).toBe(true);
+        expect(outbox.pending().at(-1)?.payload).not.toHaveProperty("crdt");
+    });
+
     it("makes the row when there is a server again, with the id it already had", async () => {
         const port = await reservePort();
         session.setServerUrl(`http://127.0.0.1:${port}`);

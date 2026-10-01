@@ -2,6 +2,20 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-01, later still — pasted tables are made filled, in one request each (ADR 0223).**
+
+A create may now carry `crdt`, a new container's first Loro document. `table.fromCells` sends its
+grid that way instead of creating an empty table, subscribing to it and then writing the cells. On the
+server, creates under one root share the tree-document write that is already under way instead of
+queueing behind each other. A new document's first update no longer loads it from the database. The
+importer sends all its tables at once.
+
+Same 13-table paste, same dev stack: the tables are in 0.56–0.79 s after the paste, down from
+0.93–1.09 s. ADR 0223 says where the rest goes: about 150–200 ms handling the paste and 100–180 ms of
+editor layout on the client, and creates contending for a 10-connection pool on the server. A batch
+create would be the next step and is not built. The desktop app keeps the bytes in its own copy when
+offline. Built in the `table-speed` worktree against a second stack: database `note_tbl`, Redis db 7,
+bucket `note-tbl`, ports 8087/4245/4330.
 **2026-10-01, later — writing tools over the phone's keyboard (ADR 0222).**
 
 With the keyboard up, a bar of tools stands where the bottom bar was, for whichever editor has the

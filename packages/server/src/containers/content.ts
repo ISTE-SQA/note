@@ -123,6 +123,18 @@ export class ContentWriter {
     }
 
     /**
+     * A new container's first content, as a peer's update — `crdt` on a create (ADR 0223).
+     *
+     * Any layout, because the bytes are the plugin's own: this is the same write a window makes over
+     * the socket, a moment earlier. No permission check, like {@link apply} — the create that calls
+     * this has made one, and the container is too new for anybody else to hold.
+     */
+    async seed(containerId: string, update: Uint8Array, peer: string | undefined): Promise<void> {
+        const applied = await this.deps.crdt.begin(containerId, "content", update, peer);
+        this.deps.publish(containerId, applied.payload);
+    }
+
+    /**
      * Changes parts of a container's markdown in place: each edit's exact `find` becomes its `replace`.
      *
      * Planned against the text **inside** the document's lock, so what was matched is what is changed

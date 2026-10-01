@@ -11,6 +11,7 @@ import type {
     UpdateContainerRequest
 } from "@note/protocol";
 import { and, asc, count, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
+import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
@@ -20,7 +21,7 @@ import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { ContentWriter } from "./content.js";
 import type { TreeService } from "./tree.js";
-import type { ContainerTypeRegistry } from "./registry.js";
+import type { ContainerTypeDescriptor, ContainerTypeRegistry } from "./registry.js";
 import { splitSecrets, type SecretStore } from "./secrets.js";
 
 /**
@@ -491,6 +492,7 @@ export class ContainerService {
                 `A ${descriptor.type} container's content is not markdown, so the platform cannot write it`
             );
         }
+        const seed = this.firstDocument(actor, descriptor, request);
 
         /*
          * **A container belongs to whoever owns the tree it is in** — always the parent's owner, for a
@@ -565,12 +567,65 @@ export class ContainerService {
                 // finds it there.
                 await this.content!.apply(id, content, "replace");
             }
+            if (seed) {
+                // The same before-the-event, for a layout only its plugin knows (ADR 0223).
+                await this.content!.seed(
+                    id,
+                    seed,
+                    typeof actor === "string" ? undefined : `plugin:${actor.service.pluginId}`
+                );
+            }
         } finally {
             // Announced even when the text failed: the row exists either way, and a tree that was
             // never told about it would be wrong about more than one message.
             this.emit({ containerId: id, parentId: parent.id, change: "created" });
         }
         return toDto(created!, permission);
+    }
+
+    /**
+     * The bytes of a create's `crdt`, or a refusal — asked before the row is written, like `content`,
+     * so a document that cannot go in is an error and not an empty container (ADR 0223).
+     *
+     * A person who may create here could have opened the new container and written the same bytes
+     * over the socket a moment later, so this grants nothing that create and `edit` did not already.
+     * The refusals are the ones that write keeps: a type the platform authors, and for a service, any
+     * type but its own (`PUT /api/containers/:id/crdt`). The bytes are imported into a scratch document
+     * first, so garbage is a 400 here rather than a row whose document fails to load.
+     */
+    private firstDocument(
+        actor: Actor,
+        descriptor: ContainerTypeDescriptor,
+        request: CreateContainerRequest
+    ): Uint8Array | undefined {
+        if (request.crdt === undefined) {
+            return undefined;
+        }
+        if (request.content !== undefined) {
+            throw badRequest("A container is created with `content` or with `crdt`, not both");
+        }
+        if (request.linkTo) {
+            throw badRequest("A link has no document of its own");
+        }
+        if (descriptor.serverAuthored) {
+            throw badRequest(`A ${descriptor.type} container's content is written by the platform`);
+        }
+        if (typeof actor !== "string" && !actor.service.containerTypes.includes(descriptor.type)) {
+            throw forbidden(`A service writes the document of its own types only, and ${descriptor.type} is not one`);
+        }
+        if (!this.content) {
+            throw badRequest("This server cannot write a document as the container is created");
+        }
+        const bytes = Buffer.from(request.crdt, "base64");
+        if (bytes.length === 0) {
+            throw badRequest("`crdt` was empty or not base64");
+        }
+        try {
+            new LoroDoc().import(bytes);
+        } catch {
+            throw badRequest("`crdt` is not a Loro update");
+        }
+        return bytes;
     }
 
     /**

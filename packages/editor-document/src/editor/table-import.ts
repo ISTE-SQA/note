@@ -129,8 +129,12 @@ function found(state: EditorState): MarkdownTable[] {
     return findMarkdownTables(state.doc.toString(), { skip: fencedRanges(state) });
 }
 
-/** How many tables are being made at once. The socket answers `busy` beyond sixteen in flight. */
-const concurrency = 8;
+/**
+ * How many tables are being made at once: as many as the socket takes, which answers `busy` beyond
+ * sixteen in flight. A table is one request since ADR 0223, so this is sixteen tables, and a call
+ * refused as busy still goes over `fetch` rather than failing.
+ */
+const concurrency = 16;
 
 /**
  * Every table in the document, made at once and put in with one transaction, re-found after the await.

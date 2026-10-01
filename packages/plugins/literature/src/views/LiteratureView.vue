@@ -494,7 +494,7 @@ async function applyBibtex(): Promise<void> {
                     >
                         <input
                             v-model="title"
-                            class="min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-[1.25rem] font-semibold text-foreground focus:border-ring focus:outline-none"
+                            class="h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-0 text-[1.125rem] font-semibold text-foreground focus:border-ring focus:outline-none"
                             type="text"
                             aria-label="Title"
                             placeholder="Untitled source"

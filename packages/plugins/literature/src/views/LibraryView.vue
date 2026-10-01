@@ -729,10 +729,11 @@ onMounted(() => {
                 view knowing how the other is drawn. A bar of their own was a full row holding two icons,
                 with the title it belonged to one row further down.
 
-                `top` puts the buttons' middle on the middle of the title's first line, with the
-                source's own top padding (`LiteratureView`) included.
+                `top-5` is the source's own top padding (`LiteratureView`'s `pt-5`), so these and the
+                source's Edit — a 2rem icon button at the top of the same row — share one top edge and
+                line up exactly; the source pads its title to centre the first line on that height.
             -->
-            <div v-if="stacked" class="absolute top-[1.125rem] left-2 z-10">
+            <div v-if="stacked" class="absolute top-5 left-2 z-10">
                 <!-- In one column the way out is back to the list, and it sits where back always does. -->
                 <Button
                     variant="ghost"
@@ -747,7 +748,7 @@ onMounted(() => {
                     <ArrowLeft class="size-4" aria-hidden="true" />
                 </Button>
             </div>
-            <div class="absolute top-[1.125rem] right-2 z-10 flex gap-0.5 rounded-md bg-background/90">
+            <div class="absolute top-5 right-2 z-10 flex gap-0.5 rounded-md bg-background/90">
                 <Button
                     variant="ghost"
                     size="icon"

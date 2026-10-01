@@ -127,7 +127,8 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
                 class="flex items-start gap-3 ps-[var(--reader-inset-start,0px)] pe-[var(--reader-inset-end,0px)]"
                 data-slot="source-title-row"
             >
-                <h1 class="m-0 min-w-0 flex-1 text-[1.375rem]/[1.3] font-semibold text-balance">
+                <!-- `pt-1`: 18px at 1.35 is a 24px line, centred on the 32px icon buttons at the row's top. -->
+                <h1 class="m-0 min-w-0 flex-1 pt-1 text-[1.125rem]/[1.35] font-semibold text-balance">
                     {{ title || "Untitled source" }}
                 </h1>
                 <!-- An icon, like the open and close a library floats beside it: one row of controls. -->

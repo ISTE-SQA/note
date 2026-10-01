@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toAst } from "../src/ast.js";
-import { emojiNamed, replaceShortcodes, searchEmoji } from "../src/emoji.js";
+import { emojiNamed, pickerEmoji, replaceShortcodes, searchEmoji } from "../src/emoji.js";
 import { astToHtml } from "../src/html.js";
 import { deriveTitle, toPlainText } from "../src/text.js";
 
@@ -67,5 +67,14 @@ describe("searchEmoji", () => {
 
     it("stops at the limit", () => {
         expect(searchEmoji("a", 10)).toHaveLength(10);
+    });
+});
+
+describe("pickerEmoji", () => {
+    it("lays out every emoji in JoyPixels' order, without the skin-tone variants", () => {
+        const all = pickerEmoji();
+        expect(all[0]?.name).toBe("grinning");
+        expect(all.some((emoji) => emoji.name === "thumbsup")).toBe(true);
+        expect(all.some((emoji) => /_tone[1-5]$/.test(emoji.name))).toBe(false);
     });
 });

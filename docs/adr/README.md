@@ -94,6 +94,7 @@ Nothing outstanding.
 | [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md) | A search matches the word being typed, forgives a misspelt name, and ranks the name first                                |
 | [0194](0194-downloads-beside-the-window-controls.md)                           | Downloads, beside the window controls                                                                                    |
 | [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md)                   | A phone reads the layout without dividing it, and its back undoes the newest thing                                       |
+| [0222](0222-the-phones-keyboard-has-the-editors-tools-on-top.md)               | The phone's keyboard has the editor's tools on top, drawn by the shell and run by the editor                             |
 
 ### Plugins
 

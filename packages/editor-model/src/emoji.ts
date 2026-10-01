@@ -122,6 +122,11 @@ export function replaceShortcodes(text: string): string {
  * faces and hands before flags and so `:th` offers 👍 before 🇹🇭. Skin-tone variants are left out
  * unless the query asks for a tone, or the list for `:hand` would be six of every hand.
  */
+/** Every emoji in JoyPixels' order, without the skin-tone variants: what a picker lays out. */
+export function pickerEmoji(): Emoji[] {
+    return load().entries.filter((emoji) => !/_tone[1-5]$/.test(emoji.name));
+}
+
 export function searchEmoji(query: string, limit = 50): Emoji[] {
     const needle = query.toLowerCase().replace(/^:|:$/g, "");
     if (!needle) {

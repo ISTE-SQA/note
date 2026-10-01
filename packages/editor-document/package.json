@@ -24,6 +24,14 @@
             "types": "./src/editor/undo-scope.ts",
             "import": "./src/editor/undo-scope.ts"
         },
+        "./emoji": {
+            "types": "./src/emoji.ts",
+            "import": "./src/emoji.ts"
+        },
+        "./keyboard": {
+            "types": "./src/editor/keyboard-target.ts",
+            "import": "./src/editor/keyboard-target.ts"
+        },
         "./style.css": "./src/style.css"
     },
     "files": [

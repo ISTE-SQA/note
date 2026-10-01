@@ -98,7 +98,8 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
                     await insertRef(ctx, into, view, from, from, containerId, "embed");
                 }
             },
-            search: (query) => findContainers(ctx, into, query, "embed")
+            search: (query) => findContainers(ctx, into, query, "embed"),
+            insert: (view, from, to, containerId) => insertRef(ctx, into, view, from, to, containerId, "embed")
         },
         {
             id: "reference",
@@ -112,9 +113,52 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
                     await insertRef(ctx, into, view, from, from, containerId, "link");
                 }
             },
-            search: (query) => findContainers(ctx, into, query, "link")
+            search: (query) => findContainers(ctx, into, query, "link"),
+            insert: (view, from, to, containerId) => insertRef(ctx, into, view, from, to, containerId, "link")
+        },
+        {
+            id: "upload",
+            label: "Upload a file",
+            keywords: ["attach", "file", "image", "photo", "picture"],
+            /**
+             * The system's file chooser — on a phone, the one that also offers the camera and the
+             * photos — and then exactly what a paste of those files does: a `file` container each,
+             * embedded where the caret is, which is held while the bytes travel (`takeFiles`).
+             */
+            apply(view, from, to) {
+                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+                chooseFiles((files) => {
+                    // The held landing points live in a field `containerDrop` installs; an editor
+                    // given the commands without the drop handler gets it here, the first time.
+                    if (!view.state.field(pendingPastes, false)) {
+                        view.dispatch({ effects: StateEffect.appendConfig.of(pendingPastes) });
+                    }
+                    takeFiles(ctx, into, view, view.state.selection.main.head, files);
+                });
+            }
         }
     ];
+}
+
+/**
+ * Opens the system's file chooser and hands over what was chosen. Must run inside the gesture that
+ * asked for it — a chooser opened from anywhere else is refused by the browser without a word.
+ */
+function chooseFiles(take: (files: File[]) => void): void {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.addEventListener(
+        "change",
+        () => {
+            const files = [...(input.files ?? [])];
+            if (files.length > 0) {
+                take(files);
+            }
+        },
+        { once: true }
+    );
+    input.click();
 }
 
 /**

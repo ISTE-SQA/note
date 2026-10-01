@@ -47,7 +47,7 @@ const ACTIONS: Action[] = [
 ];
 
 /** Wraps the selection as a link and leaves the caret in the empty target, ready to paste a URL. */
-function link(view: EditorView): void {
+export function link(view: EditorView): void {
     const range = view.state.selection.main;
     const text = view.state.sliceDoc(range.from, range.to);
     const insert = `[${text}]()`;
@@ -97,14 +97,14 @@ function listen(): void {
             return;
         }
         if (action.format) {
-            apply(view, action.format);
+            applyFormat(view, action.format);
         } else {
             action.run?.(view);
         }
     });
 }
 
-function apply(view: EditorView, format: InlineFormat): void {
+export function applyFormat(view: EditorView, format: InlineFormat): void {
     const range = view.state.selection.main;
     const edit = toggleFormat(view.state.doc.toString(), range.from, range.to, format);
     view.dispatch({
@@ -137,7 +137,7 @@ class FormatBar {
             button.addEventListener("click", (event) => {
                 event.preventDefault();
                 if (action.format) {
-                    apply(this.view, action.format);
+                    applyFormat(this.view, action.format);
                 } else {
                     action.run?.(this.view);
                 }

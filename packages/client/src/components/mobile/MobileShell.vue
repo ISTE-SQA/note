@@ -8,11 +8,12 @@ import MobileSearchDialog from "@/components/mobile/MobileSearchDialog.vue";
 import MobileTabs from "@/components/mobile/MobileTabs.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
-import { keyboardOpen, watchKeyboard } from "@/state/keyboard";
+import MobileKeyboardBar from "@/components/mobile/MobileKeyboardBar.vue";
+import { closePanel, keyboardBarShown, keyboardPanel, panelHeight, typing, watchKeyboard } from "@/state/keyboard";
 import { ensureViewGroupsLoaded, promoteTab } from "@/state/layout";
 import { barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
 import { centreOpen } from "@/state/notifications";
-import { onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 
 /**
  * The shell on a phone (`compact` in `state/mobile.ts`): one page, a header over it, a bar under it, and
@@ -29,8 +30,21 @@ onMounted(() => {
     void ensureViewGroupsLoaded();
 });
 
-/** The bottom bar goes while the keyboard is up, and every screen takes its room (see the template). */
+/**
+ * The bottom bar goes while the keyboard is up, and the writing tools take its place for an editor
+ * (`MobileKeyboardBar`). `--mobile-bar` is what every screen leaves free at the bottom: the tools and
+ * any panel standing in for the keyboard, nothing while typing anywhere else, the bar otherwise.
+ */
 const stopKeyboard = watchKeyboard();
+const bottomRoom = computed(() => {
+    if (keyboardBarShown.value) {
+        return keyboardPanel.value ? `calc(var(--mobile-tools) + ${panelHeight.value}px)` : "var(--mobile-tools)";
+    }
+    return typing.value ? "0px" : "var(--mobile-bar-height)";
+});
+
+/** A panel belongs to the page it was opened on, and goes when anything else comes forward. */
+watch([mobileScreen, () => frontTab.value?.id], closePanel);
 
 /**
  * The screens whose job is to open something come away when they have: the page comes forward as soon
@@ -97,13 +111,13 @@ onBeforeUnmount(() => {
         The lengths every piece of this shell is placed by. The header matches the desktop pane's top
         bar (`--note-head`), and the bar adds the phone's gesture area under its 56px, which is zero in
         a browser and the home indicator on a device drawn edge to edge. `--mobile-bar` is the room the
-        screens leave for the bar, and is nothing while the keyboard is up and the bar is away; the
-        bar's own height is `--mobile-bar-height` either way.
+        screens leave at the bottom (`bottomRoom`); the bar's own height is `--mobile-bar-height`, and
+        the writing tools over the keyboard are `--mobile-tools`.
     -->
     <div
-        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar-height:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)]"
-        :class="keyboardOpen ? '[--mobile-bar:0px]' : '[--mobile-bar:var(--mobile-bar-height)]'"
-        :data-keyboard="keyboardOpen || undefined"
+        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar-height:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)] [--mobile-tools:2.75rem]"
+        :style="{ '--mobile-bar': bottomRoom }"
+        :data-keyboard="typing || undefined"
         data-testid="mobile-shell"
         :data-screen="mobileScreen"
     >
@@ -137,6 +151,7 @@ onBeforeUnmount(() => {
         </Transition>
 
         <MobileBar />
+        <MobileKeyboardBar />
         <MobileSearchDialog />
     </div>
 </template>

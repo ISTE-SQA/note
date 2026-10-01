@@ -51,8 +51,11 @@ const props = withDefaults(
     defineProps<{
         /** Types that may be chosen. Others are still listed and still opened — they are the way in. */
         types?: string[];
-        /** `panel` is the quick-open box, `inline` the shorter one inside a filter pill's popover. */
-        variant?: "panel" | "inline";
+        /**
+         * `panel` is the quick-open box, `inline` the shorter one inside a filter pill's popover, and
+         * `fill` takes whatever height its host gives it — the phone's keyboard panel.
+         */
+        variant?: "panel" | "inline" | "fill";
         placeholder?: string;
     }>(),
     { types: undefined, variant: "panel", placeholder: "Search containers, or type a path" }
@@ -529,7 +532,11 @@ defineExpose({ focus: (): void => box.value?.focus() });
 </script>
 
 <template>
-    <div ref="root" class="flex min-h-0 flex-col" data-slot="container-quick-pick">
+    <div
+        ref="root"
+        :class="cn('flex min-h-0 flex-col', variant === 'fill' && 'flex-1')"
+        data-slot="container-quick-pick"
+    >
         <!--
             The field, with the place in it. Clicking the wrapper focuses the input, because the whole
             strip reads as one control and half of it is chips.
@@ -590,9 +597,11 @@ defineExpose({ focus: (): void => box.value?.focus() });
             :class="
                 cn(
                     'min-h-0',
-                    variant === 'panel'
-                        ? '[&>[data-slot=scroll-area-viewport]]:max-h-[min(26rem,55vh)]'
-                        : '[&>[data-slot=scroll-area-viewport]]:max-h-72'
+                    variant === 'fill'
+                        ? 'flex-1'
+                        : variant === 'panel'
+                          ? '[&>[data-slot=scroll-area-viewport]]:max-h-[min(26rem,55vh)]'
+                          : '[&>[data-slot=scroll-area-viewport]]:max-h-72'
                 )
             "
         >
@@ -716,6 +725,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
         </ScrollArea>
 
         <div
+            v-if="variant !== 'fill'"
             class="note-key-hint flex shrink-0 select-none items-center gap-3 border-t px-3 py-1.5 text-[0.6875rem] text-muted-foreground"
             aria-hidden="true"
         >

@@ -1,4 +1,7 @@
-import { ref, type Ref } from "vue";
+import { mobileScreen } from "@/state/mobile";
+import { keyboardTracker } from "@/lib/keyboard-tracker";
+import { KEYBOARD_TARGET_EVENT, type KeyboardTarget } from "@note/editor-document/keyboard";
+import { computed, ref, shallowRef, watch, type ComputedRef, type Ref, type ShallowRef } from "vue";
 
 /**
  * **Whether the phone's on-screen keyboard is up**, which no browser says outright.
@@ -12,37 +15,79 @@ import { ref, type Ref } from "vue";
  * window has a focused editor and no keyboard at all.
  *
  * The shell uses it to put the bottom bar away while typing: five places to navigate to are the last
- * thing wanted over a keyboard that already takes half the screen.
+ * thing wanted over a keyboard that already takes half the screen. In its place goes the toolbar for
+ * the editor being typed into (`MobileKeyboardBar.vue`).
  */
 export const keyboardOpen: Ref<boolean> = ref(false);
 
-/** How much shorter than its tallest the viewport must be for a keyboard; above an address bar's 56px. */
-const SHORTER_BY = 120;
+/** How much of the screen the keyboard took the last time it was up, which is what a panel takes. */
+export const keyboardHeight: Ref<number> = ref(0);
 
-export interface ViewportReading {
-    /** The visual viewport's size in CSS pixels at a scale of 1, so a pinch-zoom does not read as a keyboard. */
-    width: number;
-    height: number;
-    /** Whether the focused element takes typed text. */
-    editing: boolean;
-}
+/** The viewport's height now, for sizing a panel that has to share it with the keyboard. */
+export const viewportHeight: Ref<number> = ref(typeof window === "undefined" ? 0 : window.innerHeight);
 
 /**
- * The decision, fed one reading at a time: the tallest height seen at the current width is the
- * viewport with no keyboard. A new width — the phone turned — starts that over.
+ * **The editor the toolbar works on**: the last one to offer itself (`keyboard-tools.ts` in
+ * `@note/editor-document`), which is the last one that took the focus on the phone.
  */
-export function keyboardTracker(): (reading: ViewportReading) => boolean {
-    let width = -1;
-    let tallest = 0;
-    return (reading) => {
-        if (Math.round(reading.width) !== width) {
-            width = Math.round(reading.width);
-            tallest = reading.height;
-        }
-        tallest = Math.max(tallest, reading.height);
-        return reading.editing && tallest - reading.height > SHORTER_BY;
-    };
+export const keyboardTarget: ShallowRef<KeyboardTarget | undefined> = shallowRef();
+
+/** Whether that editor has the focus — the keyboard is up for *it*, not for a search field. */
+export const editorFocused: Ref<boolean> = ref(false);
+
+export type KeyboardPanel = "emoji" | "embed";
+
+/**
+ * A panel in the keyboard's place: the keyboard is put away, and the panel takes exactly the room it
+ * had, so the text being written does not move. It goes when the editor has the keyboard again.
+ */
+export const keyboardPanel: Ref<KeyboardPanel | undefined> = ref();
+
+/** The bottom bar is away: the keyboard is up, or a panel is standing in for it. */
+export const typing: ComputedRef<boolean> = computed(() => keyboardOpen.value || keyboardPanel.value !== undefined);
+
+/** Whether the toolbar is drawn: on the page, for an editor, while it is being typed into or a panel is open. */
+export const keyboardBarShown: ComputedRef<boolean> = computed(
+    () =>
+        mobileScreen.value === "page" &&
+        keyboardTarget.value !== undefined &&
+        (keyboardPanel.value !== undefined || (keyboardOpen.value && editorFocused.value))
+);
+
+/** A keyboard we have not seen yet is assumed to be about this tall; most phones' are a little more. */
+const FALLBACK_KEYBOARD = 300;
+
+/**
+ * The panel's height in pixels. With the keyboard down it is the keyboard's; with it up — somebody
+ * typing into the panel's own search — it shares what is left, rather than pushing the text off.
+ */
+export const panelHeight: ComputedRef<number> = computed(() => {
+    const room = viewportHeight.value;
+    const keyboard = Math.min(Math.max(keyboardHeight.value || FALLBACK_KEYBOARD, 200), room * 0.6);
+    return keyboardOpen.value ? Math.min(keyboard, room * 0.45) : keyboard;
+});
+
+export function openPanel(panel: KeyboardPanel): void {
+    keyboardPanel.value = panel;
+    keyboardTarget.value?.blur();
 }
+
+/** Back to typing: the editor takes the focus, and the panel goes once the keyboard is up again. */
+export function backToKeyboard(): void {
+    keyboardTarget.value?.focus();
+}
+
+export function closePanel(): void {
+    keyboardPanel.value = undefined;
+}
+
+// Not on the focus alone: the keyboard takes a moment to come up, and dropping the panel before it
+// has would show the bottom bar for that moment, between the two.
+watch([keyboardOpen, editorFocused], ([open, focused]) => {
+    if (open && focused) {
+        keyboardPanel.value = undefined;
+    }
+});
 
 const NOT_TEXT = new Set([
     "button",
@@ -83,28 +128,46 @@ export function watchKeyboard(): () => void {
     const read = (): void => {
         frame = 0;
         const scale = viewport?.scale ?? 1;
-        keyboardOpen.value = track({
+        const reading = track({
             width: (viewport?.width ?? window.innerWidth) * scale,
             height: (viewport?.height ?? window.innerHeight) * scale,
             editing: takesText(document.activeElement)
         });
+        if (keyboardTarget.value && !keyboardTarget.value.element.isConnected) {
+            keyboardTarget.value = undefined;
+            keyboardPanel.value = undefined;
+        }
+        keyboardOpen.value = reading.open;
+        if (reading.open) {
+            keyboardHeight.value = reading.covered;
+        }
+        viewportHeight.value = window.innerHeight;
+        editorFocused.value = keyboardTarget.value?.focused() ?? false;
     };
     // A frame later, not at once: during `focusout` the focus has not landed anywhere yet, and the
     // keyboard's own resizes arrive in a burst while it slides.
     const schedule = (): void => {
         frame ||= requestAnimationFrame(read);
     };
+    const offered = (event: Event): void => {
+        keyboardTarget.value = (event as CustomEvent<KeyboardTarget>).detail;
+        schedule();
+    };
     read();
+    document.addEventListener(KEYBOARD_TARGET_EVENT, offered);
     viewport?.addEventListener("resize", schedule);
     window.addEventListener("resize", schedule);
     document.addEventListener("focusin", schedule);
     document.addEventListener("focusout", schedule);
     return () => {
         cancelAnimationFrame(frame);
+        document.removeEventListener(KEYBOARD_TARGET_EVENT, offered);
         viewport?.removeEventListener("resize", schedule);
         window.removeEventListener("resize", schedule);
         document.removeEventListener("focusin", schedule);
         document.removeEventListener("focusout", schedule);
         keyboardOpen.value = false;
+        keyboardTarget.value = undefined;
+        keyboardPanel.value = undefined;
     };
 }

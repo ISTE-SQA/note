@@ -42,6 +42,14 @@ export interface SlashCommand {
      * the transport; returning fewer, better results beats returning many.
      */
     search?(query: string): Promise<SlashResult[]>;
+    /**
+     * For a command that places a container: place this one, chosen somewhere other than the menu.
+     *
+     * The phone's keyboard toolbar picks the container in a panel of the shell's (`keyboard-tools.ts`)
+     * and needs the command's own way of writing it — the loop check, the line of its own — without
+     * the picker `apply` would open.
+     */
+    insert?(view: EditorView, from: number, to: number, containerId: string): Promise<void>;
 }
 
 /** One result of a {@link SlashCommand.search}: what the menu shows, and what picking it does. */
@@ -73,7 +81,7 @@ export function insert(text: string): (view: EditorView, from: number, to: numbe
 
 /**
  * The commands every document has. A host adds to these — "Embed a container" needs a picker and
- * "Upload a file" needs the blob API, neither of which this package can reach.
+ * "Upload a file" needs the blob API, neither of which this package can reach (`containers.ts`).
  */
 export const defaultSlashCommands: SlashCommand[] = [
     { id: "h1", label: "Heading 1", keywords: ["title"], apply: insert("# ") },

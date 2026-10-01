@@ -2,6 +2,17 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-01, later — writing tools over the phone's keyboard (ADR 0222).**
+
+With the keyboard up, a bar of tools stands where the bottom bar was, for whichever editor has the
+focus: formatting (swaps the bar's contents, keyboard stays), emoji and embed/reference (a panel in
+the keyboard's place, at its height), table, attach (new `/upload` command, also on the desktop),
+timestamp; the chat composer has emoji, @, embed and attach. Checked in Playwright on a Pixel 7
+profile with the keyboard simulated by shrinking the viewport (`.measure/keyboard-tools.mjs`,
+`.measure/keyboard-chat.mjs`). **Not checked on a real phone.** Known gaps: iOS Safari (no
+`resizes-content`, so the bar sits behind the keyboard), and Android's back button does not close an
+open panel.
+
 **2026-10-01 — three phone and drop fixes; the keyboard toolbar is waiting on a decision.**
 
 - **RocketChat on the phone jumped when the bars came back.** The transcript's `ResizeObserver` on its
@@ -18,7 +29,7 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   short of its tallest at this width _and_ a text field focused). `--mobile-bar` is now the room the
   screens leave (0 with the keyboard up) and `--mobile-bar-height` the bar's own size. Checked by
   shrinking the viewport in Playwright; **not yet checked on a real phone**. The toolbar above the
-  keyboard (embed, emoji, table, …) is not built: options were put to the user first.
+  keyboard is the next entry up.
 
 **2026-09-30, later — files dropped on the sidebar become what they are (ADR 0221).**
 

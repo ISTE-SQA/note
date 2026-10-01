@@ -14,6 +14,7 @@ import { marginClick } from "./margin-click.js";
 import { scrollAnchor } from "./scroll-anchor.js";
 import { ruleNavigation } from "./rule-nav.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
+import { keyboardTools } from "./keyboard-tools.js";
 import type { EmbedRenderer } from "./widgets.js";
 import { closeBrackets } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -161,7 +162,8 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     }
 
     if (!options.readonly) {
-        extensions.push(slashCommands([...defaultSlashCommands, ...(options.commands ?? [])]), formatBar());
+        const commands = [...defaultSlashCommands, ...(options.commands ?? [])];
+        extensions.push(slashCommands(commands), formatBar(), keyboardTools(commands));
     }
     if (options.placeholder) {
         extensions.push(placeholderExtension(options.placeholder), placeholderTheme);

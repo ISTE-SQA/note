@@ -876,18 +876,65 @@ const guides = computed(() => Array.from({ length: props.depth }, (_, level) => 
  * has always opened one — which is why this is narrowed to touch rather than stopping every
  * `pointerdown` a row sees. Measured both ways, at both widths, before and after.
  */
-/*
- * **Not draggable on a phone.** A held finger is this row's menu (above), and on a `draggable`
- * element Chrome's touch drag-and-drop starts on the same hold: measured in full Chromium with DevTools'
- * touch emulation, `dragstart` at 670ms after the finger landed, then `pointercancel` — which clears
- * reka's 700ms long-press timer, so the menu never opened (headless and some phones lose the race
- * the other way, which is why it looked fine there). The phone moves a row with Cut and Paste in that
- * menu and has no drag of rows to give up; a drop *onto* a row, of files from elsewhere, does not
- * depend on the row being draggable.
- */
 function onPointerDown(event: PointerEvent): void {
     if (event.pointerType === "touch") {
         event.stopPropagation();
+        if (compact.value) {
+            startHold(event);
+        }
+    }
+}
+
+/**
+ * **A held finger is both this row's menu and the start of dragging it**, as Chrome has it for anything
+ * `draggable`: hold and move and the row comes with the finger; hold and let go without moving and the
+ * menu opens — Chrome ends its touch drag and fires `contextmenu`, which reka answers.
+ *
+ * reka's own long press is what broke that. It opens the menu after `pressOpenDelay` (700ms), and
+ * Chrome's touch drag-and-drop starts after its own long press — 670–730ms after the finger landed,
+ * measured in full Chromium with DevTools' touch emulation — so the two raced. Where Chrome won, its
+ * `pointercancel` cleared reka's timer and the menu waited for the lift, which reads as "the long press
+ * does nothing"; where reka won, the open menu stopped Chrome from starting a drag at all. Opening the
+ * menu while the finger is still down and keeping the drag was tried and is not on offer: the menu
+ * mounting under the finger ends Chrome's drag within ~20ms, modal or not, focused or not.
+ *
+ * So on a phone reka's timer is off and the browser decides, with one timer of the row's own for a
+ * browser that has no touch drag-and-drop — iOS Safari sends neither a drag nor a `contextmenu` — set
+ * well past Chrome's drag so the two can never race again. A move or a scroll (`pointercancel`) is
+ * not a hold. Off the phone nothing changes: a mouse opens the menu with `contextmenu`, and reka times
+ * a laptop's touch screen exactly as before.
+ */
+const HOLD_MS = 1000;
+/** How far the finger moves before a held press is a drag or a scroll rather than a hold. */
+const SLOP = 10;
+/** reka's own long-press timer, on a phone: never, since the browser and the row decide. */
+const NEVER = 24 * 60 * 60 * 1000;
+
+let hold: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function startHold(event: PointerEvent): void {
+    cancelHold();
+    const row = event.currentTarget as HTMLElement;
+    const { clientX: x, clientY: y } = event;
+    // The way a finger opens it: a `contextmenu` on the trigger, which the innermost trigger takes, so
+    // the tree's own menu around the rows stays shut.
+    const timer = setTimeout(() => {
+        hold = undefined;
+        row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+    }, HOLD_MS);
+    hold = { x, y, timer };
+}
+
+function cancelHold(): void {
+    if (hold) {
+        clearTimeout(hold.timer);
+        hold = undefined;
+    }
+}
+
+function onHoldMove(event: PointerEvent): void {
+    if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) >= SLOP) {
+        cancelHold();
     }
 }
 
@@ -896,6 +943,8 @@ function onDragStart(event: DragEvent): void {
         event.preventDefault();
         return;
     }
+    // The browser took the hold for a drag; letting go without moving still opens the menu (above).
+    cancelHold();
     /**
      * **A drag of a marked row carries the whole selection**, and a drag of any other row is that row
      * alone — which means dropping the marks first, the way every file manager does. Picking up
@@ -924,6 +973,7 @@ function onDragStart(event: DragEvent): void {
 }
 
 function onDragEnd(): void {
+    cancelHold();
     endDrag();
     dropPosition.value = undefined;
 }
@@ -1378,7 +1428,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
             class="absolute top-0 w-px bg-border"
             :style="{ left: guide, height: `${rowHeight}px` }"
         />
-        <ContextMenu>
+        <ContextMenu :press-open-delay="compact ? NEVER : undefined">
             <ContextMenuTrigger as-child>
                 <!--
                     A focusable row is what puts the *row* under the keyboard when it is clicked. A
@@ -1414,8 +1464,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     :style="{ '--row-reach': reach, marginLeft: indent, height: `${rowBody}px` }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
-                    :draggable="!compact"
+                    draggable="true"
                     @pointerdown="onPointerDown"
+                    @pointermove="onHoldMove"
+                    @pointerup="cancelHold"
+                    @pointercancel="cancelHold"
                     @click="open"
                     @focusin="onFocusIn"
                     @focusout="onFocusOut"

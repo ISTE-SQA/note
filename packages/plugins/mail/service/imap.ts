@@ -23,6 +23,7 @@ import type {
     OutgoingMail,
     SentMail
 } from "./provider.js";
+import { senderName } from "./provider.js";
 import { messageIdsIn } from "../src/lib/thread.js";
 import { useQuoteAwareFlowedDecoding } from "./flowed.js";
 
@@ -633,7 +634,7 @@ export class ImapMailProvider implements MailProvider {
     async saveDraft(path: string, draft: OutgoingDraft): Promise<{ uid: number | undefined }> {
         const client = await this.connected();
         const raw = await new MailComposer({
-            from: this.settings.address || this.settings.username,
+            from: this.sender(draft.fromName),
             to: draft.to,
             cc: draft.cc.length > 0 ? draft.cc : undefined,
             subject: draft.subject,
@@ -700,6 +701,16 @@ export class ImapMailProvider implements MailProvider {
      * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
      * everything else as an exported file (ADR 0025).
      */
+    /**
+     * The `From` line: the address, and a name beside it — the account's own, else whoever is sending.
+     * Without one a recipient's client labels the mail with the address, and quotes it twice.
+     */
+    private sender(fallback: string | undefined): string | { name: string; address: string } {
+        const address = this.settings.address || this.settings.username;
+        const name = this.settings.name || senderName(fallback);
+        return name ? { name, address } : address;
+    }
+
     async send(message: OutgoingMail): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;
         // Ours rather than nodemailer's, because the mirror will read this mail back off the server in
@@ -707,7 +718,7 @@ export class ImapMailProvider implements MailProvider {
         // one the far end quotes in its reply.
         const messageId = `<${randomUUID()}@${domainOf(from)}>`;
         const raw = await new MailComposer({
-            from,
+            from: this.sender(message.fromName),
             to: message.to,
             cc: message.cc.length > 0 ? message.cc : undefined,
             subject: message.subject,

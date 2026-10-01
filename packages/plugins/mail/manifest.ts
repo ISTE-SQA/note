@@ -258,6 +258,18 @@ run: there is no such operation, in a graph or anywhere else.`
                         title: "Email address",
                         description: "What appears in the From line of anything you send."
                     },
+                    /**
+                     * The name beside that address. Optional, because there is a right answer without
+                     * it — the person sending, from their profile — and a bare address is what every
+                     * mail went out as before: "you@x <you@x>" in the recipient's list. Here for the
+                     * cases the profile gets wrong: a shared mailbox, a team address, a work name.
+                     */
+                    name: {
+                        type: "string",
+                        title: "Your name",
+                        description:
+                            "Shown beside the address in the From line. Leave empty to use the name in your profile."
+                    },
                     host: { type: "string", title: "IMAP host" },
                     port: { type: "integer", title: "IMAP port", default: 993 },
                     secure: { type: "boolean", title: "IMAP over TLS", default: true },

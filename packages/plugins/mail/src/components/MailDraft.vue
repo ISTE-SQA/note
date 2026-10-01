@@ -394,7 +394,7 @@ async function push(): Promise<void> {
             const saved = (await props.ctx.rpc({
                 containerId: account.id,
                 action: "saveDraft",
-                payload: { draftId: props.draft.id, markdown: body() }
+                payload: { draftId: props.draft.id, markdown: body(), fromName: props.ctx.platform.user.displayName }
             })) as { messageId?: unknown; upstream?: unknown } | undefined;
             if (typeof saved?.messageId === "string") {
                 upstream = { messageId: saved.messageId, upstream: saved.upstream ?? null };
@@ -538,6 +538,8 @@ async function send(): Promise<void> {
                 // What this mail was written in, so the copy in the server's drafts mailbox goes with
                 // the send rather than waiting on the deletion that follows it (ADR 0164).
                 draftId: props.draft.id,
+                // The `From` line's name when the account sets none: the person pressing Send.
+                fromName: props.ctx.platform.user.displayName,
                 // A forward starts a conversation with somebody who was not in this one, so it carries
                 // no threading headers; a reply carries the id of what it answers so their client
                 // groups it.

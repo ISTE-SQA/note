@@ -15,7 +15,7 @@ import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider, tlsInsecure } from "./imap.js";
 import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
-import { readSettings, type MailAttachment } from "./provider.js";
+import { readSettings, senderName, type MailAttachment } from "./provider.js";
 import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 
 /**
@@ -714,6 +714,8 @@ const rpc = serveRpc({
                 html?: string;
                 /** The same, stored against the draft, for a body too large to carry here. */
                 htmlBlobId?: unknown;
+                /** Who is sending, for the `From` line of an account that names nobody itself. */
+                fromName?: unknown;
                 /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
                 inline?: { id?: unknown; cid?: unknown }[];
                 /**
@@ -765,7 +767,8 @@ const rpc = serveRpc({
                     html,
                     inReplyTo: payload.inReplyTo,
                     references: payload.references,
-                    attachments
+                    attachments,
+                    fromName: senderName(payload.fromName)
                 });
                 // The mail has gone, so the draft it was written in is not one any more — here, in a
                 // moment, and upstream now, on the connection that is already open.
@@ -807,6 +810,7 @@ const rpc = serveRpc({
                 markdown?: string;
                 ics?: string;
                 method?: string;
+                fromName?: unknown;
             };
             const account = await service.client.getContainer(envelope.containerId);
             if (account.type !== "mail-account") {
@@ -833,7 +837,8 @@ const rpc = serveRpc({
                     // The `method=` parameter of the `text/calendar` part, which is what tells the
                     // far end's client whether this is a request, an answer to one, or a
                     // cancellation (RFC 6047). It must match the `METHOD` inside the iCalendar.
-                    invitation: { method: methodOf(payload.method), ics: payload.ics }
+                    invitation: { method: methodOf(payload.method), ics: payload.ics },
+                    fromName: senderName(payload.fromName)
                 });
             } finally {
                 await provider.close();
@@ -1185,7 +1190,7 @@ const rpc = serveRpc({
          * draft through this account.
          */
         saveDraft: async (envelope: PluginRpcEnvelope) => {
-            const payload = (envelope.payload ?? {}) as { draftId?: unknown; markdown?: unknown };
+            const payload = (envelope.payload ?? {}) as { draftId?: unknown; markdown?: unknown; fromName?: unknown };
             if (typeof payload.draftId !== "string" || typeof payload.markdown !== "string") {
                 throw new Error("saveDraft needs a draft and its text");
             }
@@ -1195,7 +1200,7 @@ const rpc = serveRpc({
                 throw new Error("That draft is not in this account");
             }
             mirror ??= new MailMirror({ client: service.client, logger });
-            return await mirror.saveDraft(account.id, draft.id, payload.markdown);
+            return await mirror.saveDraft(account.id, draft.id, payload.markdown, senderName(payload.fromName));
         },
 
         /**

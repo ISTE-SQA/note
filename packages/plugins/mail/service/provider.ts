@@ -123,6 +123,8 @@ export interface OutgoingMail {
     /** Set when this is a reply: the `Message-ID` it answers, so threading survives at the far end. */
     inReplyTo?: string | undefined;
     references?: string[] | undefined;
+    /** The name beside the address when the account has none of its own ({@link MailAccountSettings.name}). */
+    fromName?: string | undefined;
 }
 
 /**
@@ -314,6 +316,8 @@ export interface OutgoingDraft {
     markdown: string;
     inReplyTo?: string | undefined;
     references?: string[] | undefined;
+    /** As on {@link OutgoingMail}: the copy in the drafts mailbox says who it will be from. */
+    fromName?: string | undefined;
 }
 
 /**
@@ -349,6 +353,12 @@ export interface MailSearchHit {
 /** Everything needed to reach one account. The password comes from the platform's secret store. */
 export interface MailAccountSettings {
     address: string;
+    /**
+     * The name the `From` line shows beside the address. Empty means the account set none, and the
+     * person sending is named instead (`fromName` on what is sent): a bare address is what every
+     * mail used to go out as, and what a recipient's client then shows twice — "you@x <you@x>".
+     */
+    name: string;
     host: string;
     port: number;
     secure: boolean;
@@ -359,6 +369,20 @@ export interface MailAccountSettings {
     smtpSecure: boolean;
     /** How many messages per folder the mirror keeps locally. */
     recent: number;
+}
+
+/**
+ * A display name fit for a `From` line: trimmed, one line, and bounded. Nodemailer encodes and quotes
+ * it, so commas and accents are safe; a line break is not something any header should be handed.
+ */
+export function senderName(value: unknown): string {
+    return typeof value === "string"
+        ? value
+              // eslint-disable-next-line no-control-regex
+              .replace(/[\u0000-\u001f\u007f]+/g, " ")
+              .trim()
+              .slice(0, 200)
+        : "";
 }
 
 /** Reads an account container's `config` plus its secrets into settings, applying the defaults. */
@@ -373,6 +397,7 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
     const smtpPort = number("smtpPort", 587);
     return {
         address: text("address"),
+        name: senderName(config.name),
         host,
         port: number("port", 993),
         secure: flag("secure", true),

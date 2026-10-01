@@ -2386,7 +2386,7 @@ export class MailMirror {
      * this save back as an edit from somewhere else. Nothing happens for an account whose server has no
      * drafts mailbox: creating a mailbox on somebody's server is not a side effect of typing.
      */
-    async saveDraft(accountId: string, draftId: string, markdown: string): Promise<SavedDraft> {
+    async saveDraft(accountId: string, draftId: string, markdown: string, fromName = ""): Promise<SavedDraft> {
         return this.exclusive(accountId, async () => {
             const folder = await this.drafts.upstreamFolder(accountId);
             const path = folder ? textAt(folder, "path") : undefined;
@@ -2409,7 +2409,8 @@ export class MailMirror {
                     subject: textAt(draft, "subject") ?? draft.title,
                     markdown,
                     inReplyTo: textAt(draft, "inReplyTo") || undefined,
-                    references: stringsAt(draft, "references")
+                    references: stringsAt(draft, "references"),
+                    fromName
                 });
                 // Read again: the headers may have been written while the save was on the wire.
                 const current = await this.deps.client.getContainer(draftId);

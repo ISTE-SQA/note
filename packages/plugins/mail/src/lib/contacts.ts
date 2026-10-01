@@ -128,7 +128,8 @@ export const sendInvitation: Capability = {
                 subject,
                 markdown: input.invitation.text,
                 ics: input.invitation.ics,
-                method
+                method,
+                fromName: ctx.platform.user.displayName
             }
         })) as { containerId?: string };
 

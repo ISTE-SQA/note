@@ -258,3 +258,65 @@ describe("MAIL_TLS_INSECURE", () => {
         expect(() => tlsInsecure({ MAIL_TLS_INSECURE: "true", NODE_ENV: "production" })).toThrow(/production/);
     });
 });
+
+describe("the name in the From line", () => {
+    let server: Awaited<ReturnType<typeof plaintextSmtp>>;
+    const previous = process.env.MAIL_TLS_INSECURE;
+
+    beforeEach(async () => {
+        process.env.MAIL_TLS_INSECURE = "true";
+        server = await plaintextSmtp();
+    });
+    afterEach(async () => {
+        if (previous === undefined) {
+            delete process.env.MAIL_TLS_INSECURE;
+        } else {
+            process.env.MAIL_TLS_INSECURE = previous;
+        }
+        await server.close();
+    });
+
+    function fromLine(): string {
+        return (
+            server
+                .delivered()[0]
+                ?.split("\n")
+                .find((line) => line.startsWith("From:")) ?? ""
+        );
+    }
+
+    function provider(name?: string): ImapMailProvider {
+        const settings = settingsFor(server.port, false);
+        const named = new ImapMailProvider({ ...settings, ...(name === undefined ? {} : { name }) });
+        named.log = () => undefined;
+        return named;
+    }
+
+    it("names the person sending when the account names nobody", async () => {
+        await provider().send({ ...mail, fromName: "Niklas Krieger" });
+        expect(fromLine()).toBe("From: Niklas Krieger <alice@example.test>");
+    });
+
+    it("prefers the account's own name — a shared mailbox, a team address", async () => {
+        await provider("Note Support").send({ ...mail, fromName: "Niklas Krieger" });
+        expect(fromLine()).toBe("From: Note Support <alice@example.test>");
+    });
+
+    it("is the bare address when nobody is named", async () => {
+        await provider().send(mail);
+        expect(fromLine()).toBe("From: alice@example.test");
+    });
+
+    it("cannot be made into a second header", async () => {
+        await provider().send({ ...mail, fromName: "Eve\r\nBcc: everyone@example.test" });
+        expect(server.delivered()[0]).not.toMatch(/^Bcc:/m);
+        expect(fromLine()).toContain("<alice@example.test>");
+    });
+});
+
+describe("readSettings", () => {
+    it("reads the account's name, tidied to one line", () => {
+        expect(readSettings({ name: "  Niklas\nKrieger " }, {}).name).toBe("Niklas Krieger");
+        expect(readSettings({}, {}).name).toBe("");
+    });
+});

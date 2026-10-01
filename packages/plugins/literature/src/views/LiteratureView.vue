@@ -489,7 +489,9 @@ async function applyBibtex(): Promise<void> {
                     Edit button is where Done sits, so the way out is where the way in was.
                 -->
                 <div v-else class="flex flex-col gap-4" data-slot="source-form" @keydown="onFormKeydown">
-                    <div class="flex items-center gap-3">
+                    <div
+                        class="flex items-center gap-3 ps-[var(--reader-inset-start,0px)] pe-[var(--reader-inset-end,0px)]"
+                    >
                         <input
                             v-model="title"
                             class="min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-[1.25rem] font-semibold text-foreground focus:border-ring focus:outline-none"

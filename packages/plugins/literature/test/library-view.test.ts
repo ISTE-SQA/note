@@ -226,7 +226,7 @@ describe("the library's list", () => {
         await settle();
 
         // What the shell mounts the source into; the source's own root is somewhere inside it.
-        const reader = document.querySelector("section[aria-label='Selected source'] > div:last-child")!;
+        const reader = document.querySelector("[data-slot=library-reader] > div:last-child")!;
         const sourceRoot = reader.appendChild(document.createElement("div"));
         const host = findHost(sourceRoot);
         expect(host).toBeDefined();

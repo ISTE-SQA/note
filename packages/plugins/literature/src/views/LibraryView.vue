@@ -272,6 +272,15 @@ const readingTitle = computed(() => {
     return row ? row.title || "Untitled source" : "";
 });
 
+/**
+ * How much of the source's title row the buttons over it take, at each end: back on one column, open
+ * and close beside the list. Read by the source as `--reader-inset-start` / `--reader-inset-end`.
+ */
+const readerInsets = computed(() => ({
+    "--reader-inset-start": stacked.value ? "2.5rem" : "0px",
+    "--reader-inset-end": stacked.value ? "2.5rem" : "4.75rem"
+}));
+
 function closeReader(): void {
     selected.value = undefined;
 }
@@ -704,25 +713,27 @@ onMounted(() => {
         <section
             v-if="reading"
             class="flex min-h-0 min-w-0 flex-1 flex-col"
-            :class="stacked && 'absolute inset-0 z-10 bg-background'"
-            aria-label="Selected source"
+            :class="stacked ? 'absolute inset-0 z-10 bg-background' : 'relative'"
+            :aria-label="readingTitle || 'Selected source'"
+            data-slot="library-reader"
         >
             <!--
-                The way back and the way out. The source's name is here only on one column, where the
-                list it was chosen from is covered and this is the one line saying what replaced it;
-                beside the list, the source's own page opens on its title, and a second copy of it one
-                line above was the title twice.
+                The way back and the way out, **in the source's own title row** rather than in a bar of
+                their own above it. They float over the top of the pane, and the pane tells the source
+                how much of that row they take (`--reader-inset-*`, below): custom properties inherit
+                into the source's shadow root, so its title wraps short of the buttons without either
+                view knowing how the other is drawn. A bar of their own was a full row holding two icons,
+                with the title it belonged to one row further down.
+
+                `top` puts the buttons' middle on the middle of the title's first line, with the
+                source's own top padding (`LiteratureView`) included.
             -->
-            <header
-                class="flex flex-none items-center gap-1 py-1 pr-2"
-                :class="stacked ? 'border-b border-border pl-1' : 'justify-end pl-2'"
-            >
+            <div v-if="stacked" class="absolute top-[1.125rem] left-2 z-10">
                 <!-- In one column the way out is back to the list, and it sits where back always does. -->
                 <Button
-                    v-if="stacked"
                     variant="ghost"
                     size="icon"
-                    class="size-8 flex-none text-muted-foreground"
+                    class="size-8 bg-background/90 text-muted-foreground"
                     type="button"
                     aria-label="Back to the library"
                     data-tip="Back to the library"
@@ -731,13 +742,8 @@ onMounted(() => {
                 >
                     <ArrowLeft class="size-4" aria-hidden="true" />
                 </Button>
-                <span
-                    v-if="stacked"
-                    class="min-w-0 flex-1 truncate font-semibold"
-                    :data-tip="readingTitle"
-                    data-testid="library-reader-title"
-                    >{{ readingTitle }}</span
-                >
+            </div>
+            <div class="absolute top-[1.125rem] right-2 z-10 flex gap-0.5 rounded-md bg-background/90">
                 <Button
                     variant="ghost"
                     size="icon"
@@ -761,8 +767,8 @@ onMounted(() => {
                 >
                     <X class="size-4" aria-hidden="true" />
                 </Button>
-            </header>
-            <div ref="readerEl" class="min-h-0 flex-1 overflow-hidden"></div>
+            </div>
+            <div ref="readerEl" class="min-h-0 flex-1 overflow-hidden" :style="readerInsets"></div>
         </section>
     </div>
 </template>

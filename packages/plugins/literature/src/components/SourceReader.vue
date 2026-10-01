@@ -122,7 +122,11 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
 <template>
     <article class="flex flex-col gap-5" data-slot="source-reader">
         <header class="flex flex-col gap-2">
-            <div class="flex items-start gap-3">
+            <!-- Inset at either end by whatever a library has floated over this row (`LibraryView`). -->
+            <div
+                class="flex items-start gap-3 ps-[var(--reader-inset-start,0px)] pe-[var(--reader-inset-end,0px)]"
+                data-slot="source-title-row"
+            >
                 <h1 class="m-0 min-w-0 flex-1 text-[1.375rem]/[1.3] font-semibold text-balance">
                     {{ title || "Untitled source" }}
                 </h1>

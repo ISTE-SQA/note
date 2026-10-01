@@ -196,6 +196,8 @@ async function toggleAdding(force?: boolean): Promise<void> {
         return;
     }
     await nextTick();
+    // The box is at the top of the list, which may be scrolled a long way from it.
+    scroller.value?.scrollTo({ top: 0 });
     importBox.value?.focus();
 }
 
@@ -271,6 +273,12 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const reading = computed(() => selected.value);
 /** One column: the source, when there is one, drawn over the list instead of beside it. */
 const stacked = computed(() => !canSplit.value && reading.value !== undefined);
+/**
+ * Add as a floating button, the way mail writes a new mail on a narrow pane: the one row above the
+ * list has a search field, a sort and a direction to hold, and on a phone a labelled button took the
+ * search field down to a few letters. Not while a source covers the list, which is not where Add is.
+ */
+const fab = computed(() => canEdit.value && !canSplit.value && !stacked.value);
 /** Two columns: the list at its own width, the source beside it. */
 const besides = computed(() => canSplit.value && reading.value !== undefined);
 
@@ -606,8 +614,9 @@ onMounted(() => {
                         :show-count="false"
                     />
                     <ListSort v-model:sort="sort" v-model:direction="direction" :fields="sortFields" />
+                    <!-- Beside the list only; a pane too narrow for that gets the floating button below. -->
                     <Button
-                        v-if="canEdit"
+                        v-if="canEdit && canSplit"
                         size="sm"
                         type="button"
                         class="ml-1 data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
@@ -695,7 +704,7 @@ onMounted(() => {
             </header>
 
             <ScrollArea class="library-scroller min-h-0 flex-1" @scroll.capture="onScroll">
-                <div class="library-list flex flex-col gap-2.5 px-5 pt-2.5 pb-8">
+                <div class="library-list flex flex-col gap-2.5 px-5 pt-2.5" :class="fab ? 'pb-24' : 'pb-8'">
                     <!-- The way in. Pointed at this library, so what it looks up becomes a source here. -->
                     <ImportBox
                         v-if="canEdit && adding"
@@ -766,6 +775,20 @@ onMounted(() => {
                 </div>
             </ScrollArea>
         </div>
+
+        <button
+            v-if="fab"
+            type="button"
+            class="absolute right-4 bottom-4 z-20 flex size-14 cursor-pointer items-center justify-center rounded-2xl border-0 bg-[var(--brand,var(--primary))] text-[var(--brand-foreground,var(--primary-foreground))] shadow-lg transition-colors hover:bg-[color-mix(in_oklab,var(--brand,var(--primary))_88%,black)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            :aria-expanded="adding"
+            aria-label="Add a source"
+            data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
+            data-tip-side="left"
+            data-testid="library-add-fab"
+            @click="toggleAdding()"
+        >
+            <Plus class="size-6" aria-hidden="true" />
+        </button>
 
         <div
             v-if="besides"

@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-01 — three phone and drop fixes; the keyboard toolbar is waiting on a decision.**
+
+- **RocketChat on the phone jumped when the bars came back.** The transcript's `ResizeObserver` on its
+  viewport re-held its anchor _in the pane_ after the shell had already kept it still _on screen_
+  (`MobilePage.vue`'s `+headHeight` correction), so every show and hide moved it 52px, and a scroll up
+  from the end snapped back to the end. It now leaves rows that have not moved on screen alone.
+  `readerHolding` also cleared only on `pointerup`, which a touch pan never sends, so it stayed set
+  after every swipe; `pointercancel` clears it too. Repro: `.measure/rc-bars-jump.mjs` (CDP touch,
+  finger held still; every swipe should read "off by 0").
+- **A file dragged over anything that takes it draws the sidebar's 1px brand line** — the library,
+  a source's page, the import box and the file plugin's empty zone, which used dashed `--primary`.
+  The editor's insertion line is unchanged on purpose.
+- **The phone's bottom bar goes away while the keyboard is up** (`state/keyboard.ts`: viewport well
+  short of its tallest at this width _and_ a text field focused). `--mobile-bar` is now the room the
+  screens leave (0 with the keyboard up) and `--mobile-bar-height` the bar's own size. Checked by
+  shrinking the viewport in Playwright; **not yet checked on a real phone**. The toolbar above the
+  keyboard (embed, emoji, table, …) is not built: options were put to the user first.
+
 **2026-09-30, later — files dropped on the sidebar become what they are (ADR 0221).**
 
 A `.md`/`.markdown`/`.txt` dropped on the tree is a document, a `.hyl`/`.hylimo` a HyLiMo diagram, an

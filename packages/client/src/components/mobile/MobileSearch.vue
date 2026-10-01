@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import MobileScreen from "@/components/mobile/MobileScreen.vue";
 import StartPage from "@/components/start/StartPage.vue";
-import { showScreen } from "@/state/mobile";
+import { searchAgain, showScreen } from "@/state/mobile";
 import { SEARCH_SCREEN } from "@/state/start";
+import { useTemplateRef, watch } from "vue";
 
 /**
  * The bar's Search as a screen of its own: the start page's box and results, over no tab.
@@ -15,10 +16,12 @@ import { SEARCH_SCREEN } from "@/state/start";
  * Coming forward is said by the page itself (`opened`) rather than left to the tab in front changing
  * (`MobileShell`): a result that is the tab already in front changes nothing there.
  */
+const start = useTemplateRef<InstanceType<typeof StartPage>>("start");
+watch(searchAgain, () => start.value?.focusBox());
 </script>
 
 <template>
     <MobileScreen title="Search" :scroll="false" testid="mobile-search-screen">
-        <StartPage :screen="SEARCH_SCREEN" autofocus class="min-h-0 flex-1" @opened="showScreen('page')" />
+        <StartPage ref="start" :screen="SEARCH_SCREEN" autofocus class="min-h-0 flex-1" @opened="showScreen('page')" />
     </MobileScreen>
 </template>

@@ -4,7 +4,7 @@ import { resolveIcon } from "@/components/sidebar/icons";
 import { cornerButtons } from "@/state/corner";
 import { typing } from "@/state/keyboard";
 import { activeGroup } from "@/state/layout";
-import { awayScreens, barsHidden, mobileScreen, showScreen, toggleScreen } from "@/state/mobile";
+import { awayScreens, barsHidden, mobileScreen, searchAgain, showScreen, toggleScreen } from "@/state/mobile";
 import { ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { Badge } from "@note/ui/badge";
 import { cn } from "@note/ui/lib/utils";
@@ -31,8 +31,10 @@ import { computed, onMounted, ref, toValue, watch } from "vue";
  * the thumb. So it stays, drawn as current, and pressing it does what the plugin says it does there —
  * for the agent, putting the caret in the box.
  *
- * The one that is open is drawn in the brand colour, and pressing it again goes back to the page.
- * The agent's draft is a screen too on the phone (`MobileView`), so the same holds for it.
+ * The one that is open is drawn in the brand colour. Pressing it again **stays** (2026-10-01): the way
+ * back to the tab is the middle, and a door that closed when pressed twice sent a second tap — the
+ * one that comes from not being sure the first one landed — back to where it started. On Search it
+ * puts the caret back in the box, as the agent's does in its own.
  */
 onMounted(() => {
     void ensureNotificationsLoaded();
@@ -74,16 +76,22 @@ function workspace(): void {
 
 /**
  * The page first and the plugin after, so that wherever the plugin puts things wins: the agent's
- * draft is a screen of its own on the phone, and its button puts that up. Pressed on that screen, it
- * goes back, as every other place in the bar does.
+ * draft is a screen of its own on the phone, and its button puts that up — or, pressed on it, puts
+ * the caret in the box.
  */
 function agent(): void {
-    if (mobileScreen.value === "view" && onCorner.value) {
+    if (mobileScreen.value !== "view") {
         showScreen("page");
-        return;
     }
-    showScreen("page");
     corner.value?.onSelect();
+}
+
+function search(): void {
+    if (mobileScreen.value === "search") {
+        searchAgain.value += 1;
+    } else {
+        showScreen("search");
+    }
 }
 
 const item = cn(
@@ -114,7 +122,7 @@ const current = "text-brand";
             :class="cn(item, mobileScreen === 'browse' ? current : idle)"
             :aria-pressed="mobileScreen === 'browse'"
             data-testid="mobile-bar-browse"
-            @click="toggleScreen('browse')"
+            @click="showScreen('browse')"
         >
             <Folder />
             <span>Browse</span>
@@ -125,7 +133,7 @@ const current = "text-brand";
             :class="cn(item, mobileScreen === 'search' ? current : idle)"
             :aria-pressed="mobileScreen === 'search'"
             data-testid="mobile-bar-search"
-            @click="toggleScreen('search')"
+            @click="search"
         >
             <Search />
             <span>Search</span>
@@ -149,7 +157,7 @@ const current = "text-brand";
             :aria-pressed="mobileScreen === 'activity'"
             :aria-label="unreadCount > 0 ? `Activity, ${unreadCount} unread` : 'Activity'"
             data-testid="mobile-bar-activity"
-            @click="toggleScreen('activity')"
+            @click="showScreen('activity')"
         >
             <span class="relative flex">
                 <Bell class="size-5" />

@@ -149,6 +149,8 @@ onBeforeUnmount(() => {
     controller.dispose();
 });
 
+defineExpose({ focusBox });
+
 /**
  * A term handed in by whoever opened this page — the palette's "search everything for …", the shell's
  * search command. Consumed on arrival: it says what the page *opens* with, and a box that has been

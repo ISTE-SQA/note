@@ -34,6 +34,9 @@ export const awayScreens: ReadonlySet<MobileScreen> = new Set(["browse", "search
  */
 export const screenView: Ref<string | undefined> = ref(undefined);
 
+/** Bumped by the bar's Search pressed on its own screen: put the caret back in the box. */
+export const searchAgain: Ref<number> = ref(0);
+
 export function showView(kind: string): void {
     screenView.value = kind;
     showScreen("view");
@@ -44,7 +47,11 @@ export function showScreen(screen: MobileScreen): void {
     barsHidden.value = false;
 }
 
-/** The same button twice closes what it opened, which is what a bottom bar's items are expected to do. */
+/**
+ * The same button twice closes what it opened. Only the bar's middle still works this way — the
+ * workspace screen is a look at the tabs, and the page is where it goes back to. The other places in
+ * the bar stay put when pressed again (`MobileBar`).
+ */
 export function toggleScreen(screen: MobileScreen): void {
     showScreen(mobileScreen.value === screen ? "page" : screen);
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { notificationIcon, notificationTint } from "@/components/notifications/appearance";
+import { leaveDuration, swipeOpacity, swipeOutcome, VelocityTracker } from "@/lib/swipe-dismiss";
 import { dismiss, openNotification, runAction } from "@/state/notifications";
 import { Badge } from "@note/ui/badge";
 import { Button } from "@note/ui/button";
@@ -114,42 +115,61 @@ function act(action: NotificationAction): void {
  * Sideways, either way, dismisses — the gesture every phone's notification shade has, and the only
  * one here: the dismiss button appears on hover, and a finger does not hover.
  *
- * The row follows the finger once the movement is clearly sideways (`touch-pan-y` leaves vertical
- * movement to the list's scroller), and past {@link SWIPE_FRACTION} of its width it flies off in the
- * direction it was going and is dismissed. Short of that it springs back. Touch only: a mouse
- * dragging across a list is selecting text, and has the button.
+ * It is Android's, and the numbers and the reasons for them are in `lib/swipe-dismiss.ts`. The row
+ * follows the finger one to one once the movement is plainly sideways (`touch-pan-y` leaves vertical
+ * movement to the list's scroller), fading as it goes. Let go and it leaves in the direction it was
+ * going if it was **flicked** or had been dragged a third of the way; short of both it springs back.
+ * The flick is the point: a quick short throw is enough, where it used to take a long drag.
+ *
+ * Touch only: a mouse dragging across a list is selecting text, and has the button.
  */
-const SWIPE_SLOP = 10;
-const SWIPE_FRACTION = 0.35;
+const SWIPE_SLOP = 8;
+const SPRING_MS = 200;
 const row = useTemplateRef<HTMLElement>("row");
 const offset = ref(0);
+/** Whether the finger has the row, which is when it moves without a transition. */
+const dragging = ref(false);
 const leaving = ref(false);
+/** The transition the row is let go with: a spring back, or a leave at the finger's own speed. */
+const release = ref(`transform ${SPRING_MS}ms ease-out, opacity ${SPRING_MS}ms ease-out`);
+const tracker = new VelocityTracker();
 let start: { x: number; y: number; id: number; sideways: boolean } | undefined;
 /** Set by a swipe, read by the click that a touch can still produce after it, which it swallows. */
 let swallowClick = false;
+
+function width(): number {
+    return row.value?.offsetWidth || 320;
+}
 
 function onPointerDown(event: PointerEvent): void {
     if (!props.swipe || event.pointerType === "mouse" || leaving.value) {
         return;
     }
     start = { x: event.clientX, y: event.clientY, id: event.pointerId, sideways: false };
+    tracker.reset();
+    tracker.add(event.timeStamp, event.clientX, event.clientY);
 }
 
 function onPointerMove(event: PointerEvent): void {
     if (!start || event.pointerId !== start.id) {
         return;
     }
+    tracker.add(event.timeStamp, event.clientX, event.clientY);
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (!start.sideways) {
+        // Whichever way the finger first goes past the slop decides it, as Android's does: down is
+        // the scroller's (which will also cancel this pointer), sideways is the row's. Before
+        // either it can still be a tap.
         if (Math.abs(dy) > SWIPE_SLOP && Math.abs(dy) >= Math.abs(dx)) {
             start = undefined;
             return;
         }
-        if (Math.abs(dx) <= SWIPE_SLOP) {
+        if (Math.abs(dx) <= SWIPE_SLOP || Math.abs(dx) <= Math.abs(dy)) {
             return;
         }
         start.sideways = true;
+        dragging.value = true;
         row.value?.setPointerCapture(event.pointerId);
     }
     offset.value = dx;
@@ -159,8 +179,10 @@ function onPointerUp(event: PointerEvent): void {
     if (!start || event.pointerId !== start.id) {
         return;
     }
+    const velocity = tracker.release(event.timeStamp, event.clientX, event.clientY);
     const sideways = start.sideways;
     start = undefined;
+    dragging.value = false;
     if (!sideways) {
         return;
     }
@@ -168,21 +190,29 @@ function onPointerUp(event: PointerEvent): void {
     // eat the next honest tap.
     swallowClick = true;
     window.setTimeout(() => (swallowClick = false), 400);
-    const width = row.value?.offsetWidth ?? 320;
-    if (Math.abs(offset.value) < width * SWIPE_FRACTION) {
+    const rowWidth = width();
+    const side = swipeOutcome({ offset: offset.value, width: rowWidth, velocity });
+    if (side === 0) {
+        release.value = `transform ${SPRING_MS}ms ease-out, opacity ${SPRING_MS}ms ease-out`;
         offset.value = 0;
         return;
     }
+    // Linear, at the finger's own speed: an easing would start faster than the flick and then brake,
+    // and the row would look launched rather than let go.
+    const duration = leaveDuration(offset.value, rowWidth, velocity.x);
+    release.value = `transform ${duration}ms linear, opacity ${duration}ms linear`;
     leaving.value = true;
-    offset.value = Math.sign(offset.value) * width;
+    offset.value = side * rowWidth;
     // After the row has left rather than while it is leaving: the store drops it at once, and a row
     // that vanishes mid-flight looks like a glitch instead of a gesture that finished.
-    window.setTimeout(() => void dismiss(props.notification.id), 180);
+    window.setTimeout(() => void dismiss(props.notification.id), duration);
 }
 
 function onPointerCancel(): void {
     start = undefined;
+    dragging.value = false;
     if (!leaving.value) {
+        release.value = `transform ${SPRING_MS}ms ease-out, opacity ${SPRING_MS}ms ease-out`;
         offset.value = 0;
     }
 }
@@ -195,15 +225,25 @@ function onClickCapture(event: MouseEvent): void {
     }
 }
 
-const swipeStyle = computed(() =>
-    props.swipe && (offset.value !== 0 || leaving.value)
-        ? {
-              transform: `translateX(${offset.value}px)`,
-              opacity: String(Math.max(0.2, 1 - Math.abs(offset.value) / ((row.value?.offsetWidth ?? 320) * 1.2))),
-              transition: start ? "none" : "transform 180ms ease-out, opacity 180ms ease-out"
-          }
-        : undefined
-);
+/**
+ * At rest the row keeps the transition and nothing else: dropping the whole style the moment the
+ * offset reached 0 dropped the transition with it, so the row snapped home instead of springing. And
+ * not a `translateX(0)` either — a transform on every row would make each one a stacking context
+ * for nothing.
+ */
+const swipeStyle = computed(() => {
+    if (!props.swipe) {
+        return undefined;
+    }
+    if (offset.value === 0 && !leaving.value && !dragging.value) {
+        return { transition: release.value };
+    }
+    return {
+        transform: `translateX(${offset.value}px)`,
+        opacity: String(swipeOpacity(offset.value, width())),
+        transition: dragging.value ? "none" : release.value
+    };
+});
 </script>
 
 <template>

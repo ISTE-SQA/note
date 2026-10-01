@@ -1048,7 +1048,7 @@ export class ChatMirror {
         }
         // Read again rather than spread from the listing's copy: a turn since has likely moved `lastSync`.
         const room = await this.deps.client.getContainer(roomId);
-        const config = { ...configOf(room), [TRUSTED_KEY]: true };
+        const config: Record<string, unknown> = { ...configOf(room), [TRUSTED_KEY]: true };
         if (!trusted) {
             delete config[TRUSTED_KEY];
         }

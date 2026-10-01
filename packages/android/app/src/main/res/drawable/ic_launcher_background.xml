@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The badge's amber, as the whole icon: the launcher's own mask (circle, squircle, rounded square)
+     is the shape, so there is no hexagon sitting on a dark square inside it. The gradient runs over
+     the 72dp that a mask leaves visible rather than the 108dp canvas, so the ends of the ramp show. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M 0 0 H 108 V 108 H 0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="18" android:startY="16" android:endX="90" android:endY="92">
+                <item android:offset="0" android:color="#FFFFD24D" />
+                <item android:offset="0.55" android:color="#FFF7B01E" />
+                <item android:offset="1" android:color="#FFE07C0A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

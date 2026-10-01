@@ -876,6 +876,15 @@ const guides = computed(() => Array.from({ length: props.depth }, (_, level) => 
  * has always opened one — which is why this is narrowed to touch rather than stopping every
  * `pointerdown` a row sees. Measured both ways, at both widths, before and after.
  */
+/*
+ * **Not draggable on a phone.** A held finger is this row's menu (above), and on a `draggable`
+ * element Chrome's touch drag-and-drop starts on the same hold: measured in full Chromium with DevTools'
+ * touch emulation, `dragstart` at 670ms after the finger landed, then `pointercancel` — which clears
+ * reka's 700ms long-press timer, so the menu never opened (headless and some phones lose the race
+ * the other way, which is why it looked fine there). The phone moves a row with Cut and Paste in that
+ * menu and has no drag of rows to give up; a drop *onto* a row, of files from elsewhere, does not
+ * depend on the row being draggable.
+ */
 function onPointerDown(event: PointerEvent): void {
     if (event.pointerType === "touch") {
         event.stopPropagation();
@@ -1405,7 +1414,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     :style="{ '--row-reach': reach, marginLeft: indent, height: `${rowBody}px` }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
-                    draggable="true"
+                    :draggable="!compact"
                     @pointerdown="onPointerDown"
                     @click="open"
                     @focusin="onFocusIn"

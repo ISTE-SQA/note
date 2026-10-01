@@ -690,6 +690,38 @@
 }
 
 /*
+ * **Instead of, after all** (2026-10-01). Over its parent, a submenu was a second panel with the first
+ * one standing above it — "New…" in a library is one row, so it covered one row's worth of a ten-row
+ * panel, and its dim over a dark panel is a shade nobody reads as "behind". Reported as "opens a new
+ * bottom panel with the old one still on top". So while a submenu is open the parent's panel is not
+ * drawn at all and the submenu stands where it was: a drill-down, one panel at a time. The parent is
+ * still open underneath, and is drawn again the moment the submenu starts to leave (`data-state` is
+ * no longer `open` during its exit). A tap beside the submenu closes the whole menu, as a tap beside
+ * any panel does (`lib/sheet-dim`).
+ *
+ * `visibility` rather than `display` or `opacity`: the submenu is rendered *inside* the parent's
+ * content, and visibility is the one of the three a child can turn back on for itself. And one dim,
+ * not two: the parent's is still there, so the submenu's own is made clear — it stays, as the thing a
+ * tap beside the submenu lands on.
+ */
+
+[data-phone] [data-reka-popper-content-wrapper] > .note-phone-sheet:has(.note-phone-sheet[data-state="open"]),
+:host([data-phone]) [data-reka-popper-content-wrapper] > .note-phone-sheet:has(.note-phone-sheet[data-state="open"]) {
+    visibility: hidden;
+}
+
+[data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"]),
+:host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"]) {
+    visibility: visible;
+}
+
+[data-phone] [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"])::before,
+:host([data-phone]) [data-reka-popper-content-wrapper]:has(> .note-phone-sheet[data-slot$="menu-sub-content"])::before {
+    background: transparent;
+    animation: none;
+}
+
+/*
  * The dimming, which a context menu has never had — it is not a modal, and on a pointer it does not
  * need to be. A panel across the bottom of a phone is one in every way that matters, and without a
  * dim behind it the rows underneath still read as the things being chosen between.

@@ -1,3 +1,5 @@
+import { previewText } from "../src/lib/preview.js";
+
 /**
  * What the rest of the RocketChat plugin knows about a chat server.
  *
@@ -37,7 +39,8 @@ export function previewOf(text: string): string {
  * something anybody said, so it is described rather than quoted and nobody is credited with it.
  */
 export function previewFor(message: ChatMessage): { lastText: string; lastBy: string } {
-    const said = previewOf(message.markdown);
+    // The words, not the markup: a quote's URL or a pasted link used to take most of the 140.
+    const said = previewOf(previewText(message.markdown));
     if (message.system) {
         return { lastText: said || "Somebody joined or left", lastBy: "" };
     }

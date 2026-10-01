@@ -24,6 +24,7 @@ import { noClickThrough } from "@note/ui/lib/click-through";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { previewText } from "../lib/preview";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
@@ -308,11 +309,14 @@ const railPx = computed(() => clampWidth(railWidth.value));
  * different rows to somebody deciding which to open.
  */
 function previewOf(row: RoomRow): string {
-    if (!row.info.lastText) {
+    // Read again here as well as by the service, because a line stored before the service did it is
+    // the markup itself — and it stays the room's line until somebody next says something there.
+    const said = row.info.lastText ? previewText(row.info.lastText) : "";
+    if (!said) {
         return row.info.lastAt ? "" : "Nothing said yet";
     }
     const named = row.info.kind !== "d" && row.info.lastBy;
-    return named ? `${row.info.lastBy}: ${row.info.lastText}` : row.info.lastText;
+    return named ? `${row.info.lastBy}: ${said}` : said;
 }
 const showing = computed(() => selected.value);
 /** One column, and the room is the one on screen: the rail is underneath it. */

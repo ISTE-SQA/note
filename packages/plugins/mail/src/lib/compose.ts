@@ -16,8 +16,6 @@ export interface Draft {
     to: string[];
     cc: string[];
     subject: string;
-    /** Pre-filled body. The quoted original for a forward; empty for a reply, which quotes at the send. */
-    body: string;
     /** Set for a reply, so the far end threads it. Never set for a forward: it starts a conversation. */
     inReplyTo?: string;
     references: string[];
@@ -68,27 +66,37 @@ function autolinked(addresses: string[]): string {
 }
 
 /**
- * The quoted original, as markdown.
- *
- * An attribution line and then the body behind `>`, which is what every mail client produces and what
- * `previewOf` knows to skip when it draws a list row.
+ * The header block over a quote, as markdown: a rule, then who it was from, to whom, when and about
+ * what — the block Outlook writes, and the one both halves of a sent mail start their quote with.
  */
-export function quote(info: MessageInfo, subject: string, body: string): string {
+export function quoteHeader(info: MessageInfo, subject: string): string {
     const when = info.date ? new Date(info.date).toLocaleString() : "";
+    // A sender with no name is labelled by their address, which is not worth saying twice.
+    const name = senderLabel(info);
+    const from = !info.from ? name : name === info.from ? `<${info.from}>` : `${name} <${info.from}>`;
     const header = [
-        `**From:** ${senderLabel(info)}${info.from ? ` <${info.from}>` : ""}`,
+        `**From:** ${from}`,
         info.to.length > 0 ? `**To:** ${autolinked(info.to)}` : "",
         info.cc.length > 0 ? `**Cc:** ${autolinked(info.cc)}` : "",
         when ? `**Date:** ${when}` : "",
         `**Subject:** ${subject}`
     ].filter(Boolean);
+    return ["---", "", ...header].join("\n");
+}
 
+/**
+ * The quoted original, as markdown.
+ *
+ * The header block and then the body behind `>`, which is what every mail client produces and what
+ * `previewOf` knows to skip when it draws a list row.
+ */
+export function quote(info: MessageInfo, subject: string, body: string): string {
     const quoted = body
         .split("\n")
         .map((line) => (line.trim() ? `> ${line}` : ">"))
         .join("\n");
 
-    return ["", "---", "", ...header, "", quoted, ""].join("\n");
+    return ["", quoteHeader(info, subject), "", quoted, ""].join("\n");
 }
 
 /**
@@ -98,17 +106,12 @@ export function quote(info: MessageInfo, subject: string, body: string): string 
  * every reply-all puts a copy of the conversation back in your own inbox, which is both noise and, on
  * a mirror that then re-reads it, a thread that grows a message every time you answer it.
  */
-export function draftFor(
-    mode: ComposeMode,
-    info: MessageInfo,
-    options: { subject: string; body: string; mine: string }
-): Draft {
+export function draftFor(mode: ComposeMode, info: MessageInfo, options: { subject: string; mine: string }): Draft {
     if (mode === "forward") {
         return {
             to: [],
             cc: [],
             subject: prefixed(options.subject, "Fwd"),
-            body: quote(info, options.subject, options.body),
             // Deliberately no `inReplyTo`: a forward is a new conversation with somebody who was not
             // in the old one, and threading it into theirs would be wrong at their end.
             references: []
@@ -122,7 +125,6 @@ export function draftFor(
         // A reply-all with the sender also in `To` must not repeat them in `Cc`.
         cc: cc.filter((address) => !to.some((entry) => entry.toLowerCase() === address.toLowerCase())),
         subject: prefixed(options.subject, "Re"),
-        body: "",
         inReplyTo: info.messageId || undefined,
         references: referencesFor(info)
     };

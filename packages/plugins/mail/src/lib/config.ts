@@ -66,6 +66,22 @@ export function readMessage(container: Container): MessageInfo {
     };
 }
 
+/**
+ * Whether a file of `message` is a picture **in** its body rather than something attached to it: an
+ * image the HTML shows by `cid:` — a signature's logo, a newsletter's banner.
+ *
+ * Read from the part rather than from the HTML, because the HTML the mirror stores has those pictures
+ * written in as `data:` URIs (`simpleParser`), so there is no `cid:` left in it to look for. A mail
+ * with no HTML has nowhere to show one, so its parts are attachments whatever they are marked.
+ */
+export function isInlinePicture(file: Container, message: Container): boolean {
+    return (
+        Boolean(text(file, "cid")) &&
+        text(file, "contentType").startsWith("image/") &&
+        Boolean(text(message, "htmlBlobId"))
+    );
+}
+
 /** Who a message is from, as one line: the name when there is one, the address when there is not. */
 export function senderLabel(info: MessageInfo): string {
     return info.fromName || info.from || "(unknown sender)";

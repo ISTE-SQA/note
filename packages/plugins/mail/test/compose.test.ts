@@ -1,7 +1,5 @@
 import type { MessageInfo } from "../src/lib/config";
 import { draftFor, parseAddresses, prefixed, quote } from "../src/lib/compose";
-import { quotedTrail, readDraft } from "../src/lib/draft";
-import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 const message: MessageInfo = {
@@ -38,7 +36,7 @@ describe("prefixed", () => {
 });
 
 describe("draftFor", () => {
-    const options = { subject: "Lunch", body: "Shall we say 12:30?", mine: "alice@note.test" };
+    const options = { subject: "Lunch", mine: "alice@note.test" };
 
     it("replies to the sender alone", () => {
         const draft = draftFor("reply", message, options);
@@ -71,92 +69,37 @@ describe("draftFor", () => {
         expect(draft.cc).toEqual(["carol@note.test", "dave@note.test"]);
     });
 
-    it("forwards to nobody, with the original quoted and no threading", () => {
+    it("forwards to nobody, with no threading", () => {
         const draft = draftFor("forward", message, options);
         expect(draft.to).toEqual([]);
         expect(draft.subject).toBe("Fwd: Lunch");
         expect(draft.inReplyTo).toBeUndefined();
         expect(draft.references).toEqual([]);
-        expect(draft.body).toContain("> Shall we say 12:30?");
-        expect(draft.body).toContain("**From:** Bob Fischer <bob@note.test>");
-        // Angle brackets on every address, not just the sender's: a bare one does not survive the
-        // editor's renderer, which is how the quoted `To:` line came out empty.
-        expect(draft.body).toContain("**To:** <alice@note.test>, <carol@note.test>");
-        expect(draft.body).toContain("**Cc:** <dave@note.test>");
     });
 });
 
 describe("quote", () => {
+    it("heads the quote with who, to whom, when and what", () => {
+        const quoted = quote(message, "Lunch", "Shall we say 12:30?");
+        expect(quoted).toContain("> Shall we say 12:30?");
+        expect(quoted).toContain("**From:** Bob Fischer <bob@note.test>");
+        // Angle brackets on every address, not just the sender's: a bare one does not survive the
+        // editor's renderer, which is how the quoted `To:` line came out empty.
+        expect(quoted).toContain("**To:** <alice@note.test>, <carol@note.test>");
+        expect(quoted).toContain("**Cc:** <dave@note.test>");
+        expect(quoted).toContain("**Subject:** Lunch");
+    });
+
+    it("names a sender with no name once", () => {
+        expect(quote({ ...message, fromName: "" }, "Lunch", "hi")).toContain("**From:** <bob@note.test>\n");
+    });
+
     it("marks every line, including the empty ones", () => {
         const quoted = quote(message, "Lunch", "one\n\ntwo");
         expect(quoted).toContain("> one");
         expect(quoted).toContain("> two");
         // An unmarked blank line inside a quote ends the block quote in most markdown renderers.
         expect(quoted).not.toMatch(/\n\n> two/);
-    });
-});
-
-describe("quotedTrail", () => {
-    const answered = {
-        id: "m3",
-        type: "mail-message",
-        title: "Lunch",
-        config: { ...message }
-    } as unknown as Container;
-    const original = "Thursday at 12?\n\n> On Monday, Alice wrote:\n> Lunch this week?";
-
-    function ctxWith(containers: Container[], bodies: Record<string, string>) {
-        return {
-            containers: {
-                get: async (id: string) => {
-                    const found = containers.find((entry) => entry.id === id);
-                    if (!found) {
-                        throw new Error("not found");
-                    }
-                    return found;
-                }
-            },
-            document: async (id: string) => ({
-                ready: Promise.resolve(),
-                doc: { getText: () => ({ toString: () => bodies[id] ?? "" }) }
-            })
-        } as never;
-    }
-
-    function draft(config: Record<string, unknown>) {
-        return readDraft({ id: "d", type: "mail-draft", title: "Re: Lunch", config } as unknown as Container);
-    }
-
-    it("quotes the answered message under a reply, with the trail that was already inside it", async () => {
-        const trail = await quotedTrail(
-            ctxWith([answered], { m3: original }),
-            draft({ mode: "reply", answering: "m3" })
-        );
-        expect(trail).toContain("**From:** Bob Fischer <bob@note.test>");
-        expect(trail).toContain("**Subject:** Lunch");
-        expect(trail).toContain("> Thursday at 12?");
-        // The conversation before it goes along too: it was quoted inside the message being answered.
-        expect(trail).toContain("> > Lunch this week?");
-    });
-
-    it("quotes under a reply-all the same way", async () => {
-        const trail = await quotedTrail(
-            ctxWith([answered], { m3: original }),
-            draft({ mode: "replyAll", answering: "m3" })
-        );
-        expect(trail).toContain("> Thursday at 12?");
-    });
-
-    it("adds nothing to a forward, which already carries its quote, or to a new mail", async () => {
-        const ctx = ctxWith([answered], { m3: original });
-        expect(await quotedTrail(ctx, draft({ mode: "forward", answering: "m3" }))).toBe("");
-        expect(await quotedTrail(ctx, draft({ mode: "new" }))).toBe("");
-        // A draft the agent created has no headers at all.
-        expect(await quotedTrail(ctx, draft({}))).toBe("");
-    });
-
-    it("never refuses a reply because the answered mail has gone", async () => {
-        expect(await quotedTrail(ctxWith([], {}), draft({ mode: "reply", answering: "m3" }))).toBe("");
     });
 });
 

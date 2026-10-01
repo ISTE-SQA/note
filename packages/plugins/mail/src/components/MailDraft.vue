@@ -3,7 +3,8 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import AddressField, { type AddressSuggestion } from "./AddressField.vue";
 import { addressBook, searchBook, suggestionCount } from "../lib/address-book";
-import { ancestorOfType, draftConfig, quotedTrail, readDraft } from "../lib/draft";
+import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
+import { quotedTrail } from "../lib/trail";
 import { parseAddresses } from "../lib/compose";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -471,7 +472,8 @@ async function send(): Promise<void> {
         return;
     }
     const markdown = body();
-    if (!markdown.trim()) {
+    // A forward with nothing typed above it is a whole mail: what it forwards is its content.
+    if (!markdown.trim() && !(fields.value.mode === "forward" && fields.value.quoteOnSend)) {
         failure.value = "There is nothing in this one yet.";
         return;
     }
@@ -484,11 +486,9 @@ async function send(): Promise<void> {
             throw new Error("This draft is not inside a mail account");
         }
 
-        // The conversation goes under the reply here, at the send, so the box above stays what was
-        // typed. Inside the export rather than after it, so the text and the html both carry it — and
-        // after a blank line, because a `---` directly under a line of text makes that line a heading.
-        const trail = await quotedTrail(props.ctx, fields.value);
-        const outgoing = trail ? `${markdown.trimEnd()}\n${trail}` : markdown;
+        // What this mail answers or forwards goes under it here, at the send, so the box above stays
+        // what was typed (`trail.ts`).
+        const trail = await quotedTrail(props.ctx, fields.value, props.draft.id);
 
         // Every embedded container becomes a file on the way out, stored under the draft — which is
         // where it belongs and, more to the point, a container this plugin's service may read: the
@@ -496,7 +496,7 @@ async function send(): Promise<void> {
         // upload a forwarded attachment twice (ADR 0010).
         // A table or a picture is written into the body where it stands, which needs no export at all;
         // everything else is exported and attached (ADR 0025).
-        const outbound = await exportEmbeds(props.ctx, outgoing, {
+        const outbound = await exportEmbeds(props.ctx, markdown, {
             storeIn: props.draft.id,
             accepts: ACCEPTS,
             asFiles: true,
@@ -506,6 +506,21 @@ async function send(): Promise<void> {
         const attached = outbound.attachments.filter((attachment) => !attachment.cid);
         progress.value = attached.length > 0 ? "Sending with attachments…" : "Sending…";
 
+        // After a blank line, because a `---` directly under a line of text makes that line a heading.
+        const text = trail ? `${outbound.text}\n${trail.markdown}`.trim() : outbound.text;
+        // The export always draws the HTML when asked to `inline`; were it ever not to, the service
+        // draws it from the markdown, which an empty string here would stop it doing.
+        const html = outbound.html === undefined ? undefined : `${outbound.html}${trail?.html ?? ""}`;
+        // A picture the quote shows is a part of the body, not an attachment — and a forward lists
+        // the original's files, those pictures among them, so each is sent once, inline.
+        const quotedParts = new Set(trail?.inline.map((part) => part.id));
+        const inline = [
+            ...outbound.attachments.flatMap((attachment) =>
+                attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
+            ),
+            ...(trail?.inline ?? [])
+        ];
+
         await props.ctx.rpc({
             containerId: account.id,
             action: "send",
@@ -513,12 +528,13 @@ async function send(): Promise<void> {
                 to,
                 cc: parseAddresses(ccField.value),
                 subject: subjectField.value,
-                markdown: outbound.text,
-                html: outbound.html,
-                attachmentIds: [...fields.value.attachmentIds, ...attached.map((attachment) => attachment.containerId)],
-                inline: outbound.attachments.flatMap((attachment) =>
-                    attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
-                ),
+                markdown: text,
+                ...(html === undefined ? {} : await htmlPayload(html)),
+                attachmentIds: [
+                    ...fields.value.attachmentIds.filter((id) => !quotedParts.has(id)),
+                    ...attached.map((attachment) => attachment.containerId)
+                ],
+                inline,
                 // What this mail was written in, so the copy in the server's drafts mailbox goes with
                 // the send rather than waiting on the deletion that follows it (ADR 0164).
                 draftId: props.draft.id,
@@ -549,6 +565,27 @@ async function send(): Promise<void> {
         progress.value = "";
     }
 }
+
+/**
+ * The body's HTML, in the request when it is small and **as a stored file** when it is not.
+ *
+ * A quoted newsletter, or the last reply of a long Outlook thread, is hundreds of kilobytes of markup,
+ * and a mail that carried its pictures as `data:` URIs is megabytes — past the megabyte one request to
+ * the platform may carry, which would refuse the send outright. Stored against the draft, it is read
+ * by the service the way an attachment is, so the size of what is quoted has no bearing on whether a
+ * mail can go. Small mails, which are nearly all of them, still go in the request and store nothing.
+ */
+async function htmlPayload(html: string): Promise<{ html: string } | { htmlBlobId: string }> {
+    if (html.length <= INLINE_HTML_LIMIT) {
+        return { html };
+    }
+    const file = new File([html], "message.html", { type: "text/html" });
+    const stored = await props.ctx.blobs.upload(props.draft.id, file, { role: "outbound" });
+    return { htmlBlobId: stored.id };
+}
+
+/** Characters of HTML sent in the request itself. Well under the platform's 1 MiB request body. */
+const INLINE_HTML_LIMIT = 256 * 1024;
 
 /**
  * Whether there is anything here to lose: no text and nothing attached.

@@ -135,6 +135,45 @@ function stripRemoteUrls(css: string): string {
 }
 
 /**
+ * Everything in a stranger's markup that **runs or navigates**, taken out: the half of cleaning a
+ * mail that holds wherever the markup goes next.
+ *
+ * Split from {@link sanitiseMailHtml} because the other half — remote pictures and stylesheet URLs
+ * held back — is a decision about *this reader*, and a mail being quoted in a reply is going to
+ * somebody else, whose client makes that decision for them (`quotableHtml`). What never travels
+ * either way is a script, a frame, a form, an `on*` handler or a `javascript:` link.
+ */
+export function removeActive(parsed: Document): void {
+    for (const element of parsed.querySelectorAll(FORBIDDEN.join(","))) {
+        element.remove();
+    }
+
+    for (const element of Array.from(parsed.querySelectorAll("*"))) {
+        for (const attribute of Array.from(element.attributes)) {
+            const name = attribute.name.toLowerCase();
+            if (name.startsWith("on") || FORBIDDEN_ATTRIBUTES.includes(name)) {
+                element.removeAttribute(attribute.name);
+                continue;
+            }
+            // What a URL-bearing attribute may address. The attribute is removed rather than
+            // rewritten, so a refused link draws as dead text rather than silently doing nothing
+            // when it is clicked.
+            const rule = urlRuleFor(name);
+            if (rule && !schemeAllowed(rule, attribute.value)) {
+                element.removeAttribute(attribute.name);
+            }
+            // A `srcset` is a second source for the same picture, chosen by the browser for the
+            // screen it is drawing on, and nothing reads it — so an image held back by its `src`
+            // would be fetched through this one instead. It carries no content this side needs, so
+            // it goes rather than being blocked and put back.
+            if (name === "srcset" || name === "imagesrcset") {
+                element.removeAttribute(attribute.name);
+            }
+        }
+    }
+}
+
+/**
  * Parses, cleans and returns the body of the sender's document.
  *
  * `DOMParser` rather than a regex or `innerHTML`: parsing into an inert document is the only way to
@@ -146,39 +185,13 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
     const parsed = new DOMParser().parseFromString(source, "text/html");
     const blocked: string[] = [];
 
-    for (const element of parsed.querySelectorAll(FORBIDDEN.join(","))) {
-        element.remove();
-    }
+    removeActive(parsed);
 
     for (const style of parsed.querySelectorAll("style")) {
         style.textContent = stripRemoteUrls(style.textContent ?? "");
     }
-
-    for (const element of Array.from(parsed.querySelectorAll("*"))) {
-        for (const attribute of Array.from(element.attributes)) {
-            const name = attribute.name.toLowerCase();
-            if (name.startsWith("on") || FORBIDDEN_ATTRIBUTES.includes(name)) {
-                element.removeAttribute(attribute.name);
-                continue;
-            }
-            if (name === "style") {
-                element.setAttribute("style", stripRemoteUrls(attribute.value));
-            }
-            // What a URL-bearing attribute may address. The attribute is removed rather than
-            // rewritten, so a refused link draws as dead text rather than silently doing nothing
-            // when it is clicked.
-            const rule = urlRuleFor(name);
-            if (rule && !schemeAllowed(rule, attribute.value)) {
-                element.removeAttribute(attribute.name);
-            }
-            // A `srcset` is a second source for the same picture, chosen by the browser for the
-            // screen it is drawing on, and nothing below reads it — so an image held back by its
-            // `src` would be fetched through this one instead. It carries no content this side
-            // needs, so it goes rather than being blocked and put back.
-            if (name === "srcset" || name === "imagesrcset") {
-                element.removeAttribute(attribute.name);
-            }
-        }
+    for (const element of parsed.querySelectorAll("[style]")) {
+        element.setAttribute("style", stripRemoteUrls(element.getAttribute("style") ?? ""));
     }
 
     for (const image of parsed.querySelectorAll("img")) {

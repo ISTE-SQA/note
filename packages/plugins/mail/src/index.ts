@@ -114,7 +114,8 @@ const account: ContainerTypeImpl = {
                 inReplyTo: "",
                 references: [],
                 answering: null,
-                attachmentIds: []
+                attachmentIds: [],
+                quoteOnSend: false
             })
         });
         // The subject is the subject here, so it is not also the body's first line.

@@ -5,7 +5,6 @@ import type { MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import type { ComposeMode } from "../lib/compose";
-import { CONTENT } from "@note/editor-document";
 import { roleOf, type FolderRole } from "../lib/folders";
 import { moveLabel, moveMail, movesFor, type MoveAction } from "../lib/moves";
 import { computed, onMounted, ref } from "vue";
@@ -39,19 +38,6 @@ const busy = ref(false);
 const failure = ref("");
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 
-/** A forward quotes the original, so its body has to be in hand before the draft is made. */
-async function originalBody(): Promise<string> {
-    try {
-        const handle = await props.ctx.document(props.container.id);
-        await handle.ready;
-        return handle.doc.getText(CONTENT).toString();
-    } catch {
-        // A forward of a message whose body will not load still goes, with the headers quoted and the
-        // attachments attached. Better than refusing to start the draft at all.
-        return "";
-    }
-}
-
 async function begin(mode: ComposeMode): Promise<void> {
     if (busy.value || !canEdit.value) {
         return;
@@ -77,8 +63,7 @@ async function begin(mode: ComposeMode): Promise<void> {
             message: props.container,
             info: props.info,
             subject: props.subject,
-            mode,
-            ...(mode === "forward" ? { body: await originalBody() } : {})
+            mode
         });
         emit("started", started.draft);
     } catch (error) {

@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-17
+- **Revised:** 2026-10-01
 - **Related:** [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md), [0025](0025-an-unsent-message-is-a-container.md), [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)
 
 ## Context
@@ -75,3 +76,50 @@ list of other people's class names rots; the rules must stand alone.
   the failure worth avoiding.
 - A mail whose attribution sits mid-paragraph between `<br>`s is not folded on the HTML path. That is
   what a plain-text mail looks like converted, and the markdown path handles it.
+
+## What this plugin sends (2026-10-01)
+
+The same rule from the other end: **a reply or a forward written here carries the message it is about,
+quoted in full** — and with it that message's own trail, which is the rest of the conversation. A
+reply used to go out as exactly what was typed, on the reasoning that the thread is on screen above the
+composer. That held for the person writing and nobody else: the recipient got an answer with no
+question under it, and an Outlook user, who replies above the history, got a thread that lost its past
+one reply at a time.
+
+- **Added at the send, not written into the draft** (`src/lib/trail.ts`), which is what Gmail does.
+  The composer stays what was typed, its "nothing in this one yet" and "throw this away?" checks read
+  only that, and a draft the agent edits cannot drop the quote, because it is not in the draft. The
+  cost is that a quote cannot be trimmed by hand. A forward now starts empty too; one started before
+  this carries its quote in its body, and `quoteOnSend` on the draft is what keeps it from going twice.
+- **Each half of the mail gets its own quote.** The plain-text half quotes the markdown the mirror
+  keeps, behind `>`, under an Outlook-style header block. The HTML half quotes **the sender's own
+  HTML**, which the mirror already stores beside the markdown (`htmlBlobId`), in a
+  `blockquote type="cite"` under the same header block — so a reply to a newsletter or an Outlook
+  thread quotes it as it looked. A mail with no stored HTML is quoted from its markdown in both.
+- **The sender's HTML is cleaned for the recipient, not for us.** `removeActive` takes out scripts,
+  frames, forms, handlers and `javascript:` links, and that is all: remote pictures stay, because
+  whether to load them is the recipient's client's decision, and the stylesheets stay, because they are
+  most of what makes a mail look like itself. They can restyle the reply above them, as they do in
+  Outlook and Thunderbird.
+- **Inline pictures go along as inline parts.** The stored original has almost none left as `cid:`:
+  the mirror reads mail with `simpleParser`, which writes every part into the HTML as a `data:` URI,
+  and Gmail and Outlook on the web show no `data:` image in a received mail. So each distinct one is
+  stored under the draft as a `file` and sent as a part again, under a new `cid` — the logo an
+  Outlook thread repeats under every message is one URI, so it is one part. A `cid:` that did survive
+  is matched to the part the mirror stored. The service reads parts under the attachment rule
+  (`mayAttach`), bounded apart from attachments (100 against 25).
+- **A picture in the body is not an attachment** (`isInlinePicture`): an image part with a `cid` in a
+  mail with HTML is neither listed as a chip under the mail nor attached to a forward of it, which
+  carries it inline in its quote instead. It used to be both, for every Outlook signature logo.
+- **A body too large for a request is stored, not refused.** The platform takes 1 MiB per request; a
+  quoted newsletter or the end of a long Outlook thread can pass that. Above 256 KiB the composer
+  stores the HTML against the draft and sends its id, and the service reads it only through a draft
+  the sender may send from.
+
+Read back from `Sent`, both halves fold by the rules above (`test/trail.test.ts`).
+
+## History
+
+- 2026-10-01: the sending half. Replies quote what they answer, forwards quote at the send, and the
+  HTML half quotes the sender's stored HTML with its inline pictures, which stop being listed as
+  attachments. Checked end to end against GreenMail: a reply, a reply to that reply and a forward.

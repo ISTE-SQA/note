@@ -166,7 +166,8 @@ async function compose(): Promise<void> {
                 inReplyTo: "",
                 references: [],
                 answering: null,
-                attachmentIds: []
+                attachmentIds: [],
+                quoteOnSend: false
             })
         });
         props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value = draft.id;

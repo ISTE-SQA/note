@@ -10,7 +10,7 @@ import {
     type DetectedEvent
 } from "../lib/invitation";
 import { splitQuoted } from "../lib/quoted";
-import { text, type MessageInfo } from "../lib/config";
+import { isInlinePicture, text, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { CONTENT, EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
@@ -103,9 +103,13 @@ watch(body, () => {
  * (`loadImages`), because that is how this product keeps bytes: addressable, permissioned, and never
  * fetched from a stranger's server twice. But it is not an attachment. A newsletter has fifteen of
  * them, they are already on screen inside the message, and listing them here buries the one thing in
- * the strip that somebody actually sent — the invoice.
+ * the strip that somebody actually sent — the invoice. The same goes for the pictures the sender put
+ * in the body ({@link isInlinePicture}): every Outlook signature's logo, and every reply that quotes
+ * one, used to add a chip here for a picture that was on screen above it.
  */
-const attachments = computed(() => children.value.filter((child) => !text(child, "remoteUrl")));
+const attachments = computed(() =>
+    children.value.filter((child) => !text(child, "remoteUrl") && !isInlinePicture(child, props.container))
+);
 
 /**
  * The calendar pairing (§7.6): a message that is about a date offers to become one.

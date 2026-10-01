@@ -1,8 +1,7 @@
-import { draftFor, quote, type ComposeMode } from "./compose.js";
-import { readMessage, text, type MessageInfo } from "./config.js";
+import { draftFor, type ComposeMode } from "./compose.js";
+import { isInlinePicture, text, type MessageInfo } from "./config.js";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { CONTENT } from "@note/editor-document";
 
 /**
  * A reply that has not been sent is **a container** (§7.6).
@@ -35,6 +34,14 @@ export interface DraftFields {
     answering: string | null;
     /** File containers to send along — what a forward carries, beside anything rendered from an embed. */
     attachmentIds: string[];
+    /**
+     * Whether the message being answered is quoted under this one **when it is sent** (`trail.ts`).
+     *
+     * Always for a reply. For a forward only when the draft says so: a forward started before the
+     * quote moved to the send has it written into its body already, and quoting it a second time
+     * would send the original twice.
+     */
+    quoteOnSend: boolean;
 }
 
 function list(raw: Record<string, unknown>, key: string): string[] {
@@ -54,7 +61,8 @@ export function readDraft(container: Container): DraftFields {
         inReplyTo: typeof raw.inReplyTo === "string" ? raw.inReplyTo : "",
         references: list(raw, "references"),
         answering: typeof raw.answering === "string" && raw.answering ? raw.answering : null,
-        attachmentIds: list(raw, "attachmentIds")
+        attachmentIds: list(raw, "attachmentIds"),
+        quoteOnSend: mode === "reply" || mode === "replyAll" || (mode === "forward" && raw.quoteOnSend === true)
     };
 }
 
@@ -68,6 +76,7 @@ export function draftConfig(fields: DraftFields): Record<string, unknown> {
         references: fields.references,
         answering: fields.answering,
         attachmentIds: fields.attachmentIds,
+        quoteOnSend: fields.quoteOnSend,
         /** What the tree and the folder listing read to draw the row as unsent. */
         draft: true
     };
@@ -151,18 +160,17 @@ export interface StartedDraft {
 /**
  * Starting a reply, a reply-all or a forward: the conversation, then the draft in it.
  *
- * The body is written straight into the draft's document, which is where a forward's quotation goes.
- * A reply starts empty: the conversation is on screen directly above the composer, so the quote is
- * added when it is sent rather than written into the box ({@link quotedTrail}).
+ * All three start empty. The message they are about is on screen directly above the composer, so its
+ * quote is added when the mail is sent rather than written into the box (`trail.ts`) — which is also
+ * the only way it can go out as the sender's own HTML rather than as the markdown it was reduced to.
  */
 export async function startDraft(
     ctx: ContainerContext,
-    options: { message: Container; info: MessageInfo; subject: string; mode: ComposeMode; body?: string }
+    options: { message: Container; info: MessageInfo; subject: string; mode: ComposeMode }
 ): Promise<StartedDraft> {
     const thread = await conversationFor(ctx, options.message);
     const prepared = draftFor(options.mode, options.info, {
         subject: options.subject,
-        body: options.body ?? "",
         mine: await ownAddress(ctx, options.message)
     });
 
@@ -174,7 +182,8 @@ export async function startDraft(
         inReplyTo: prepared.inReplyTo ?? "",
         references: prepared.references,
         answering: options.message.id,
-        attachmentIds: options.mode === "forward" ? await attachmentsOf(ctx, options.message.id) : []
+        attachmentIds: options.mode === "forward" ? await attachmentsOf(ctx, options.message) : [],
+        quoteOnSend: true
     };
 
     const draft = await ctx.containers.create({
@@ -183,59 +192,7 @@ export async function startDraft(
         title: prepared.subject || "Draft",
         config: draftConfig(fields)
     });
-    if (prepared.body.trim()) {
-        await writeBody(ctx, draft.id, prepared.body);
-    }
     return { draft, thread };
-}
-
-/**
- * What a reply carries under the words somebody typed: the message it answers, quoted in full, with
- * its own trail inside it — which is the whole conversation, and what every other mail client sends.
- *
- * It used to send nothing. A reply started empty because the thread is drawn right above the
- * composer, and that reasoning held for the person writing and for nobody else: the recipient got
- * "Yes, Thursday works" with no record of the question, anyone added on Cc got a conversation that
- * began in the middle, and the Outlook user at the other end — who expects the history under every
- * answer and replies above it — got a thread that lost its past one reply at a time.
- *
- * **Added at the send, not written into the draft.** The composer stays the two lines being written,
- * with the conversation above it where it already is; "nothing in this one yet" and "throw this away?"
- * keep reading what was typed; and a draft the agent writes cannot drop or mangle the quote, because
- * the quote is not in what it edits. The cost is that it cannot be trimmed by hand, which is the trade
- * Gmail makes too.
- *
- * Empty for a forward (its quote is already in the body, because there it *is* the content), for a
- * new message, and for an answered mail that has gone: a reply is never refused for want of a quote.
- */
-export async function quotedTrail(ctx: ContainerContext, fields: DraftFields): Promise<string> {
-    if ((fields.mode !== "reply" && fields.mode !== "replyAll") || !fields.answering) {
-        return "";
-    }
-    const message = await ctx.containers.get(fields.answering).catch(() => undefined);
-    if (!message) {
-        return "";
-    }
-    let body = "";
-    try {
-        const handle = await ctx.document(message.id);
-        await handle.ready;
-        body = handle.doc.getText(CONTENT).toString();
-    } catch {
-        // The headers alone still say what this answers, which is most of what a quote is for.
-    }
-    return quote(readMessage(message), message.title || fields.subject, body);
-}
-
-/** The quoted original goes in as text; everything after that is typed into the live document. */
-export async function writeBody(ctx: ContainerContext, draftId: string, markdown: string): Promise<void> {
-    const handle = await ctx.document(draftId);
-    await handle.ready;
-    const content = handle.doc.getText(CONTENT);
-    if (content.length === 0) {
-        content.insert(0, markdown);
-        handle.doc.commit();
-    }
 }
 
 /**
@@ -243,13 +200,14 @@ export async function writeBody(ctx: ContainerContext, draftId: string, markdown
  *
  * The sender's attachments only: a picture fetched out of the body on this reader's say-so is a file
  * of this message too (`loadImages`), and forwarding it as an enclosure would send somebody a
- * newsletter with its own layout bolted on the end as sixteen loose images.
+ * newsletter with its own layout bolted on the end as sixteen loose images. A picture the sender put
+ * in the body is not one either ({@link isInlinePicture}): the quote carries it inline (`trail.ts`).
  */
-async function attachmentsOf(ctx: ContainerContext, messageId: string): Promise<string[]> {
+async function attachmentsOf(ctx: ContainerContext, message: Container): Promise<string[]> {
     try {
-        const page = await ctx.containers.children(messageId, { limit: 50 });
+        const page = await ctx.containers.children(message.id, { limit: 50 });
         return page.items
-            .filter((child) => child.type === "file" && !text(child, "remoteUrl"))
+            .filter((child) => child.type === "file" && !text(child, "remoteUrl") && !isInlinePicture(child, message))
             .map((child) => child.id);
     } catch {
         return [];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { otherThan, partyAvatar, partyLabel, type RowParty } from "../src/lib/config.js";
+import { isInlinePicture, otherThan, partyAvatar, partyLabel, type RowParty } from "../src/lib/config.js";
 import { readSummary, summarise } from "../src/lib/thread.js";
 import type { Container } from "@note/protocol";
 
@@ -131,5 +131,22 @@ describe("a conversation's stored summary", () => {
 
         expect(summary?.latest?.to).toEqual([]);
         expect(summary?.latest?.from).toBe("bob@note.test");
+    });
+});
+
+describe("a picture in a mail's body is not one of its attachments", () => {
+    const file = (config: Record<string, unknown>) => ({ id: "f", type: "file", config }) as unknown as Container;
+    const html = { id: "m", type: "mail-message", config: { htmlBlobId: "b" } } as unknown as Container;
+    const plain = { id: "m", type: "mail-message", config: {} } as unknown as Container;
+
+    it("is an image with a cid, in a mail with HTML to show it in", () => {
+        expect(isInlinePicture(file({ cid: "logo@x", contentType: "image/png" }), html)).toBe(true);
+    });
+
+    it("leaves everything else an attachment", () => {
+        expect(isInlinePicture(file({ contentType: "image/png" }), html)).toBe(false);
+        expect(isInlinePicture(file({ cid: "doc@x", contentType: "application/pdf" }), html)).toBe(false);
+        // Nowhere to show it: a plain-text mail's picture is something the sender attached.
+        expect(isInlinePicture(file({ cid: "logo@x", contentType: "image/png" }), plain)).toBe(false);
     });
 });

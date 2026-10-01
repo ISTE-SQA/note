@@ -68,6 +68,14 @@ const importPaceMs = Number(process.env.MAIL_IMPORT_PACE_MS ?? 2_000);
 const MAX_IMAGES = 40;
 /** A forward carries what a mail carries; a crafted list of ids does not become an unbounded read. */
 const MAX_ATTACHMENTS = 25;
+/**
+ * The pictures a body shows by `cid:`, counted apart from the attachments. A reply quoting a long
+ * Outlook thread carries every signature's logo and social icons of every message in it — dozens, each
+ * a few kilobytes — and sharing the attachments' bound sent a forward's real files short for them.
+ */
+const MAX_INLINE_PARTS = 100;
+/** The most HTML a stored body may hold, read from the platform rather than carried in the request. */
+const MAX_STORED_HTML_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 10_000;
 
@@ -208,10 +216,11 @@ async function mayAttach(container: Container, envelope: PluginRpcEnvelope): Pro
 async function readAttachments(
     ids: string[],
     envelope: PluginRpcEnvelope,
-    cids: ReadonlyMap<string, string> = new Map()
+    cids: ReadonlyMap<string, string> = new Map(),
+    limit = MAX_ATTACHMENTS
 ): Promise<MailAttachment[]> {
     const attachments: MailAttachment[] = [];
-    for (const id of ids.slice(0, MAX_ATTACHMENTS)) {
+    for (const id of ids.slice(0, limit)) {
         try {
             const container = await service.client.getContainer(id);
             if (!(await mayAttach(container, envelope))) {
@@ -249,6 +258,33 @@ async function readAttachments(
         }
     }
     return attachments;
+}
+
+/**
+ * A body the composer stored rather than sent in the request, because it was too large to carry
+ * (`MailDraft.vue`): a quoted newsletter, or the last reply of a long Outlook thread.
+ *
+ * Read through the **draft** it was stored against, and only one this person may send from — the
+ * same rule as an attachment ({@link mayAttach}). The blob id alone carries no permission: this
+ * service's token reads any draft, so naming somebody else's draft here would otherwise send their
+ * words under this person's name.
+ */
+async function storedHtml(blobId: unknown, draftId: unknown, envelope: PluginRpcEnvelope): Promise<string | undefined> {
+    if (typeof blobId !== "string" || !blobId) {
+        return undefined;
+    }
+    if (typeof draftId !== "string" || !draftId) {
+        throw new Error("A stored body has to name the draft it was written in.");
+    }
+    const draft = await service.client.getContainer(draftId);
+    if (draft.type !== "mail-draft" || !(await mayAttach(draft, envelope))) {
+        throw new Error("That draft is not yours to send.");
+    }
+    const bytes = await service.client.readBlob(blobId, draft.id);
+    if (bytes.byteLength > MAX_STORED_HTML_BYTES) {
+        throw new Error("This mail is too large to send.");
+    }
+    return new TextDecoder().decode(bytes);
 }
 
 /**
@@ -676,6 +712,8 @@ const rpc = serveRpc({
                 attachmentIds?: string[];
                 /** The body as HTML, with tables and pictures written in (ADR 0025). */
                 html?: string;
+                /** The same, stored against the draft, for a body too large to carry here. */
+                htmlBlobId?: unknown;
                 /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
                 inline?: { id?: unknown; cid?: unknown }[];
                 /**
@@ -703,6 +741,19 @@ const rpc = serveRpc({
             }
             const secrets = await service.client.getSecrets(account.id);
             const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
+            // Read before the connection opens: a body that is not this person's to send ends here.
+            const html =
+                (await storedHtml(payload.htmlBlobId, payload.draftId, envelope)) ??
+                (typeof payload.html === "string" ? payload.html : undefined);
+            const attachments = [
+                ...(await readAttachments(payload.attachmentIds ?? [], envelope)),
+                ...(await readAttachments(
+                    inline.map((part) => part.id),
+                    envelope,
+                    new Map(inline.map((part) => [part.id, part.cid])),
+                    MAX_INLINE_PARTS
+                ))
+            ];
             const provider = new ImapMailProvider(settings);
             let sent;
             try {
@@ -711,14 +762,10 @@ const rpc = serveRpc({
                     cc: payload.cc ?? [],
                     subject: payload.subject ?? "",
                     markdown: payload.markdown ?? "",
-                    html: typeof payload.html === "string" ? payload.html : undefined,
+                    html,
                     inReplyTo: payload.inReplyTo,
                     references: payload.references,
-                    attachments: await readAttachments(
-                        [...(payload.attachmentIds ?? []), ...inline.map((part) => part.id)],
-                        envelope,
-                        new Map(inline.map((part) => [part.id, part.cid]))
-                    )
+                    attachments
                 });
                 // The mail has gone, so the draft it was written in is not one any more — here, in a
                 // moment, and upstream now, on the connection that is already open.

@@ -1,6 +1,6 @@
 import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
-import type { Container } from "@note/protocol";
+import type { BlobSafety, Container } from "@note/protocol";
 import type { RoomHints } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
@@ -10,6 +10,7 @@ import {
     missingCredential,
     previewFor,
     readSettings,
+    trustsFiles,
     type ChatAccountSettings,
     type ChatMessage,
     type ChatRoom,
@@ -171,6 +172,21 @@ const NO_TEXT = "(no text)";
  */
 const FACTS_KEY = "messageFacts";
 const FACTS_VERSION = 1;
+
+/**
+ * Stamped on a room once every file mirrored into it is marked safe (`ChatMirror.trustFiles`), and
+ * taken off again while the server does not trust its files, so that turning it back on catches up
+ * what arrived in between.
+ */
+const TRUSTED_KEY = "filesTrusted";
+
+/**
+ * What a file from this server is stored as (§3.4). The platform's rule is `unsafe` for whatever a
+ * mirror brings in; the account's `trustFiles` setting is how a person says this server is not that.
+ */
+function fileSafety(server: Container): BlobSafety {
+    return trustsFiles(configOf(server)) ? "safe" : "unsafe";
+}
 
 /** `#` public, a lock for private, a person for a direct message, a speech bubble for a discussion. */
 function iconOf(room: ChatRoom): string {
@@ -996,6 +1012,47 @@ export class ChatMirror {
                 this.deps.logger.warn(`could not record what the messages in ${room.title} carry`, error);
             });
         }
+        const trusted = settings.trustFiles;
+        for (const room of listing.containers) {
+            if ((configOf(room)[TRUSTED_KEY] === true) === trusted) {
+                continue;
+            }
+            await this.serialize(serverId, () => this.trustFiles(room.id, trusted), "later").catch((error: unknown) => {
+                this.deps.logger.warn(`could not mark the files in ${room.title} safe`, error);
+            });
+        }
+    }
+
+    /**
+     * Marks every file already mirrored into one room safe, once, for a server that trusts its files.
+     *
+     * Files stored before the setting existed, or while it was off, were stored `unsafe`, and the
+     * setting is only worth having if it reaches them too. Walked like `recordFacts`, through the
+     * messages that say they carry a file. Never the other way: switching trust off stops marking new
+     * files and leaves alone what is already safe, because some of that a person marked by hand. So
+     * turning it off only takes the stamp away.
+     */
+    private async trustFiles(roomId: string, trusted: boolean): Promise<void> {
+        if (trusted) {
+            for await (const message of this.deps.client.iterateChildren(roomId)) {
+                if (message.type !== messageType || configOf(message).hasFile !== true) {
+                    continue;
+                }
+                for await (const file of this.deps.client.iterateChildren(message.id)) {
+                    const blobId = file.type === "file" ? textAt(file, "blobId") : undefined;
+                    if (blobId) {
+                        await this.deps.client.setBlobSafety(blobId, file.id, "safe");
+                    }
+                }
+            }
+        }
+        // Read again rather than spread from the listing's copy: a turn since has likely moved `lastSync`.
+        const room = await this.deps.client.getContainer(roomId);
+        const config = { ...configOf(room), [TRUSTED_KEY]: true };
+        if (!trusted) {
+            delete config[TRUSTED_KEY];
+        }
+        await this.deps.client.updateContainer(roomId, { config });
     }
 
     /**
@@ -1376,7 +1433,7 @@ export class ChatMirror {
                      * trigger for them would run somebody's workflow over a year of a room the first
                      * time it was mirrored.
                      */
-                    const message_ = await this.storeMessage(source, container, message, stored);
+                    const message_ = await this.storeMessage(source, container, message, stored, fileSafety(server));
                     if ((!self || message.username !== self) && isNews(message, mark)) {
                         await this.announce(message_, message, room, server);
                     }
@@ -1670,7 +1727,15 @@ export class ChatMirror {
             }
             try {
                 const kept = written.byId.get(message.id);
-                const stored_ = await this.storeMessage(source, container, message, stored, {}, kept);
+                const stored_ = await this.storeMessage(
+                    source,
+                    container,
+                    message,
+                    stored,
+                    settings.trustFiles ? "safe" : "unsafe",
+                    {},
+                    kept
+                );
                 if (kept) {
                     await this.putBackWritten(stored_, kept);
                 }
@@ -1816,7 +1881,14 @@ export class ChatMirror {
             if (!message) {
                 return undefined;
             }
-            const created = await this.storeMessage(source, container, message, stored, { viaSearch: true });
+            const created = await this.storeMessage(
+                source,
+                container,
+                message,
+                stored,
+                settings.trustFiles ? "safe" : "unsafe",
+                { viaSearch: true }
+            );
             return created.id;
         } finally {
             await source.close();
@@ -2019,6 +2091,7 @@ export class ChatMirror {
         room: Container,
         message: ChatMessage,
         stored: Map<string, Container>,
+        safety: BlobSafety,
         extra: Record<string, unknown> = {},
         written?: WrittenMessage
     ): Promise<Container> {
@@ -2073,7 +2146,7 @@ export class ChatMirror {
         });
         const blob = await this.deps.client.uploadBlob(file.id, attachment.content, {
             contentType: attachment.contentType,
-            safety: "unsafe"
+            safety
         });
         await this.deps.client.updateContainer(file.id, {
             config: {
@@ -2158,7 +2231,7 @@ export class ChatMirror {
                 const blob = await this.deps.client.uploadBlob(server.id, picture.content, {
                     contentType: picture.contentType,
                     role: `avatar:${username}`,
-                    safety: "unsafe"
+                    safety: fileSafety(server)
                 });
                 avatars[username] = blob.id;
             } catch (error) {

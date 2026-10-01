@@ -591,7 +591,8 @@ export const blobs = pgTable(
         supersededKey: text("superseded_key"),
         /**
          * `unsafe` for anything ingested from mail or chat: it is not auto-previewed until a human
-         * says otherwise (Note.md §3.4).
+         * says otherwise (Note.md §3.4). A RocketChat account set to trust its files (`trustFiles`,
+         * the default) is that human saying so in advance, for the whole server.
          */
         safety: blobSafety("safety").notNull().default("safe"),
         /** Incremented per referencing container; the orphan GC deletes objects that reach zero. */

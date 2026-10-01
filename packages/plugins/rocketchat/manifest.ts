@@ -225,6 +225,14 @@ export const manifest = {
                             "How much is fetched when a room is first mirrored, and each time you " +
                             "scroll further back into it.",
                         default: 100
+                    },
+                    trustFiles: {
+                        type: "boolean",
+                        title: "Show files without asking",
+                        description:
+                            "Pictures and documents posted on this server open directly, without " +
+                            '"Mark it safe" first. Turning it off asks again for files that arrive after.',
+                        default: true
                     }
                 }
             },

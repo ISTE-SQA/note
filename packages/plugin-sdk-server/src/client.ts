@@ -380,7 +380,8 @@ export class PluginServiceClient {
      *
      * Two steps, the same two a browser takes (ADR 0005): claim the upload with the digest, then
      * send the bytes. A service must pass `safety: "unsafe"` for anything a person did not choose,
-     * which is everything a mirror produces (§3.4).
+     * which is everything a mirror produces (§3.4) — unless the account it mirrors says its files are
+     * trusted, as a RocketChat server's `trustFiles` does.
      *
      * **The bytes are sent even when the instance already holds them**, and that is the half this got
      * wrong. A digest is a claim about a file and not possession of one, so the platform records the
@@ -428,6 +429,25 @@ export class PluginServiceClient {
                 signal: options.signal
             }
         );
+    }
+
+    /**
+     * Sets a blob's `safe`/`unsafe` flag (§3.4), the same switch a person's "Mark it safe" is. For a
+     * mirror whose account says its files are to be trusted, catching up the ones it stored before.
+     * `containerId` is the home the blob is reached through, as for {@link readBlob}.
+     */
+    async setBlobSafety(
+        blobId: string,
+        containerId: string,
+        safety: BlobSafety,
+        signal?: AbortSignal
+    ): Promise<BlobRecord> {
+        return this.request<BlobRecord>(`/api/blobs/${encodeURIComponent(blobId)}`, {
+            method: "PATCH",
+            query: { containerId },
+            body: { safety },
+            signal
+        });
     }
 
     /**

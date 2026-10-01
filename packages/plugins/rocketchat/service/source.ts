@@ -431,6 +431,12 @@ export interface ChatAccountSettings {
      * must not read them (§7.7).
      */
     recent: number;
+    /**
+     * Whether this server's files and pictures are shown without asking (§3.4). On unless somebody
+     * turns it off: a company's own RocketChat is somewhere people already open everything that is
+     * posted, and a "Mark it safe" in front of every screenshot was a click that protected nobody.
+     */
+    trustFiles: boolean;
 }
 
 /**
@@ -468,6 +474,12 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         username: text("username"),
         password: secrets.password ?? "",
         token: secrets.token ?? "",
-        recent: Math.min(Math.max(recent, 1), 1000)
+        recent: Math.min(Math.max(recent, 1), 1000),
+        trustFiles: trustsFiles(config)
     };
+}
+
+/** {@link ChatAccountSettings.trustFiles}, from a server container's `config` alone. */
+export function trustsFiles(config: Record<string, unknown>): boolean {
+    return config.trustFiles !== false;
 }

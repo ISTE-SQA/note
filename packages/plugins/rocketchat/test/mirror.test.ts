@@ -20,6 +20,8 @@ function fakePlatform() {
     const content = new Map<string, string>();
     /** Every trigger this platform was told about, so a test can check who was announced. */
     const triggers: { triggerId: string; payload: Record<string, unknown> }[] = [];
+    const uploads: { role: string; safety: string | undefined }[] = [];
+    const safeties: { blobId: string; containerId: string; safety: string }[] = [];
     /** The parent of every page of children asked for, so a test can count what a read cost. */
     const listings: string[] = [];
 
@@ -165,15 +167,20 @@ function fakePlatform() {
         async getContainerText(id: string) {
             return { text: content.get(id) ?? "", source: "document", truncated: false };
         },
-        async uploadBlob() {
+        async uploadBlob(_containerId: string, _bytes: Uint8Array, options: { role?: string; safety?: string }) {
+            uploads.push({ role: options.role ?? "content", safety: options.safety });
             return { id: `b${++nextId}` } as never;
+        },
+        async setBlobSafety(blobId: string, containerId: string, safety: string) {
+            safeties.push({ blobId, containerId, safety });
+            return { id: blobId, safety } as never;
         },
         async fireTrigger(request: { triggerId: string; payload: Record<string, unknown> }) {
             triggers.push({ triggerId: request.triggerId, payload: request.payload });
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, make, written, triggers, listings };
+    return { client, containers, content, make, written, triggers, listings, uploads, safeties };
 }
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
@@ -950,6 +957,84 @@ describe("mirroring a chat server", () => {
         await open(platform, mirror, server);
 
         expect(ofType(platform, "file").map((file) => file.title)).toEqual(["notes.pdf"]);
+    });
+
+    it("stores a file and a face as safe, unless the server is set not to trust its files", async () => {
+        for (const [trustFiles, safety] of [
+            [undefined, "safe"],
+            [false, "unsafe"]
+        ] as const) {
+            const platform = fakePlatform();
+            const server = serverIn(platform);
+            if (trustFiles !== undefined) {
+                server.config = { ...server.config, trustFiles };
+            }
+            const { source } = fakeSource([
+                message("m1", "2026-08-01T10:00:00.000Z", "Here it is", {
+                    file: { id: "f1", name: "notes.pdf", contentType: "application/pdf" }
+                })
+            ]);
+            const mirror = mirrorFor(platform, source);
+
+            await mirror.syncServer(server.id);
+            await open(platform, mirror, server);
+
+            expect(platform.uploads.find((upload) => upload.role === "content")?.safety).toBe(safety);
+            expect(platform.uploads.find((upload) => upload.role.startsWith("avatar:"))?.safety).toBe(safety);
+        }
+    });
+
+    it("marks the files it mirrored before safe, once, and again after trust is turned back on", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const mirror = mirrorFor(platform, fakeSource([]).source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        // As an older mirror left them: stored `unsafe`, and no stamp on the room.
+        const pictured = platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: "screenshot.png",
+            config: { messageId: "old1", hasFile: true, hasText: false }
+        });
+        const file = platform.make({
+            type: "file",
+            parentId: pictured.id,
+            title: "screenshot.png",
+            config: { blobId: "old-blob", filename: "screenshot.png" }
+        });
+        platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: "Morning",
+            config: { messageId: "old2", hasFile: false, hasText: true }
+        });
+        expect(platform.containers.get(room.id)!.config).toMatchObject({ filesTrusted: true });
+        room.config = { ...room.config };
+        delete (room.config as Record<string, unknown>).filesTrusted;
+
+        // Through the platform's current row: the pass rewrites the server's own (its faces).
+        const trust = (trustFiles: boolean) => {
+            const current = platform.containers.get(server.id)!;
+            current.config = { ...current.config, trustFiles };
+        };
+
+        await mirror.syncServer(server.id);
+        expect(platform.safeties).toEqual([{ blobId: "old-blob", containerId: file.id, safety: "safe" }]);
+        expect(platform.containers.get(room.id)!.config).toMatchObject({ filesTrusted: true });
+
+        await mirror.syncServer(server.id);
+        expect(platform.safeties).toHaveLength(1);
+
+        // Off: nothing is marked back, and the stamp goes so that turning it on again catches up.
+        trust(false);
+        await mirror.syncServer(server.id);
+        expect(platform.safeties).toHaveLength(1);
+        expect(platform.containers.get(room.id)!.config).not.toHaveProperty("filesTrusted");
+
+        trust(true);
+        await mirror.syncServer(server.id);
+        expect(platform.safeties).toHaveLength(2);
     });
 
     /**

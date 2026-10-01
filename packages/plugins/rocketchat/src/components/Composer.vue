@@ -11,7 +11,6 @@ import {
     containerCommands,
     containerDrop,
     editOnUp,
-    keyboardToolsOnly,
     mentions,
     sendOnEnter,
     tableCommand,
@@ -227,9 +226,7 @@ const extensions = computed(() => [
     tableImport(props.ctx, here.value),
     sendOnEnter((typed) => void send(typed)),
     editOnUp(() => correct()),
-    mentions(() => props.mentionable?.() ?? []),
-    // The phone's bar above the keyboard: what a chat message is made of, not everything a page has.
-    keyboardToolsOnly(["emoji", "mention", "attach", "embed"])
+    mentions(() => props.mentionable?.() ?? [])
 ]);
 
 /**

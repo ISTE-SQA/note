@@ -1,5 +1,5 @@
 import type { CompletionContext, CompletionResult, CompletionSource } from "@codemirror/autocomplete";
-import type { Extension } from "@codemirror/state";
+import { Facet, type Extension } from "@codemirror/state";
 import { inLiteral } from "./emoji-complete.js";
 import { completionSources } from "./slash.js";
 
@@ -96,7 +96,15 @@ export function mentionCompletions(people: () => readonly Mentionable[]): Comple
     };
 }
 
+/**
+ * Who this editor can mention, for whatever offers them outside the completion menu — the phone's
+ * keyboard panel (`keyboard-tools.ts`).
+ */
+export const mentionPeople = Facet.define<() => readonly Mentionable[], (() => readonly Mentionable[]) | undefined>({
+    combine: (values) => values.at(-1)
+});
+
 /** Mention completion as an extension, for a host's editor extensions. */
 export function mentions(people: () => readonly Mentionable[]): Extension {
-    return completionSources.of(mentionCompletions(people));
+    return [completionSources.of(mentionCompletions(people)), mentionPeople.of(people)];
 }

@@ -32,17 +32,21 @@ an embed and CodeMirror's own boxes.
    which has no CodeMirror in it.
 3. **The buttons are what the editor can do.** A table, an embed and an upload need the host's
    context, so they are the host's slash commands (`table`, `embed`/`reference` with an `insert` hook,
-   and `upload`, new here and also in the desktop's menu); a host without one gets no button. A host
-   may narrow the set with `keyboardToolsOnly` — the chat composer keeps emoji, @, embed and attach.
+   and `upload`, new here and also in the desktop's menu); a host without one gets no button. `@` is
+   there wherever the editor has people to mention (`mentions`), which today is the chat composer.
+   Every host gets every button it can support: a chat message takes a table as a page does.
 4. **Three kinds of button** (chosen by the user):
    - **Formatting swaps the bar's contents** and keeps the keyboard: bold, italic, strikethrough, code,
      link, headings, lists, indent, quote, code block, divider. A line block is set on the whole line
      and replaces the marker it had (`block-format.ts`), rather than being inserted at the caret.
-   - **Emoji and embed open a panel in the keyboard's place**: the keyboard is put away and the panel
-     takes its last measured height, so the text does not move. Embed and reference are one panel with
-     a switch at its foot. The panel goes once the editor has the keyboard back, not on the focus
-     alone, so the bottom bar never shows between the two.
-   - **The rest act at once**: `@`, a table, the system's file chooser, the timestamp picker.
+   - **Emoji, @, embed and the timestamp open a panel in the keyboard's place**: the keyboard is put away and the
+     panel takes its last measured height, so the text does not move. It is drawn as the product's
+     bottom sheet — rounded top, handle, a shadow and no dim — with the tools inside it, and the handle
+     closes it (dragged or tapped). Embed and reference are one panel with a switch at its foot. The
+     panel goes once the editor has the keyboard back, not on the focus alone, so the bottom bar never
+     shows between the two.
+   - **The rest act at once**: a table and the system's file chooser. The timestamp panel is the
+     same `TimestampForm` the card at the caret wraps, its layout scoped in it so the shell can draw it.
 5. A button never takes the focus (`mousedown.prevent`): taking it would put the keyboard away under
    the finger about to use it.
 
@@ -61,3 +65,5 @@ keyboard, and a tap on the page closes the panel).
 ## History
 
 - 2026-10-01 — accepted.
+- 2026-10-01 — @ became a panel; panels drawn as a bottom sheet; the chat composer's bar is no longer
+  narrowed (`keyboardToolsOnly` removed), the timestamp became a panel, after the user tried it.

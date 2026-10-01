@@ -38,7 +38,9 @@ onMounted(() => {
 const stopKeyboard = watchKeyboard();
 const bottomRoom = computed(() => {
     if (keyboardBarShown.value) {
-        return keyboardPanel.value ? `calc(var(--mobile-tools) + ${panelHeight.value}px)` : "var(--mobile-tools)";
+        return keyboardPanel.value
+            ? `calc(var(--mobile-sheet-handle) + var(--mobile-tools) + ${panelHeight.value}px)`
+            : "var(--mobile-tools)";
     }
     return typing.value ? "0px" : "var(--mobile-bar-height)";
 });
@@ -115,7 +117,7 @@ onBeforeUnmount(() => {
         the writing tools over the keyboard are `--mobile-tools`.
     -->
     <div
-        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar-height:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)] [--mobile-tools:2.75rem]"
+        class="relative h-full overflow-hidden bg-background text-foreground [--mobile-bar-height:calc(3.5rem+var(--mobile-safe-bottom))] [--mobile-head:var(--note-head)] [--mobile-safe-bottom:env(safe-area-inset-bottom,0px)] [--mobile-sheet-handle:1.25rem] [--mobile-tools:2.75rem]"
         :style="{ '--mobile-bar': bottomRoom }"
         :data-keyboard="typing || undefined"
         data-testid="mobile-shell"

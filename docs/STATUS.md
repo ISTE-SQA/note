@@ -19,9 +19,9 @@ bucket `note-tbl`, ports 8087/4245/4330.
 **2026-10-01, later — writing tools over the phone's keyboard (ADR 0222).**
 
 With the keyboard up, a bar of tools stands where the bottom bar was, for whichever editor has the
-focus: formatting (swaps the bar's contents, keyboard stays), emoji and embed/reference (a panel in
-the keyboard's place, at its height), table, attach (new `/upload` command, also on the desktop),
-timestamp; the chat composer has emoji, @, embed and attach. Checked in Playwright on a Pixel 7
+focus: formatting (swaps the bar's contents, keyboard stays), emoji, @ (where there are people to
+mention), embed/reference and timestamp (a bottom-sheet panel in the keyboard's place, at its height, closed by
+its handle), table, attach (new `/upload` command, also on the desktop). Checked in Playwright on a Pixel 7
 profile with the keyboard simulated by shrinking the viewport (`.measure/keyboard-tools.mjs`,
 `.measure/keyboard-chat.mjs`). **Not checked on a real phone.** Known gaps: iOS Safari (no
 `resizes-content`, so the bar sits behind the keyboard), and Android's back button does not close an

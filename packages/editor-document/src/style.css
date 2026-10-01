@@ -706,9 +706,10 @@ button.note-mention:hover {
 
 /* --- the timestamp picker (`TimestampPicker.vue`) ----------------------------------------------
  *
- * The card is `@note/ui`'s `PopoverContent` and the fields in it are `@note/ui`'s, so what is here is
- * the layout between them and the format list, which is ours. Plain rules and not utilities, because
- * no plugin's Tailwind scans this package; unlayered, so they win over the component's own utilities.
+ * The card is `@note/ui`'s `PopoverContent`, sized here. What is inside it is `TimestampForm.vue`,
+ * whose layout is scoped in that component because the phone's keyboard panel draws it in the shell,
+ * where this sheet is not loaded. Plain rules and not utilities, because no plugin's Tailwind scans
+ * this package; unlayered, so they win over the component's own utilities.
  */
 .cm-note-timepicker-holder {
     display: contents;
@@ -719,83 +720,8 @@ button.note-mention:hover {
     flex-direction: column;
     gap: 0.5rem;
     width: min(26rem, calc(100vw - 1rem));
-    padding: 0.75rem;
-}
-
-.cm-note-timepicker-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-}
-
-.cm-note-timepicker-when {
-    display: flex;
-    gap: 0.375rem;
-}
-
-.cm-note-timepicker-label {
-    margin-top: 0.25rem;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    color: var(--muted-foreground, inherit);
-}
-
-.cm-note-timepicker-formats {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2px;
-}
-
-.cm-note-timepicker-format {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.05rem;
-    min-width: 0;
-    padding: 0.3rem 0.5rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    text-align: left;
-    color: inherit;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius, 0.625rem) - 4px);
-    cursor: pointer;
-}
-
-.cm-note-timepicker-format:hover {
-    background: var(--accent, rgb(0 0 0 / 6%));
-}
-
-.cm-note-timepicker-format:focus-visible {
-    outline: 2px solid var(--ring, currentColor);
-    outline-offset: -1px;
-}
-
-.cm-note-timepicker-format.is-selected {
-    background: var(--accent, rgb(0 0 0 / 6%));
-    border-color: var(--primary, currentColor);
-}
-
-.cm-note-timepicker-preview {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 500;
-}
-
-.cm-note-timepicker-format-name {
-    font-size: 0.6875rem;
-    color: var(--muted-foreground, inherit);
-}
-
-.cm-note-timepicker-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.375rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border, currentColor);
+    /* Less below: the form's footer carries its own, for when it sticks to the bottom of a panel. */
+    padding: 0.75rem 0.75rem 0.25rem;
 }
 
 /* Markup that is still visible — the active line. Dimmed so the eye keeps its place in the prose. */

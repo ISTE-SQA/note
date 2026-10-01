@@ -28,6 +28,10 @@
             "types": "./src/emoji.ts",
             "import": "./src/emoji.ts"
         },
+        "./timestamp-form": {
+            "types": "./src/timestamp-form.ts",
+            "import": "./src/timestamp-form.ts"
+        },
         "./keyboard": {
             "types": "./src/editor/keyboard-target.ts",
             "import": "./src/editor/keyboard-target.ts"

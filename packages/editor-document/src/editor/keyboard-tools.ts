@@ -1,12 +1,12 @@
-import { startCompletion } from "@codemirror/autocomplete";
 import { indentLess, indentMore } from "@codemirror/commands";
-import { Facet, type Extension } from "@codemirror/state";
+import type { Extension } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
-import { activeFormats } from "@note/editor-model";
+import { activeFormats, timestampMarkup } from "@note/editor-model";
 import { caretBlock, insertCodeBlock, insertDivider, toggleLineBlock } from "./block-format.js";
 import { KEYBOARD_TARGET_EVENT, type KeyboardTarget, type KeyboardTool } from "./keyboard-target.js";
 import { applyFormat, link } from "./format-bar.js";
-import { completionSources, type SlashCommand } from "./slash.js";
+import { matchMentions, mentionPeople } from "./mention-complete.js";
+import type { SlashCommand } from "./slash.js";
 
 /**
  * **The phone's toolbar above the keyboard**, from the editor's side.
@@ -21,22 +21,10 @@ import { completionSources, type SlashCommand } from "./slash.js";
  *
  * What the bar shows is what this editor can do. A table, an embed and an upload need the host's
  * context, and arrive as the host's slash commands (`containers.ts`); a host with no such command gets
- * no such button. A host may narrow the set further with {@link keyboardToolsOnly}.
+ * no such button.
  */
 
 const ORDER: readonly KeyboardTool[] = ["format", "emoji", "mention", "embed", "table", "attach", "time"];
-
-const toolSet = Facet.define<readonly KeyboardTool[], readonly KeyboardTool[] | undefined>({
-    combine: (values) => values.at(-1)
-});
-
-/**
- * Only these buttons, for a host that wants fewer than it could have: a chat's composer has the
- * commands a page has, and a table or a timestamp in a chat message is not what a phone's bar is for.
- */
-export function keyboardToolsOnly(tools: readonly KeyboardTool[]): Extension {
-    return toolSet.of(tools);
-}
 
 function phoneShell(): boolean {
     return typeof document !== "undefined" && document.documentElement.hasAttribute("data-phone");
@@ -72,14 +60,13 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
     const offered: Record<KeyboardTool, boolean> = {
         format: true,
         emoji: true,
-        mention: view.state.facet(completionSources).length > 0,
+        mention: view.state.facet(mentionPeople) !== undefined,
         embed: command("embed")?.insert !== undefined && command("reference")?.insert !== undefined,
         table: command("table") !== undefined,
         attach: command("upload") !== undefined,
         time: command("time") !== undefined
     };
-    const narrowed = view.state.facet(toolSet);
-    const tools = ORDER.filter((tool) => offered[tool] && (!narrowed || narrowed.includes(tool)));
+    const tools = ORDER.filter((tool) => offered[tool]);
     const edit = (run: () => void): void => {
         if (live()) {
             run();
@@ -107,15 +94,19 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
         indent: () => edit(() => indentMore(view)),
         outdent: () => edit(() => indentLess(view)),
         emoji: (name) => edit(() => insertAtCaret(view, spaced(view, `:${name}:`))),
-        mention: () =>
-            edit(() => {
-                insertAtCaret(view, spaced(view, "@"));
-                view.focus();
-                startCompletion(view);
-            }),
+        people: (query) => {
+            const people = view.state.facet(mentionPeople);
+            return people ? matchMentions(people(), query, 100) : [];
+        },
+        // The space after is RocketChat's own, as in `mentionCompletions`: a mention is a word.
+        mention: (username) => edit(() => insertAtCaret(view, spaced(view, `@${username} `))),
         table: () => atCaret("table"),
         attach: () => atCaret("upload"),
-        time: () => atCaret("time"),
+        timestamp: (time, format) =>
+            edit(() => {
+                insertAtCaret(view, spaced(view, `${timestampMarkup(time, format)} `));
+                view.focus();
+            }),
         embed: (containerId, mode) =>
             edit(() => {
                 const { from, to } = view.state.selection.main;

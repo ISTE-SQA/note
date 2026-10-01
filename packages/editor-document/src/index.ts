@@ -76,7 +76,7 @@ export { closeMenu, openMenu, type MenuItem, type MenuPlacement } from "./editor
  * names its icon out of this set, so a second drawing of one has no other way to resolve the name.
  */
 export { iconSvg, type IconName } from "./editor/icons.js";
-export { keyboardTools, keyboardToolsOnly } from "./editor/keyboard-tools.js";
+export { keyboardTools } from "./editor/keyboard-tools.js";
 export {
     KEYBOARD_TARGET_EVENT,
     type KeyboardFormats,

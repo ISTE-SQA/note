@@ -35,7 +35,7 @@ export const keyboardTarget: ShallowRef<KeyboardTarget | undefined> = shallowRef
 /** Whether that editor has the focus — the keyboard is up for *it*, not for a search field. */
 export const editorFocused: Ref<boolean> = ref(false);
 
-export type KeyboardPanel = "emoji" | "embed";
+export type KeyboardPanel = "emoji" | "mention" | "embed" | "time";
 
 /**
  * A panel in the keyboard's place: the keyboard is put away, and the panel takes exactly the room it

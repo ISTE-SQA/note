@@ -1,4 +1,4 @@
-import type { InlineFormat } from "@note/editor-model";
+import type { InlineFormat, TimestampFormat } from "@note/editor-model";
 import type { LineBlock } from "./block-format.js";
 
 /**
@@ -6,13 +6,14 @@ import type { LineBlock } from "./block-format.js";
  * the editor itself so the shell can import it without CodeMirror coming along.
  */
 
-export type { LineBlock };
+export type { LineBlock, TimestampFormat };
 
 export const KEYBOARD_TARGET_EVENT = "note-keyboard-target";
 
 /**
  * The buttons, in the bar's order. `format` swaps the bar's contents for the formatting buttons and
- * keeps the keyboard; `emoji` and `embed` open panels in the keyboard's place; the rest act at once.
+ * keeps the keyboard; `emoji`, `mention`, `embed` and `time` open panels in the keyboard's place; the
+ * rest act at once.
  */
 export type KeyboardTool = "format" | "emoji" | "mention" | "embed" | "table" | "attach" | "time";
 
@@ -42,9 +43,13 @@ export interface KeyboardTarget {
     outdent(): void;
     /** By shortcode name, without colons — the shortcode is the document's source (`emoji.ts`). */
     emoji(name: string): void;
-    mention(): void;
+    /** Who can be mentioned here, best first for what has been typed of them (`matchMentions`). */
+    people(query: string): { username: string; name: string }[];
+    /** Writes `@username `, as picking from the completion menu does. */
+    mention(username: string): void;
     table(): void;
     attach(): void;
-    time(): void;
+    /** Writes a `<t:…>` for this moment, as the picker at the caret does, and gives the editor the focus back. */
+    timestamp(time: number, format: TimestampFormat): void;
     embed(containerId: string, mode: "embed" | "link"): void;
 }

@@ -34,6 +34,15 @@ export function noClickThrough(event: { detail?: { originalEvent?: Event } }): v
     if (!(original instanceof PointerEvent) || original.pointerType !== "touch") {
         return;
     }
+    swallowNextClick();
+}
+
+/**
+ * Cancels the **one** click that arrives within {@link WINDOW_MS}, before anything under the pointer
+ * sees it — the half of {@link noClickThrough} that does not depend on reka having noticed the tap.
+ * `sheet-dim.ts` calls it for a tap on a panel's dim, which reka no longer counts as outside the menu.
+ */
+export function swallowNextClick(): void {
     let done = false;
     const swallow = (click: MouseEvent): void => {
         click.preventDefault();

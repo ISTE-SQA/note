@@ -3,6 +3,7 @@ import App from "@/App.vue";
 import { registerServiceWorker } from "@/lib/service-worker";
 import { applySystemClock } from "@/lib/system-clock";
 import { startWindowControls } from "@/lib/window-controls";
+import { installSheetDim } from "@note/ui/lib/sheet-dim";
 import { installSheetDrag } from "@note/ui/lib/sheet-drag";
 import { router } from "@/router";
 import { createApp } from "vue";
@@ -39,6 +40,8 @@ applySystemClock();
  * One listener on the document for every panel, the plugins' included (`@note/ui/lib/sheet-drag`).
  */
 installSheetDrag();
+// And a tap on the dim behind one closes it, which reka stopped doing for a menu's dim in 2.10.5.
+installSheetDim();
 
 bootMark("script");
 createApp(App).use(router).mount("#app");

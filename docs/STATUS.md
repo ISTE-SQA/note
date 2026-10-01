@@ -110,6 +110,35 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-01 — cluster6 on `v1.0.27`, desktop 1.0.26 and Android 1.0.5.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-27` jobs Complete,
+  nothing outside Running/Succeeded, health `ok`. One `level: 50` during the rollout — a single
+  `note-svc-rocketchat:4312` connect timeout at 07:54:56, while that pod was being replaced — and
+  none since; the plugin Service has no ready endpoint for a moment during a plugin's rolling update,
+  so a request that lands in that window gets a 500.
+- **The APK carries `packages/desktop`'s compiled `dist` as its JavaScript** (ADR 0211, and
+  `Dockerfile.android` says so at the `tsc -b packages/desktop` line). So the release trigger for
+  Android is a change under `packages/desktop/src`, **not** a change under `packages/android` — and on
+  2026-09-28 the opposite was assumed here, which skipped an APK that the desktop store work had
+  earned. 1.0.4 picked it up a cycle later, so nothing stayed stranded, but the rule was wrong. The
+  check to run is `git diff --stat <last-bump>..HEAD -- packages/desktop packages/android`, and either
+  side being non-empty means both installers.
+- This release is the copy's half of ADR 0223: a create that carries its first document applies it as
+  this peer's own work, so a window that opens the container meanwhile finds it filled.
+- **`openssl 1:3.6.3` is a 404** and the APK build died at the download — the third time a Termux pin
+  has been swept (`libc++` 29 before it). Bumped to `1:3.6.5`; the other six pins were checked against
+  `dists/stable/main/binary-{aarch64,x86_64}/Packages.gz` and are all current, and both new hashes
+  come from the downloaded `.deb` rather than from the index. `.xz` 404s — the index is `.gz`.
+- Windows 1.0.26: 132,062,491 bytes,
+  `sha512 smmyJgLgXEtfiMI7JAfSu9Y4U9GIoTgeWT/ckYPrYpI/xuczNPPfID0zTvf+wkWjDWNub//vzMq2s3gk+kpjwA==`.
+  Android 1.0.5 (`versionCode` 6): 102,248,138 bytes,
+  `sha512 4JKfd0U/BG0ezvZZRbXOujqpl1jyPTBlnrx1M4KncCzRDQJZBdk4I368TrpUeoc5qlLFolLK1iK6kDRsb/wQig==`.
+  Records match, downloads back through the public address are byte-identical, both `nativeContract` 5
+  (the contract files are untouched). APK v2 signer unchanged at `3fd7b2b1…b8a6`, Firebase compiled
+  in, signing material removed from `packages/android/app/`. Token revoked.
+- The live registry pair is `v1.0.26` and `v1.0.27`; the rollback target is `v1.0.26`.
+
 **2026-09-30 — cluster6 on `v1.0.26`. No app release: both native halves are untouched.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-26` jobs Complete,

@@ -2075,6 +2075,9 @@ function onKeydown(event: KeyboardEvent): void {
 interface Anchor {
     id: string;
     offset: number;
+    /** Where the row was on the screen, and how wide the pane was, for {@link unmovedOnScreen}. */
+    screen: number;
+    width: number;
 }
 let anchor: Anchor | undefined;
 
@@ -2107,7 +2110,8 @@ function captureAnchor(): Anchor | undefined {
     for (let index = low; index < rows.length; index += 1) {
         const row = rows[index]!;
         if (row.dataset.settling === undefined && row.dataset.containerId) {
-            return { id: row.dataset.containerId, offset: row.getBoundingClientRect().top - top };
+            const screen = row.getBoundingClientRect().top;
+            return { id: row.dataset.containerId, offset: screen - top, screen, width: element.clientWidth };
         }
     }
     return undefined;
@@ -2128,6 +2132,27 @@ function holdAnchor(): void {
     if (Math.abs(drift) >= 1) {
         element.scrollTop += drift;
     }
+}
+
+/**
+ * Whether the anchored row is still where the reader saw it **on the screen**, in a pane of the same
+ * width — as opposed to {@link holdAnchor}, which keeps it where it was **in the pane**.
+ *
+ * The two only disagree when the pane itself moves on the screen, and on the phone that happens every
+ * time the shell's bars come back or go away: the page gives up or takes the header's height at its
+ * top, and the shell scrolls the view by the same amount in the same frame so the text under the
+ * finger stays put (`MobilePage.vue`). Holding the anchor in the pane afterwards undid exactly that,
+ * and the transcript jumped by the header's height whenever the bars reappeared (2026-10-01: "when I
+ * scroll up so the top and bottom controls appear, the chat jumps a bit; documents do not").
+ */
+function unmovedOnScreen(): boolean {
+    const element = log.value;
+    const held = anchor;
+    if (!element || !held || element.clientWidth !== held.width) {
+        return false;
+    }
+    const row = messageRow(held.id);
+    return row !== undefined && Math.abs(row.getBoundingClientRect().top - held.screen) < 1;
 }
 
 /**
@@ -2295,14 +2320,17 @@ function noteReader(event: Event): void {
     readerAt = performance.now();
     if (event.type === "pointerdown") {
         readerHolding = true;
-        window.addEventListener(
-            "pointerup",
-            () => {
-                readerHolding = false;
-                readerAt = performance.now();
-            },
-            { once: true }
-        );
+        // A finger that starts a pan never sends `pointerup`: the browser takes the gesture over and
+        // ends the pointer with `pointercancel`. Waiting for `pointerup` alone left every swipe on a
+        // phone holding the transcript "touched" until the next tap.
+        const release = (): void => {
+            readerHolding = false;
+            readerAt = performance.now();
+            window.removeEventListener("pointerup", release);
+            window.removeEventListener("pointercancel", release);
+        };
+        window.addEventListener("pointerup", release);
+        window.addEventListener("pointercancel", release);
     }
 }
 
@@ -2400,6 +2428,15 @@ onMounted(() => {
         return;
     }
     const observer = new ResizeObserver(() => {
+        // The pane moved around rows that stayed put on the screen: the phone's bars, with the shell
+        // having already kept the reader's place (see `unmovedOnScreen`). Not pinned, there is nothing
+        // left to hold. Pinned, but in the middle of the reader's own scroll, the end is no longer what
+        // they are looking at — snapping to it threw the transcript against the finger by the height
+        // of both bars as soon as a scroll up from the end brought them back.
+        if (unmovedOnScreen() && (!pinned.value || readerIsScrolling())) {
+            anchor = captureAnchor();
+            return;
+        }
         if (pinned.value) {
             toBottom();
         } else {

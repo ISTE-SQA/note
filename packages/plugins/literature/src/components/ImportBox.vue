@@ -300,7 +300,7 @@ function onDragOver(event: DragEvent): void {
         return;
     }
     // Both, and in this order, for the reason `LiteratureView` gives. Stopped as well, so that the
-    // library around the box does not draw its own outline over the one this box draws.
+    // library around the box does not draw its own highlight around the one this box draws.
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer!.dropEffect = "copy";
@@ -387,7 +387,7 @@ defineExpose({
             cn(
                 'flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]',
                 dense ? 'px-2.5 py-2' : 'p-3',
-                dropping && 'outline-2 outline-offset-2 outline-primary outline-dashed',
+                dropping && 'border-brand',
                 props.class
             )
         "

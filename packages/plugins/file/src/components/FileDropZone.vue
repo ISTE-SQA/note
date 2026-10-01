@@ -40,6 +40,13 @@ function onDragOver(event: DragEvent): void {
     hovering.value = true;
 }
 
+/** Crossing onto the button inside is a `dragleave` too; only leaving the zone ends the highlight. */
+function onDragLeave(event: DragEvent): void {
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+        hovering.value = false;
+    }
+}
+
 function onDrop(event: DragEvent): void {
     event.preventDefault();
     hovering.value = false;
@@ -52,12 +59,12 @@ function onDrop(event: DragEvent): void {
 
 <template>
     <div
-        class="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center select-none data-[busy=true]:opacity-70 data-[hovering=true]:border-primary data-[hovering=true]:bg-accent"
+        class="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center select-none data-[busy=true]:opacity-70 data-[hovering=true]:border-solid data-[hovering=true]:border-brand"
         :data-hovering="hovering"
         :data-busy="busy"
         data-testid="file-dropzone"
         @dragover="onDragOver"
-        @dragleave="hovering = false"
+        @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <p class="font-semibold">Drop a file here</p>

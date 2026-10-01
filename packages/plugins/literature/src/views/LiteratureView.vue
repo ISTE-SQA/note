@@ -151,6 +151,13 @@ function onDragOver(event: DragEvent): void {
     dropping.value = true;
 }
 
+/** Crossing onto a field inside the page is a `dragleave` too; only leaving the page ends the highlight. */
+function onDragLeave(event: DragEvent): void {
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+        dropping.value = false;
+    }
+}
+
 function onDrop(event: DragEvent): void {
     if (!canEdit.value || !carriesFiles(event.dataTransfer)) {
         return;
@@ -317,9 +324,9 @@ async function applyBibtex(): Promise<void> {
     -->
     <div
         class="literature flex h-full min-h-0 flex-col bg-background text-foreground"
-        :class="dropping && 'outline-2 outline-dashed -outline-offset-4 outline-primary'"
+        :class="dropping && 'rounded-md outline-1 -outline-offset-1 outline-brand'"
         @dragover="onDragOver"
-        @dragleave="dropping = false"
+        @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <ScrollArea class="scroll-area-fill min-h-0 flex-1">

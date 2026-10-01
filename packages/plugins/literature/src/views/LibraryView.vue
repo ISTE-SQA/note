@@ -442,7 +442,7 @@ const chip =
         -->
         <div
             class="flex min-h-0 min-w-0 flex-1 flex-col"
-            :class="dropping && 'outline-2 -outline-offset-4 outline-primary outline-dashed'"
+            :class="dropping && 'rounded-md outline-1 -outline-offset-1 outline-brand'"
             :style="besides ? { flex: `0 0 ${listWidth}px` } : undefined"
             :inert="stacked || undefined"
             data-slot="library-column"

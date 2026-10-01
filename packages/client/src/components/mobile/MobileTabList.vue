@@ -4,7 +4,7 @@ import TabPreview from "@/components/mobile/TabPreview.vue";
 import { useLongPressSort } from "@/lib/long-press-sort";
 import { useSwipeAway } from "@/lib/swipe-away";
 import { closeTab, moveTab } from "@/state/layout";
-import { flatTabs, frontTab, showScreen, showTab, type FlatTab } from "@/state/mobile";
+import { flatTabs, frontTab, showTab, type FlatTab } from "@/state/mobile";
 import { openStartPage } from "@/state/start";
 import { loadTabContainers, tabIcon, tabTitle } from "@/state/tab-label";
 import { Button } from "@note/ui/button";
@@ -65,9 +65,9 @@ useSwipeAway(list, {
     }
 });
 
-async function newTab(): Promise<void> {
-    await openStartPage();
-    showScreen("page");
+/** The Search screen on the phone (`openStartPage`): a new tab is whatever is opened from there. */
+function newTab(): void {
+    void openStartPage();
 }
 </script>
 

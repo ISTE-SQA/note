@@ -45,6 +45,12 @@ const props = defineProps<{
     tabId: string;
     /** Whether this is the tab in front, in the pane with the focus. */
     active?: boolean;
+    /**
+     * Where the view's own state is kept, when it is not in a tab: the phone's view screen
+     * (`MobileView`). A `tab:` key of a tab no layout holds is released by the next layout change
+     * (`retainViews`), which would empty a half-typed question every time anything else moved.
+     */
+    scope?: string;
 }>();
 
 const hostRef = useTemplateRef<HTMLElement>("host");
@@ -85,7 +91,7 @@ function mountInstance(): void {
     // The tab's own state, so a half-typed first message survives the pane being split around it —
     // the same scope a container view gets as `ctx.view`, keyed by the tab rather than by a container
     // this view does not have.
-    const scope = viewScope(tabViewKey(props.tabId));
+    const scope = viewScope(props.scope ?? tabViewKey(props.tabId));
 
     const disposers: (() => void)[] = [];
     const ctx = createPluginContext(pluginId, undefined, disposers);

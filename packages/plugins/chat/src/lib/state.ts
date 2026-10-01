@@ -1138,13 +1138,8 @@ export async function openAgent(): Promise<void> {
 
 /** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
 async function openChatTab(containerId: string): Promise<void> {
-    const views = platform().ui.views;
-    if (!agentTab().value) {
-        await views.open(VIEW, { placement: "column" });
-    } else {
-        await views.open(VIEW);
-    }
-    views.setContainer(VIEW, containerId);
+    // The column is asked for only when there is no tab to bring forward; an open one stays put.
+    await platform().ui.views.open(VIEW, { placement: "column", containerId });
 }
 
 /** The recent-chats menu: show one of them where the agent already is. */

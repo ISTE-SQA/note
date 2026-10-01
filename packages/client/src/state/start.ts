@@ -1,4 +1,6 @@
+import { compact } from "@/state/compact";
 import { openBlankTab } from "@/state/layout";
+import { showScreen } from "@/state/mobile";
 import { reactive } from "vue";
 
 /**
@@ -27,8 +29,25 @@ export function consumeSeed(tabId: string): void {
     seeds.delete(tabId);
 }
 
-/** Opens the start page in the focused pane, with a term in its box if the caller has one. */
+/** Where the phone's Search screen keeps its term and finds its seed — it has no tab to be keyed by. */
+export const SEARCH_SCREEN = "mobile-search";
+
+/**
+ * Opens the start page in the focused pane, with a term in its box if the caller has one.
+ *
+ * On the phone it is the Search screen instead. A start tab is a page you go somewhere *from*, and on
+ * the phone a page is the whole screen and an entry in the tab list — so a search somebody gave up on
+ * left a tab called "New tab" behind every time. The screen opens the result as a tab and leaves
+ * nothing when it is closed.
+ */
 export async function openStartPage(seed: StartSeed = {}): Promise<void> {
+    if (compact.value) {
+        if (seed.term !== undefined) {
+            seeds.set(SEARCH_SCREEN, seed);
+        }
+        showScreen("search");
+        return;
+    }
     const tabId = await openBlankTab("start");
     if (tabId && seed.term !== undefined) {
         seeds.set(tabId, seed);

@@ -4,9 +4,8 @@ import { resolveIcon } from "@/components/sidebar/icons";
 import { cornerButtons } from "@/state/corner";
 import { typing } from "@/state/keyboard";
 import { activeGroup } from "@/state/layout";
-import { barsHidden, frontTab, mobileScreen, showScreen, toggleScreen } from "@/state/mobile";
+import { awayScreens, barsHidden, mobileScreen, showScreen, toggleScreen } from "@/state/mobile";
 import { ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
-import { openStartPage } from "@/state/start";
 import { Badge } from "@note/ui/badge";
 import { cn } from "@note/ui/lib/utils";
 import { Bell, Folder, Search } from "@lucide/vue";
@@ -16,10 +15,12 @@ import { computed, onMounted, ref, toValue, watch } from "vue";
  * The bottom bar: the rail, the sidebar, the bell and the corner button, turned into five places.
  *
  * - **Browse** is the sidebar's tree.
- * - **Search** is a new tab: the start page, which is the search, opened in the current workspace — or
- *   brought forward if the tab in front already is one.
- * - **The middle** is the workspace you are in, drawn as its tile and named under it. It opens the
- *   workspace screen: the others beside it, and its tabs.
+ * - **Search** is the start page's search as a screen of its own (`MobileSearch`): what it opens is a
+ *   tab, and a search given up on leaves nothing behind. It used to open a start tab.
+ * - **The middle** is the workspace you are in, drawn as its tile and named under it. From the page it
+ *   opens the workspace screen: the others beside it, and its tabs. From Browse, Search, Activity or
+ *   the agent's draft it is the way back to the tab you were on (asked for on 2026-10-01) — those are
+ *   places beside the tabs, and the tile is what stands for them.
  * - **Activity** is the notification tray, with the same unread count the bell carries.
  * - **The last** is whatever a plugin asked the corner for (ADR 0052) — the agent, today. With nothing
  *   there the bar has four places, not an empty fifth.
@@ -31,6 +32,7 @@ import { computed, onMounted, ref, toValue, watch } from "vue";
  * for the agent, putting the caret in the box.
  *
  * The one that is open is drawn in the brand colour, and pressing it again goes back to the page.
+ * The agent's draft is a screen too on the phone (`MobileView`), so the same holds for it.
  */
 onMounted(() => {
     void ensureNotificationsLoaded();
@@ -44,17 +46,13 @@ const corner = computed(() => cornerButtons[0]);
  */
 const cornerName = ref<string>();
 const onCorner = computed(
-    () => mobileScreen.value === "page" && corner.value !== undefined && toValue(corner.value.hidden) === true
+    () =>
+        (mobileScreen.value === "page" || mobileScreen.value === "view") &&
+        corner.value !== undefined &&
+        toValue(corner.value.hidden) === true
 );
 const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadCount.value)));
 const workspaceLabel = computed(() => (activeGroup.value ? activeGroup.value.name.trim() || "Untitled" : "Workspace"));
-
-/**
- * A tab is the start page when it holds no container and its kind says so. The kind alone is not
- * enough: a tab keeps the kind it was opened as after a result has been opened into it.
- */
-const startInFront = computed(() => frontTab.value?.containerId === null && frontTab.value.kind === "start");
-const onSearch = computed(() => mobileScreen.value === "page" && startInFront.value);
 
 watch(
     () => [corner.value?.id, corner.value ? toValue(corner.value.label) : undefined, onCorner.value] as const,
@@ -66,16 +64,26 @@ watch(
     { immediate: true }
 );
 
-async function search(): Promise<void> {
-    if (!startInFront.value) {
-        await openStartPage();
+function workspace(): void {
+    if (awayScreens.has(mobileScreen.value)) {
+        showScreen("page");
+    } else {
+        toggleScreen("workspace");
     }
-    showScreen("page");
 }
 
+/**
+ * The page first and the plugin after, so that wherever the plugin puts things wins: the agent's
+ * draft is a screen of its own on the phone, and its button puts that up. Pressed on that screen, it
+ * goes back, as every other place in the bar does.
+ */
 function agent(): void {
-    corner.value?.onSelect();
+    if (mobileScreen.value === "view" && onCorner.value) {
+        showScreen("page");
+        return;
+    }
     showScreen("page");
+    corner.value?.onSelect();
 }
 
 const item = cn(
@@ -114,10 +122,10 @@ const current = "text-brand";
 
         <button
             type="button"
-            :class="cn(item, onSearch ? current : idle)"
-            :aria-pressed="onSearch"
+            :class="cn(item, mobileScreen === 'search' ? current : idle)"
+            :aria-pressed="mobileScreen === 'search'"
             data-testid="mobile-bar-search"
-            @click="search"
+            @click="toggleScreen('search')"
         >
             <Search />
             <span>Search</span>
@@ -129,7 +137,7 @@ const current = "text-brand";
             :aria-pressed="mobileScreen === 'workspace' || mobileScreen === 'workspaces'"
             :aria-label="`Workspace ${workspaceLabel}`"
             data-testid="mobile-bar-workspace"
-            @click="toggleScreen('workspace')"
+            @click="workspace"
         >
             <WorkspaceTile :group="activeGroup" current size="xs" class="my-[-2px]" />
             <span class="max-w-full truncate px-1">{{ workspaceLabel }}</span>

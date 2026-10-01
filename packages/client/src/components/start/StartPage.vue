@@ -8,6 +8,7 @@ import { Input } from "@note/ui/input";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import { rowContextFor } from "@/components/search/rows";
 import { fromIndex } from "@/state/container-search";
+import { cn } from "@note/ui/lib/utils";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { containerIcon, ensureIcons } from "@/components/sidebar/icons";
 import { containersById, findContainers } from "@/state/containers";
@@ -58,6 +59,17 @@ const props = defineProps<{
     tabId?: string;
     /** Whether to take the caret on arrival. False in a pane that is not the focused one. */
     autofocus?: boolean;
+    /**
+     * The phone's Search screen (`MobileSearch`), which is this page with no tab at all: the screen
+     * names the place where its term is kept and where a seed for it is left, and it already has a
+     * header, so the brand mark and the new-tab page's air above the box go.
+     */
+    screen?: string;
+}>();
+
+const emit = defineEmits<{
+    /** Something was opened from here — which on the phone's screen means the page comes forward. */
+    opened: [];
 }>();
 
 const controller = createSearchController({ limit: 20 });
@@ -77,7 +89,11 @@ const hits = computed(() => collapseBlocks(found.value));
  * nothing to do with searching. Seeded on the way in and mirrored on the way out; the search itself
  * re-runs from the term, which is cheap and is the only part that has to be current.
  */
-const scope = props.tabId ? tabViewKey(props.tabId) : props.paneId ? paneViewKey(props.paneId) : "new-workspace";
+const scope = props.tabId
+    ? tabViewKey(props.tabId)
+    : props.paneId
+      ? paneViewKey(props.paneId)
+      : (props.screen ?? "new-workspace");
 const kept = viewScope(scope).ref("term", "");
 if (kept.value) {
     term.value = kept.value;
@@ -138,13 +154,14 @@ onBeforeUnmount(() => {
  * search command. Consumed on arrival: it says what the page *opens* with, and a box that has been
  * typed into must not snap back to it.
  */
+const seedKey = props.tabId ?? props.screen;
 watch(
-    () => (props.tabId ? seedFor(props.tabId) : undefined),
+    () => (seedKey ? seedFor(seedKey) : undefined),
     (seed) => {
-        if (!seed || !props.tabId) {
+        if (!seed || !seedKey) {
             return;
         }
-        consumeSeed(props.tabId);
+        consumeSeed(seedKey);
         if (seed.term !== undefined) {
             term.value = seed.term;
         }
@@ -259,14 +276,24 @@ function openMarked(): void {
     if (hits.value.length > 0) {
         const hit = hits.value[cursor.value] ?? hits.value[0];
         if (hit) {
-            void openSearchHit(hit, { query: term.value });
+            void openHit(hit);
         }
         return;
     }
     const suggestion = idle.value ? suggestions.value[cursor.value] : undefined;
     if (suggestion) {
-        void openContainer(suggestion.id, { exact: true });
+        void openSuggestion(suggestion.id);
     }
+}
+
+async function openHit(hit: (typeof hits.value)[number]): Promise<void> {
+    await openSearchHit(hit, { query: term.value });
+    emit("opened");
+}
+
+async function openSuggestion(containerId: string): Promise<void> {
+    await openContainer(containerId, { exact: true });
+    emit("opened");
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -317,8 +344,15 @@ function pathOf(containerId: string): string {
         what you asked.
     -->
     <div class="flex h-full min-h-0 flex-col bg-background" data-testid="start-page">
-        <div class="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-6 pt-12 pb-3">
-            <BrandMark class="size-9 self-center" />
+        <div
+            :class="
+                cn(
+                    'mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 pb-3',
+                    props.screen ? 'px-3 pt-1' : 'px-6 pt-12'
+                )
+            "
+        >
+            <BrandMark v-if="!props.screen" class="size-9 self-center" />
 
             <!--
                 Not an `Input`: the box is a row — an icon, the field, a spinner — and the field inside
@@ -367,7 +401,10 @@ function pathOf(containerId: string): string {
         </div>
 
         <ScrollArea ref="resultsArea" class="min-h-0 flex-1">
-            <div ref="results" class="mx-auto flex w-full max-w-2xl flex-col gap-3 px-6 pb-12">
+            <div
+                ref="results"
+                :class="cn('mx-auto flex w-full max-w-2xl flex-col gap-3 pb-12', props.screen ? 'px-3' : 'px-6')"
+            >
                 <p v-if="error" class="rounded-md border border-destructive/40 p-4 text-sm text-destructive">
                     {{ error }}
                 </p>
@@ -379,7 +416,7 @@ function pathOf(containerId: string): string {
                             class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
                             data-testid="search-hit"
                             :data-active="index === cursor"
-                            @click="openSearchHit(hit, { query: term })"
+                            @click="openHit(hit)"
                         >
                             <PluginHitRow
                                 v-if="rowContextFor(hit)"
@@ -428,7 +465,7 @@ function pathOf(containerId: string): string {
                                 data-testid="start-suggestion"
                                 :data-active="index === cursor"
                                 :data-container-id="container.id"
-                                @click="openContainer(container.id, { exact: true })"
+                                @click="openSuggestion(container.id)"
                             >
                                 <component :is="iconOf(container)" class="size-4 shrink-0 text-muted-foreground" />
                                 <span class="truncate">{{ container.title || "Untitled" }}</span>

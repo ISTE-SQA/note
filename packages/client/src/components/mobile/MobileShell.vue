@@ -4,14 +4,16 @@ import MobileBar from "@/components/mobile/MobileBar.vue";
 import MobileBrowse from "@/components/mobile/MobileBrowse.vue";
 import MobileHeader from "@/components/mobile/MobileHeader.vue";
 import MobilePage from "@/components/mobile/MobilePage.vue";
+import MobileSearch from "@/components/mobile/MobileSearch.vue";
 import MobileSearchDialog from "@/components/mobile/MobileSearchDialog.vue";
 import MobileTabs from "@/components/mobile/MobileTabs.vue";
+import MobileView from "@/components/mobile/MobileView.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
 import MobileKeyboardBar from "@/components/mobile/MobileKeyboardBar.vue";
 import { closePanel, keyboardBarShown, keyboardPanel, panelHeight, typing, watchKeyboard } from "@/state/keyboard";
 import { ensureViewGroupsLoaded, promoteTab } from "@/state/layout";
-import { barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
+import { awayScreens, barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
 import { centreOpen } from "@/state/notifications";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 
@@ -49,14 +51,14 @@ const bottomRoom = computed(() => {
 watch([mobileScreen, () => frontTab.value?.id], closePanel);
 
 /**
- * The screens whose job is to open something come away when they have: the page comes forward as soon
- * as the tab in front changes. The workspace and tab screens say for themselves where they go: a tab
+ * The screens whose job is to open something — Browse, Search, Activity, a plugin's view — come away
+ * when they have: the page comes forward as soon as the tab in front changes. The workspace and tab screens say for themselves where they go: a tab
  * row and a workspace tile both lead to the page, but reordering or closing there must not.
  */
 watch(
     () => frontTab.value?.id,
     () => {
-        if (mobileScreen.value === "browse" || mobileScreen.value === "activity") {
+        if (awayScreens.has(mobileScreen.value)) {
             showScreen("page");
         }
     }
@@ -150,6 +152,8 @@ onBeforeUnmount(() => {
             <MobileWorkspace v-else-if="mobileScreen === 'workspace'" />
             <MobileWorkspaces v-else-if="mobileScreen === 'workspaces'" />
             <MobileActivity v-else-if="mobileScreen === 'activity'" />
+            <MobileSearch v-else-if="mobileScreen === 'search'" />
+            <MobileView v-else-if="mobileScreen === 'view'" />
         </Transition>
 
         <MobileBar />

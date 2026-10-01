@@ -1,11 +1,14 @@
+import { compact } from "@/state/compact";
 import {
     activateTab,
     ensureViewGroupsLoaded,
     openBlankTab,
     openBlankTabAside,
+    openInLayout,
     setTabContainer,
     tabOfKind
 } from "@/state/layout";
+import { mobileScreen, screenView, showScreen, showView } from "@/state/mobile";
 import { paneAreaWidth } from "@/state/shell";
 import { activeLayout } from "@/state/layout";
 import { rootColumns, tabCount } from "@/lib/layout-tree";
@@ -75,6 +78,16 @@ function tabKind(pluginId: string, viewId: string): string {
     return `${pluginId}:${viewId}`;
 }
 
+/** What the phone's view screen calls the tab it is standing in for, which is in no layout. */
+export function screenTabId(kind: string): string {
+    return `screen:${kind}`;
+}
+
+/** Whether the phone's view screen is in front, drawing this view. */
+function onScreen(kind: string): boolean {
+    return compact.value && mobileScreen.value === "view" && screenView.value === kind;
+}
+
 /**
  * How wide a column a plugin's view gets when it asks for one, and whether it fits at all.
  *
@@ -101,35 +114,76 @@ function columnFraction(): number | undefined {
     return width - column >= rootColumns(layout) * paneMinWidth ? column / width : undefined;
 }
 
+/**
+ * The API a plugin's views are opened through.
+ *
+ * **On the phone, a view with no container is a screen, not a tab** (`MobileView`). Asked on
+ * 2026-10-01: "the agent should only become a tab when sending something". The plugin does not have to
+ * know: while the screen is up, `tab()` answers with it — no container, on screen — and `open()` puts
+ * it up. The first container handed to `setContainer` is what makes a tab: it opens as one, the way
+ * anything opened on the phone does, and the screen gives way to the page. Handing it `null` on the
+ * phone puts the screen up rather than emptying the tab that was there, which on the desktop is the
+ * agent's "new chat" and on the phone would have thrown away the conversation in front for a draft.
+ */
 export function createViewApi(pluginId: string): PluginViewApi {
     const kindOf = (viewId: string): string => tabKind(pluginId, viewId);
 
     return {
         tab(viewId: string): Ref<PluginViewTab | undefined> {
-            const found = tabOfKind(kindOf(viewId));
+            const kind = kindOf(viewId);
+            const found = tabOfKind(kind);
             return computed(() => {
+                if (onScreen(kind)) {
+                    return { tabId: screenTabId(kind), containerId: null, visible: true };
+                }
                 const open = found.value;
                 return open ? { tabId: open.tabId, containerId: open.containerId, visible: open.visible } : undefined;
             });
         },
 
         async open(viewId, options): Promise<PluginViewTab | undefined> {
-            await ensureViewGroupsLoaded();
             const kind = kindOf(viewId);
+            const containerId = options?.containerId;
+            if (compact.value) {
+                // Before anything is awaited, so the screen is up in the same frame as the press.
+                if (containerId) {
+                    this.setContainer(viewId, containerId);
+                    return undefined;
+                }
+                showView(kind);
+                return this.tab(viewId).value;
+            }
+            await ensureViewGroupsLoaded();
             const existing = this.tab(viewId).value;
             if (existing) {
                 const found = tabOfKind(kind).value;
                 if (found) {
                     activateTab(found.paneId, found.tabId);
                 }
-                return this.tab(viewId).value;
+            } else {
+                const share = options?.placement === "column" ? columnFraction() : undefined;
+                const tabId = share === undefined ? await openBlankTab(kind) : await openBlankTabAside(kind, { share });
+                if (!tabId) {
+                    return undefined;
+                }
             }
-            const share = options?.placement === "column" ? columnFraction() : undefined;
-            const tabId = share === undefined ? await openBlankTab(kind) : await openBlankTabAside(kind, { share });
-            return tabId ? this.tab(viewId).value : undefined;
+            if (containerId) {
+                this.setContainer(viewId, containerId);
+            }
+            return this.tab(viewId).value;
         },
 
         setContainer(viewId, containerId): void {
+            const kind = kindOf(viewId);
+            if (compact.value) {
+                if (containerId === null) {
+                    showView(kind);
+                } else {
+                    openInLayout(containerId);
+                    showScreen("page");
+                }
+                return;
+            }
             const open = this.tab(viewId).value;
             if (open) {
                 setTabContainer(open.tabId, containerId);

@@ -14,9 +14,30 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
 
 export { compact } from "@/state/compact";
 
-export type MobileScreen = "page" | "browse" | "tabs" | "workspace" | "workspaces" | "activity";
+export type MobileScreen = "page" | "browse" | "search" | "tabs" | "workspace" | "workspaces" | "activity" | "view";
 
 export const mobileScreen: Ref<MobileScreen> = ref("page");
+
+/**
+ * The screens that are a place of their own rather than a way to the tabs: the bar's four doors, and a
+ * plugin's container-less view. Nothing on them is a tab yet, and the bar's middle is the way back to
+ * the one in front (`MobileBar`).
+ */
+export const awayScreens: ReadonlySet<MobileScreen> = new Set(["browse", "search", "activity", "view"]);
+
+/**
+ * Which plugin view the `"view"` screen draws — `"<pluginId>:<viewId>"`, the agent's draft today.
+ *
+ * On the desktop a view with no container behind it is a tab (ADR 0052). On the phone it is a screen,
+ * because a tab there is a whole page in a list of pages, and a question not yet asked is not worth
+ * one: the conversation becomes a tab when it is sent (`state/plugin-views.ts`).
+ */
+export const screenView: Ref<string | undefined> = ref(undefined);
+
+export function showView(kind: string): void {
+    screenView.value = kind;
+    showScreen("view");
+}
 
 export function showScreen(screen: MobileScreen): void {
     mobileScreen.value = screen;

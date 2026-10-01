@@ -769,8 +769,16 @@ export interface PluginViewApi {
      * reading needs (§8.1, §6.3). The shell decides whether there is room: in a window too narrow for
      * both it is a tab in the pane that is already there, and that decision is the shell's because
      * only the shell knows how wide the panes are.
+     *
+     * `containerId` opens it **holding** that container — one call for "show this conversation where
+     * the agent is", rather than an open and a {@link setContainer} after it. On a phone the view
+     * with no container is a screen rather than a tab, and the container is what makes the tab, so
+     * the two-step form put the empty screen up for one frame before the tab replaced it.
      */
-    open(viewId: string, options?: { placement?: "tab" | "column" }): Promise<PluginViewTab | undefined>;
+    open(
+        viewId: string,
+        options?: { placement?: "tab" | "column"; containerId?: string }
+    ): Promise<PluginViewTab | undefined>;
     /** The tab holding this view in the group on screen, reactive, or `undefined` if there is none. */
     tab(viewId: string): Ref<PluginViewTab | undefined>;
     /**
@@ -779,6 +787,9 @@ export interface PluginViewApi {
      * Both directions matter: the first message of a conversation turns the draft into a chat, and
      * *new chat* turns it back, in place. Neither opens or closes anything, which is what makes the
      * agent's tab feel like one tab rather than a series of them.
+     *
+     * On a phone the view with no container is a screen (the shell's `MobileView`): a container
+     * opens as a tab of its own and brings the page forward, and `null` puts the screen up.
      */
     setContainer(viewId: string, containerId: string | null): void;
 }

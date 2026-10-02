@@ -227,7 +227,8 @@ export class DocumentProjection {
                 title: containers.title,
                 parentId: containers.parentId,
                 rootId: containers.rootId,
-                ownerId: containers.ownerId
+                ownerId: containers.ownerId,
+                deletedAt: containers.deletedAt
             })
             .from(containers)
             .where(eq(containers.id, containerId))
@@ -239,9 +240,19 @@ export class DocumentProjection {
 
         const source = await this.source(containerId);
         await this.applyDerivedTitle(row, source);
-        // Before the sections, so that a part coming back out of the trash is a live row by the time
-        // they are reconciled and can be filed under the heading it was put back under.
-        await this.collectParts(row, await this.reconcileReferences(containerId, source));
+        const moved = await this.reconcileReferences(containerId, source);
+        // **Not for a page in the trash.** Its parts went there with it, without a subject of their
+        // own — exactly what a collected part looks like — so a settle that arrived after the delete
+        // (the page's last edit, a peer catching up) met the embed of a picture pasted a moment before
+        // as an edge coming back, and restored the picture; with its page gone the restore lifted it
+        // to the nearest live ancestor, and the picture outlived its document in the home folder. A
+        // trashed page's text decides nothing about what is in it: the parts stay with the page, and
+        // restoring the page is what brings them back.
+        if (row.deletedAt === null) {
+            // Before the sections, so that a part coming back out of the trash is a live row by the
+            // time they are reconciled and can be filed under the heading it was put back under.
+            await this.collectParts(row, moved);
+        }
         await this.reconcileSections(row, source);
     }
 

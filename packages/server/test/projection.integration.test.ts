@@ -565,6 +565,43 @@ describe("collecting the parts of a page", () => {
         await edit(page, documentPeer(4112), `!embed[${picture}]{mode=embed}\n`);
         expect(await stateOf(picture)).toEqual({ deleted: true, subject: owner.id });
     });
+
+    /**
+     * A page deleted before its last edit settled. The picture went to the trash *with* the page — no
+     * subject of its own, like a collected part — and the late settle then met the embed as a new edge
+     * and "put it back": restored, and lifted to the nearest live ancestor because its page was gone.
+     * Reported 2026-10-02 as pasted images surviving their document in the home folder.
+     */
+    it("leaves a picture in the trash with its page when the page's last edit settles late", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        await containerService.remove(owner.id, page);
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
+
+        await edit(page, documentPeer(4113), `Pasted:\n\n!embed[${picture}]{mode=embed}\n`);
+
+        expect(await stateOf(picture)).toEqual({ deleted: true, subject: null });
+        const [row] = await db
+            .select({ parentId: containers.parentId })
+            .from(containers)
+            .where(eq(containers.id, picture))
+            .limit(1);
+        expect(row?.parentId).toBe(page);
+    });
+
+    /** And the other half: nothing a trashed page's text lets go of is collected separately either. */
+    it("collects nothing from a page in the trash", async () => {
+        const page = await newContainer("document", "Holder");
+        const picture = await newFile(page, "image/png");
+        const peer = documentPeer(4114);
+        await edit(page, peer, `!embed[${picture}]{mode=embed}\n`);
+        await containerService.remove(owner.id, page);
+        await edit(page, peer, "gone\n");
+
+        // Trashed with the page, at the page's own moment, so restoring the page brings it back.
+        await containerService.restore(owner.id, page);
+        expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
+    });
 });
 
 /**

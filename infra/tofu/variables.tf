@@ -339,7 +339,19 @@ variable "server_resources" {
 variable "postgres_instances" {
   description = "CloudNativePG instances. One is a single point of failure; three is a real cluster."
   type        = number
-  default     = 1
+  default     = 3
+
+  # Three rather than one, and the deciding reason is not availability but **maintenance**. The
+  # operator gives its cluster a PodDisruptionBudget, and with a single instance that budget can
+  # never be satisfied: the node holding the primary cannot be drained, so a Kubernetes upgrade
+  # stops at it and waits for a person. That is how it went on 2026-10-02 — cluster6's upgrade
+  # needed the cluster scaled to three by hand before node 5 would drain, and the scaling was
+  # operational, so the next `tofu apply` would have taken it back to one and re-armed the trap.
+  #
+  # Nothing else here has to change for it: the connection URL is read from the secret the operator
+  # generates (`data.kubernetes_secret.postgres_app`), which points at the read-write Service, so a
+  # failover that moves the primary moves nothing in this config. The cost is the storage, three
+  # times `postgres_storage_size`.
 }
 
 variable "postgres_storage_size" {

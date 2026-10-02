@@ -38,6 +38,10 @@
             "types": "./src/components/popover/index.ts",
             "import": "./src/components/popover/index.ts"
         },
+        "./emoji-grid": {
+            "types": "./src/components/emoji-grid/index.ts",
+            "import": "./src/components/emoji-grid/index.ts"
+        },
         "./sheet": {
             "types": "./src/components/sheet/index.ts",
             "import": "./src/components/sheet/index.ts"

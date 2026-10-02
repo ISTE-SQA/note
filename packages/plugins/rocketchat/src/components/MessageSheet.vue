@@ -128,7 +128,7 @@ function choose(item: MenuItem): void {
             focused here slides the keyboard up over the sheet and takes most of the grid with it,
             which is the opposite of what tapping `＋` asked for. The box is still there to tap.
         -->
-        <ReactionGrid v-if="browsing" class="h-full" :mine="reactions?.mine ?? []" @pick="react" />
+        <ReactionGrid v-if="browsing" class="h-full" touch :mine="reactions?.mine ?? []" @pick="react" />
 
         <div v-else class="flex flex-col pb-2">
             <div

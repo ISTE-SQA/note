@@ -12,6 +12,7 @@ import {
     keyboardTarget,
     openPanel,
     panelHeight,
+    panelPull,
     type KeyboardPanel
 } from "@/state/keyboard";
 import type { KeyboardFormats, KeyboardTool, LineBlock } from "@note/editor-document/keyboard";
@@ -44,7 +45,7 @@ import {
     TextQuote,
     Type
 } from "@lucide/vue";
-import { computed, ref, useTemplateRef, watch, type Component } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch, type Component } from "vue";
 
 /**
  * **The bar above the phone's keyboard**: what the slash menu offers, as buttons a thumb can reach.
@@ -56,10 +57,12 @@ import { computed, ref, useTemplateRef, watch, type Component } from "vue";
  * - **Formatting changes the bar, not the screen.** Its buttons replace the tools in the bar, the
  *   keyboard stays up, and a chevron brings the tools back — headings and lists are things you set
  *   between words, not something worth putting the keyboard away for.
- * - **Emoji, @, embed, a table's size and the timestamp open a panel in the keyboard's place**, drawn as a bottom sheet. The keyboard
- *   is put away and the panel takes exactly its height, so the text does not move. The keyboard button
- *   at the bar's right end brings the keyboard back, as do the panel's own button again and a tap in
- *   the text; the handle closes it.
+ * - **Emoji, @, embed, a table's size and the timestamp open a panel in the keyboard's place**, drawn
+ *   as a bottom sheet. The keyboard is put away and the panel takes exactly its height, so the text
+ *   does not move. Like the keyboard, it stays while the page above is used: a tap in the text moves
+ *   the caret and no keyboard comes up over the panel (`quiet`, 2026-10-02). The keyboard button at
+ *   the bar's right end brings the keyboard back, as does the panel's own button again; the handle
+ *   closes it, and the page grows into the room as it is pulled down.
  * - **The rest act at once**: a file from the system's chooser.
  *
  * Every press is kept from taking the focus (`mousedown.prevent`): a button that took it would put
@@ -186,65 +189,92 @@ function press(button: ToolButton): void {
 }
 
 /**
+ * A table, an embed and a timestamp are one thing each, so picking one goes back to typing after it.
+ * The editor focusing itself used to be what did that, and it no longer can: with a panel up the
+ * editor is quiet (`state/keyboard.ts`), and a focus there asks for no keyboard. Emoji and mentions
+ * come in runs, and leave the panel up.
+ */
+function thenType(run: () => void): void {
+    run();
+    backToKeyboard();
+}
+
+/**
  * **The handle closes the panel**, the way a bottom sheet anywhere else in the product goes: dragged
  * down past a third of the panel or flung, or tapped. Anything less springs back. Closing leaves the
  * keyboard down — the person is done writing — and the bottom bar comes back.
+ *
+ * The drag is `panelPull`, not a transform on this element alone: the page's bottom is the panel's
+ * top less the pull (`MobileShell`), so the page grows into what the sheet uncovers, frame by frame,
+ * and the settle after the release moves both the same way.
  */
 const sheet = useTemplateRef<HTMLElement>("sheet");
-let drag: { id: number; startY: number; lastY: number; lastAt: number; speed: number } | undefined;
+let drag: { id: number; downY: number; startY: number; lastY: number; lastAt: number; speed: number } | undefined;
+let settling = 0;
+
+function settle(to: number, duration: number, done?: () => void): void {
+    cancelAnimationFrame(settling);
+    const from = panelPull.value;
+    const started = performance.now();
+    const step = (now: number): void => {
+        const progress = Math.min(1, (now - started) / duration);
+        panelPull.value = from + (to - from) * (1 - (1 - progress) ** 3);
+        if (progress < 1) {
+            settling = requestAnimationFrame(step);
+        } else {
+            settling = 0;
+            done?.();
+        }
+    };
+    settling = requestAnimationFrame(step);
+}
 
 function grab(event: PointerEvent): void {
-    drag = { id: event.pointerId, startY: event.clientY, lastY: event.clientY, lastAt: event.timeStamp, speed: 0 };
+    cancelAnimationFrame(settling);
+    drag = {
+        id: event.pointerId,
+        downY: event.clientY,
+        startY: event.clientY - panelPull.value,
+        lastY: event.clientY,
+        lastAt: event.timeStamp,
+        speed: 0
+    };
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    if (sheet.value) {
-        sheet.value.style.transition = "none";
-    }
 }
 
 function pull(event: PointerEvent): void {
-    if (!drag || event.pointerId !== drag.id || !sheet.value) {
+    if (!drag || event.pointerId !== drag.id) {
         return;
     }
     const elapsed = Math.max(1, event.timeStamp - drag.lastAt);
     drag.speed = (event.clientY - drag.lastY) / elapsed;
     drag.lastY = event.clientY;
     drag.lastAt = event.timeStamp;
-    sheet.value.style.transform = `translateY(${Math.max(0, event.clientY - drag.startY)}px)`;
+    const height = sheet.value?.offsetHeight ?? 0;
+    panelPull.value = Math.min(height, Math.max(0, event.clientY - drag.startY));
 }
 
 function release(event: PointerEvent): void {
     if (!drag || event.pointerId !== drag.id) {
         return;
     }
-    const moved = event.clientY - drag.startY;
+    const moved = panelPull.value;
+    const tapped = Math.abs(event.clientY - drag.downY) < 6;
     const fling = drag.speed > 0.5;
     drag = undefined;
-    const element = sheet.value;
-    const height = element?.offsetHeight ?? 0;
-    const tapped = Math.abs(moved) < 6;
-    if (tapped || fling || moved > height / 3) {
-        if (element && !tapped) {
-            element.style.transition = "transform 160ms ease-in";
-            element.style.transform = `translateY(${height}px)`;
-            setTimeout(closePanel, 160);
-        } else {
-            closePanel();
-        }
+    const height = sheet.value?.offsetHeight ?? 0;
+    if (tapped) {
+        closePanel();
         return;
     }
-    if (element) {
-        element.style.transition = "transform 200ms cubic-bezier(0.32, 0.72, 0, 1)";
-        element.style.transform = "";
+    if (fling || moved > height / 3) {
+        settle(height, 160, closePanel);
+        return;
     }
+    settle(0, 200);
 }
 
-/** A new panel starts where it belongs, whatever the last drag left on the element. */
-watch(keyboardPanel, () => {
-    if (sheet.value) {
-        sheet.value.style.transition = "";
-        sheet.value.style.transform = "";
-    }
-});
+onBeforeUnmount(() => cancelAnimationFrame(settling));
 
 /** Each button keeps the bar's whole height to be pressed in; what is drawn is a circle inside it. */
 const BUTTON = cn(
@@ -273,6 +303,7 @@ const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
                     : 'bg-background'
             )
         "
+        :style="keyboardPanel && panelPull > 0 ? { transform: `translateY(${panelPull}px)` } : undefined"
         data-testid="mobile-keyboard-bar"
         :data-rail="rail"
         :data-panel="keyboardPanel"
@@ -375,13 +406,16 @@ const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
             />
             <KeyboardTablePanel
                 v-else-if="keyboardPanel === 'table'"
-                @pick="(rows, columns) => target?.table({ rows, columns })"
+                @pick="(rows, columns) => thenType(() => target?.table({ rows, columns }))"
             />
             <KeyboardTimePanel
                 v-else-if="keyboardPanel === 'time'"
-                @pick="(time, format) => target?.timestamp(time, format)"
+                @pick="(time, format) => thenType(() => target?.timestamp(time, format))"
             />
-            <KeyboardEmbedPanel v-else @pick="(containerId, mode) => target?.embed(containerId, mode)" />
+            <KeyboardEmbedPanel
+                v-else
+                @pick="(containerId, mode) => thenType(() => target?.embed(containerId, mode))"
+            />
         </div>
     </div>
 </template>

@@ -67,24 +67,78 @@ export const panelHeight: ComputedRef<number> = computed(() => {
     return keyboardOpen.value ? Math.min(keyboard, room * 0.45) : keyboard;
 });
 
+/**
+ * How far the panel has been pulled down by its handle, in pixels. The page's bottom follows it
+ * (`MobileShell`'s `--mobile-bar`), so what the sheet uncovers is the page growing into the room —
+ * as it does when the keyboard slides away — rather than an empty strip until the drag ends.
+ */
+export const panelPull: Ref<number> = ref(0);
+
+/** Whether the editor is keeping the keyboard away for a panel (`quiet`) — so its focus is not the keyboard's. */
+let quieted = false;
+
+function quiet(on: boolean): void {
+    const target = keyboardTarget.value;
+    quieted = on && target?.quiet !== undefined;
+    target?.quiet?.(on);
+}
+
+/**
+ * A panel in the keyboard's place. The keyboard goes, and the editor is told to keep it away while
+ * the panel is up (`quiet`), so tapping the text above moves the caret the way it does with the
+ * keyboard up, instead of bringing the keyboard back over the panel.
+ */
 export function openPanel(panel: KeyboardPanel): void {
     keyboardPanel.value = panel;
+    quiet(true);
     keyboardTarget.value?.blur();
 }
 
-/** Back to typing: the editor takes the focus, and the panel goes once the keyboard is up again. */
+/**
+ * Back to typing: the editor takes the focus, and the panel goes once the keyboard is up again. Out
+ * and back in, because the editor may already have the focus — a tap in the text while the panel was
+ * up — and focusing what is focused does not ask for a keyboard.
+ */
 export function backToKeyboard(): void {
-    keyboardTarget.value?.focus();
+    const target = keyboardTarget.value;
+    if (!target) {
+        return;
+    }
+    quiet(false);
+    if (target.focused()) {
+        target.blur();
+    }
+    target.focus();
 }
 
+/** Done with the panel, and with writing: the editor keeps no focus there would be no keyboard for. */
 export function closePanel(): void {
+    if (keyboardPanel.value === undefined) {
+        return;
+    }
     keyboardPanel.value = undefined;
+    const target = keyboardTarget.value;
+    if (target?.focused()) {
+        target.blur();
+    }
 }
+
+// However the panel went — closed, the keyboard back, another page in front — the editor's text asks
+// for the keyboard again, and nothing is left pulled.
+watch(keyboardPanel, (panel, was) => {
+    if (was !== undefined && panel === undefined) {
+        quiet(false);
+    }
+    panelPull.value = 0;
+});
 
 // Not on the focus alone: the keyboard takes a moment to come up, and dropping the panel before it
 // has would show the bottom bar for that moment, between the two.
+//
+// Not while the editor is quiet either: its focus then is a tap in the text with the panel up, and a
+// keyboard still sliding away from the panel's own search field is not the keyboard coming back.
 watch([keyboardOpen, editorFocused], ([open, focused]) => {
-    if (open && focused) {
+    if (open && focused && !quieted) {
         keyboardPanel.value = undefined;
     }
 });

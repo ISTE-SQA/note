@@ -78,6 +78,13 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
         focused: () => live() && view.hasFocus,
         focus: () => edit(() => view.focus()),
         blur: () => view.contentDOM.blur(),
+        quiet: (on) => {
+            if (on) {
+                view.contentDOM.setAttribute("inputmode", "none");
+            } else {
+                view.contentDOM.removeAttribute("inputmode");
+            }
+        },
         formats: () => {
             const { from, to } = view.state.selection.main;
             return { inline: activeFormats(view.state.doc.toString(), from, to), block: caretBlock(view.state) };

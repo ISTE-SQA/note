@@ -31,6 +31,13 @@ export interface KeyboardTarget {
     focus(): void;
     /** Takes the focus away, which is what puts the keyboard away for a panel to take its place. */
     blur(): void;
+    /**
+     * While a panel stands in for the keyboard: a tap in the text moves the caret — and takes the
+     * focus — without the system keyboard coming up (`inputmode="none"`), so the panel stays and
+     * what it inserts goes where the tap put the caret. Optional: an editor bundled before it has
+     * none, and a tap in its text brings the keyboard back instead.
+     */
+    quiet?(on: boolean): void;
     formats(): KeyboardFormats;
     /** Called after every change to the text or the selection. Returns the way to stop. */
     subscribe(listener: () => void): () => void;

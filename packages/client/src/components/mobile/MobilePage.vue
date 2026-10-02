@@ -3,7 +3,7 @@ import EditorPane from "@/components/layout/EditorPane.vue";
 import StartPage from "@/components/start/StartPage.vue";
 import { leaves } from "@/lib/layout-tree";
 import { activeGroupId, activeLayout, layoutReady } from "@/state/layout";
-import { closePanel, keyboardBarShown, keyboardPanel, keyboardTarget } from "@/state/keyboard";
+import { keyboardBarShown } from "@/state/keyboard";
 import { barsHidden, frontPane, frontTab, mobileScreen } from "@/state/mobile";
 import { Skeleton } from "@note/ui/skeleton";
 import { computed, onBeforeUnmount, useTemplateRef, watch } from "vue";
@@ -166,18 +166,6 @@ watch([() => frontTab.value?.id, activeGroupId, mobileScreen], () => {
     release();
 });
 
-/**
- * A press on the page somewhere other than the text puts away a panel standing in for the keyboard —
- * the way tapping outside a keyboard puts it away. A press *in* the text brings the keyboard back,
- * and the panel goes when it is up (`state/keyboard.ts`).
- */
-function pressed(event: PointerEvent): void {
-    const target = keyboardTarget.value;
-    if (keyboardPanel.value && !(target && event.composedPath().includes(target.element))) {
-        closePanel();
-    }
-}
-
 onBeforeUnmount(release);
 </script>
 
@@ -192,7 +180,6 @@ onBeforeUnmount(release);
         data-testid="mobile-page"
         :data-bars-hidden="barsHidden || undefined"
         @touchstart.capture.passive="adopt"
-        @pointerdown.capture="pressed"
         @wheel.capture.passive="adopt"
     >
         <template v-if="activeLayout && frontPane">

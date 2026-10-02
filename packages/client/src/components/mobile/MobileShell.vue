@@ -11,7 +11,15 @@ import MobileView from "@/components/mobile/MobileView.vue";
 import MobileWorkspace from "@/components/mobile/MobileWorkspace.vue";
 import MobileWorkspaces from "@/components/mobile/MobileWorkspaces.vue";
 import MobileKeyboardBar from "@/components/mobile/MobileKeyboardBar.vue";
-import { closePanel, keyboardBarShown, keyboardPanel, panelHeight, typing, watchKeyboard } from "@/state/keyboard";
+import {
+    closePanel,
+    keyboardBarShown,
+    keyboardPanel,
+    panelHeight,
+    panelPull,
+    typing,
+    watchKeyboard
+} from "@/state/keyboard";
 import { ensureViewGroupsLoaded, promoteTab } from "@/state/layout";
 import { awayScreens, barsHidden, frontTab, mobileScreen, showScreen } from "@/state/mobile";
 import { centreOpen } from "@/state/notifications";
@@ -41,7 +49,7 @@ const stopKeyboard = watchKeyboard();
 const bottomRoom = computed(() => {
     if (keyboardBarShown.value) {
         return keyboardPanel.value
-            ? `calc(var(--mobile-sheet-handle) + var(--mobile-tools) + ${panelHeight.value}px)`
+            ? `calc(var(--mobile-sheet-handle) + var(--mobile-tools) + ${panelHeight.value - panelPull.value}px)`
             : "var(--mobile-tools)";
     }
     return typing.value ? "0px" : "var(--mobile-bar-height)";

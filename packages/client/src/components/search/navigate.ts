@@ -24,6 +24,7 @@ import {
     openGroups,
     openInLayout
 } from "@/state/layout";
+import { awayScreens, compact, mobileScreen, showScreen } from "@/state/mobile";
 import { tabViewKey } from "@/state/view-state";
 import type { LayoutNode, LayoutTab, ViewGroup } from "@note/protocol";
 import { forgetOpened, rememberOpened } from "@/state/recents";
@@ -180,6 +181,12 @@ export async function openContainer(containerId: string, options: OpenOptions = 
         preview: options.preview === true,
         ...(options.replace ? { replace: options.replace } : {})
     });
+    // On the phone the screen that opened it — Browse, Search — comes away when the tab in front
+    // changes (`MobileShell`). Opening the tab that is *already* in front changes nothing, so it is
+    // said here: tapping the document you are on, in the tree, still means "take me there".
+    if (compact.value && awayScreens.has(mobileScreen.value)) {
+        showScreen("page");
+    }
 }
 
 /**

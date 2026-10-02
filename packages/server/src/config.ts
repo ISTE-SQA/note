@@ -369,6 +369,12 @@ const configSchema = z
         LLM_API_KEY: z.string().default(""),
         LLM_MODEL: z.string().default("mock"),
         /**
+         * The model that names a conversation after its first answer. Empty uses the model the turn
+         * ran on; a small, fast one is the better choice where the proxy has one, since a title is a
+         * few words and nobody should wait on a large model for them.
+         */
+        LLM_TITLE_MODEL: z.string().default(""),
+        /**
          * The models offered in the chat's selector. Empty asks LiteLLM what the key is scoped to,
          * which is the right default; a list narrows that to the ones an instance wants people using.
          */

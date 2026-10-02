@@ -78,6 +78,11 @@ class ScriptedProvider implements LlmProvider {
     }
 
     async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        // A conversation is named after its first answer (`nameChat`), which is not a round of the
+        // turn: answered with nothing, so the chat keeps its name, and neither counted nor scripted.
+        if (request.responseFormat?.name === "chat_title") {
+            return;
+        }
         this.seen.push(request);
         const entry = this.script[this.round] ?? { text: "done" };
         this.round += 1;

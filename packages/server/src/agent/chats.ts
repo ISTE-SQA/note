@@ -84,6 +84,23 @@ const untitledChat = "New chat";
 /** How much of the first prompt becomes the container's title. */
 const titleChars = 60;
 
+/**
+ * What a chat is called the moment its first prompt is stored: that prompt's first line, clipped.
+ *
+ * Only ever the name it has **while the first answer is being written**. Once that answer settles the
+ * model names the conversation (`AgentRuntime.nameChat`), and this is what tells that step the name is
+ * still the provisional one rather than one somebody chose.
+ *
+ * The prompt is markdown (§8.1): it is written in the document editor, so it can carry a reference to
+ * a container, and `!embed[019ff8e2-…]{mode=link}` is a uuid nobody wants as the name of their
+ * conversation. `toPlainText` is the projection that already answers "what does this say" — it drops
+ * an embed entirely, because the container it names is titled elsewhere.
+ */
+export function firstPromptTitle(prompt: string): string {
+    const line = toPlainText(prompt).trim().split("\n")[0] ?? "";
+    return line.length > titleChars ? `${line.slice(0, titleChars).trimEnd()}…` : line;
+}
+
 export interface AppendUserNode {
     id: string;
     parentId: string | null;
@@ -530,8 +547,9 @@ export class ChatService {
 
     /**
      * Names the container after the first thing the user said, while it still has its placeholder
-     * name. Deliberately a truncation rather than a model-written summary: a title should not cost a
-     * generation, and this one is already there before the first token of the answer.
+     * name — so the sidebar and the tab say something before the first token of the answer. It is
+     * provisional: the model names the conversation once its first answer settles ({@link
+     * firstExchange}, {@link retitle}).
      */
     private async nameFromFirstPrompt(containerId: string, prompt: string): Promise<void> {
         const [container] = await this.db
@@ -542,17 +560,58 @@ export class ChatService {
         if (!container || (container.title !== untitledChat && container.title !== "")) {
             return;
         }
-        // The prompt is markdown now (§8.1): it is written in the document editor, so it can carry a
-        // reference to a container, and `!embed[019ff8e2-…]{mode=link}` is a uuid nobody wants as the
-        // name of their conversation. `toPlainText` is the projection that already answers "what does
-        // this say" — it drops an embed entirely, because the container it names is titled elsewhere.
-        const line = toPlainText(prompt).trim().split("\n")[0] ?? "";
-        const title = line.length > titleChars ? `${line.slice(0, titleChars).trimEnd()}…` : line;
+        const title = firstPromptTitle(prompt);
         if (!title) {
             return;
         }
         await this.db.update(containers).set({ title, updatedAt: new Date() }).where(eq(containers.id, containerId));
         this.containers.emit({ containerId, parentId: container.parentId, change: "updated" });
+    }
+
+    /**
+     * The opening prompt and the provisional name it gave the chat, when `userNodeId` is that prompt and
+     * the chat is still called by it — which is what makes the first answer the moment to name it.
+     *
+     * Nothing otherwise: a later turn, an edit of the first message after the chat was named, a chat
+     * somebody renamed, a fork (which keeps its origin's name). Nothing records that a person chose a
+     * name, and nothing needs to: a name that is not the provisional one is not ours to replace.
+     */
+    async firstExchange(
+        containerId: string,
+        userNodeId: string
+    ): Promise<{ prompt: string; title: string } | undefined> {
+        const node = await this.node(containerId, userNodeId);
+        if (!node || node.role !== "user" || node.parentId !== null) {
+            return undefined;
+        }
+        const [container] = await this.db
+            .select({ title: containers.title })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        const title = firstPromptTitle(node.content);
+        return container && title !== "" && container.title === title ? { prompt: node.content, title } : undefined;
+    }
+
+    /**
+     * Renames the chat from `from` to `to`, **only if it is still called `from`**.
+     *
+     * The name is generated while the person can see the chat, and renaming it in the meantime is an
+     * ordinary thing to do; the comparison is in the `update` itself so that a rename landing between
+     * the check and the write still wins.
+     */
+    async retitle(containerId: string, from: string, to: string): Promise<boolean> {
+        const changed = await this.db
+            .update(containers)
+            .set({ title: to, updatedAt: new Date() })
+            .where(and(eq(containers.id, containerId), eq(containers.title, from)))
+            .returning({ parentId: containers.parentId });
+        const [row] = changed;
+        if (!row) {
+            return false;
+        }
+        this.containers.emit({ containerId, parentId: row.parentId, change: "updated" });
+        return true;
     }
 
     /**

@@ -539,7 +539,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         chats: chatService,
         approvals: approvalService,
         provider: llmProvider,
-        log: server.log
+        log: server.log,
+        titleModel: config.LLM_TITLE_MODEL
     });
     /*
      * The durable half of a turn (ADR 0009). The runtime has the conversation; this owns the row, the

@@ -238,6 +238,52 @@ describe("a chat is a container", () => {
         expect(renamed.title).toBe("echo Remember the milk");
     });
 
+    /**
+     * The first line is only the name while the first answer is written; then the model names the
+     * conversation from both halves. The mock answers a structured request with the prompt's first
+     * line, which is the provisional name again — so the model here is one that says something else.
+     */
+    describe("named by the model from its first exchange", () => {
+        const titled = (said: string) =>
+            new AgentRuntime({
+                chats,
+                log: app.server.log,
+                provider: {
+                    name: "mock",
+                    models: async () => [],
+                    defaultModel: () => "mock",
+                    async *stream(request) {
+                        expect(request.responseFormat?.name).toBe("chat_title");
+                        expect(request.messages.at(-1)?.content).toContain("<reply>");
+                        yield { type: "text", delta: JSON.stringify({ title: said }) };
+                    }
+                }
+            } as unknown as ConstructorParameters<typeof AgentRuntime>[0]);
+        const stateOf = (chatId: string, userNodeId: string) =>
+            ({ chatId, userNodeId, model: "mock", answer: "Added milk to the list." }) as never;
+
+        it("replaces the provisional name once the first answer settles", async () => {
+            const chat = await chats.create(owner.id, {});
+            const { userNodeId } = await turn(chat.containerId, "echo hey, quick one: remember the milk");
+            await titled('"Milk reminder."').nameChat(stateOf(chat.containerId, userNodeId));
+            expect((await containers.get(owner.id, chat.containerId)).title).toBe("Milk reminder");
+        });
+
+        it("leaves a name somebody chose, and names nothing after the first exchange", async () => {
+            const chat = await chats.create(owner.id, {});
+            const first = await turn(chat.containerId, "echo the first question");
+            await containers.update(owner.id, chat.containerId, { title: "Mine" });
+            await titled("Something else").nameChat(stateOf(chat.containerId, first.userNodeId));
+            expect((await containers.get(owner.id, chat.containerId)).title).toBe("Mine");
+
+            const other = await chats.create(owner.id, {});
+            const opening = await turn(other.containerId, "echo opening");
+            const later = await turn(other.containerId, "echo later", { parentId: opening.agentNodeId });
+            await titled("Not this").nameChat(stateOf(other.containerId, later.userNodeId));
+            expect((await containers.get(owner.id, other.containerId)).title).toBe("echo opening");
+        });
+    });
+
     it("puts it in the folder the user chose instead, when there is one", async () => {
         const somewhere = await containers.create(owner.id, {
             type: "directory",

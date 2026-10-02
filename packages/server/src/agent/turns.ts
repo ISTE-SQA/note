@@ -555,6 +555,15 @@ export class AgentTurns {
         // The transcript is indexed text like anything else (§3.6), so a chat is findable by what was
         // said in it. Scheduled rather than written: the index job is debounced per container.
         await this.deps.search.schedule(turn.chatId);
+        // The first answer is what a conversation is named from (`nameChat`). Not awaited: the turn is
+        // over, and a title is a few seconds of somebody else's model nobody should be held up by.
+        if (status === "done") {
+            void this.deps.runtime
+                .nameChat(settled)
+                .catch((thrown: unknown) =>
+                    this.deps.log.warn({ err: thrown, chatId: turn.chatId }, "could not name the conversation")
+                );
+        }
 
         const unread = gone?.steering ?? [];
         if (unread.length > 0) {

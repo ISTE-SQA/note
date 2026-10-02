@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { ImageMenu } from "@note/ui/image-menu";
 import FileDropZone from "../components/FileDropZone.vue";
 import { formatSize, isImage, isPdf, readFileConfig, type FileConfig } from "../lib/config";
 import { objectUrlForBlob } from "../lib/image";
@@ -508,21 +509,33 @@ const action =
                     *is* the picture at the size of the pane and a viewer over it would be one more
                     Escape to press for nothing.
                 -->
-                <img
+                <!-- Its own menu in the tab it is open in. A thumbnail in a page keeps its press for the
+                     page — select, drag, the card's ⋯ — and opens the viewer, which has the menu too. -->
+                <ImageMenu
                     v-if="kind === 'image' && imageUrl"
-                    :class="[
-                        'mx-auto block h-auto max-h-full max-w-full object-contain',
-                        rounded,
-                        ctx.mode !== 'full' && 'cursor-zoom-in'
-                    ]"
-                    :style="given"
-                    :src="imageUrl"
-                    :alt="config.filename"
-                    :width="config.width"
-                    :height="config.height"
-                    data-testid="file-image"
-                    @click="ctx.mode !== 'full' && showPicture()"
-                />
+                    :disabled="ctx.mode !== 'full'"
+                    @copied="
+                        (ok) =>
+                            ctx.ui.toast(ok ? 'Image copied' : 'Could not copy the image', {
+                                kind: ok ? 'success' : 'error'
+                            })
+                    "
+                >
+                    <img
+                        :class="[
+                            'mx-auto block h-auto max-h-full max-w-full object-contain',
+                            rounded,
+                            ctx.mode !== 'full' && 'cursor-zoom-in'
+                        ]"
+                        :style="given"
+                        :src="imageUrl"
+                        :alt="config.filename"
+                        :width="config.width"
+                        :height="config.height"
+                        data-testid="file-image"
+                        @click="ctx.mode !== 'full' && showPicture()"
+                    />
+                </ImageMenu>
                 <!--
                     An `<img>` with no `src` is not an empty box, it is a broken-image icon and the
                     alt text beside it — which for a file container is its own filename, so it read

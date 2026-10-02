@@ -3,6 +3,8 @@ import { openContainer } from "@/components/search/navigate";
 import { closePreview, pendingPreview, stepPreview } from "@/state/lightbox";
 import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, Scan, X } from "@lucide/vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
+import { ImageMenu } from "@note/ui/image-menu";
+import { toast } from "vue-sonner";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -330,6 +332,14 @@ const cursor = computed(() => {
     }
     return dragging.value ? "grabbing" : "grab";
 });
+
+function copied(ok: boolean): void {
+    if (ok) {
+        toast.success("Image copied");
+    } else {
+        toast.error("Could not copy the image", { description: "This device did not let it onto the clipboard." });
+    }
+}
 </script>
 
 <template>
@@ -424,24 +434,26 @@ const cursor = computed(() => {
                     @click.self="closePreview"
                     @wheel="onWheel"
                 >
-                    <img
-                        v-if="current"
-                        :src="current.src"
-                        :alt="current.alt ?? current.caption ?? ''"
-                        :class="[
-                            'select-none',
-                            fitting ? 'max-h-full max-w-full object-contain' : 'max-h-none max-w-none'
-                        ]"
-                        :style="style"
-                        draggable="false"
-                        data-testid="image-preview-image"
-                        @load="onLoad"
-                        @click="onImageClick"
-                        @pointerdown="onPointerDown"
-                        @pointermove="onPointerMove"
-                        @pointerup="onPointerUp"
-                        @pointercancel="onPointerUp"
-                    />
+                    <!-- Above the viewer's own layer (`z-[80]`), or the menu opens under the dim. -->
+                    <ImageMenu v-if="current" content-class="z-[90]" @copied="copied">
+                        <img
+                            :src="current.src"
+                            :alt="current.alt ?? current.caption ?? ''"
+                            :class="[
+                                'select-none',
+                                fitting ? 'max-h-full max-w-full object-contain' : 'max-h-none max-w-none'
+                            ]"
+                            :style="style"
+                            draggable="false"
+                            data-testid="image-preview-image"
+                            @load="onLoad"
+                            @click="onImageClick"
+                            @pointerdown="onPointerDown"
+                            @pointermove="onPointerMove"
+                            @pointerup="onPointerUp"
+                            @pointercancel="onPointerUp"
+                        />
+                    </ImageMenu>
                 </div>
 
                 <!--

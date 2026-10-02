@@ -53,3 +53,39 @@ export async function readClipboardFlavours(types: readonly string[]): Promise<R
     }
     return flavours;
 }
+
+/**
+ * Put a picture that is on the screen on the clipboard, as PNG. Resolves to whether it landed, and
+ * never rejects, like {@link copyText}.
+ *
+ * **Drawn, not fetched.** The pictures in this product are object URLs over bytes read through the
+ * API, and `connect-src 'self'` will not let `fetch` read a `blob:` URL back — but the `<img>` already
+ * holds the decoded picture, a same-origin one leaves a canvas untainted, and PNG is the one image
+ * type every clipboard implementation takes. The blob is handed over as a promise so the write starts
+ * inside the gesture that asked for it, which Safari insists on.
+ *
+ * It exists because the platform's own "Copy image" is not there to rely on: the desktop app is
+ * Electron, which draws no context menu at all, and Android's WebView offers nothing on a long press.
+ */
+export async function copyImage(image: HTMLImageElement): Promise<boolean> {
+    try {
+        if (!image.complete || image.naturalWidth === 0) {
+            await image.decode();
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        if (!context) {
+            return false;
+        }
+        context.drawImage(image, 0, 0);
+        const png = new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no picture"))), "image/png")
+        );
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        return true;
+    } catch {
+        return false;
+    }
+}

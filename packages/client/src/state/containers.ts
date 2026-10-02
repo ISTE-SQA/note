@@ -858,7 +858,12 @@ export async function create(parentId: string, type: string, title: string): Pro
     try {
         const created = await api.createContainer({ parentId, type, title });
         expanded.add(parentId);
-        await place(created);
+        // Not awaited: the row is cached and linked before `place` first waits, which is all opening
+        // it needs. What it may wait for is a listing of a level never loaded — the folder a phone's
+        // held-row menu created into — and that is a second round trip the new tab has no use for.
+        place(created).catch((error: unknown) =>
+            logger.warn("could not list the level a container was made in", error)
+        );
         record(wasCreated(created, () => create(parentId, type, title)));
         return created;
     } catch (error) {

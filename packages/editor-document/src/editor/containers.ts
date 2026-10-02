@@ -2,7 +2,7 @@ import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { EditorView, ViewPlugin } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
@@ -260,9 +260,10 @@ async function placeEmbed(
     aimedAt: number,
     containerId: string,
     requested: EmbedMode,
-    insertLine?: number | null
+    insertLine?: number | null,
+    options: { fresh?: boolean } = {}
 ): Promise<void> {
-    const mode = await resolveMode(ctx, into, containerId, requested);
+    const mode = options.fresh ? requested : await resolveMode(ctx, into, containerId, requested);
     // A block lands **between** blocks, which is what the rule drawn during the drag promised: at the
     // start of the line it was drawn above, or at the end of the document when it was drawn under the
     // last one. It used to land at the exact character under the pointer and open a `\n` in front of
@@ -892,8 +893,63 @@ let nextUpload = 0;
  */
 function takeFiles(ctx: ContainerContext, into: string, view: EditorView, pos: number, files: File[]): void {
     const id = ++nextUpload;
+    const picture = files.find((file) => file.type.startsWith("image/"));
+    uploading.set(id, {
+        label: files.length === 1 ? files[0]!.name || "file" : `${files.length} files`,
+        preview: picture ? URL.createObjectURL(picture) : undefined
+    });
     view.dispatch({ effects: holdPaste.of({ id, pos }) });
     void uploadFiles(ctx, into, view, id, files);
+}
+
+/**
+ * What each held paste is, for the stand-in drawn where it will land. Outside the state because it
+ * never changes and holds an object URL that has to be revoked exactly once, when the paste is done.
+ */
+const uploading = new Map<number, { label: string; preview: string | undefined }>();
+
+/**
+ * **The paste, shown where it is going while it uploads.**
+ *
+ * Nothing used to appear until the file container had been made, the bytes hashed, a ticket asked
+ * for, the bytes sent and checked, the row updated and the embed checked for a ring — four or five
+ * round trips, seconds on a phone, with the screenshot simply not there and no sign that it would be.
+ * The picture is on this machine already, so it is drawn from it at once, faded and captioned, and
+ * the real embed replaces it when the upload is done. Anything that is not a picture gets its name.
+ */
+class UploadingWidget extends WidgetType {
+    constructor(readonly id: number) {
+        super();
+    }
+
+    eq(other: UploadingWidget): boolean {
+        return other.id === this.id;
+    }
+
+    toDOM(): HTMLElement {
+        const what = uploading.get(this.id);
+        const box = document.createElement("span");
+        box.className = "cm-note-uploading";
+        box.setAttribute("aria-live", "polite");
+        box.style.cssText =
+            "display:inline-flex;flex-direction:column;align-items:flex-start;gap:0.25rem;vertical-align:top;" +
+            "margin:0.25rem 0;color:var(--muted-foreground);font-size:0.8125rem;pointer-events:none";
+        if (what?.preview) {
+            const picture = document.createElement("img");
+            picture.src = what.preview;
+            picture.alt = "";
+            picture.style.cssText = "max-width:min(100%,24rem);max-height:16rem;border-radius:0.5rem;opacity:0.55";
+            box.append(picture);
+        }
+        const caption = document.createElement("span");
+        caption.textContent = what?.preview ? "Uploading…" : `Uploading ${what?.label ?? "file"}…`;
+        box.append(caption);
+        return box;
+    }
+
+    ignoreEvent(): boolean {
+        return true;
+    }
 }
 
 /** Files on a clipboard that carries no text. See {@link filePaste} for why text disqualifies it. */
@@ -925,7 +981,18 @@ const pendingPastes = StateField.define<ReadonlyMap<number, number>>({
             }
         }
         return next ?? held;
-    }
+    },
+    provide: (field) =>
+        EditorView.decorations.from(field, (held) =>
+            held.size === 0
+                ? Decoration.none
+                : Decoration.set(
+                      [...held].map(([id, pos]) =>
+                          Decoration.widget({ widget: new UploadingWidget(id), side: 1 }).range(pos)
+                      ),
+                      true
+                  )
+        )
 });
 
 /**
@@ -990,11 +1057,18 @@ async function uploadFiles(
             if (!created || pos === undefined) {
                 continue;
             }
-            await placeEmbed(ctx, into, view, pos, created, "embed", pasteLine(view.state, pos));
+            // `fresh`: a file made a moment ago under this very container embeds nothing and cannot
+            // close a ring, so the round trip that would ask is skipped.
+            await placeEmbed(ctx, into, view, pos, created, "embed", pasteLine(view.state, pos), { fresh: true });
             // The next file goes under this one, which is where the embed just left the caret.
             view.dispatch({ effects: holdPaste.of({ id, pos: view.state.selection.main.head }) });
         }
     } finally {
+        const preview = uploading.get(id)?.preview;
+        uploading.delete(id);
+        if (preview) {
+            URL.revokeObjectURL(preview);
+        }
         if (view.dom.isConnected) {
             view.dispatch({ effects: releasePaste.of(id) });
         }

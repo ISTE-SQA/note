@@ -102,13 +102,13 @@ function weight(node: Node): number {
  * this watches the only thing they have in common: the tree stops changing. Two quiet polls in a row,
  * after a floor, and never longer than the budget. The floor is for what changes without adding nodes:
  * a diagram fitting itself to the box is a transform, and a picture taken before it is the diagram at
- * the wrong zoom.
+ * the wrong zoom. `abandoned` ends the wait early for a picture nobody will see any more.
  */
-export async function settled(element: HTMLElement, budget = 3000): Promise<void> {
+export async function settled(element: HTMLElement, budget = 3000, abandoned = () => false): Promise<void> {
     const started = performance.now();
     let last = -1;
     let quiet = 0;
-    while (performance.now() - started < budget) {
+    while (performance.now() - started < budget && !abandoned()) {
         await new Promise((resolve) => setTimeout(resolve, 150));
         const now = weight(element);
         quiet = now === last ? quiet + 1 : 0;

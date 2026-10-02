@@ -66,8 +66,9 @@ import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component 
  * again shows the last picture at once and takes a new one in the background. The last picture is
  * kept on the device too (`state/tab-pictures.ts`), so it is there at once after a reload as well.
  *
- * A card is pictured when it first comes within half a screen of the viewport, and the pictures are
- * taken one at a time on idle (above), so opening a grid of forty tabs costs the few in view. A tab
+ * A card shows its kept picture and is pictured afresh when it first comes within half a screen of the
+ * viewport, and the pictures are taken two at a time on idle (above), so opening a grid of forty tabs
+ * costs the few in view; a card that goes away mid-picture stops waiting for it. A tab
  * with no container — the start page, a plugin's own view — shows its icon.
  */
 
@@ -84,6 +85,8 @@ const shown = ref(false);
 /** Whether this opening of the grid has taken its picture yet. */
 let fresh = false;
 let visible = false;
+/** Whether the card has come near the screen, which is when it shows the picture kept from before. */
+let seen = false;
 let pending = false;
 let generation = 0;
 let alive = true;
@@ -143,7 +146,7 @@ function picture(): void {
                 caption: false,
                 readonly: true
             });
-            await settled(work);
+            await settled(work, undefined, () => !alive || mine !== generation);
             if (alive && mine === generation) {
                 const snapshot = snapshotShadowHost(work);
                 keepPicture(containerId, snapshot);
@@ -168,7 +171,6 @@ onMounted(() => {
     if (!element) {
         return;
     }
-    showRemembered();
     resize = new ResizeObserver(() => {
         scale.value = element.clientWidth / STAGE_WIDTH;
     });
@@ -176,6 +178,12 @@ onMounted(() => {
     visibility = new IntersectionObserver(
         ([entry]) => {
             visible = entry?.isIntersecting ?? false;
+            // Copying a kept picture is a DOM tree per card, and a card far down a long grid may
+            // never be scrolled to: it is done when the card first comes near, not when it mounts.
+            if (visible && !seen) {
+                seen = true;
+                showRemembered();
+            }
             picture();
         },
         { rootMargin: "50% 0px" }
@@ -188,7 +196,9 @@ watch(
     () => {
         generation += 1;
         fresh = false;
-        showRemembered();
+        if (seen) {
+            showRemembered();
+        }
         picture();
     }
 );

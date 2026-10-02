@@ -75,8 +75,8 @@ function describe(group: ViewGroup): string {
     return tabs === 1 ? "1 tab" : `${tabs} tabs`;
 }
 
-async function pick(group: ViewGroup): Promise<void> {
-    await activateViewGroup(group.id);
+function pick(group: ViewGroup): void {
+    void activateViewGroup(group.id);
     showScreen("page");
 }
 

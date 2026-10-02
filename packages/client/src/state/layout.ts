@@ -331,11 +331,13 @@ export async function activateViewGroup(id: string): Promise<void> {
         return;
     }
     const patch: ViewGroupUpdateRequest = group.open ? { active: true } : { open: true, active: true };
-    try {
-        adopt(await api.updateViewGroup(id, patch));
-    } catch (error) {
+    // Not awaited: the switch is already complete here, and the server only records which workspace
+    // was last in front. Waiting for it held the phone's workspace screen up for a round trip — seconds
+    // on a mobile network — while the card grid redrew for the workspace being left for. `adopt` keeps
+    // any layout edited in the meantime, so a late answer cannot undo what was opened since.
+    void api.updateViewGroup(id, patch).then(adopt, (error: unknown) => {
         report("Could not switch to that workspace", error);
-    }
+    });
 }
 
 function sameSecond(timestamp: string): boolean {

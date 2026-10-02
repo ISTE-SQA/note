@@ -4,13 +4,13 @@ import TabPreview from "@/components/mobile/TabPreview.vue";
 import { useLongPressSort } from "@/lib/long-press-sort";
 import { useSwipeAway } from "@/lib/swipe-away";
 import { closeTab, moveTab } from "@/state/layout";
-import { flatTabs, frontTab, showTab, type FlatTab } from "@/state/mobile";
+import { flatTabs, frontTab, mobileScreen, showTab, type FlatTab } from "@/state/mobile";
 import { openStartPage } from "@/state/start";
 import { loadTabContainers, tabIcon, tabTitle } from "@/state/tab-label";
 import { Button } from "@note/ui/button";
 import { cn } from "@note/ui/lib/utils";
 import { Plus, X } from "@lucide/vue";
-import { useTemplateRef, watch } from "vue";
+import { shallowRef, useTemplateRef, watch, watchEffect } from "vue";
 
 /**
  * The active workspace's tabs as a grid of cards, in the order the layout holds them (`flatTabs`),
@@ -26,8 +26,20 @@ import { useTemplateRef, watch } from "vue";
  */
 ensureIcons();
 
+/**
+ * The cards drawn: the workspace's tabs, except while the grid is on its way out to the page. Picking
+ * another workspace changes the workspace and the screen in one tick, and without this the grid spent
+ * its fade drawing a card — and starting a picture — for every tab of the workspace being opened.
+ */
+const cards = shallowRef<FlatTab[]>(flatTabs.value);
+watchEffect(() => {
+    if (mobileScreen.value !== "page") {
+        cards.value = flatTabs.value;
+    }
+});
+
 watch(
-    () => flatTabs.value.map((entry) => entry.tab),
+    () => cards.value.map((entry) => entry.tab),
     (tabs) => loadTabContainers(tabs),
     { immediate: true }
 );
@@ -41,11 +53,11 @@ const list = useTemplateRef<HTMLElement>("list");
 useLongPressSort(list, {
     axis: "grid",
     onMove: (_group, from, to) => {
-        const moved = flatTabs.value[from];
+        const moved = cards.value[from];
         if (!moved) {
             return;
         }
-        const rest = flatTabs.value.filter((_, index) => index !== from);
+        const rest = cards.value.filter((_, index) => index !== from);
         const anchor = to > from ? rest[to - 1] : rest[to];
         if (!anchor) {
             return;
@@ -58,7 +70,7 @@ useLongPressSort(list, {
 
 useSwipeAway(list, {
     onSwipe: (row) => {
-        const entry = flatTabs.value.find((candidate) => candidate.tab.id === row.dataset.tabId);
+        const entry = cards.value.find((candidate) => candidate.tab.id === row.dataset.tabId);
         if (entry) {
             close(entry);
         }
@@ -74,7 +86,7 @@ function newTab(): void {
 <template>
     <ul ref="list" class="grid grid-cols-2 gap-3 px-3 pb-4" data-testid="mobile-tab-list">
         <li
-            v-for="entry in flatTabs"
+            v-for="entry in cards"
             :key="entry.tab.id"
             :class="
                 cn(

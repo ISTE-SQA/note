@@ -58,8 +58,13 @@ useLongPressSort(strip, {
     onDropOn: (group, from, target) => void dropOnRailItem(itemsOf(group), from, target)
 });
 
-async function pick(id: string): Promise<void> {
-    await activateViewGroup(id);
+/**
+ * Not awaited: the switch is local (`activateViewGroup`), and changing the screen in the same tick is
+ * what lets the grid fading out keep the cards it shows (`MobileTabList`) instead of drawing the
+ * workspace being switched to on its way out.
+ */
+function pick(id: string): void {
+    void activateViewGroup(id);
     showScreen("page");
 }
 

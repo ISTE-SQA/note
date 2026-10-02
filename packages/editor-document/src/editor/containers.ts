@@ -1,7 +1,14 @@
 import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
-import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
+import {
+    Prec,
+    StateEffect,
+    StateField,
+    type EditorState,
+    type Extension,
+    type TransactionSpec
+} from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
@@ -74,12 +81,9 @@ export function tableCommand(ctx: ContainerContext, options: ContainerCommandOpt
             title: "Table",
             ...(config ? { config } : {})
         });
-        const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
-        view.dispatch({
-            changes: { from, insert: text },
-            selection: { anchor: from + text.length },
-            scrollIntoView: true
-        });
+        // Where it was asked for, as it always was; clamped in case the page got shorter meanwhile.
+        const at = Math.min(from, view.state.doc.length);
+        view.dispatch(cardAtCaret(view.state, at, at, encodeEmbed({ containerId: container.id, mode: "embed" })));
         view.focus();
     }
 }
@@ -233,16 +237,56 @@ async function insertRef(
     requested: EmbedMode
 ): Promise<void> {
     const mode = await resolveMode(ctx, into, containerId, requested);
-    // An embed is a block and goes on a line of its own; a reference is a word and stays in the
-    // sentence it was typed into.
     const encoded = encodeEmbed({ containerId, mode });
-    const text = mode === "embed" ? `${encoded}\n` : `${encoded} `;
-    view.dispatch({
-        changes: { from, to, insert: text },
-        selection: { anchor: from + text.length },
-        scrollIntoView: true
-    });
+    if (mode === "embed") {
+        view.dispatch(cardAtCaret(view.state, from, to, encoded));
+    } else {
+        // A reference is a word and stays in the sentence it was typed into.
+        const text = `${encoded} `;
+        view.dispatch({
+            changes: { from, to, insert: text },
+            selection: { anchor: from + text.length },
+            scrollIntoView: true
+        });
+    }
     view.focus();
+}
+
+/**
+ * **A card made at the caret goes on a line of its own** — this one when there is nothing on it or
+ * the caret is at its start, and otherwise the line *after* it, with the line it was asked from left
+ * whole (2026-10-02).
+ *
+ * It used to be written at the caret, so a table or an embed asked for at the end of a sentence was
+ * spliced onto that sentence's line — and an embed that shares its line with text is not a card at
+ * all, it is a reference with the sentence in front of it. Splitting the sentence at the caret
+ * instead would keep the card a card and cut somebody's paragraph in two because of where they had
+ * last clicked. After an existing line it gets an empty line under it, so there is somewhere to go on
+ * writing. `from`–`to` is what the command replaces: the `/table` typed to ask for it.
+ */
+export function cardAtCaret(state: EditorState, from: number, to: number, encoded: string): TransactionSpec {
+    const line = state.doc.lineAt(from);
+    const before = line.text.slice(0, from - line.from);
+    const after = state.sliceDoc(to, line.to);
+    if (before.trim() === "") {
+        // Nothing in front of it on this line: the card takes the line's start and pushes the rest of
+        // it — if any — down onto the next.
+        const text = `${encoded}\n`;
+        return {
+            changes: { from: line.from, to, insert: text },
+            selection: { anchor: line.from + text.length },
+            scrollIntoView: true
+        };
+    }
+    const text = `\n${encoded}\n`;
+    return {
+        changes: [
+            { from, to, insert: "" },
+            { from: line.to, insert: text }
+        ],
+        selection: { anchor: from + after.length + text.length },
+        scrollIntoView: true
+    };
 }
 
 /**

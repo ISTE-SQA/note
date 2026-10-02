@@ -379,10 +379,20 @@ const parkedCaret = ViewPlugin.fromClass(
  * nobody asked to delete.
  */
 export function selectEmbed(view: EditorView, line: Line, options: { focus?: boolean } = {}): void {
+    // Scrolled to the **card's top**, not to the caret: the caret is parked off the card — usually on
+    // the line *under* it — and bringing that into view scrolled a card taller than the screen until
+    // its top, and the ⋯ that had just been pressed, were gone above the edge.
     view.dispatch({
         selection: EditorSelection.cursor(park(view.state, line)),
-        effects: setSelected.of(line.from),
-        scrollIntoView: options.focus !== false
+        effects: [
+            setSelected.of(line.from),
+            // The card's whole line, **backwards**: CodeMirror takes the side to favour from the range's
+            // direction, so for a card taller than the screen "nearest" keeps its top in view instead
+            // of scrolling on to show its bottom edge. A forward range or a cursor favours the bottom.
+            ...(options.focus !== false
+                ? [EditorView.scrollIntoView(EditorSelection.range(line.to, line.from), { y: "nearest", yMargin: 16 })]
+                : [])
+        ]
     });
     if (options.focus !== false) {
         view.focus();
@@ -671,11 +681,15 @@ function openLineAfter(view: EditorView): boolean {
 }
 
 /**
- * Typing over a selected card replaces it, the way typing over any selection does.
+ * **Typing with a card selected writes after it**, on a line of its own — what Enter and then the
+ * keystroke would have done ({@link openLineAfter}), in one.
  *
  * Without this the character would land wherever the caret happens to be parked — on the line below
- * the card — which is a keystroke going somewhere the user was not looking. Replacing is also the one
- * thing that cannot corrupt the embed: its source is a uuid, and half a uuid is a paragraph.
+ * the card, or at the end of the paragraph above it — which is a keystroke going somewhere the user
+ * was not looking, and it can never go *into* the card: its source is a uuid, and half a uuid is a
+ * paragraph. It used to replace the card, the way typing over a selected word does; but a card is an
+ * object somebody put on the page, and a picture vanishing because a key was pressed after clicking it
+ * is not what anybody meant by starting to write (2026-10-02).
  */
 function typeOverEmbed(): Extension {
     return EditorView.inputHandler.of((view, _from, _to, text) => {
@@ -684,8 +698,8 @@ function typeOverEmbed(): Extension {
             return false;
         }
         view.dispatch({
-            changes: { from: line.from, to: line.to, insert: text },
-            selection: EditorSelection.cursor(line.from + text.length),
+            changes: { from: line.to, insert: `\n${text}` },
+            selection: EditorSelection.cursor(line.to + 1 + text.length),
             effects: setSelected.of(null),
             userEvent: "input.type",
             scrollIntoView: true

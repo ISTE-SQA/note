@@ -483,3 +483,35 @@ describe("a caret left on a card's line", () => {
         expect(selectedEmbed(view.state)).toBeNull();
     });
 });
+
+describe("typing, with a card selected", () => {
+    /** A keystroke's text as CodeMirror hands it to its input handlers, before applying it itself. */
+    function type(view: EditorView, text: string): void {
+        const { from, to } = view.state.selection.main;
+        const handled = view.state
+            .facet(EditorView.inputHandler)
+            .some((handler) =>
+                handler(view, from, to, text, () => view.state.update({ changes: { from, to, insert: text } }))
+            );
+        if (!handled) {
+            view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+        }
+    }
+
+    it("writes on a new line after the card and keeps the card", () => {
+        const view = open(`Above\n${EMBED}\nBelow`);
+        const line = view.state.doc.line(2);
+        selectEmbed(view, line);
+        type(view, "x");
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\nx\nBelow`);
+        expect(view.state.selection.main.head).toBe(line.to + 2);
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+
+    it("writes after a card that is the last line", () => {
+        const view = open(`Above\n${EMBED}`);
+        selectEmbed(view, view.state.doc.line(2));
+        type(view, "y");
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\ny`);
+    });
+});

@@ -986,7 +986,6 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
             return;
         }
         selectEmbed(view, line);
-        const box = button.getBoundingClientRect();
         const ref = decodeEmbed(line.text);
         // A width is set by dragging the edge, and a drag is not a gesture that can be undone by
         // dragging: getting back to "however wide this normally is" by hand is impossible, because
@@ -1003,6 +1002,26 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
                 }
             });
         }
+        // A card is the thing itself on the page; a reference is its name inside a sentence. The
+        // embed's width and send-as format mean nothing to a badge, so only the id and mode survive.
+        items.push({
+            label: "Turn into a reference",
+            icon: "link",
+            disabled: view.state.readOnly,
+            run: () => {
+                const at = lineOf(view, wrapper);
+                const current = at ? decodeEmbed(at.text) : null;
+                if (at && current) {
+                    const insert = encodeEmbed({ containerId: current.containerId, mode: "link" });
+                    view.dispatch({
+                        changes: { from: at.from, to: at.to, insert },
+                        selection: { anchor: at.from + insert.length },
+                        userEvent: "input.embed-mode"
+                    });
+                    view.focus();
+                }
+            }
+        });
         items.push({
             label: "Remove",
             icon: "trash",
@@ -1022,14 +1041,21 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
         // needs an answer from the platform, so the menu is opened once, after it — a menu that
         // appeared and then grew a section under the pointer would move the item somebody was
         // reaching for.
+        // Placed a frame later: selecting may have scrolled the card's top back into view (a tall
+        // card whose ⋯ stays on screen while its top does not), and CodeMirror applies that scroll in
+        // its next measure. Read before it, the menu opened where the button used to be.
+        const place = (all: MenuItem[]): void => {
+            requestAnimationFrame(() => {
+                const box = button.getBoundingClientRect();
+                openMenu(view.dom, box.left, box.bottom + 4, all);
+            });
+        };
         const outbound = view.state.facet(outboundConfig);
         if (!outbound || !ref) {
-            openMenu(view.dom, box.left, box.bottom + 4, items);
+            place(items);
             return;
         }
-        void formatItems(view, wrapper, outbound, ref).then((formats) => {
-            openMenu(view.dom, box.left, box.bottom + 4, [...items, ...formats]);
-        });
+        void formatItems(view, wrapper, outbound, ref).then((formats) => place([...items, ...formats]));
     });
     return button;
 }

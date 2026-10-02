@@ -23,11 +23,11 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { EditorState, type Extension } from "@codemirror/state";
 import {
+    Decoration,
     EditorView,
     drawSelection,
     highlightSpecialChars,
     keymap,
-    placeholder as placeholderExtension,
     rectangularSelection
 } from "@codemirror/view";
 import { noteMarkdownExtensions } from "@note/editor-model";
@@ -113,10 +113,43 @@ export const selectionTheme = EditorView.theme({
  * visibly changed colour on the click that swapped one for the other.
  */
 export const placeholderTheme = EditorView.theme({
-    ".cm-placeholder": {
-        color: "var(--muted-foreground, #888)"
+    ".cm-placeholder-line": {
+        position: "relative"
+    },
+    // Over the line rather than in it: `left`/`right` 0 with the line's own padding puts the text
+    // exactly where typing would, and wrapping where a typed line would wrap.
+    ".cm-placeholder-line::before": {
+        content: "attr(data-placeholder)",
+        position: "absolute",
+        top: "0",
+        left: "0",
+        right: "0",
+        padding: "inherit",
+        color: "var(--muted-foreground, #888)",
+        pointerEvents: "none"
     }
 });
+
+/**
+ * **The hint in an empty editor, drawn by the empty line itself** rather than as a widget in it.
+ *
+ * CodeMirror's own `placeholder` is an inline, non-editable `<span>` of text at position 0, in front
+ * of the line's `<br>`. The browser's caret has nowhere to be in that line *but* after the span, so on
+ * Android the system's caret and its teardrop handle sat at the end of "Write something, …" while the
+ * caret CodeMirror draws was at the start. A line decoration adds nothing to the line's content — an
+ * absolutely placed `::before` is out of the flow — so the one place for a caret is where the text
+ * will go. `aria-placeholder` is what CodeMirror's version gave screen readers, and is kept.
+ */
+export function placeholderLine(text: string): Extension {
+    const shown = Decoration.set([
+        Decoration.line({ class: "cm-placeholder-line", attributes: { "data-placeholder": text } }).range(0)
+    ]);
+    return [
+        EditorView.decorations.of((view) => (view.state.doc.length > 0 ? Decoration.none : shown)),
+        EditorView.contentAttributes.of({ "aria-placeholder": text }),
+        placeholderTheme
+    ];
+}
 
 export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     const nativeHistory = options.nativeHistory ?? true;
@@ -166,7 +199,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         extensions.push(slashCommands(commands), formatBar(), keyboardTools(commands));
     }
     if (options.placeholder) {
-        extensions.push(placeholderExtension(options.placeholder), placeholderTheme);
+        extensions.push(placeholderLine(options.placeholder));
     }
     if (options.readonly) {
         extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));

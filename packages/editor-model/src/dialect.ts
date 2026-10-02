@@ -170,6 +170,42 @@ const LESS_THAN = 60;
 const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
 
 /**
+ * A quote ends at the first line that does not start with `>`.
+ *
+ * CommonMark lets a paragraph inside a quote run on through the lines after it, marker or not
+ * ("lazy continuation"), so `>test` followed by `test` quotes both lines. That is a rule for hard-wrapped
+ * prose, where one sentence spans several lines. Here a line break is meant: a chat message replying
+ * under a quote is the common case, and RocketChat — which shares this syntax with our composer —
+ * quotes only the marked line. The two have to agree, or a message reads differently in each.
+ *
+ * Lists keep their lazy continuation; only an unclosed quote among the blocks the line failed to
+ * continue ends the paragraph.
+ */
+const NoLazyQuote: MarkdownConfig = {
+    parseBlock: [
+        {
+            name: "NoLazyQuote",
+            leaf: () => null,
+            // Each quote the line continues left a `QuoteMark` on it, so fewer marks than open quotes
+            // means at least one of them was not continued — the lazy line.
+            endLeaf(cx, line) {
+                let open = 0;
+                for (let depth = 0; depth < cx.depth; depth++) {
+                    if (cx.parentType(depth).name === "Blockquote") {
+                        open++;
+                    }
+                }
+                if (open === 0) {
+                    return false;
+                }
+                const quoteMark = cx.parser.nodeSet.types.find((type) => type.name === "QuoteMark");
+                return line.markers.filter((marker) => marker.type === quoteMark?.id).length < open;
+            }
+        }
+    ]
+};
+
+/**
  * GFM tables are not in the dialect either, and that is a bigger decision than it looks.
  *
  * A table is a container type (`table@1`). Its cells hold arbitrary content — a newline, a pipe, a
@@ -187,7 +223,7 @@ const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
  * real one. Nothing here parses it, which is what makes that conversion the only path.
  */
 
-/** GFM minus indented code and tables, plus the embed, emoji and timestamp. Subset it for a smaller surface (chat compose). */
+/** GFM minus indented code, tables and lazy quote continuation, plus the embed, emoji and timestamp. Subset it for a smaller surface (chat compose). */
 export const noteMarkdownExtensions: MarkdownExtension[] = [
     TaskList,
     Strikethrough,
@@ -195,7 +231,8 @@ export const noteMarkdownExtensions: MarkdownExtension[] = [
     Embed,
     EmojiShortcode,
     Timestamp,
-    NoIndentedCode
+    NoIndentedCode,
+    NoLazyQuote
 ];
 
 export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);

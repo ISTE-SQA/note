@@ -29,8 +29,8 @@ function node(source: string, name: string): { from: number; to: number } {
 }
 
 describe("the dialect", () => {
-    it("is gfm plus the embed, emoji and timestamp, minus indented code and tables", () => {
-        expect(noteMarkdownExtensions).toHaveLength(7);
+    it("is gfm plus the embed, emoji and timestamp, minus indented code, tables and lazy quotes", () => {
+        expect(noteMarkdownExtensions).toHaveLength(8);
     });
 
     it("does not parse indented code — four spaces are prose", () => {
@@ -42,6 +42,24 @@ describe("the dialect", () => {
         const names = nodeNames("| a |\n| - |\n| b |");
         expect(names).not.toContain("Table");
         expect(names).toContain("Paragraph");
+    });
+
+    it("ends a quote at the first line without a marker, as RocketChat does", () => {
+        const source = ">test\ntest";
+        const quote = node(source, "Blockquote");
+        expect(source.slice(quote.from, quote.to)).toBe(">test");
+        expect(nodeNames(source).filter((name) => name === "Paragraph")).toHaveLength(2);
+    });
+
+    it("still quotes every line that has a marker, nested ones included", () => {
+        const source = "> a\n> b\n> > c\nd";
+        const quote = node(source, "Blockquote");
+        expect(source.slice(quote.from, quote.to)).toBe("> a\n> b\n> > c");
+    });
+
+    it("keeps a list item's lazy continuation", () => {
+        const source = "- a\nb";
+        expect(source.slice(node(source, "ListItem").from, node(source, "ListItem").to)).toBe(source);
     });
 
     it("parses task lists, strikethrough and autolinks", () => {

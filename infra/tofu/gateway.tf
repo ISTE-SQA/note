@@ -67,6 +67,23 @@ locals {
     var.gateway_load_balancer_ip != "" ? { "metallb.universe.tf/loadBalancerIPs" = var.gateway_load_balancer_ip } : {},
     var.gateway_address_pool != "" ? { "metallb.universe.tf/address-pool" = var.gateway_address_pool } : {}
   )
+
+  # An NginxProxy is NGINX Gateway Fabric's own resource and no other implementation knows the kind.
+  # A `parametersRef` naming one on a Traefik or Cilium Gateway is not ignored — the Gateway is not
+  # Accepted — so this is conditioned on the class rather than offered as a knob, and the k3s default
+  # (`traefik`) is left exactly as it was.
+  gateway_nginx_proxy = var.create_gateway && var.gateway_class_name == "nginx"
+
+  gateway_infrastructure = merge(
+    length(local.gateway_infrastructure_annotations) > 0 ? { annotations = local.gateway_infrastructure_annotations } : {},
+    local.gateway_nginx_proxy ? {
+      parametersRef = {
+        group = "gateway.nginx.org"
+        kind  = "NginxProxy"
+        name  = "${var.gateway_name}-proxy"
+      }
+    } : {}
+  )
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -198,6 +215,75 @@ resource "kubectl_manifest" "tls_certificate" {
 # the whole point of the split.
 # ---------------------------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------------------------
+# The data plane the Gateway runs on, when the class is NGINX Gateway Fabric.
+#
+# NGF does not run one nginx for the cluster: it creates a Deployment and a Service *per Gateway*,
+# and what they look like comes from an NginxProxy. There is one at the GatewayClass already — the
+# operator's, in the `nginx-gateway` namespace, which is where `replicas: 1` came from — and a
+# Gateway may name its own. This is that one, and it exists for a single reason: two replicas, kept
+# on different nodes, so draining a node does not take the address off the network.
+#
+# `ipFamily` and the Service fields are restated rather than inherited on purpose. Whether NGF
+# merges a Gateway's NginxProxy over the class's or replaces it is not something to bet an address
+# on, so every field whose loss would be visible is set here. The container image is deliberately
+# *not* set: left out, the data plane follows whatever the installed NGF release defaults to, which
+# is how it stays in step with the operator when somebody upgrades it.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubectl_manifest" "gateway_nginx_proxy" {
+  count = local.gateway_nginx_proxy ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "gateway.nginx.org/v1alpha2"
+    kind       = "NginxProxy"
+    metadata = {
+      name      = "${var.gateway_name}-proxy"
+      namespace = local.namespace
+      labels    = local.labels
+    }
+    spec = {
+      ipFamily = "dual"
+      kubernetes = {
+        deployment = {
+          replicas = var.gateway_data_plane_replicas
+
+          pod = {
+            # Required, not preferred. See `gateway_data_plane_replicas` for what the number buys
+            # and what required costs. The selector is the label NGF puts on the pods it creates for
+            # this Gateway, which is the only thing that distinguishes them from another Gateway's.
+            affinity = {
+              podAntiAffinity = {
+                requiredDuringSchedulingIgnoredDuringExecution = [
+                  {
+                    topologyKey = "kubernetes.io/hostname"
+                    labelSelector = {
+                      matchLabels = {
+                        "gateway.networking.k8s.io/gateway-name" = var.gateway_name
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+
+        # `Local` keeps the client's address, and it is also what makes the replica count matter:
+        # MetalLB announces the VIP only from a node holding a ready endpoint, so with one replica
+        # the address follows that single pod around.
+        service = {
+          type                  = "LoadBalancer"
+          externalTrafficPolicy = "Local"
+        }
+      }
+    }
+  })
+
+  wait_for_rollout = false
+}
+
+
 resource "kubectl_manifest" "gateway" {
   count = var.create_gateway ? 1 : 0
 
@@ -245,8 +331,8 @@ resource "kubectl_manifest" "gateway" {
           ] : []
         )
       },
-      length(local.gateway_infrastructure_annotations) > 0 ? {
-        infrastructure = { annotations = local.gateway_infrastructure_annotations }
+      length(local.gateway_infrastructure) > 0 ? {
+        infrastructure = local.gateway_infrastructure
       } : {}
     )
   })

@@ -260,6 +260,29 @@ variable "gateway_address_pool" {
   default     = ""
 }
 
+variable "gateway_data_plane_replicas" {
+  description = "Replicas of the Gateway's own nginx data plane, when the class is NGINX Gateway Fabric. Two is the floor for surviving a node drain."
+  type        = number
+  default     = 2
+
+  # One replica means the address goes away for as long as it takes to reschedule the pod, because
+  # the Service has no endpoint in between — and `externalTrafficPolicy: Local` makes that literal:
+  # MetalLB only announces the address from a node that holds a ready endpoint. A Kubernetes upgrade
+  # drains every worker in turn, so a single data-plane pod is evicted at some point in every
+  # upgrade. That is the outage of 2026-10-02, and it is minutes rather than seconds.
+  #
+  # The replicas are kept apart by a *required* anti-affinity, which is the half that makes the
+  # number mean anything: two pods on one node are one pod as far as a drain is concerned. Required
+  # rather than preferred has a ceiling — this cannot exceed the number of schedulable nodes, and a
+  # rolling update needs one more node than replicas unless maxSurge is lowered, so on three workers
+  # two is right and three would wedge its own rollout.
+  #
+  # No PodDisruptionBudget to go with it, deliberately. A budget of minAvailable 1 over a
+  # single-replica Deployment allows zero disruptions and blocks the drain outright — which is
+  # exactly how `note-pg` stopped cluster6's upgrade. A budget here would be safe at two and a trap
+  # at one, and this is a variable.
+}
+
 variable "public_origin" {
   description = "PUBLIC_ORIGIN for the server: the absolute origin a browser uses. Empty derives it from public_host and whether TLS is configured."
   type        = string

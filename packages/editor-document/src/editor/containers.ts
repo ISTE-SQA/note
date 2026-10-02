@@ -58,21 +58,30 @@ export function tableCommand(ctx: ContainerContext, options: ContainerCommandOpt
          * would fill the sidebar with orphans named "Table".
          */
         async apply(view, from, to) {
-            view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
-            const container = await ctx.containers.create({
-                type: "table",
-                parentId: options.containerId ?? ctx.containerId,
-                title: "Table"
-            });
-            const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
-            view.dispatch({
-                changes: { from, insert: text },
-                selection: { anchor: from + text.length },
-                scrollIntoView: true
-            });
-            view.focus();
+            await make(view, from, to);
+        },
+        /** `config.rows` and `config.columns` are what the table reads when it first fills itself. */
+        async sized(view, from, to, size) {
+            await make(view, from, to, { rows: size.rows, columns: size.columns });
         }
     };
+
+    async function make(view: EditorView, from: number, to: number, config?: Record<string, unknown>): Promise<void> {
+        view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+        const container = await ctx.containers.create({
+            type: "table",
+            parentId: options.containerId ?? ctx.containerId,
+            title: "Table",
+            ...(config ? { config } : {})
+        });
+        const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
+        view.dispatch({
+            changes: { from, insert: text },
+            selection: { anchor: from + text.length },
+            scrollIntoView: true
+        });
+        view.focus();
+    }
 }
 
 /** "Embed a container" and "Reference a container", for any editor with a context behind it. */

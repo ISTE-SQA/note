@@ -2,6 +2,7 @@
 import KeyboardEmbedPanel from "@/components/mobile/KeyboardEmbedPanel.vue";
 import KeyboardEmojiPanel from "@/components/mobile/KeyboardEmojiPanel.vue";
 import KeyboardMentionPanel from "@/components/mobile/KeyboardMentionPanel.vue";
+import KeyboardTablePanel from "@/components/mobile/KeyboardTablePanel.vue";
 import KeyboardTimePanel from "@/components/mobile/KeyboardTimePanel.vue";
 import {
     backToKeyboard,
@@ -55,11 +56,11 @@ import { computed, ref, useTemplateRef, watch, type Component } from "vue";
  * - **Formatting changes the bar, not the screen.** Its buttons replace the tools in the bar, the
  *   keyboard stays up, and a chevron brings the tools back — headings and lists are things you set
  *   between words, not something worth putting the keyboard away for.
- * - **Emoji, @, embed and the timestamp open a panel in the keyboard's place**, drawn as a bottom sheet. The keyboard
+ * - **Emoji, @, embed, a table's size and the timestamp open a panel in the keyboard's place**, drawn as a bottom sheet. The keyboard
  *   is put away and the panel takes exactly its height, so the text does not move. The keyboard button
  *   at the bar's right end brings the keyboard back, as do the panel's own button again and a tap in
  *   the text; the handle closes it.
- * - **The rest act at once**: a table, a file from the system's chooser.
+ * - **The rest act at once**: a file from the system's chooser.
  *
  * Every press is kept from taking the focus (`mousedown.prevent`): a button that took it would put
  * the keyboard away under the finger that was about to use it.
@@ -77,7 +78,7 @@ const TOOLS: ToolButton[] = [
     { tool: "emoji", label: "Emoji", icon: Smile, panel: "emoji" },
     { tool: "mention", label: "Mention someone", icon: AtSign, panel: "mention" },
     { tool: "embed", label: "Embed or reference a container", icon: SquarePlus, panel: "embed" },
-    { tool: "table", label: "Table", icon: Table },
+    { tool: "table", label: "Table", icon: Table, panel: "table" },
     { tool: "attach", label: "Attach a file or photo", icon: Paperclip },
     { tool: "time", label: "Timestamp", icon: Clock, panel: "time" }
 ];
@@ -175,9 +176,6 @@ function press(button: ToolButton): void {
     switch (button.tool) {
         case "format":
             rail.value = "format";
-            return;
-        case "table":
-            editor.table();
             return;
         case "attach":
             editor.attach();
@@ -374,6 +372,10 @@ const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
             <KeyboardMentionPanel
                 v-else-if="keyboardPanel === 'mention'"
                 @pick="(username) => target?.mention(username)"
+            />
+            <KeyboardTablePanel
+                v-else-if="keyboardPanel === 'table'"
+                @pick="(rows, columns) => target?.table({ rows, columns })"
             />
             <KeyboardTimePanel
                 v-else-if="keyboardPanel === 'time'"

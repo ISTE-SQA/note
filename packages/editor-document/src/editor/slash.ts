@@ -50,6 +50,11 @@ export interface SlashCommand {
      * the picker `apply` would open.
      */
     insert?(view: EditorView, from: number, to: number, containerId: string): Promise<void>;
+    /**
+     * For the table command: make one of this size. The phone's keyboard toolbar asks for the size in
+     * a panel of the shell's; the menu's `apply` makes the default 3 × 3.
+     */
+    sized?(view: EditorView, from: number, to: number, size: { rows: number; columns: number }): Promise<void>;
 }
 
 /** One result of a {@link SlashCommand.search}: what the menu shows, and what picking it does. */

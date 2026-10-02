@@ -12,8 +12,8 @@ export const KEYBOARD_TARGET_EVENT = "note-keyboard-target";
 
 /**
  * The buttons, in the bar's order. `format` swaps the bar's contents for the formatting buttons and
- * keeps the keyboard; `emoji`, `mention`, `embed` and `time` open panels in the keyboard's place; the
- * rest act at once.
+ * keeps the keyboard; `emoji`, `mention`, `embed`, `table` and `time` open panels in the keyboard's
+ * place; the rest act at once.
  */
 export type KeyboardTool = "format" | "emoji" | "mention" | "embed" | "table" | "attach" | "time";
 
@@ -47,7 +47,8 @@ export interface KeyboardTarget {
     people(query: string): { username: string; name: string }[];
     /** Writes `@username `, as picking from the completion menu does. */
     mention(username: string): void;
-    table(): void;
+    /** A table of this size where the caret is; without one, the default the slash menu makes. */
+    table(size?: { rows: number; columns: number }): void;
     attach(): void;
     /** Writes a `<t:…>` for this moment, as the picker at the caret does, and gives the editor the focus back. */
     timestamp(time: number, format: TimestampFormat): void;

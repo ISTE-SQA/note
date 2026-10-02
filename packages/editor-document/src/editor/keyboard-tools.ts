@@ -100,7 +100,15 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
         },
         // The space after is RocketChat's own, as in `mentionCompletions`: a mention is a word.
         mention: (username) => edit(() => insertAtCaret(view, spaced(view, `@${username} `))),
-        table: () => atCaret("table"),
+        table: (size) => {
+            const found = command("table");
+            if (size && found?.sized && live()) {
+                const head = view.state.selection.main.head;
+                void found.sized(view, head, head, size);
+                return;
+            }
+            atCaret("table");
+        },
         attach: () => atCaret("upload"),
         timestamp: (time, format) =>
             edit(() => {

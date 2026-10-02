@@ -77,9 +77,28 @@ function displayedTitle(): SQL {
     end)`;
 }
 
-function titleMatches(query: string): SQL {
+/**
+ * A listing filter: the displayed title, or one of the fields the row's type names in `filterFields`
+ * — for mail, the sender, which is on the row as plainly as the subject is.
+ */
+function filterMatches(query: string, fields: Record<string, string[]>): SQL {
     const pattern = `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-    return sql`${displayedTitle()} ilike ${pattern} escape '\\'`;
+    if (Object.keys(fields).length === 0) {
+        return sql`${displayedTitle()} ilike ${pattern} escape '\\'`;
+    }
+    // The type's `filterFields`, bound as one JSON value and read per row, so no manifest string is
+    // ever spliced into the statement. A link is matched by its target's, as by its target's title.
+    const map = JSON.stringify(fields);
+    const fieldsOf = (type: SQL, config: SQL): SQL => sql`exists (
+        select 1 from jsonb_array_elements_text(${map}::jsonb -> ${type}) as field(path)
+         where (${config} #>> string_to_array(field.path, '.')) ilike ${pattern} escape '\\'
+    )`;
+    return sql`(${displayedTitle()} ilike ${pattern} escape '\\' or (case
+        when ${containers.linkTargetId} is null then ${fieldsOf(sql`${containers.type}`, sql`${containers.config}`)}
+        else exists (select 1 from ${containers} as target
+                      where target.id = ${containers.linkTargetId}
+                        and ${fieldsOf(sql.raw("target.type"), sql.raw("target.config"))})
+    end))`;
 }
 
 /**
@@ -348,7 +367,7 @@ export class ContainerService {
             );
         }
         if (options.query) {
-            conditions.push(titleMatches(options.query));
+            conditions.push(filterMatches(options.query, await this.filterFields()));
         }
         if (options.type) {
             conditions.push(eq(containers.type, options.type));
@@ -387,7 +406,7 @@ export class ContainerService {
     /**
      * Drops a link that matched only because of a title its reader may not see.
      *
-     * {@link titleMatches} deliberately reaches through a link to the container it points at, because
+     * {@link filterMatches} deliberately reaches through a link to the container it points at, because
      * that is the title on the screen and a folder of links — a wiki category is nothing else — would
      * otherwise match nothing at all. Reaching through it in SQL means reaching past the guard, and a
      * filter that can be typed at repeatedly is an oracle: ask for "acquisition", "acquisitions",
@@ -1396,6 +1415,17 @@ export class ContainerService {
     }
 
     /** A row's title as a listing shows it: a link's is its target's (§2.3). See {@link displayedTitle}. */
+    /** Each type's `filterFields`, for the types that have any. */
+    private async filterFields(): Promise<Record<string, string[]>> {
+        const fields: Record<string, string[]> = {};
+        for (const type of await this.types.knownTypes()) {
+            if (type.filterFields.length > 0) {
+                fields[type.type] = type.filterFields;
+            }
+        }
+        return fields;
+    }
+
     private async shownTitle(row: ContainerRow): Promise<string> {
         if (row.linkTargetId === null) {
             return row.title;

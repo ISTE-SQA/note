@@ -171,6 +171,8 @@ export interface ContainerTypeDescriptor {
      * Optional because a server older than the field sends nothing.
      */
     titleIsExcerpt?: boolean;
+    /** Config paths a folder's filter matches besides the title. Optional for the same reason. */
+    filterFields?: string[];
     /** Parent types this may live under, created or moved; `"*"` means anywhere the user may edit. */
     creatableIn: string[];
     /** Child types this one will hold; `"*"` means anything the child's own rule allows. */

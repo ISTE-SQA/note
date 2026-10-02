@@ -160,7 +160,7 @@ function sortExpression(sort: ChildrenSort): string {
     }
 }
 
-/** Postgres `ilike` wildcards, escaped, exactly as `titleMatches` escapes them server-side. */
+/** Postgres `ilike` wildcards, escaped, exactly as `filterMatches` escapes them server-side. */
 function likePattern(query: string): string {
     return `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
@@ -185,8 +185,43 @@ function asIso(value: Date | string): string {
     return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+/**
+ * Each type's `filterFields`, out of the type listing this machine holds — the same
+ * `/api/container-types` the shell draws its menus from. Nothing held, or nothing readable, is a
+ * filter on the title alone, which is what it was before the field existed.
+ */
+export function filterFieldsIn(held: { body: Buffer } | undefined): Record<string, string[]> {
+    if (!held) {
+        return {};
+    }
+    try {
+        const types = JSON.parse(held.body.toString("utf8")) as { type: string; filterFields?: string[] }[];
+        const fields: Record<string, string[]> = {};
+        for (const type of types) {
+            if (Array.isArray(type.filterFields) && type.filterFields.length > 0) {
+                fields[type.type] = type.filterFields;
+            }
+        }
+        return fields;
+    } catch {
+        return {};
+    }
+}
+
+/** `filterMatches` server-side: a type's `filterFields`, bound as one JSON value and read per row. */
+function fieldsMatch(type: string, config: string, map: string, pattern: string): string {
+    return `exists (
+        select 1 from jsonb_array_elements_text(${map}::jsonb -> ${type}) as field(path)
+         where (${config}::jsonb #>> string_to_array(field.path, '.')) ilike ${pattern} escape '\\'
+    )`;
+}
+
 export class ContainerModel {
-    constructor(private readonly db: LocalDatabase) {}
+    constructor(
+        private readonly db: LocalDatabase,
+        /** Which config fields each type's listing filter matches besides the title (`filterFields`). */
+        private readonly filterFields: () => Record<string, string[]> = () => ({})
+    ) {}
 
     /** One container, if this machine holds it in full. */
     async get(containerId: string): Promise<Container | undefined> {
@@ -362,7 +397,20 @@ export class ContainerModel {
         const params: unknown[] = [parentId];
         if (options.query) {
             params.push(likePattern(options.query));
-            conditions.push(`${displayedTitle} ilike $${params.length} escape '\\'`);
+            const pattern = `$${params.length}`;
+            const fields = this.filterFields();
+            if (Object.keys(fields).length === 0) {
+                conditions.push(`${displayedTitle} ilike ${pattern} escape '\\'`);
+            } else {
+                params.push(JSON.stringify(fields));
+                const map = `$${params.length}`;
+                conditions.push(`(${displayedTitle} ilike ${pattern} escape '\\' or (case
+                    when c.link_to is null then ${fieldsMatch("c.type", "c.config", map, pattern)}
+                    else exists (select 1 from container target
+                                  where target.id = c.link_to
+                                    and ${fieldsMatch("target.type", "target.config", map, pattern)})
+                end))`);
+            }
         }
         if (options.type) {
             params.push(options.type);

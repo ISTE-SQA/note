@@ -258,7 +258,8 @@ const revealed = props.ctx.view.ref<string | undefined>(scope("reveal"), undefin
  * folder only because the whole folder was in memory; with pages taken as they are scrolled to, the
  * same code would search the part somebody had already seen and quietly miss the rest — a search
  * that is wrong in a way nothing on screen would say. The platform's `query` is complete instead,
- * and narrower: it matches what a row is titled, which for a conversation is its subject.
+ * and narrower: it matches the subject and the people on the row — sender and recipients, which the
+ * manifest names as `filterFields` — but not the preview.
  */
 const shown = computed(() => rows.value);
 
@@ -614,9 +615,9 @@ function rowFor(thread: Container, summary: ThreadSummary): Row {
  * hundred conversations in it. A folder is no longer read whole to be shown at all.
  *
  * **The filter is the platform's too** — `query` narrows the level on the server, over every
- * conversation rather than over the pages that happen to be in hand. It matches what a row is
- * titled, which for mail is its subject; the search in the shell (Ctrl+K, scoped to this folder)
- * is the one that reads bodies, and it asks the mail server itself.
+ * conversation rather than over the pages that happen to be in hand. It matches the subject, the
+ * sender and the recipients (the manifest's `filterFields`); the search in the shell (Ctrl+K, scoped
+ * to this folder) is the one that reads bodies, and it asks the mail server itself.
  *
  * `quiet` for a reload nobody asked for — one the mirror or a read receipt set off. Without it the
  * list puts up "Loading…" in place of itself and comes back at the top, which is the right thing when
@@ -1652,8 +1653,8 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                         v-else-if="rows.length === 0 && filter.trim()"
                         class="px-[0.1rem] py-2 text-muted-foreground select-none"
                     >
-                        No subject in this folder matches “{{ filter }}”. Search (Ctrl+K) reads the mail itself, and
-                        asks the mail server too.
+                        No subject, sender or recipient in this folder matches “{{ filter }}”. Search (Ctrl+K) reads the
+                        mail itself, and asks the mail server too.
                     </p>
                     <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                         Nothing mirrored here yet. The server checks every minute; the button checks now.

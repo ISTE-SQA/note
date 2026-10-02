@@ -17,7 +17,7 @@ import { pushedPosition, pushSince, rememberPush } from "./store/watermarks.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
-import { ContainerModel } from "./store/model.js";
+import { ContainerModel, filterFieldsIn } from "./store/model.js";
 import { PermissionRefresh } from "./store/permission-refresh.js";
 import { AccessSweep } from "./store/access-sweep.js";
 import { BlobCopy } from "./store/blob-copy.js";
@@ -634,7 +634,7 @@ function openCopy(account: { id: string; email: string }): void {
     // (ADR 0041), and it knows the two names inside it — the one it uses and the one it imports from.
     database = new LocalDatabase(dir, key, log, { thread: true });
     projection = new Projection(database, store, documents, log);
-    model = new ContainerModel(database);
+    model = new ContainerModel(database, () => filterFieldsIn(store?.get("/api/container-types")));
     search = new LocalSearch(database, () => excerptTypesIn(store?.get("/api/container-types")));
     // A document's text moving is a row that needs reading again. The listing half comes through
     // the proxy; this is the half the CRDT peer owns.

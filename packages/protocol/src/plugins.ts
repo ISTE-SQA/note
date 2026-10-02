@@ -428,6 +428,26 @@ export const containerTypeManifestSchema = z.object({
      * only search — the tree, the result row and everything else still show the title.
      */
     titleIsExcerpt: z.boolean().default(false),
+    /**
+     * Config fields a folder's filter matches **besides the title**, as dotted paths into `config`
+     * (`from`, `summary.latest.from`). A string or an array of strings at the path is matched; anything
+     * else is not.
+     *
+     * The filter box over a listing (`GET /api/containers/:id/children?query=`) used to match the title
+     * and nothing more, which for mail is the subject: looking for Bob's mail in a folder found the mails
+     * with Bob in the subject and none of the ones Bob sent. What a row shows besides its title is the
+     * plugin's to say, so the manifest names it. A link in the listing is matched by its target's
+     * fields, as it is by its target's title.
+     */
+    filterFields: z
+        .array(
+            z
+                .string()
+                .max(120)
+                .regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/)
+        )
+        .max(8)
+        .default([]),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
     /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */

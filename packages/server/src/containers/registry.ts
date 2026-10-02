@@ -127,6 +127,8 @@ export interface ContainerTypeDescriptor {
      * (`nameTierSql`, `rankSql`). Declared per type in the manifest, where the reasoning is.
      */
     titleIsExcerpt: boolean;
+    /** Config paths a listing's filter matches besides the title (the manifest's `filterFields`). */
+    filterFields: string[];
     /**
      * Context-menu items the owning plugin adds to this type (ADR 0023). Empty for the built-in
      * floor: the platform's own types have no service to forward an action to.
@@ -186,6 +188,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -224,6 +227,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -262,6 +266,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -301,6 +306,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -338,6 +344,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -367,6 +374,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         titleIsExcerpt: false,
+        filterFields: [],
         actions: [],
         capabilities: [],
         exports: []
@@ -454,6 +462,7 @@ export class ContainerTypeRegistry {
                     hiddenBy: declared.hiddenBy,
                     textSummarisesChildren: declared.textSummarisesChildren,
                     titleIsExcerpt: declared.titleIsExcerpt,
+                    filterFields: declared.filterFields,
                     openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,

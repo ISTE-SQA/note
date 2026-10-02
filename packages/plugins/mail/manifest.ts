@@ -492,6 +492,9 @@ run: there is no such operation, in a graph or anywhere else.`
             // Its text is every message in the conversation — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
+            // A folder's filter finds a conversation by who wrote its latest mail and to whom — the people
+            // its row names — as well as by its subject.
+            filterFields: ["summary.latest.from", "summary.latest.fromName", "summary.latest.to"],
             name: "Mail thread",
             icon: "messages-square",
             creatableIn: ["mail-folder"],
@@ -506,6 +509,9 @@ run: there is no such operation, in a graph or anywhere else.`
             // worse outcome: search, the agent's `write-a-reply` skill and every reply built from it then
             // read a subject the mail does not have.
             derived: true,
+            // A folder lists its mails as links to these, and its filter matches the sender and the
+            // recipients through the link — the names on the row — as well as the subject.
+            filterFields: ["from", "fromName", "to"],
             name: "Mail message",
             icon: "mail",
             // A conversation and nothing else (ADR 0027). A message's parent *is* the conversation
@@ -539,6 +545,8 @@ run: there is no such operation, in a graph or anywhere else.`
              */
             type: "mail-draft",
             name: "Draft",
+            // A draft's row names who it is going to.
+            filterFields: ["to"],
             icon: "pencil-line",
             creatableIn: ["mail-thread", "mail-folder"],
             // Attachments: what a forward carries, and what an embedded container is rendered into on

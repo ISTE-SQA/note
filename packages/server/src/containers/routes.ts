@@ -1214,6 +1214,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         // The title is the opening of the text, not a name (the manifest's `titleIsExcerpt`). Sent
         // because the desktop copy ranks its offline search by the same rule, from this listing.
         titleIsExcerpt: z.boolean(),
+        // Config paths the listing filter matches besides the title (`filterFields`). Sent because the
+        // desktop copy filters a folder offline by the same rule, from this listing.
+        filterFields: z.array(z.string()),
         // Sent so the client can answer "what may be put here" for every level of the tree from one
         // listing, instead of a request per menu. The filtering it does with these is cosmetic:
         // `assertCreatableIn` on the create and move routes is what actually decides.
@@ -1255,6 +1258,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 hiddenBy: descriptor.hiddenBy ?? null,
                 openCapture: descriptor.openCapture,
                 titleIsExcerpt: descriptor.titleIsExcerpt,
+                filterFields: descriptor.filterFields,
                 creatableIn: descriptor.creatableIn,
                 contains: descriptor.contains,
                 offered: descriptor.offered,

@@ -4,7 +4,7 @@ import type { Container } from "@note/protocol";
 import { createLogger } from "../src/logger.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
-import { ContainerModel, type ChildrenSort } from "../src/store/model.js";
+import { ContainerModel, filterFieldsIn, type ChildrenSort } from "../src/store/model.js";
 import { Projection } from "../src/store/projection.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
@@ -256,6 +256,67 @@ describe("the container model", () => {
         expect(await paged(1, { sort: "title", dir: "asc" })).toEqual([id(2), id(1)]);
         const filtered = await model.children(parent, { limit: 200, includeDeleted: false, query: "app" });
         expect(filtered?.items.map((item) => item.id)).toEqual([id(2)]);
+    });
+
+    it("filters by the fields a type names in filterFields, through a link too, as the platform does", async () => {
+        const target = "01a00000-0000-7000-8000-0000000000fe";
+        await level([
+            container({ id: id(1), title: "Quarterly numbers", type: "mail-message", config: { from: "bob@x.test" } }),
+            container({
+                id: id(2),
+                title: "Lunch?",
+                type: "mail-thread",
+                config: { summary: { latest: { to: ["carol@x.test", "bob@x.test"] } } }
+            }),
+            container({
+                id: id(3),
+                title: "Unrelated",
+                type: "mail-message",
+                config: { from: "erin@x.test", x: "bob" }
+            }),
+            container({ id: id(4), title: "", type: "link", linkTo: target })
+        ]);
+        projection.absorb(
+            "application/json",
+            Buffer.from(
+                JSON.stringify(
+                    container({
+                        id: target,
+                        title: "Elsewhere",
+                        type: "mail-message",
+                        parentId: null,
+                        config: { fromName: "Bob" }
+                    })
+                )
+            ),
+            `/api/containers/${target}`
+        );
+        await projection.flush();
+
+        const filtering = new ContainerModel(database, () => ({
+            "mail-message": ["from", "fromName"],
+            "mail-thread": ["summary.latest.to"]
+        }));
+        const bob = await filtering.children(parent, { limit: 200, includeDeleted: false, query: "BOB" });
+        expect(new Set(bob?.items.map((item) => item.id))).toEqual(new Set([id(1), id(2), id(4)]));
+
+        // Without the listing that names the fields, the filter is the title's alone.
+        expect((await model.children(parent, { limit: 200, includeDeleted: false, query: "bob" }))?.items).toEqual([]);
+    });
+
+    it("reads filterFields out of the held type listing, and nothing out of nothing", () => {
+        const held = {
+            body: Buffer.from(
+                JSON.stringify([
+                    { type: "mail-message", filterFields: ["from"] },
+                    { type: "document", filterFields: [] },
+                    { type: "directory" }
+                ])
+            )
+        };
+        expect(filterFieldsIn(held)).toEqual({ "mail-message": ["from"] });
+        expect(filterFieldsIn(undefined)).toEqual({});
+        expect(filterFieldsIn({ body: Buffer.from("not json") })).toEqual({});
     });
 
     it("lists only the children of one type when asked, as the platform does", async () => {

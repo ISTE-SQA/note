@@ -83,8 +83,11 @@ filtered it — the documents that moved, the ids `removed`, the next watermark 
 
 ### 4. Destruction is written down
 
-**`container_removal (rev, container_id, created_at)`** is written in the one transaction that
-destroys rows, `ContainerService.purgeSubtree`, and returned as `removed`. The copy is _told_ about a
+**`container_removal (rev, container_id, created_at)`** is written by a trigger on every hard delete
+of a container, inside the deleting transaction, and returned as `removed`. A trigger because there
+is more than one delete: a purge, the projection removing a section whose heading went or a code block
+whose fence did, and the cascade that takes every link to a deleted container. When only the purge
+wrote it, the others were never announced, and a page's deleted headings stayed in every sidebar. The copy is _told_ about a
 deletion instead of deducing it. Soft deletes ([0123](0123-the-trash-is-a-week-long-and-then-the-row-is-gone.md)) are ordinary updates and ride the feed.
 **The copy forgets every half together** — the row in the database, the answers in the response cache
 and its documents (`forgetContainer`, `store/forget.ts`) — or it keeps a searchable row that opens nothing,
@@ -306,3 +309,4 @@ be trusted.
 - 2026-09-13 — Safety flags, empty listings, listing marks and level changes reach the copy (was ADR 0158).
 - 2026-09-15 — A first copy sends the top of every tree first; the desktop-window half was withdrawn the same day (was ADR 0169).
 - 2026-09-17 — Revokes are pushed as `unreadable`; live frames marked; access sweep at every welcome; catch-ups budgeted per account (was ADR 0195).
+- 2026-10-02 — Tombstones are written by a trigger on every hard delete, not by `purgeSubtree` alone.

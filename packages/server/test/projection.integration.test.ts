@@ -1,5 +1,5 @@
 import { ContainerTree } from "@note/container-model";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { containerReferences, containers, identities, users } from "../src/db/schema.js";
+import { containerReferences, containerRemovals, containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
@@ -745,6 +745,29 @@ describe("section derivation", () => {
         // deleted section would otherwise be left pointing at an id that no longer exists.
         const [orphan] = await db.select().from(containers).where(eq(containers.id, deep.id));
         expect(orphan).toBeUndefined();
+    });
+
+    it("tells every copy that a removed heading's section is gone, empty headings included", async () => {
+        // Reported as: a page with a run of empty headings, deleted, kept every one of them in the
+        // sidebar. The rows were gone; what reaches a copy is the removals log, and nothing wrote to it.
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(513);
+        await edit(doc, peer, "text\n#\n#\n## \n#\nmore\n");
+        const top = await sectionsOf(doc);
+        expect(top.map((row) => row.title)).toEqual(["", "", ""]);
+        const nested = await sectionsOf(top[1]!.id);
+        const gone = [...top, ...nested].map((row) => row.id);
+        const link = await newContainer("link", "");
+        await db.update(containers).set({ linkTargetId: top[0]!.id }).where(eq(containers.id, link));
+
+        await edit(doc, peer, "text\nmore\n");
+        expect(await titlesOf(doc)).toEqual([]);
+        const removed = await db
+            .select({ containerId: containerRemovals.containerId })
+            .from(containerRemovals)
+            .where(inArray(containerRemovals.containerId, [...gone, link]));
+        // The link went with its target, by the cascade, and is announced like the rest.
+        expect(new Set(removed.map((row) => row.containerId))).toEqual(new Set([...gone, link]));
     });
 
     it("rescues content a person put under a heading that was deleted", async () => {

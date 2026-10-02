@@ -15,7 +15,7 @@ import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
-import { containerRemovals, containers, type ContainerRow } from "../db/schema.js";
+import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
@@ -1260,17 +1260,9 @@ export class ContainerService {
         await this.tree?.forgetMany(ids);
         await this.db.transaction(async (tx) => {
             await this.dereferenceBlobs?.(tx, ids);
-            /*
-             * **The tombstones, in the same transaction as the delete** (ADR 0103).
-             *
-             * This is what makes one insert here equivalent to a promise: a copy that has read the
-             * removals log up to `rev` has been told about every container that has ever gone, and
-             * therefore never has to enumerate what is left to find out. Written before the delete and
-             * inside the same transaction, so there is no instant in which the row is gone and the
-             * record of it going is not — a reader that landed there would advance its watermark past
-             * a removal it was never told about, and no later pass would mention it again.
-             */
-            await tx.insert(containerRemovals).values(ids.map((id) => ({ containerId: id })));
+            // The tombstones are the `container_removed` trigger's, in this same transaction (ADR 0103,
+            // `drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`): a copy that has read the
+            // removals up to `rev` has been told about every container that has ever gone.
             await tx.delete(containers).where(inArray(containers.id, ids));
         });
 

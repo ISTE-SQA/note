@@ -34,9 +34,9 @@ import { childCounts, toDto } from "./service.js";
  * indefinitely and never touched again: tens of thousands of rows re-listed daily to notice the two
  * that went.
  *
- * `container_removal` closes it. Every hard delete on this instance goes through one transaction
- * ({@link ContainerService.purgeSubtree}) and that transaction now writes a tombstone per id on the
- * same clock. So this answer carries what changed **and** what went, and nothing has to be
+ * `container_removal` closes it. Every hard delete of a container writes a tombstone per id on the
+ * same clock, from a trigger in the deleting transaction — a purge, a section whose heading was
+ * removed, a link taken by the cascade alike (`drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`). So this answer carries what changed **and** what went, and nothing has to be
  * rediscovered by enumeration. ADR 0103 has the reasoning and the two things it deliberately does not
  * cover.
  *

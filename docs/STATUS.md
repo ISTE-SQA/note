@@ -110,6 +110,55 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-02 — cluster6 on `v1.0.28`, desktop 1.0.27 and Android 1.0.6; the two resilience faults the kubespray upgrade found are fixed on this side.**
+
+- Deploy clean: thirteen Deployments, the five `*-v1-0-28` jobs Complete, nothing outside
+  Running/Succeeded, health `ok`. Postgres is 3/3 with **`note-pg-2`** as primary — it did fail over
+  during the upgrade, which is the whole point of having three.
+- **`note-pg` at one instance stopped a Kubernetes upgrade.** CNPG gives its cluster a PDB
+  (`note-pg-primary`, `minAvailable: 1`), and with one instance that allows zero disruptions, so
+  draining the node holding the primary hit kubespray's 6-minute eviction timeout and the playbook
+  aborted with two workers still on 1.35.4. Fixed in `39c6132d` — `postgres_instances` defaults to 3
+  — and this apply moved the manifest `instances: 1 -> 3`, so the operational scaling the cluster
+  admin did by hand is now what the config says and no apply reverts it.
+- **The ingress disappeared during the drains, and the reason was one data-plane pod.** NGF runs a
+  Deployment _per Gateway_ and its shape comes from an NginxProxy; the only one was the operator's at
+  the GatewayClass, with `replicas: 1`. `externalTrafficPolicy: Local` turns that into an outage
+  rather than a blip — MetalLB announces the address only from a node holding a ready endpoint, so
+  while the single pod was being rescheduled 192.0.2.51 was off the network. Fixed in `67db3037`:
+  the Gateway names its own `NginxProxy` (`note-proxy`, `gateway.nginx.org/v1alpha2`) with two
+  replicas and a **required** hostname anti-affinity. Live: 2/2 on two different nodes, and the
+  address answered 200 throughout its own rollout.
+  - Conditioned on `gateway_class_name == "nginx"`, not a knob: a `parametersRef` naming an
+    NginxProxy on a Traefik Gateway is not ignored, it stops the Gateway reaching Accepted — and the
+    k3s default class is `traefik`.
+  - `ipFamily` and the Service fields are restated; the container image deliberately is not. Whether
+    NGF merges a Gateway's NginxProxy over the class's or replaces it is not worth betting an address
+    on, and leaving the image out keeps the data plane in step with the installed NGF release instead
+    of pinning 2.6.6.
+  - **No PodDisruptionBudget**, deliberately: `minAvailable: 1` over one replica allows zero
+    disruptions, which is exactly how `note-pg` blocked the drain. Safe at two, a trap at one, and
+    the replica count is a variable.
+- **Still open, and not ours.** The MetalLB pool holds `192.0.2.51/32` live, but its
+  `last-applied-configuration` is still only `192.0.2.12-192.0.2.13` — kubespray's
+  `addons.yml` does not know the address, so the next re-apply drops it again (it did, twice, on
+  2026-10-02). It belongs in `metallb_config.address_pools.external.ip_range` rather than in this
+  repo: two declarers would fight, with the address following whoever applied last. The NGF
+  controller (`nginx-gateway/nginx-gateway-fabric`) is also still one replica, and that is their Helm
+  install.
+- Windows 1.0.27: 132,080,625 bytes,
+  `sha512 xfHcgTStGegIeelrW2NNGz37uMQ++H8gz3o9MNUW5gRlv4htbuT7/zIBKgF7q40DSmDVkrmMYxhM4PZ7PcG40w==`.
+  Android 1.0.6 (`versionCode` 7): 102,271,190 bytes,
+  `sha512 5C7EJn/CONthMfbXzcvUsWUoNx35aHHHZ9jFa0dvSNQd15Vz3/fEzN/jr8Vcz929Kpopu8xKG7cDEIteLR/J/Q==`.
+  Records match, both downloads back through the public address byte-identical, both
+  `nativeContract` 5, APK v2 signer unchanged at `3fd7b2b1…b8a6`, Firebase compiled in. Token revoked.
+- **`node script.mjs | tail` reports `tail`'s exit code, and that is how two failed builds were
+  called successful here.** Docker Desktop was not running; both wrappers printed
+  `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine` and exited 1,
+  and the check — `node … | tail -15; echo "exit=$?"` — read the pipeline's last stage instead. The
+  scripts are fine. Capture the status on its own line (`node …; status=$?`) and, for a build, look
+  for the artefact by name afterwards; an exit code alone has now been wrong twice.
+
 **2026-10-01 — cluster6 on `v1.0.27`, desktop 1.0.26 and Android 1.0.5.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-27` jobs Complete,

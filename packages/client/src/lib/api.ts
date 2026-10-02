@@ -166,6 +166,11 @@ export interface ContainerTypeDescriptor {
      * outermost wins.
      */
     openCapture: boolean;
+    /**
+     * The title is the opening of the container's own text, not a name, and search ranks it as text.
+     * Optional because a server older than the field sends nothing.
+     */
+    titleIsExcerpt?: boolean;
     /** Parent types this may live under, created or moved; `"*"` means anywhere the user may edit. */
     creatableIn: string[];
     /** Child types this one will hold; `"*"` means anything the child's own rule allows. */

@@ -444,6 +444,9 @@ export const manifest = {
             offered: false,
             referencable: true,
             copyable: false,
+            // Titled with its own first line (`titleOf`), which is not what anybody called it: search
+            // ranks it as the text it is, below the room and the person a name search is for.
+            titleIsExcerpt: true,
             crdt: { schema: "document@1" }
         },
         {

@@ -1211,6 +1211,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         // The config key that hides a row from the sidebar (ADR 0155). Null for nearly every type.
         hiddenBy: z.string().nullable(),
         openCapture: z.boolean(),
+        // The title is the opening of the text, not a name (the manifest's `titleIsExcerpt`). Sent
+        // because the desktop copy ranks its offline search by the same rule, from this listing.
+        titleIsExcerpt: z.boolean(),
         // Sent so the client can answer "what may be put here" for every level of the tree from one
         // listing, instead of a request per menu. The filtering it does with these is cosmetic:
         // `assertCreatableIn` on the create and move routes is what actually decides.
@@ -1251,6 +1254,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 derived: descriptor.derived,
                 hiddenBy: descriptor.hiddenBy ?? null,
                 openCapture: descriptor.openCapture,
+                titleIsExcerpt: descriptor.titleIsExcerpt,
                 creatableIn: descriptor.creatableIn,
                 contains: descriptor.contains,
                 offered: descriptor.offered,

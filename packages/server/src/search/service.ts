@@ -2,6 +2,7 @@ import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchRespons
 import { eq, sql, type SQL } from "drizzle-orm";
 import type { AclService } from "../containers/acl.js";
 import { shownCreatedAt, shownUpdatedAt } from "../containers/dates.js";
+import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
 import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -9,6 +10,7 @@ import type { Database } from "../db/index.js";
 import { containers, searchDocuments } from "../db/schema.js";
 import {
     escapeHtmlSql,
+    excerptTitleSql,
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
@@ -170,7 +172,9 @@ export class SearchService {
          * is one door now and both callers go through it, so the two can no longer disagree.
          */
         private readonly text: TextProjectionService,
-        private readonly log: Logger
+        private readonly log: Logger,
+        /** Which types title a row with the opening of its text (the manifest's `titleIsExcerpt`). */
+        private readonly types: Pick<ContainerTypeRegistry, "knownTypes">
     ) {}
 
     /** Subscribes to the settle hook and registers the indexing job. Returns the unsubscribe. */
@@ -278,6 +282,10 @@ export class SearchService {
         // A name is also matched as a run of characters (`notes` in `meeting-notes.md`), and any name
         // hit ranks above every body hit: `nameTierSql` has the measurement that made that a tier.
         const pattern = nameContainsPattern(words);
+        // A chat message's title is its first line, not a name, and is ranked as the text it is
+        // (`titleIsExcerpt`): no name tier, no title weight, and no run of characters matched in it.
+        const excerptTypes = await this.excerptTypes();
+        const excerpt = excerptTitleSql("sd.type", "query.excerpt_types");
         // A folder's name counts towards finding what is in it (`test note`), but only inside a tree
         // this person owns: the names of the folders above something shared with them were not shared
         // with them (`searchMatchSql`). `owner.owned` is the lateral join in the scan below.
@@ -288,16 +296,19 @@ export class SearchService {
                 ? sql`true`
                 : pattern === ""
                   ? textMatch
-                  : sql`(${textMatch} or ${bound(nameContainsSql("sd.title", "\u0000"), pattern)})`;
-        const tier = nameTierSql("sd.title", "query.needle", "query.tsq", {
-            vectorColumn: "sd.tsv",
-            allowedSql: pathAllowed
-        });
+                  : sql`(${textMatch} or (not ${sql.raw(excerpt)} and ${bound(nameContainsSql("sd.title", "\u0000"), pattern)}))`;
+        const tier = nameTierSql(
+            "sd.title",
+            "query.needle",
+            "query.tsq",
+            { vectorColumn: "sd.tsv", allowedSql: pathAllowed },
+            excerpt
+        );
         // A name first, then text that matched about as well, then what happened most recently.
         const ranking =
             words === ""
                 ? sql`sd.shown_updated_at desc, sd.container_id desc`
-                : sql`${sql.raw(tier)} asc, ${sql.raw(rankOrderSql("sd.tsv", "query.tsq"))} desc, sd.shown_updated_at desc, sd.container_id desc`;
+                : sql`${sql.raw(tier)} asc, ${sql.raw(rankOrderSql("sd.tsv", "query.tsq", excerpt))} desc, sd.shown_updated_at desc, sd.container_id desc`;
 
         // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
         // page that survives, and the ACL filter needs nothing but the ids.
@@ -314,7 +325,7 @@ export class SearchService {
         const scan = async (tsq: SQL, fuzzy?: string): Promise<{ readableIds: string[]; exhausted: boolean }> => {
             // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
             // harmless when the subtree walk is absent — which it is for a root scope and for none.
-            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle, ${userId}::uuid as searcher)`;
+            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle, ${userId}::uuid as searcher, ${excerptTypes} as excerpt_types)`;
             const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
             const readableIds: string[] = [];
             let scanned = 0;
@@ -400,7 +411,7 @@ export class SearchService {
         }
 
         const [rows, paths] = await Promise.all([
-            this.hitRows(tsq, words !== "" && !corrected, pageIds),
+            this.hitRows(tsq, words !== "" && !corrected, pageIds, excerptTypes),
             this.paths(userId, pageIds)
         ]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));
@@ -674,6 +685,17 @@ export class SearchService {
         };
     }
 
+    /** The types whose title is the opening of their text, as a `text[]` for the `query` CTE. */
+    private async excerptTypes(): Promise<SQL> {
+        const types = (await this.types.knownTypes()).filter((type) => type.titleIsExcerpt).map((type) => type.type);
+        return types.length === 0
+            ? sql`array[]::text[]`
+            : sql`array[${sql.join(
+                  types.map((type) => sql`${type}`),
+                  sql`, `
+              )}]::text[]`;
+    }
+
     /**
      * Title, icon, rank and snippet for one page of hits — one query, and the only `ts_headline`.
      *
@@ -681,19 +703,21 @@ export class SearchService {
      * thing: a page found by the relaxed second attempt has to be highlighted and ranked by that
      * query, or the marks land on words the reader never typed and the order is another query's.
      */
-    private async hitRows(tsq: SQL, hasWords: boolean, ids: readonly string[]): Promise<HitRow[]> {
+    private async hitRows(tsq: SQL, hasWords: boolean, ids: readonly string[], excerptTypes: SQL): Promise<HitRow[]> {
         // With no words, `ts_headline` has nothing to highlight and would hand back the head of the
         // body dressed as a match. The opening of the text is still the most useful thing to show, so
         // it is taken plainly — escaped exactly as the highlighted one is, since the client renders a
         // snippet as markup either way.
         const snippet = sql.raw(snippetSql(escapeHtmlSql("sd.body"), "query.tsq", hasWords));
-        const rank = hasWords ? sql.raw(rankSql("sd.tsv", "query.tsq")) : sql`0`;
+        const rank = hasWords
+            ? sql.raw(rankSql("sd.tsv", "query.tsq", excerptTitleSql("sd.type", "query.excerpt_types")))
+            : sql`0`;
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `
         );
         const rows = await this.db.execute<HitRow>(sql`
-            with query as (select ${tsq} as tsq)
+            with query as (select ${tsq} as tsq, ${excerptTypes} as excerpt_types)
             select
                 sd.container_id as container_id,
                 sd.type as type,

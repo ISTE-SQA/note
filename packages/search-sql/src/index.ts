@@ -135,8 +135,28 @@ export function escapeHtmlSql(column: string): string {
  * sections. For a mixed corpus of notes and mail that is the more useful of the two, and both sides
  * must use the same one or a hit ranks differently depending on whether the network was up.
  */
-export function rankSql(vectorColumn: string, queryColumn: string): string {
-    return `ts_rank_cd(${ownWordsSql(vectorColumn)}, ${queryColumn})`;
+export function rankSql(vectorColumn: string, queryColumn: string, excerptSql = "false"): string {
+    if (excerptSql === "false") {
+        return `ts_rank_cd(${ownWordsSql(vectorColumn)}, ${queryColumn})`;
+    }
+    // A title that is the opening of the body is in the body already: weighting it again as a name
+    // scored a chat message's first line twice, and a word there beat the same word anywhere else.
+    return (
+        `ts_rank_cd(case when ${excerptSql} then ts_filter(${vectorColumn}, '{b}') ` +
+        `else ${ownWordsSql(vectorColumn)} end, ${queryColumn})`
+    );
+}
+
+/**
+ * Whether a row's title is **the opening of its own text** rather than a name (a type's manifest
+ * `titleIsExcerpt`): a chat message, titled with its first line. Such a title takes no part in ranking
+ * — see {@link nameTierSql} and {@link rankSql}, which take this as their `excerptSql`.
+ *
+ * `typesExpression` is a `text[]` the caller binds, built from the type catalogue each side holds:
+ * the platform's registry, and the copy's stored `/api/container-types`.
+ */
+export function excerptTitleSql(typeColumn: string, typesExpression: string): string {
+    return `${typeColumn} = any(${typesExpression})`;
 }
 
 /**
@@ -149,8 +169,8 @@ export function rankSql(vectorColumn: string, queryColumn: string): string {
  * one that happened more recently is the one they are looking for. The path is not part of the rank:
  * where a thing is filed says nothing about how well its text matched.
  */
-export function rankOrderSql(vectorColumn: string, queryColumn: string): string {
-    return `round(${rankSql(vectorColumn, queryColumn)}::numeric, 1)`;
+export function rankOrderSql(vectorColumn: string, queryColumn: string, excerptSql = "false"): string {
+    return `round(${rankSql(vectorColumn, queryColumn, excerptSql)}::numeric, 1)`;
 }
 
 /**
@@ -170,6 +190,10 @@ export function rankOrderSql(vectorColumn: string, queryColumn: string): string 
  * is the part that makes it true. The palette's "open that thing" is the question it serves, and a
  * body match is still in the list, below every name.
  *
+ * A row whose title is not a name at all ({@link excerptTitleSql}, `excerptSql`) is always `4`: a chat
+ * message titled "Alice, can you check…" is a body that mentions Alice, and ranking it as a thing
+ * *called* Alice put last year's messages above the room and the person of that name.
+ *
  * `needleColumn` holds the query already lowercased and trimmed; `titleColumn` and `queryColumn` are the
  * row's title and the `tsquery`. All three are column references, so nothing is interpolated here.
  */
@@ -177,7 +201,8 @@ export function nameTierSql(
     titleColumn: string,
     needleColumn: string,
     queryColumn: string,
-    path: { vectorColumn: string; allowedSql: string }
+    path: { vectorColumn: string; allowedSql: string },
+    excerptSql = "false"
 ): string {
     const name = `lower(${titleColumn})`;
     // An extension of one to eight letters or digits, so `v1.2` keeps its dot and `notes.md` loses its.
@@ -185,6 +210,7 @@ export function nameTierSql(
     const vector = path.vectorColumn;
     return (
         `case ` +
+        (excerptSql === "false" ? "" : `when ${excerptSql} then 4 `) +
         `when ${name} = ${needleColumn} or ${bare} = ${needleColumn} then 0 ` +
         `when starts_with(${name}, ${needleColumn}) then 1 ` +
         `when strpos(${name}, ${needleColumn}) > 0 ` +

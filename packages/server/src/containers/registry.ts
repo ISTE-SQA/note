@@ -123,6 +123,11 @@ export interface ContainerTypeDescriptor {
      */
     textSummarisesChildren: boolean;
     /**
+     * This type's title is the opening of its own text rather than a name, so search ranks it as text
+     * (`nameTierSql`, `rankSql`). Declared per type in the manifest, where the reasoning is.
+     */
+    titleIsExcerpt: boolean;
+    /**
      * Context-menu items the owning plugin adds to this type (ADR 0023). Empty for the built-in
      * floor: the platform's own types have no service to forward an action to.
      */
@@ -180,6 +185,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -217,6 +223,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -254,6 +261,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -292,6 +300,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -328,6 +337,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -356,6 +366,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         deletion: "immediate",
         openCapture: false,
         textSummarisesChildren: false,
+        titleIsExcerpt: false,
         actions: [],
         capabilities: [],
         exports: []
@@ -442,6 +453,7 @@ export class ContainerTypeRegistry {
                     deletion: declared.deletion,
                     hiddenBy: declared.hiddenBy,
                     textSummarisesChildren: declared.textSummarisesChildren,
+                    titleIsExcerpt: declared.titleIsExcerpt,
                     openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,

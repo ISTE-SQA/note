@@ -413,6 +413,21 @@ export const containerTypeManifestSchema = z.object({
      * what the title row still does.
      */
     textSummarisesChildren: z.boolean().default(false),
+    /**
+     * This type's title is **the opening of its own text**, not a name, so search ranks it as text.
+     *
+     * A chat message has no subject, and the mirror titles one with its first line so that a row in the
+     * tree or a result list says something. That line is not what anybody *called* the message, and
+     * the search ranking treated it as if it were: any name hit ranks above every body hit
+     * (`nameTierSql`), and the line counted twice besides — once as the title, once in the body it was
+     * taken from. Searching "Alice" listed last year's "Alice, can you check…" above the room and the
+     * person called Alice, which is the answer the search was for.
+     *
+     * So for these types the title takes no part in ranking: no name tier, no title weight, no run of
+     * characters matched in it. The text is still matched and ranked as the body it is. It changes
+     * only search — the tree, the result row and everything else still show the title.
+     */
+    titleIsExcerpt: z.boolean().default(false),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
     /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */

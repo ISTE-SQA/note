@@ -22,7 +22,7 @@ import { PermissionRefresh } from "./store/permission-refresh.js";
 import { AccessSweep } from "./store/access-sweep.js";
 import { BlobCopy } from "./store/blob-copy.js";
 import { Projection } from "./store/projection.js";
-import { LocalSearch } from "./store/search.js";
+import { excerptTypesIn, LocalSearch } from "./store/search.js";
 import { Snapshots, UnreadableSnapshot } from "./store/snapshot.js";
 import { restore, type RestoreProgress } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
@@ -635,7 +635,7 @@ function openCopy(account: { id: string; email: string }): void {
     database = new LocalDatabase(dir, key, log, { thread: true });
     projection = new Projection(database, store, documents, log);
     model = new ContainerModel(database);
-    search = new LocalSearch(database);
+    search = new LocalSearch(database, () => excerptTypesIn(store?.get("/api/container-types")));
     // A document's text moving is a row that needs reading again. The listing half comes through
     // the proxy; this is the half the CRDT peer owns.
     documents.onChanged((containerId) => projection?.touched(containerId));

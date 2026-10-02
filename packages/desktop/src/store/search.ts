@@ -1,5 +1,6 @@
 import {
     escapeHtmlSql,
+    excerptTitleSql,
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
@@ -88,8 +89,29 @@ interface PathRow {
     depth: number;
 }
 
+/**
+ * The types whose title is the opening of their text (`titleIsExcerpt`), out of the type listing this
+ * machine holds — the same `/api/container-types` the shell draws its menus from. Nothing held, or
+ * nothing readable, is no such type: the ranking is then the one it was before the flag existed.
+ */
+export function excerptTypesIn(held: { body: Buffer } | undefined): string[] {
+    if (!held) {
+        return [];
+    }
+    try {
+        const types = JSON.parse(held.body.toString("utf8")) as { type: string; titleIsExcerpt?: boolean }[];
+        return types.filter((type) => type.titleIsExcerpt === true).map((type) => type.type);
+    } catch {
+        return [];
+    }
+}
+
 export class LocalSearch {
-    constructor(private readonly db: LocalDatabase) {}
+    constructor(
+        private readonly db: LocalDatabase,
+        /** See {@link excerptTypesIn}. Asked per search, so a listing that arrives later counts. */
+        private readonly excerptTypes: () => readonly string[] = () => []
+    ) {}
 
     async search(query: LocalSearchQuery): Promise<SearchResponse> {
         const words = query.q.trim();
@@ -132,7 +154,12 @@ export class LocalSearch {
             // is assembled in a different order from the one the parameters are read in.
             const tsqSql = tsq(bind);
             const needle = `lower(${bind(words)}::text)`;
-            let prelude = `with recursive query as (select ${tsqSql} as tsq, ${needle} as needle)`;
+            // A chat message's title is its first line, not a name, and is ranked as the text it is —
+            // the server's rule, from the same catalogue (`excerptTitleSql`).
+            const excerptTypes = `${bind([...this.excerptTypes()])}::text[]`;
+            const excerpt = excerptTitleSql("sd.type", "query.excerpt_types");
+            const queryCte = `query as (select ${tsqSql} as tsq, ${needle} as needle, ${excerptTypes} as excerpt_types)`;
+            let prelude = `with recursive ${queryCte}`;
 
             if (query.container !== undefined) {
                 const scope = bind(query.container);
@@ -150,7 +177,7 @@ export class LocalSearch {
                     `union all ` +
                     `select child.id from container child join subtree on child.parent_id = subtree.id` +
                     `), ` +
-                    `query as (select ${tsqSql} as tsq, ${needle} as needle)`;
+                    queryCte;
                 conditions.push("sd.container_id in (select id from subtree)");
             }
             if (query.type.length > 0) {
@@ -188,7 +215,7 @@ export class LocalSearch {
                   ? "true"
                   : pattern === ""
                     ? textMatch
-                    : `(${textMatch} or ${nameContainsSql("sd.title", `${bind(pattern)}::text`)})`;
+                    : `(${textMatch} or (not ${excerpt} and ${nameContainsSql("sd.title", `${bind(pattern)}::text`)}))`;
             // With no words there is nothing to rank by, so the only order that means anything is the
             // most recently changed first — the server's rule, for the server's reason. A correction
             // ranks by how close the title is: nothing matched the text, so there is no cover density
@@ -197,10 +224,10 @@ export class LocalSearch {
                 ? `${alike} desc, sd.shown_updated_at desc, sd.container_id desc`
                 : words === ""
                   ? "sd.shown_updated_at desc, sd.container_id desc"
-                  : `${nameTierSql("sd.title", "query.needle", "query.tsq", { vectorColumn: "sd.tsv", allowedSql: "true" })} asc, ` +
-                    `${rankOrderSql("sd.tsv", "query.tsq")} desc, sd.shown_updated_at desc, sd.container_id desc`;
+                  : `${nameTierSql("sd.title", "query.needle", "query.tsq", { vectorColumn: "sd.tsv", allowedSql: "true" }, excerpt)} asc, ` +
+                    `${rankOrderSql("sd.tsv", "query.tsq", excerpt)} desc, sd.shown_updated_at desc, sd.container_id desc`;
             const marked = words !== "" && alike === undefined;
-            const rank = marked ? rankSql("sd.tsv", "query.tsq") : "0";
+            const rank = marked ? rankSql("sd.tsv", "query.tsq", excerpt) : "0";
             const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", marked);
 
             // One row past the page, which is the whole of how `hasMore` is answered. There is no

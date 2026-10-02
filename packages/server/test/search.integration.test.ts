@@ -240,6 +240,24 @@ describe("indexing", () => {
         expect(hits.find((hit) => hit.containerId === containerId)!.type).toBe("mail-message");
     });
 
+    it("ranks a chat message titled with its first line as text, below a thing of that name", async ({ skip }) => {
+        const descriptor = (await app.server.containerTypes.ready()).get("rocketchat-message");
+        if (!descriptor?.titleIsExcerpt) {
+            skip("the RocketChat plugin is not installed in this database, so there is no message type");
+        }
+
+        // "Alice, can you check…" is a body that mentions Alice. Ranked as a name it started with the
+        // query and said it twice, and came out above the room called Alice however old it was.
+        const word = `${nonce}alice`;
+        const room = await newContainer("directory", `${word} Example`);
+        await app.server.searchService.index(room);
+        const message = await newContainer("rocketchat-message", `${word}, can you check the deploy?`);
+        await writeDocument(message, 420, `${word}, can you check the deploy?`);
+
+        const order = idsOf((await search(owner.token, `q=${word}`)).hits);
+        expect(order).toEqual([room, message]);
+    });
+
     it("indexes a title even for a type whose body the server cannot read", async () => {
         const containerId = await newContainer("directory", `Folder ${nonce}pine`);
         await app.server.searchService.index(containerId);

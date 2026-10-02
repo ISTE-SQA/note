@@ -183,7 +183,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         workflowTemplates: async () => (workflows ? workflows.catalogue() : []),
         log: server.log
     });
-    const searchService = new SearchService(db, acl, containerService, crdt, jobs, textProjection, server.log);
+    const searchService = new SearchService(
+        db,
+        acl,
+        containerService,
+        crdt,
+        jobs,
+        textProjection,
+        server.log,
+        containerTypes
+    );
     /**
      * The other search door (ADR 0062): what a mirror has that this instance has not fetched.
      *

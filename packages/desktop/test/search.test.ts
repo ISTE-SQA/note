@@ -10,7 +10,7 @@ import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
 import { Projection } from "../src/store/projection.js";
-import { LocalSearch } from "../src/store/search.js";
+import { excerptTypesIn, LocalSearch } from "../src/store/search.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
@@ -217,6 +217,28 @@ describe("searching with no server", () => {
      */
     it("puts a container named by the query above a body that repeats it", async () => {
         expect((await find("q=postpone")).body.hits.map((hit) => hit.containerId)).toEqual([postponed, meeting]);
+    });
+
+    /**
+     * **Unless the title is not a name** (`titleIsExcerpt`): a chat message titled with its first line
+     * is ranked as the text it is, the server's rule from the same catalogue. Folders stand in for one
+     * here, which is enough to see the name tier step aside and the body decide.
+     */
+    it("ranks a title that is an excerpt of the text as text, not as a name", async () => {
+        const search = new LocalSearch(database, () => ["directory"]);
+        const { hits } = await search.search({ q: "postpone", type: [], limit: 10, offset: 0 });
+        expect(hits.map((hit) => hit.containerId)).toEqual([meeting, postponed]);
+    });
+
+    it("reads which types those are out of the type listing this machine holds", () => {
+        const held = {
+            body: Buffer.from(
+                JSON.stringify([{ type: "document" }, { type: "rocketchat-message", titleIsExcerpt: true }])
+            )
+        };
+        expect(excerptTypesIn(held)).toEqual(["rocketchat-message"]);
+        expect(excerptTypesIn(undefined)).toEqual([]);
+        expect(excerptTypesIn({ body: Buffer.from("not json") })).toEqual([]);
     });
 
     it("finds a file by a run of characters in its name, which the tokeniser keeps whole", async () => {

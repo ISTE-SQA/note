@@ -304,6 +304,24 @@ describe("the container model", () => {
         expect((await model.children(parent, { limit: 200, includeDeleted: false, query: "bob" }))?.items).toEqual([]);
     });
 
+    it("recomputes what it holds when the type listing names new fields", async () => {
+        await level([
+            container({ id: id(1), title: "Quarterly numbers", type: "mail-message", config: { from: "bob@x.test" } })
+        ]);
+        let fields: Record<string, string[]> = {};
+        const filtering = new ContainerModel(database, () => fields);
+        const ask = async () =>
+            (await filtering.children(parent, { limit: 200, includeDeleted: false, query: "bob" }))?.items.map(
+                (item) => item.id
+            );
+        expect(await ask()).toEqual([]);
+        // The listing arrives — or a plugin update adds a field — after the rows were stored.
+        fields = { "mail-message": ["from"] };
+        expect(await ask()).toEqual([id(1)]);
+        fields = {};
+        expect(await ask()).toEqual([]);
+    });
+
     it("reads filterFields out of the held type listing, and nothing out of nothing", () => {
         const held = {
             body: Buffer.from(

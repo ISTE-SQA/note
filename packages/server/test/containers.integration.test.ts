@@ -1,12 +1,12 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { AclService } from "../src/containers/acl.js";
-import { ContainerService } from "../src/containers/service.js";
+import type { ContainerService } from "../src/containers/service.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { aclGrants, identities, users } from "../src/db/schema.js";
+import { aclGrants, containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
@@ -260,16 +260,16 @@ describe("the tree", () => {
         expect(byTarget.items.map((item) => item.id)).toEqual([link.id]);
     });
 
-    it("narrows a listing by the fields a type names in filterFields, through a link too", async () => {
-        // A registry that says what the mail manifest says of its messages, of a type every
-        // database has — so this does not depend on which plugins the database has installed.
-        const real = app.server.containerTypes;
-        const types = Object.create(real) as typeof real;
-        types.knownTypes = async () =>
-            (await real.knownTypes()).map((type) =>
-                type.type === "directory" ? { ...type, filterFields: ["from", "summary.latest.to"] } : type
-            );
-        const filtering = new ContainerService(db, acl, types, app.server.log);
+    it("narrows a listing by the fields a type names in filterFields, through a link too", async (context) => {
+        // The mail manifest is what declares them, and a database without the mail plugin has no
+        // type that does — the same arrangement the search test uses for chat messages.
+        const types = app.server.containerTypes;
+        await types.filterFieldsSynced();
+        const declared = (await types.knownTypes()).find((type) => type.type === "mail-message");
+        if (!declared || declared.filterFields.length === 0) {
+            context.skip();
+            return;
+        }
 
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
@@ -279,26 +279,44 @@ describe("the tree", () => {
             icon: null,
             config: null
         });
-        const make = async (title: string, config: Record<string, unknown>) => {
-            const made = await service.create(owner.id, {
-                type: "directory",
-                parentId: folder.id,
+        // Written directly, as the mirror's rows are written by a service and not by a person: a
+        // message is only ever created by the mail plugin.
+        const mail = async (title: string, config: Record<string, unknown>, parentId = folder.id) => {
+            const id = uuidv7();
+            await db.insert(containers).values({
+                id,
+                type: "mail-message",
+                pluginId: declared.pluginId,
+                parentId,
+                rootId: root.id,
+                sortKey: `a${id}`,
                 title,
-                icon: null,
-                config: null
+                ownerId: owner.id,
+                config
             });
-            await db.execute(sql`update container set config = ${JSON.stringify(config)}::jsonb where id = ${made.id}`);
-            return made;
+            return id;
         };
-        const fromBob = await make("Quarterly numbers", { from: "bob@example.com" });
-        const toBob = await make("Lunch?", { summary: { latest: { to: ["carol@example.com", "bob@example.com"] } } });
-        const aboutBob = await make("Bob's birthday", { from: "dave@example.com" });
-        await make("Unrelated", { from: "erin@example.com", note: "bob" });
+        const fromBob = await mail("Quarterly numbers", { from: "bob@example.com", fromName: "Bob Builder", to: [] });
+        const toBob = await mail("Lunch?", { from: "carol@example.com", to: ["dave@example.com", "bob@example.com"] });
+        const aboutBob = await mail("Bob's birthday", { from: "dave@example.com", to: [] });
+        await mail("Unrelated", { from: "erin@example.com", to: [], preview: "bob" });
 
-        const bob = await filtering.children(owner.id, folder.id, { limit: 100, includeDeleted: false, query: "BOB" });
-        expect(new Set(bob.items.map((item) => item.id))).toEqual(new Set([fromBob.id, toBob.id, aboutBob.id]));
+        const filterText = async (id: string) =>
+            (await db.select().from(containers).where(eq(containers.id, id)))[0]!.filterText;
+        expect(await filterText(fromBob)).toBe("Quarterly numbers\nbob@example.com\nBob Builder");
 
-        // A link in the listing is matched by its target's fields, as it is by its target's title.
+        const bob = await service.children(owner.id, folder.id, { limit: 100, includeDeleted: false, query: "BOB" });
+        expect(new Set(bob.items.map((item) => item.id))).toEqual(new Set([fromBob, toBob, aboutBob]));
+        // A match cannot run from the subject into the sender: they are on lines of their own.
+        const across = await service.children(owner.id, folder.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "numbers bob"
+        });
+        expect(across.items).toEqual([]);
+
+        // A link in the listing is matched by its target's, as it is by its target's title — in a
+        // folder that also holds a row with no filter text, which is matched by its title alone.
         const shelf = await service.create(owner.id, {
             type: "directory",
             parentId: root.id,
@@ -312,18 +330,34 @@ describe("the tree", () => {
             title: "",
             icon: null,
             config: null,
-            linkTo: fromBob.id
+            linkTo: fromBob
         });
-        const filed = await filtering.children(owner.id, shelf.id, {
-            limit: 100,
-            includeDeleted: false,
-            query: "bob@"
+        const plain = await service.create(owner.id, {
+            type: "directory",
+            parentId: shelf.id,
+            title: "Bob's things",
+            icon: null,
+            config: null
         });
+        const filed = await service.children(owner.id, shelf.id, { limit: 100, includeDeleted: false, query: "bob@" });
         expect(filed.items.map((item) => item.id)).toEqual([link.id]);
+        const both = await service.children(owner.id, shelf.id, { limit: 100, includeDeleted: false, query: "bob" });
+        expect(new Set(both.items.map((item) => item.id))).toEqual(new Set([link.id, plain.id]));
 
-        // A type that names no fields is filtered on its title alone, as before.
-        const plain = await service.children(owner.id, folder.id, { limit: 100, includeDeleted: false, query: "bob" });
-        expect(plain.items.map((item) => item.id)).toEqual([aboutBob.id]);
+        // The link follows its target, and taking the target's text is not a change to the link: a
+        // copy that synced the link has nothing new to fetch.
+        const [before] = await db.select().from(containers).where(eq(containers.id, link.id));
+        await db
+            .update(containers)
+            .set({ config: { from: "zed@example.com", to: [] } })
+            .where(eq(containers.id, fromBob));
+        const [after] = await db.select().from(containers).where(eq(containers.id, link.id));
+        expect(after!.filterText).toBe("Quarterly numbers\nzed@example.com");
+        expect(after!.rev).toBe(before!.rev);
+        expect(after!.updatedAt).toEqual(before!.updatedAt);
+        expect(
+            (await service.children(owner.id, shelf.id, { limit: 100, includeDeleted: false, query: "bob@" })).items
+        ).toEqual([]);
     });
 
     it("pages a narrowed listing on the same cursor as an unnarrowed one", async () => {

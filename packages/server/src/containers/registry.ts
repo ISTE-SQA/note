@@ -1,7 +1,7 @@
 import { placementAllowed } from "@note/container-model";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "../db/index.js";
-import { containers, plugins } from "../db/schema.js";
+import { containerFilterFields, containers, plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
@@ -400,6 +400,8 @@ export class ContainerTypeRegistry {
      * a disabled plugin keep accepting new containers.
      */
     private cache: Map<string, ContainerTypeDescriptor> | undefined;
+    /** The last {@link syncFilterFields}, so that two loads in a row write the table one at a time. */
+    private filterSync: Promise<void> = Promise.resolve();
 
     constructor(
         private readonly db: Database,
@@ -476,7 +478,103 @@ export class ContainerTypeRegistry {
         }
 
         this.cache = map;
+        // Off the caller's path: a type's fields changing refills its rows, which for mail is a
+        // mailbox's worth of updates, and nobody loading the registry is waiting on that.
+        this.filterSync = this.filterSync
+            .then(() => this.syncFilterFields(map))
+            .catch((error: unknown) => {
+                this.log.warn({ err: error }, "could not bring the filter fields up to date");
+            });
         return map;
+    }
+
+    /** Resolves once the registry is loaded and its filter fields are in `container_filter_field`. */
+    async filterFieldsSynced(): Promise<void> {
+        await this.ready();
+        await this.filterSync;
+    }
+
+    /**
+     * Writes each type's `filterFields` where the `filter_text` trigger reads them, and recomputes the
+     * rows of every type whose fields changed (`drizzle/0010_container_filter_text.sql`).
+     *
+     * Only what differs is written, so the load that follows every plugin sync costs one small read
+     * when no manifest changed its fields — which is nearly always. The refill walks the type's rows
+     * by id, a thousand at a time, and writes only those whose text actually differs: setting the
+     * column to anything makes the trigger compute it, and a row whose text is unchanged would
+     * otherwise take a new `rev` (the rev trigger lets a write through unrecorded only when
+     * `filter_text` is all it changed). Links follow their targets through the trigger.
+     */
+    private async syncFilterFields(map: Map<string, ContainerTypeDescriptor>): Promise<void> {
+        const wanted = new Map<string, string[]>();
+        for (const descriptor of map.values()) {
+            if (descriptor.filterFields.length > 0) {
+                wanted.set(descriptor.type, descriptor.filterFields);
+            }
+        }
+        const held = await this.db.select().from(containerFilterFields);
+        const changed = new Set<string>();
+        for (const row of held) {
+            if (wanted.get(row.type)?.join("\n") !== row.paths.join("\n")) {
+                changed.add(row.type);
+            }
+        }
+        for (const type of wanted.keys()) {
+            if (!held.some((row) => row.type === type)) {
+                changed.add(type);
+            }
+        }
+        if (changed.size === 0) {
+            return;
+        }
+
+        const types = [...changed];
+        await this.db.transaction(async (tx) => {
+            await tx.delete(containerFilterFields).where(inArray(containerFilterFields.type, types));
+            const rows = types.flatMap((type) => {
+                const paths = wanted.get(type);
+                return paths ? [{ type, paths }] : [];
+            });
+            if (rows.length > 0) {
+                await tx.insert(containerFilterFields).values(rows);
+            }
+        });
+
+        let refilled = 0;
+        let after: string | undefined;
+        for (;;) {
+            const batch = await this.db
+                .select({ id: containers.id })
+                .from(containers)
+                .where(
+                    and(
+                        inArray(containers.type, types),
+                        isNull(containers.linkTargetId),
+                        after ? gt(containers.id, after) : undefined
+                    )
+                )
+                .orderBy(containers.id)
+                .limit(1000);
+            if (batch.length === 0) {
+                break;
+            }
+            after = batch[batch.length - 1]!.id;
+            const updated = await this.db
+                .update(containers)
+                .set({ filterText: null })
+                .where(
+                    and(
+                        inArray(
+                            containers.id,
+                            batch.map((row) => row.id)
+                        ),
+                        sql`${containers.filterText} is distinct from note_filter_text(${containers.type}, ${containers.title}, ${containers.config})`
+                    )
+                )
+                .returning({ id: containers.id });
+            refilled += updated.length;
+        }
+        this.log.info({ types, refilled }, "filter fields changed; recomputed what a folder's filter matches");
     }
 
     async describeType(type: string): Promise<ContainerTypeDescriptor> {

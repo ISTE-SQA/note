@@ -57,17 +57,23 @@ async function currentSchema(): Promise<string> {
  * is right for a real installation and silently turns this test into one about an empty database. So
  * the columns those statements name are here, minimal but present, exactly as a real checkpoint has
  * them (ADR 0184 added the source dates to that list, and ADR 0066 the vector it rebuilds with the path,
- * which needs the parent and the old vector to be there to walk and drop).
+ * which needs the parent and the old vector to be there to walk and drop; the filter text's trigram
+ * index needs `pg_trgm`, which every checkpoint since schema 4 has created, and its trigger names the
+ * columns it is computed from).
  */
 async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer> {
     const old = new PGlite({ extensions: { pg_trgm } });
     await old.waitReady;
     await old.exec(`
+        create extension if not exists pg_trgm;
         create table meta (key text primary key, value text not null);
         create table container (
             id uuid primary key,
             parent_id uuid,
+            type text not null default 'document',
             title text not null default '',
+            config text,
+            link_to uuid,
             created_at timestamptz not null default now(),
             updated_at timestamptz not null default now()
         );

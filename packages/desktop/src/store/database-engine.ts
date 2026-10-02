@@ -146,6 +146,68 @@ begin
     end if;
 end
 $$;
+
+-- What a folder's filter matches, for the types that declare more than a title: the platform's
+-- \`filter_text\` (its migration \`0010_container_filter_text.sql\` has the reasoning), maintained here by
+-- the same triggers so the copy filters a folder of mail as fast offline as the server does online.
+-- \`container_filter_field\` is filled by \`ContainerModel\` from the held type listing. Two differences
+-- from the server, both because this is a copy: \`config\` is text, so it is read as JSON here; and a
+-- link can arrive before its target, so a target hands its text to its links on insert too.
+alter table container add column if not exists filter_text text;
+create table if not exists container_filter_field (type text primary key, paths text[] not null);
+create index if not exists container_filter_text_idx on container using gin (filter_text gin_trgm_ops)
+    where filter_text is not null;
+do $$
+begin
+    if not exists (select 1 from meta where key = 'filter_text' and value = '1') then
+        create or replace function note_filter_text(row_type text, row_title text, row_config jsonb)
+            returns text as $f$
+            select concat_ws(E'\\n', variadic array_prepend(row_title, array(
+                select case jsonb_typeof(v.value)
+                           when 'string' then v.value #>> '{}'
+                           when 'array' then (select string_agg(e #>> '{}', ' ') from jsonb_array_elements(v.value) e
+                                               where jsonb_typeof(e) = 'string')
+                       end
+                  from unnest(f.paths) with ordinality as p(path, n)
+                  cross join lateral (select row_config #> string_to_array(p.path, '.') as value) v
+                 order by p.n)))
+              from container_filter_field f
+             where f.type = row_type
+        $f$ language sql stable;
+
+        create or replace function note_container_filter_text() returns trigger as $f$
+        begin
+            if new.link_to is not null then
+                new.filter_text := (select filter_text from container where id = new.link_to);
+            else
+                new.filter_text := note_filter_text(new.type, new.title, new.config::jsonb);
+            end if;
+            return new;
+        end;
+        $f$ language plpgsql;
+        drop trigger if exists container_filter_text on container;
+        create trigger container_filter_text before insert or update of title, config, type, link_to, filter_text
+            on container for each row execute function note_container_filter_text();
+
+        create or replace function note_container_filter_text_links() returns trigger as $f$
+        begin
+            if tg_op = 'UPDATE' and old.filter_text is not distinct from new.filter_text then
+                return null;
+            end if;
+            update container set filter_text = new.filter_text
+             where link_to = new.id and filter_text is distinct from new.filter_text;
+            return null;
+        end;
+        $f$ language plpgsql;
+        drop trigger if exists container_filter_text_links on container;
+        create trigger container_filter_text_links after insert or update on container
+            for each row execute function note_container_filter_text_links();
+
+        insert into meta (key, value) values ('filter_text', '1')
+            on conflict (key) do update set value = excluded.value;
+    end if;
+end
+$$;
 `;
 
 /**

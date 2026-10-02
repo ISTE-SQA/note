@@ -364,10 +364,30 @@ export const containers = pgTable(
          * `rev`. That is what {@link containerRemovals} is for (ADR 0103): the one thing a copy could
          * not learn from this number, written down beside it on the same clock.
          */
-        rev: bigint("rev", { mode: "number" }).notNull().default(0)
+        rev: bigint("rev", { mode: "number" }).notNull().default(0),
+        /**
+         * **What a folder's filter box matches** (ADR 0224), for the types that ask for more than the title: the
+         * title and the config fields the type's manifest names in `filterFields`, one per line (a
+         * mail's subject, sender and recipients). A link holds its target's, as it shows its target's
+         * title. Null for every other row, which keeps the index below to the types that need it.
+         *
+         * **Set by a trigger, never by application code** — the same argument as `rev`: a mail is
+         * written from the mirror, the projection and the tree service, and a column that one of them
+         * forgot would be a filter that silently misses mail. The trigger reads the declared fields
+         * from {@link containerFilterFields}; both are in `drizzle/0010_container_filter_text.sql`.
+         *
+         * Not in the DTO. It is a copy of what the row already says, kept for the index.
+         */
+        filterText: text("filter_text")
     },
     (table) => [
         index("container_parent_sort_idx").on(table.parentId, table.sortKey),
+        // The folder filter over `filter_text` (`ContainerService.children`): a trigram index, which is
+        // what a "contains" match can use. Partial, so only the types that declare filter fields — and
+        // the links to them — are in it.
+        index("container_filter_text_trgm_idx")
+            .using("gin", sql`${table.filterText} gin_trgm_ops`)
+            .where(sql`filter_text is not null`),
         index("container_root_idx").on(table.rootId),
         index("container_owner_idx").on(table.ownerId),
         index("container_type_idx").on(table.type),
@@ -390,6 +410,18 @@ export const containers = pgTable(
             .where(sql`link_target_id is not null`)
     ]
 );
+
+/**
+ * Each container type's `filterFields` (the manifest's), as the `filter_text` trigger reads them.
+ *
+ * A copy of the type registry's answer, written by `ContainerTypeRegistry` whenever it loads one —
+ * the trigger cannot ask the registry, and reading every enabled manifest per inserted row would put
+ * twenty kilobytes of JSON on the path of every mirrored mail. A type with no fields has no row.
+ */
+export const containerFilterFields = pgTable("container_filter_field", {
+    type: text("type").primaryKey(),
+    paths: text("paths").array().notNull()
+});
 
 /**
  * Embeds (Note.md §3.3). The edge also lives inside the source's CRDT document — that copy is what

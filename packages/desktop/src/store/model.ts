@@ -208,20 +208,63 @@ export function filterFieldsIn(held: { body: Buffer } | undefined): Record<strin
     }
 }
 
-/** `filterMatches` server-side: a type's `filterFields`, bound as one JSON value and read per row. */
-function fieldsMatch(type: string, config: string, map: string, pattern: string): string {
-    return `exists (
-        select 1 from jsonb_array_elements_text(${map}::jsonb -> ${type}) as field(path)
-         where (${config}::jsonb #>> string_to_array(field.path, '.')) ilike ${pattern} escape '\\'
-    )`;
-}
-
 export class ContainerModel {
     constructor(
         private readonly db: LocalDatabase,
         /** Which config fields each type's listing filter matches besides the title (`filterFields`). */
         private readonly filterFields: () => Record<string, string[]> = () => ({})
     ) {}
+
+    /** The field map last written to `container_filter_field`, so an unchanged one costs nothing. */
+    private filterFieldsWritten: string | undefined;
+
+    /**
+     * Brings `container_filter_field` in step with the held type listing, and recomputes the rows of
+     * every type whose fields changed — what `ContainerTypeRegistry.syncFilterFields` does on the
+     * server, done here before the first filtered listing that needs it. Setting `filter_text` to
+     * anything makes the trigger compute it (`database-engine.ts`); links follow their targets.
+     */
+    private async syncFilterFields(): Promise<void> {
+        const wanted = this.filterFields();
+        const key = JSON.stringify(wanted);
+        if (key === this.filterFieldsWritten) {
+            return;
+        }
+        const held = await this.db.query<{ type: string; paths: string[] }>(
+            "select type, paths from container_filter_field"
+        );
+        const changed = new Set<string>();
+        for (const row of held) {
+            if (wanted[row.type]?.join("\n") !== row.paths.join("\n")) {
+                changed.add(row.type);
+            }
+        }
+        for (const type of Object.keys(wanted)) {
+            if (!held.some((row) => row.type === type)) {
+                changed.add(type);
+            }
+        }
+        if (changed.size > 0) {
+            const types = [...changed];
+            await this.db.query("delete from container_filter_field where type = any($1::text[])", [types]);
+            for (const type of types) {
+                const paths = wanted[type];
+                if (paths) {
+                    await this.db.query("insert into container_filter_field (type, paths) values ($1, $2::text[])", [
+                        type,
+                        paths
+                    ]);
+                }
+            }
+            await this.db.query(
+                `update container set filter_text = null
+                  where type = any($1::text[]) and link_to is null
+                    and filter_text is distinct from note_filter_text(type, title, config::jsonb)`,
+                [types]
+            );
+        }
+        this.filterFieldsWritten = key;
+    }
 
     /** One container, if this machine holds it in full. */
     async get(containerId: string): Promise<Container | undefined> {
@@ -395,23 +438,6 @@ export class ContainerModel {
 
         const conditions = ["c.parent_id = $1", "c.complete", "c.deleted_at is null"];
         const params: unknown[] = [parentId];
-        if (options.query) {
-            params.push(likePattern(options.query));
-            const pattern = `$${params.length}`;
-            const fields = this.filterFields();
-            if (Object.keys(fields).length === 0) {
-                conditions.push(`${displayedTitle} ilike ${pattern} escape '\\'`);
-            } else {
-                params.push(JSON.stringify(fields));
-                const map = `$${params.length}`;
-                conditions.push(`(${displayedTitle} ilike ${pattern} escape '\\' or (case
-                    when c.link_to is null then ${fieldsMatch("c.type", "c.config", map, pattern)}
-                    else exists (select 1 from container target
-                                  where target.id = c.link_to
-                                    and ${fieldsMatch("target.type", "target.config", map, pattern)})
-                end))`);
-            }
-        }
         if (options.type) {
             params.push(options.type);
             conditions.push(`c.type = $${params.length}`);
@@ -423,6 +449,29 @@ export class ContainerModel {
         const cursorParam = `$${params.length}`;
         params.push(options.limit + 1);
         const limitParam = `$${params.length}`;
+        conditions.push(`(cursor_row.id is null or (${order}, c.id) ${comparison} (cursor_row.at, cursor_row.id))`);
+
+        /*
+         * The filter, as the server writes it (`ContainerService.filterMatches`): a page of the rows
+         * the trigram index on `filter_text` answers, and a page of the title matches among the rows
+         * it leaves out, ordered together. One predicate with an `or` would read the whole folder.
+         */
+        let filtered = "";
+        if (options.query) {
+            await this.syncFilterFields();
+            params.push(likePattern(options.query));
+            const pattern = `$${params.length}`;
+            const half = (match: string) =>
+                `(select c.id from container c left join cursor_row on true
+                   where ${[...conditions, match].join(" and ")}
+                   order by ${order} ${direction}, c.id ${direction}
+                   limit ${limitParam})`;
+            filtered = `and c.id in (
+                ${half(`c.filter_text ilike ${pattern} escape '\\'`)}
+                union all
+                ${half(`c.filter_text is null and ${displayedTitle} ilike ${pattern} escape '\\'`)}
+            )`;
+        }
 
         const rows = await this.db.query<ContainerRow>(
             `with cursor_row as (
@@ -434,7 +483,7 @@ export class ContainerModel {
                from container c
                left join cursor_row on true
               where ${conditions.join(" and ")}
-                and (cursor_row.id is null or (${order}, c.id) ${comparison} (cursor_row.at, cursor_row.id))
+                ${filtered}
               order by ${order} ${direction}, c.id ${direction}
               limit ${limitParam}`,
             params

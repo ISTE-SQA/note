@@ -452,6 +452,35 @@ describe("clearing", () => {
         expect(store.unreadCount.value).toBe(0);
         expect(store.hasMore.value).toBe(false);
     });
+
+    it("does not let a page asked for before another device's clear bring the rows back", async () => {
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+        const held = deferred<NotificationListResponse>();
+        api.list = () => held.promise;
+
+        const refreshing = store.refresh();
+        push({ channel: "notify", type: "notificationsCleared", unreadCount: 0 });
+        await held.settle(page([note()], 1));
+        await refreshing;
+
+        expect(store.notifications.value).toEqual([]);
+        expect(store.unreadCount.value).toBe(0);
+    });
+
+    it("does not let a page asked for before its own clear bring the rows back", async () => {
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+        const held = deferred<NotificationListResponse>();
+        api.list = () => held.promise;
+
+        const refreshing = store.refresh();
+        await store.clearAll();
+        await held.settle(page([note()], 1));
+        await refreshing;
+
+        expect(store.notifications.value).toEqual([]);
+    });
 });
 
 describe("acting on one", () => {

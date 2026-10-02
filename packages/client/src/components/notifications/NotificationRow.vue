@@ -73,9 +73,11 @@ const icon = computed(() => notificationIcon(props.notification));
 const tint = computed(() => notificationTint(props.notification));
 
 /**
- * `updatedAt` rather than `createdAt`: a deduplicated row's interesting moment is the last emission
- * it absorbed, not the first. The wording and the clock behind it are {@link RelativeTime}'s, which
- * every timestamp in the shell shares.
+ * `createdAt`, the moment the list is sorted by (`byNewest`, and the server's keyset). It used to be
+ * `updatedAt`, for a deduplicated row whose last emission would be its interesting moment — but the
+ * server never deduplicates, and marking a row read moves its `updatedAt`, so a row read an hour later
+ * said "now" from halfway down the list and the centre looked out of order. The wording and the clock
+ * behind it are {@link RelativeTime}'s, which every timestamp in the shell shares.
  */
 
 const body = useTemplateRef<HTMLElement>("body");
@@ -363,7 +365,7 @@ const swipeStyle = computed(() => {
                     reached for.
                 -->
                 <RelativeTime
-                    :value="notification.updatedAt"
+                    :value="notification.createdAt"
                     class="relative z-10 shrink-0 self-end text-xs text-muted-foreground"
                     :class="tight ? 'group-hover:opacity-0' : ''"
                     :data-tight="tight ? 'true' : 'false'"

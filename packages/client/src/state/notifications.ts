@@ -157,14 +157,28 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     let loadedOnce = false;
     let firstLoad: Promise<void> | undefined;
+    /**
+     * Counts the clears this window has made or been told of. A page asked for before one is a list
+     * that no longer exists: answered after it, it put every cleared row back — on whichever device
+     * happened to be refreshing (opening Activity, coming back from the background) when another
+     * cleared, which read as "clear all does not reach my other devices".
+     */
+    let clears = 0;
     let mutesLoad: Promise<void> | undefined;
 
     // --- reading ------------------------------------------------------------------------------------
 
     async function refresh(): Promise<void> {
         loading.value = true;
+        const asked = clears;
         try {
             const page = await transport.list({ limit: pageSize });
+            if (asked !== clears) {
+                // Rows from before a clear, and the clear's own count stands. Loaded all the same:
+                // the list is known to be empty.
+                loadedOnce = true;
+                return;
+            }
             // Anything that arrived over the socket while this request was in flight sorts above the
             // page's newest row and would otherwise be thrown away by its own answer.
             const newest = page.items.reduce<string | undefined>(
@@ -232,8 +246,12 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             return;
         }
         loading.value = true;
+        const asked = clears;
         try {
             const page = await transport.list({ limit: pageSize, before: cursor.value });
+            if (asked !== clears) {
+                return;
+            }
             const known = new Set(items.value.map((item) => item.id));
             items.value = [...items.value, ...page.items.filter((item) => !known.has(item.id))].sort(byNewest);
             cursor.value = page.nextCursor;
@@ -351,6 +369,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         items.value = [];
         unread.value = 0;
         cursor.value = null;
+        clears += 1;
         try {
             const { unreadCount } = await transport.clear();
             unread.value = unreadCount;
@@ -539,6 +558,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
                 options.retract?.(message.all ? "all" : message.ids);
             } else if (message.type === "notificationsCleared") {
                 // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
+                clears += 1;
                 items.value = [];
                 cursor.value = null;
                 unread.value = message.unreadCount;

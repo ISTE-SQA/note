@@ -34,6 +34,12 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    /*
+     * Not a colour on red, as the name suggests in older shadcn: the CLI's context-menu item spells a
+     * destructive entry's *text* this way, and with no such token Tailwind emitted nothing, so "Delete"
+     * in every row menu — the desktop's context menu and the phone's sheet alike — came out grey.
+     */
+    --color-destructive-foreground: var(--destructive);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);

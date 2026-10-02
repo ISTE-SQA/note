@@ -882,6 +882,16 @@ function clampThread(px: number): number {
  */
 const threadPx = computed(() => clampThread(threadWidth.value));
 
+/**
+ * **Too narrow for two columns, the panel is the whole area.** Below both floors together the clamp
+ * above could only squeeze one of them, and either way neither was readable — a phone drew the
+ * transcript as a column of single words beside a thread in the other half. So the panel is drawn over
+ * the transcript instead, the way the room is drawn over the rail in a pane too narrow to split
+ * (`ChatView`), and its close and back arrow are the way back. Over rather than instead of: the
+ * transcript underneath keeps its scroll position and its measurements for when the panel goes.
+ */
+const panelCovers = computed(() => viewWidth.value > 0 && viewWidth.value < MIN_THREAD + MIN_TRANSCRIPT);
+
 function startThreadResize(event: PointerEvent): void {
     const handle = event.currentTarget as HTMLElement;
     const startX = event.clientX;
@@ -2963,8 +2973,11 @@ defineExpose({
             </div>
         </header>
 
-        <div class="flex min-h-0 flex-1">
-            <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div class="relative flex min-h-0 flex-1">
+            <div
+                class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+                :inert="(panelShowing && panelCovers) || undefined"
+            >
                 <!-- The transcript and what floats over it, in a box of their own.
                      The jump-to-the-present button is positioned against *this* rather than against
                      the pane, and it has to be: anchored to the pane it sits over the composer, and a
@@ -3160,7 +3173,7 @@ defineExpose({
                  highlight — a third look for the same gesture on one screen is what a reader
                  notices. -->
             <div
-                v-if="panelShowing"
+                v-if="panelShowing && !panelCovers"
                 class="note-resizer"
                 :data-dragging="threadDragging || undefined"
                 role="separator"
@@ -3184,8 +3197,13 @@ defineExpose({
             -->
             <aside
                 v-if="panelShowing"
-                class="relative flex min-h-0 flex-none flex-col"
-                :style="{ flexBasis: `${threadPx}px` }"
+                :class="
+                    panelCovers
+                        ? 'absolute inset-0 z-20 flex min-h-0 flex-col bg-background'
+                        : 'relative flex min-h-0 flex-none flex-col'
+                "
+                :style="panelCovers ? undefined : { flexBasis: `${threadPx}px` }"
+                :data-covers="panelCovers || undefined"
                 :aria-label="threadParent ? 'Thread' : 'Threads and discussions'"
                 data-testid="chat-side-panel"
                 @dragover="overDrop"

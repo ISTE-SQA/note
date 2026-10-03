@@ -225,6 +225,28 @@
 }
 
 /**
+ * **A menu that scrolls draws its separators edge to edge**, like every menu that does not.
+ *
+ * A menu separator is `-mx-1`: it reaches through the box's `p-1` to touch both sides. Put a
+ * `ScrollArea` between the two — the long menus do, for the phone — and the viewport clips that
+ * overhang, so the same line stopped four pixels short at each end. Reported as "the file menu and the
+ * workspace menu have different separators", which is what it looked like, side by side.
+ *
+ * The scroller takes over the box's sideways padding instead: it reaches out to the edges, and gives
+ * the four pixels back inside the viewport, where the overhang lands in padding it does not clip.
+ * Items end up exactly where they were. Keyed on `data-slot` for the reason the rule above is.
+ */
+[data-slot$="menu-content"] > [data-slot="scroll-area"],
+[data-slot$="menu-sub-content"] > [data-slot="scroll-area"] {
+    margin-inline: -0.25rem;
+}
+
+[data-slot$="menu-content"] > [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"],
+[data-slot$="menu-sub-content"] > [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"] {
+    padding-inline: 0.25rem;
+}
+
+/**
  * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
  *
  * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule

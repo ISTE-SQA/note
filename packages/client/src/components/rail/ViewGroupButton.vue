@@ -335,13 +335,6 @@ function openSettings(): void {
                 Take out of “{{ group.folder }}”
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <!-- Only a saved workspace can be deleted: an unpinned one exists nowhere but this
-                 browser, and closing it *is* deleting it. Two words for one action, one of which
-                 sounds worse than the other, is a menu asking to be misread. -->
-            <ContextMenuItem v-if="group.pinned" variant="destructive" @select="remove">
-                <Trash2 class="size-4" />
-                Delete
-            </ContextMenuItem>
             <ContextMenuItem :disabled="!group.open" @select="close">
                 <X class="size-4 text-muted-foreground" />
                 Close
@@ -356,6 +349,16 @@ function openSettings(): void {
                 <ListX class="size-4 text-muted-foreground" />
                 Close all
             </ContextMenuItem>
+            <template v-if="group.pinned">
+                <ContextMenuSeparator />
+                <!-- Only a saved workspace can be deleted: an unpinned one exists nowhere but this
+                     browser, and closing it *is* deleting it. Two words for one action, one of which
+                     sounds worse than the other, is a menu asking to be misread. -->
+                <ContextMenuItem variant="destructive" @select="remove">
+                    <Trash2 class="size-4" />
+                    Delete
+                </ContextMenuItem>
+            </template>
         </ContextMenuContent>
     </ContextMenu>
 

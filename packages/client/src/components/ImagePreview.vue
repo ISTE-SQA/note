@@ -348,8 +348,14 @@ function copied(ok: boolean): void {
             <DialogOverlay
                 class="fixed inset-0 z-[80] bg-black/90 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
             />
+            <!-- `app-no-drag` because the viewer covers the tab strip, and in the desktop app the tab
+                 strip is a window drag region. Chromium works out drag regions from the CSS alone and
+                 never asks what is painted on top, so the strip's forty pixels went on moving the
+                 window under the viewer: on Windows only the bottom part of each control row button,
+                 below the window buttons, took a click. A no-drag box later in the document cuts a
+                 hole in the region, which is how `DownloadsButton` does the same thing. -->
             <DialogContent
-                class="fixed inset-0 z-[80] flex flex-col outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                class="app-no-drag fixed inset-0 z-[80] flex flex-col outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
                 data-slot="image-preview"
                 @keydown="onKeydown"
                 @close-auto-focus="onCloseAutoFocus"

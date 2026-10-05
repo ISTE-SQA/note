@@ -110,6 +110,24 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-03 — cluster6 on `v1.0.29`. No app release: both native halves are untouched.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-29` jobs Complete,
+  nothing outside Running/Succeeded, **no `level: 50` lines at all** in the server's log, health `ok`,
+  shell build `index-BfBdqSeP`. Image pre-checked for the nested `drizzle-orm` first, as usual.
+- All three resilience fixes held through the rollout: data plane 2/2, NGF controller 2/2, Postgres
+  3/3 with `note-pg-2` primary. cluster6 is six nodes now rather than five.
+- **No desktop or Android build.** `packages/desktop` and `packages/android` have no changes since
+  the 1.0.27 / 1.0.6 bump, and the three contract files are untouched. Everything in this release is
+  client, ui or mail — swiping a notification away on the desktop, the live preview redrawing as the
+  parser gets further, ticking a task box by finger without raising the keyboard, the shell's
+  shortcuts from inside a mail frame — and all of that reaches an installed app from the server on
+  its next launch (ADR 0002). The APK bundling a shell does not change that: the bundled copy is the
+  offline seed, not what a connected app runs.
+- The local commits had to be rebased onto origin again — `origin/main` had seven commits and this
+  checkout's four were local-only. Worth expecting every session: what is committed here does not
+  reach the GitLab remote by itself.
+
 **2026-10-02 — cluster6 on `v1.0.28`, desktop 1.0.27 and Android 1.0.6; the two resilience faults the kubespray upgrade found are fixed on this side.**
 
 - Deploy clean: thirteen Deployments, the five `*-v1-0-28` jobs Complete, nothing outside

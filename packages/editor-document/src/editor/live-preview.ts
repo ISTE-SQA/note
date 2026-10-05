@@ -90,7 +90,14 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
             // Focus counts as a change here: blurring hides every revealed construct, and a state
             // field that only watched the document and the selection would keep showing the source
             // of whatever line the cursor was left on.
-            if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction.effects)) {
+            //
+            // And so does the parser getting further — see `parsedFurther`.
+            if (
+                !transaction.docChanged &&
+                !transaction.selection &&
+                !focusChanged(transaction.effects) &&
+                !parsedFurther(transaction.startState, transaction.state)
+            ) {
                 return value;
             }
             return buildBlocks(transaction.state, options);
@@ -115,7 +122,13 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
             }
 
             update(update: ViewUpdate): void {
-                if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
+                if (
+                    update.docChanged ||
+                    update.selectionSet ||
+                    update.viewportChanged ||
+                    update.focusChanged ||
+                    parsedFurther(update.startState, update.state)
+                ) {
                     const pass = buildInline(update.view, options);
                     this.decorations = pass.decorations;
                     this.atomic = pass.atomic;
@@ -130,6 +143,22 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
     );
 
     return [blocks, inline, caretOnBlock(blocks), pictureSelection()];
+}
+
+/**
+ * **Whether the parser got further between two states**, which is a change to what is on the page.
+ *
+ * CodeMirror parses a document as far as the viewport within a few milliseconds' budget and finishes
+ * the rest in the background, announcing each step with a transaction that changes nothing but the
+ * tree. Both halves above read the tree, and neither listened for that: a document that fits on one
+ * screen opened with its last lines as raw source — the bottom four of a twenty-item checklist drawn as
+ * `- [x] Jacke` while the sixteen above them were boxes — and stayed that way, because nothing else
+ * happens to a page nobody has to scroll. Scrolling was the cure only because a new viewport rebuilt
+ * the decorations from the tree the parser had finished by then (reported 2026-10-05). The syntax
+ * colours were right all along, which is why the stuck marker was orange: the highlighter does listen.
+ */
+function parsedFurther(before: EditorState, after: EditorState): boolean {
+    return syntaxTree(before) !== syntaxTree(after);
 }
 
 /**

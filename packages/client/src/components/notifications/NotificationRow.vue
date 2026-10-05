@@ -10,7 +10,7 @@ import { RelativeTime } from "@note/ui/time";
 import type { Notification, NotificationAction } from "@note/protocol";
 import { X } from "@lucide/vue";
 import { useResizeObserver } from "@vueuse/core";
-import { computed, ref, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef } from "vue";
 
 /**
  * One notification in the centre (Note.md §9).
@@ -63,7 +63,10 @@ import { computed, ref, useTemplateRef } from "vue";
  * question, asked again whenever the element resizes. A card that appears and repeats what is
  * already legible is a card that teaches people to ignore it.
  */
-/** `swipe`: the phone's Activity screen, where a row is dismissed by flicking it sideways. */
+/**
+ * `swipe`: the phone's Activity screen, which is a page of its own and gives the row the page's ground
+ * to slide over. Every row can be flicked away wherever it is drawn; this only decides the paint.
+ */
 const props = defineProps<{ notification: Notification; swipe?: boolean }>();
 
 const unread = computed(() => props.notification.readAt === null);
@@ -123,7 +126,18 @@ function act(action: NotificationAction): void {
  * going if it was **flicked** or had been dragged a third of the way; short of both it springs back.
  * The flick is the point: a quick short throw is enough, where it used to take a long drag.
  *
- * Touch only: a mouse dragging across a list is selecting text, and has the button.
+ * **Everywhere, and with anything that can swipe** (2026-10-06). It was the phone's only, for a finger
+ * only, on the grounds that a mouse has the button — but the button is a hover target in a corner, and
+ * a laptop has a gesture for "away" in the trackpad under the hand, which is what reaching for the
+ * centre on the desktop app was missing. So:
+ *
+ * - **A finger or a mouse** drags the row. Until the movement is plainly sideways a mouse is still
+ *   selecting text, as it would anywhere; once it is, the selection is dropped and the row is the
+ *   drag's. The click a mouse produces at the end of a drag is swallowed the same way a finger's is.
+ * - **Two fingers on a trackpad** arrive as horizontal `wheel` events, and move the row by their
+ *   deltas. There is no lift to wait for, so the gesture ends when the deltas stop
+ *   ({@link WHEEL_SETTLE_MS}), and the momentum the platform adds after the fingers leave counts as
+ *   distance — which is what makes a quick two-finger flick enough, as a finger's is.
  */
 const SWIPE_SLOP = 8;
 const SPRING_MS = 200;
@@ -139,12 +153,18 @@ let start: { x: number; y: number; id: number; sideways: boolean } | undefined;
 /** Set by a swipe, read by the click that a touch can still produce after it, which it swallows. */
 let swallowClick = false;
 
+/** How long after the last horizontal `wheel` event a trackpad swipe counts as over. */
+const WHEEL_SETTLE_MS = 140;
+/** A `wheel` in lines (Firefox, some mice) is about this many pixels a line. */
+const WHEEL_LINE_PX = 16;
+let wheel: { timer: number } | undefined;
+
 function width(): number {
     return row.value?.offsetWidth || 320;
 }
 
 function onPointerDown(event: PointerEvent): void {
-    if (!props.swipe || event.pointerType === "mouse" || leaving.value) {
+    if (leaving.value || wheel || (event.pointerType === "mouse" && event.button !== 0)) {
         return;
     }
     start = { x: event.clientX, y: event.clientY, id: event.pointerId, sideways: false };
@@ -173,6 +193,10 @@ function onPointerMove(event: PointerEvent): void {
         start.sideways = true;
         dragging.value = true;
         row.value?.setPointerCapture(event.pointerId);
+        if (event.pointerType === "mouse") {
+            // The press began a text selection in the body, which the row is now carrying away.
+            window.getSelection()?.removeAllRanges();
+        }
     }
     offset.value = dx;
 }
@@ -192,6 +216,11 @@ function onPointerUp(event: PointerEvent): void {
     // eat the next honest tap.
     swallowClick = true;
     window.setTimeout(() => (swallowClick = false), 400);
+    letGo(velocity);
+}
+
+/** The end of a swipe, however it was made: leave towards a side, or spring back. */
+function letGo(velocity: { x: number; y: number }): void {
     const rowWidth = width();
     const side = swipeOutcome({ offset: offset.value, width: rowWidth, velocity });
     if (side === 0) {
@@ -209,6 +238,42 @@ function onPointerUp(event: PointerEvent): void {
     // that vanishes mid-flight looks like a glitch instead of a gesture that finished.
     window.setTimeout(() => void dismiss(props.notification.id), duration);
 }
+
+/**
+ * A two-finger swipe on a trackpad. Only one that is mostly sideways, and only from its first event:
+ * a scroll down the list that drifts is still the list's, and a swipe that drifts is still the row's.
+ */
+function onWheel(event: WheelEvent): void {
+    if (leaving.value || start) {
+        return;
+    }
+    if (!wheel && (event.deltaX === 0 || Math.abs(event.deltaX) <= Math.abs(event.deltaY))) {
+        return;
+    }
+    event.preventDefault();
+    const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : 1;
+    if (!wheel) {
+        tracker.reset();
+        tracker.add(event.timeStamp, 0, 0);
+        wheel = { timer: 0 };
+        dragging.value = true;
+    }
+    window.clearTimeout(wheel.timer);
+    // Content follows the fingers, as a scroll does: fingers moving left are a positive `deltaX`.
+    offset.value -= event.deltaX * scale;
+    tracker.add(event.timeStamp, offset.value, 0);
+    wheel.timer = window.setTimeout(endWheel, WHEEL_SETTLE_MS);
+}
+
+function endWheel(): void {
+    wheel = undefined;
+    dragging.value = false;
+    // The speed over the last events, not at the moment the silence was noticed: by then the deltas
+    // have been still for longer than a finger may rest, and every swipe would read as a slow drag.
+    letGo(tracker.velocity());
+}
+
+onBeforeUnmount(() => window.clearTimeout(wheel?.timer));
 
 function onPointerCancel(): void {
     start = undefined;
@@ -234,9 +299,6 @@ function onClickCapture(event: MouseEvent): void {
  * for nothing.
  */
 const swipeStyle = computed(() => {
-    if (!props.swipe) {
-        return undefined;
-    }
     if (offset.value === 0 && !leaving.value && !dragging.value) {
         return { transition: release.value };
     }
@@ -266,12 +328,18 @@ const swipeStyle = computed(() => {
             <li
                 ref="row"
                 class="group relative flex items-start gap-2.5 border-b border-l-2 py-2.5 pr-3 pl-2.5 last:border-b-0 hover:bg-accent/50"
-                :class="[unread ? 'border-l-brand' : 'border-l-transparent', swipe && 'touch-pan-y bg-background']"
+                :class="[
+                    unread ? 'border-l-brand' : 'border-l-transparent',
+                    'touch-pan-y',
+                    swipe && 'bg-background',
+                    dragging && 'select-none'
+                ]"
                 :style="swipeStyle"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @pointerup="onPointerUp"
                 @pointercancel="onPointerCancel"
+                @wheel="onWheel"
                 @click.capture="onClickCapture"
                 data-testid="notification-row"
                 :data-notification-id="notification.id"

@@ -6,6 +6,7 @@ import { text } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { Button } from "@note/ui/button";
+import { forwardFrameKeys } from "@note/ui/lib/frame-keys";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
@@ -267,6 +268,9 @@ function onFrameLoad(): void {
     }
     watchForPictures(document);
     watchForQuotes(document);
+    // The reader's shortcuts — `Ctrl+F` above all — from wherever the caret is in the mail. The same
+    // one-directional access as the rest of this function; `frame-keys.ts` says which keys and why.
+    forwardFrameKeys(document);
 }
 
 /**

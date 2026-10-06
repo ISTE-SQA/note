@@ -268,6 +268,7 @@ function onFrameLoad(): void {
     }
     watchForPictures(document);
     watchForQuotes(document);
+    watchForLinks(document);
     // The reader's shortcuts — `Ctrl+F` above all — from wherever the caret is in the mail. The same
     // one-directional access as the rest of this function; `frame-keys.ts` says which keys and why.
     forwardFrameKeys(document);
@@ -340,14 +341,78 @@ function watchForQuotes(frameDocument: Document): void {
     });
 }
 
+/** What a link in a mail may open: the web, a new mail, a phone call. Never `javascript:` or `data:`. */
+const OPENABLE = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+/**
+ * A link in a mail opens from the page, not from the frame.
+ *
+ * The frame's own `target="_blank"` and `allow-popups` were enough in a browser and in the desktop
+ * app, and are nothing in the Android app (reported 2026-10-06): its WebView has no second window
+ * to open (`setSupportMultipleWindows(false)`), and what it does with a sandboxed frame's popup
+ * never reaches the handler that sends every other link to the system browser. So the click is taken
+ * here and repeated on an anchor in the page — the same kind of link every other view draws, which
+ * every host already opens correctly. The click's user activation reaches the page as well (it
+ * propagates to ancestor frames), so a browser still treats it as a popup somebody asked for.
+ *
+ * A link within the mail — a newsletter's `#contents` — is not one to open. A `srcdoc` document takes
+ * the page's own URL as its base, so it resolves to *this application's* address with a fragment, and
+ * opened a second copy of the app in a tab. It scrolls to what it names instead.
+ */
+function withoutHash(href: string): string {
+    const at = href.indexOf("#");
+    return at < 0 ? href : href.slice(0, at);
+}
+
+function watchForLinks(frameDocument: Document): void {
+    frameDocument.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.button !== 0) {
+            return;
+        }
+        const link = (event.target as Element | null)?.closest?.("a");
+        if (!link) {
+            return;
+        }
+        let url: URL;
+        try {
+            url = new URL(link.href);
+        } catch {
+            return;
+        }
+        if (url.hash && withoutHash(url.href) === withoutHash(frameDocument.baseURI)) {
+            event.preventDefault();
+            const name = decodeURIComponent(url.hash.slice(1));
+            const target = frameDocument.getElementById(name) ?? frameDocument.getElementsByName(name)[0];
+            target?.scrollIntoView({ block: "start" });
+            return;
+        }
+        if (!OPENABLE.has(url.protocol)) {
+            return;
+        }
+        event.preventDefault();
+        const host = frame.value?.parentElement;
+        if (!host) {
+            return;
+        }
+        const opener = document.createElement("a");
+        opener.href = url.href;
+        opener.target = "_blank";
+        opener.rel = "noreferrer noopener";
+        opener.hidden = true;
+        host.appendChild(opener);
+        opener.click();
+        opener.remove();
+    });
+}
+
 function watchForPictures(frameDocument: Document): void {
     frameDocument.addEventListener("click", (event) => {
         const image = (event.target as Element | null)?.closest?.("img");
         if (!(image instanceof frameDocument.defaultView!.HTMLImageElement) || !image.src) {
             return;
         }
-        // A picture that is also a link is a link: the sender wrote it that way, and the frame's own
-        // `allow-popups` is what handles it.
+        // A picture that is also a link is a link: the sender wrote it that way, and `watchForLinks`
+        // is what handles it.
         // A blocked remote image is not a picture yet — it is the marker standing where one would be
         // if the reader asked for it.
         if (image.closest("a") || image.hasAttribute("data-note-blocked-src")) {

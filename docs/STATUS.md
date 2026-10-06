@@ -148,6 +148,71 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-06 — cluster6 on `v1.0.30`, Android 1.0.7. No Windows build.**
+
+- Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-30` jobs Complete,
+  health `ok`, **no `level: 50` lines at all** in the server's log, all 13 plugins in step with their
+  origins. Image pre-checked first, as usual — and the probe's module list was wrong on the first
+  run: it asked for `pg`, which this server has never had, because `db/index.ts` imports `postgres`
+  (postgres.js) through `drizzle-orm/postgres-js`. `MISSING pg` is the correct answer for a healthy
+  image, so the list to ask for is `drizzle-orm`, `drizzle-orm/postgres-js`, `postgres`, `fastify`,
+  `zod`, `pino`, `loro-crdt` — all seven resolved, both `node_modules` trees present.
+- **The shell hash did not change** (`index-BfBdqSeP`, the same as v1.0.29), and that is correct
+  rather than a stale deploy: `packages/client` has no commits in this release. Everything a browser
+  sees is in three plugin bundles — calendar's `.ics` drop, the file plugin's pinch-to-zoom, mail's
+  link handling — which ship through `plugin-origin`, whose digest did move. A shell hash is only
+  evidence about the shell.
+- **Android 1.0.7 (versionCode 8), and deliberately no Windows installer.** `packages/android` has
+  new Kotlin (`SavedFile.kt`, `MainActivity.kt`) that only an APK can carry.
+  `packages/desktop/src/origin.ts` changed too — `LocalOrigin` now names a download from the
+  container's title instead of sending a bare `attachment` — and that file ships in **both** native
+  halves, but its effect is Android-only: the shell's link carries a `download` attribute, so the
+  browser and Electron already had the name, while an Android WebView's download listener is handed
+  only the URL and these headers and saved every file as `content.bin`. Windows picks the same code
+  up for free on its next release. The three contract files are untouched; the app still provides 5.
+- Published and checked the way §5 asks rather than by the command exiting: `sha512` equal to the
+  bytes on disk, and a download of 102,280,094 bytes **through
+  `https://note.example.org`** hashing identically. Signer cert `3fd7b2b1…`, the same
+  as 1.0.6, so installed copies upgrade in place.
+- Two publishing details cost a run each, and both are worth knowing. `POST /api/tokens` answers
+  `{token: {…metadata}, secret: "…"}` — **the credential is `.secret`**, and `jq '.token // .secret'`
+  takes the metadata object instead, which reaches `Headers.append` as a multi-line string and
+  throws before a byte is uploaded. And the artefact comes **down** from
+  `/api/desktop/updates/:platform/:file` with a bearer token: `/api/desktop/releases/artifact` is
+  PUT-only, the upload half of the ticket flow.
+- All three resilience fixes still hold: data plane 2/2 split across `cluster6-5` and `-6`, NGF
+  controller 2/2, Postgres 3/3 with `note-pg-2` primary. **cluster6 is five nodes again** —
+  `cluster6-1` is gone, where 10-03 recorded six.
+- **`192.0.2.51/32` is still declared nowhere.** The pool holds it, but
+  `last-applied-configuration` reads `192.0.2.12-192.0.2.13` alone, so what is holding the
+  address is the merge patch from 10-02 and kubespray's next apply drops it again. Unchanged, and
+  still outside this repo.
+- **The server wedged ~10 minutes after the deploy and the site went to a bare nginx 503.** Same
+  failure as 10-02, and the numbers say so exactly: CPU pinned at 1229m, RSS 1123Mi against a heap
+  ceiling of ~1120 MiB that Node **derives from the 2 GiB cgroup limit** because
+  `--max-old-space-size` is not set, readiness `context deadline exceeded`, three log lines in
+  thirty minutes — and **`restarts=0`**, because nothing ever reaches the cgroup limit, so nothing
+  OOM-kills it. It GC-thrashes indefinitely and `server_replicas = 1` makes that a total outage that
+  only a human can end. Deleting the pod restored it; the replacement sat at 350Mi, flat.
+- **Two things that fix are not.** Liveness did not fire even though readiness failed for ten
+  minutes: `timeoutSeconds: 1`, `periodSeconds: 20`, `failureThreshold: 3` needs three _consecutive_
+  misses, and a thrashing loop answers inside a second often enough to reset the count. And an
+  explicit `--max-old-space-size` would not reliably help either — thrashing is GC freeing just
+  enough to continue, which happens wherever the ceiling sits. The fix is a liveness probe that can
+  actually kill this, or a second replica, and the second is flagged "raise it deliberately" in
+  `server_resources`' own neighbour because every replica is also a Loro peer. Left for a decision
+  rather than taken here.
+- **Unexplained and worth a look: `note-server` idles at ~950m and `note-pg-2` at ~790m**, while
+  nothing else in the namespace passes 50m. The two move together, which points at the server
+  querying in a loop. There is no known-good baseline recorded anywhere to compare against — the only
+  CPU figures in this file are from the two wedges (1439m, 1229m) — so the first thing that would
+  help is writing down what this number is on a server that is behaving.
+- Three `Succeeded` pods owned by Deployments are left over from the 10-02 rollout
+  (`plugin-origin`, `svc-mail`, `svc-mediawiki`, all on `cluster6-5`, all exit 0 within the same
+  minute). A pod that reaches a terminal phase is neither counted nor reaped by its ReplicaSet, so it
+  sits there indefinitely; every Deployment was `READY = DESIRED = UPDATED` throughout and this
+  rollout produced none. Left alone — they are dead objects, and deleting them says nothing.
+
 **2026-10-03 — cluster6 on `v1.0.29`. No app release: both native halves are untouched.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-29` jobs Complete,

@@ -20,7 +20,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
-import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -375,9 +374,10 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme != "http" && uri.scheme != "https") {
             return
         }
-        val name = URLUtil.guessFileName(url, disposition, mime)
+        // Not `URLUtil.guessFileName` on its own: it saved every file as `content.bin` (`SavedFile`).
+        val name = SavedFile.name(url, disposition, mime)
         val request = DownloadManager.Request(uri)
-            .setMimeType(mime)
+            .setMimeType(SavedFile.type(name, mime))
             .addRequestHeader("User-Agent", userAgent)
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

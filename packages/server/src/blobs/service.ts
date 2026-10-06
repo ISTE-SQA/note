@@ -9,6 +9,7 @@ import {
 } from "@note/compression";
 import { matchesEtag } from "../http/etag.js";
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
+import { blobContentDisposition } from "@note/protocol";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
@@ -551,7 +552,6 @@ export class BlobService {
             .from(containers)
             .where(eq(containers.id, containerId))
             .limit(1);
-        const filename = container?.title.trim() ? container.title.trim() : row.id;
 
         // What the browser is allowed to *do* with these bytes, which is not the same question as what
         // they are. `contentType` is a string the uploader chose, and a response that repeats it back
@@ -563,7 +563,12 @@ export class BlobService {
         const contentType = renderable ? row.contentType : "application/octet-stream";
         const download = options.download || !renderable;
 
-        const common = { contentType, disposition: contentDisposition(filename, download), etag, fileLength: row.size };
+        const common = {
+            contentType,
+            disposition: blobContentDisposition(container?.title, row.id, download),
+            etag,
+            fileLength: row.size
+        };
 
         // The object as the bucket holds it, for a caller that keeps it compressed (the desktop copy's
         // file push). Never with a range: a window into a zstd frame is not a window into the file.
@@ -1515,14 +1520,6 @@ const inlineRenderable = new Set([
 
 function renderableInline(contentType: string): boolean {
     return inlineRenderable.has(contentType.split(";")[0]!.trim().toLowerCase());
-}
-
-function contentDisposition(filename: string, download: boolean): string {
-    const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-    return (
-        `${download ? "attachment" : "inline"}; filename="${ascii}"; ` +
-        `filename*=UTF-8''${encodeURIComponent(filename)}`
-    );
 }
 
 /**

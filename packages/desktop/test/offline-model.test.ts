@@ -113,7 +113,10 @@ beforeEach(async () => {
         }
         // The PDF's bytes, under the URL `lib/blobs.ts` builds — its own content type, so it goes
         // ahead of the JSON header every other answer here shares.
-        if (request.url === `/api/blobs/${paperPdf.id}/content?containerId=${parent}`) {
+        if (
+            request.url === `/api/blobs/${paperPdf.id}/content?containerId=${parent}` ||
+            request.url === `/api/blobs/${paperPdf.id}/content?containerId=${id(1)}`
+        ) {
             response.writeHead(200, { "content-type": "application/pdf" });
             response.end("%PDF-1.7 a paper");
             return;
@@ -489,8 +492,29 @@ describe("a file the copy holds", () => {
 
         const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${parent}&download=1`);
         expect(download.status).toBe(200);
-        expect(download.headers.get("content-disposition")).toBe("attachment");
+        // The level itself is not a row this copy holds, so the name is the server's own fallback.
+        expect(download.headers.get("content-disposition")).toBe(
+            `attachment; filename="${paperPdf.id}"; filename*=UTF-8''${paperPdf.id}`
+        );
         expect(await download.text()).toContain("%PDF");
+    });
+
+    /**
+     * Named after the container, as the server names it. A browser takes the name from the link's
+     * `download` attribute, but an Android WebView hands its download manager only the URL and these
+     * headers, and a bare `attachment` saved every file there as `content.bin`.
+     */
+    it("names a download after the container it was asked through", async () => {
+        expect((await ask(`/api/containers/${parent}/children?limit=200`)).status).toBe(200);
+        expect((await ask(`/api/blobs/${paperPdf.id}/content?containerId=${id(1)}`)).status).toBe(200);
+        await projection.flush();
+        answering = false;
+
+        const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`);
+        expect(download.status).toBe(200);
+        expect(download.headers.get("content-disposition")).toBe(
+            `attachment; filename="Bread"; filename*=UTF-8''Bread`
+        );
     });
 
     /** A blob this machine has genuinely never been told about is still an honest refusal. */

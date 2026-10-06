@@ -6,6 +6,7 @@ import { URL } from "node:url";
 import { connectVerified } from "./tls/verify.js";
 import {
     acceptsEncodingHeader,
+    blobContentDisposition,
     childrenQuerySchema,
     decodeBase64,
     idSchema,
@@ -235,10 +236,10 @@ const storedCopyFirstRoutes = new Set<RouteName>([
  * not about what some server said, and the copy holds no headers to have kept it in. Scoped to the
  * blob routes because it is a refusal to run anything — a plugin's asset is a module that must.
  *
- * `content-disposition` is deliberately not invented. The server derives its filename from the
- * container the bytes were asked through, which is not knowledge this side has, and the type is
- * already doing the security half: `openContent` answers `application/octet-stream` for everything
- * outside the allowlist, and with `nosniff` that is a file to save rather than a page to render.
+ * `content-disposition` is not part of the policy. The type is already doing the security half:
+ * `openContent` answers `application/octet-stream` for everything outside the allowlist, and with
+ * `nosniff` that is a file to save rather than a page to render. The *name* a saved file gets is
+ * written where a download is answered (`savedAs`), from the container it was asked through.
  */
 function blobPolicy(path: string): Record<string, string> {
     return path.split("?", 1)[0]!.startsWith("/api/blobs/")
@@ -1322,7 +1323,7 @@ export class LocalOrigin {
             }
             if (bytes) {
                 this.options.log.debug({ path }, "answered a download from the copy's own bytes");
-                this.answerFromStore(plain, response, bytes, { "content-disposition": "attachment" });
+                this.answerFromStore(plain, response, bytes, await this.savedAs(url));
                 return;
             }
         }
@@ -2093,6 +2094,32 @@ export class LocalOrigin {
             return undefined;
         }
         return this.options.session.policy().mode === "nothing" ? undefined : this.options.store;
+    }
+
+    /**
+     * The `content-disposition` the server would have sent for a blob saved through `url`: an
+     * attachment named after the container it was asked through, from this machine's copy of that
+     * container.
+     *
+     * It was a bare `attachment`, on the grounds that the name was not knowledge this side had —
+     * which stopped being true when the copy began holding every container (ADR 0103). A browser
+     * never noticed, because the shell's link carries a `download` attribute with the name in it; an
+     * Android WebView's download listener is handed only the URL and these headers, and saved every
+     * file as `content.bin` (reported 2026-10-06). The blob id is the server's own fallback for a
+     * container with no title, and is this one's for a container the copy does not hold.
+     */
+    private async savedAs(url: URL): Promise<Record<string, string>> {
+        const blobId = /^\/api\/blobs\/([^/]+)\/content$/.exec(url.pathname)?.[1] ?? "download";
+        const containerId = url.searchParams.get("containerId");
+        let title: string | undefined;
+        try {
+            // The model and not the response cache: the shell no longer fetches a container by id,
+            // so the cache holds only the ones this machine made (`store/containers.ts`).
+            title = containerId ? (await this.options.model?.get(containerId))?.title : undefined;
+        } catch (error) {
+            this.options.log.warn({ err: error, containerId }, "the local copy could not name a download");
+        }
+        return { "content-disposition": blobContentDisposition(title, decodeURIComponent(blobId), true) };
     }
 
     private answerFromStore(

@@ -121,3 +121,25 @@ export const blobContentQuerySchema = blobAccessQuerySchema.extend({
         .transform((value) => value === true || value === "true" || value === "1")
         .default(false)
 });
+
+/**
+ * The `content-disposition` of `GET /api/blobs/:id/content`: `attachment` when `?download` asked to
+ * save, `inline` otherwise, named after the container the bytes were asked through.
+ *
+ * Here rather than in the server because there are two answerers. The desktop's and the phone's
+ * local copy answers the same URL from its own bytes (`packages/desktop/src/origin.ts`), and a bare
+ * `attachment` from there is how a `.pptx` saved on Android arrived as `content.bin`: a WebView's
+ * download carries no `download` attribute, so the header is the only place the name can come from.
+ *
+ * `filename` for the old parsers, ASCII with anything awkward replaced, and `filename*` for the real
+ * name in UTF-8 (RFC 6266). Android's `URLUtil.guessFileName` reads neither once both are present —
+ * it wants `filename=` last — which is why the Android app parses this header itself.
+ */
+export function blobContentDisposition(title: string | undefined, fallback: string, download: boolean): string {
+    const filename = title?.trim() || fallback;
+    const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    return (
+        `${download ? "attachment" : "inline"}; filename="${ascii}"; ` +
+        `filename*=UTF-8''${encodeURIComponent(filename)}`
+    );
+}

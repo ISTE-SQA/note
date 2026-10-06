@@ -1242,40 +1242,118 @@ function whenLabel(entry: CalendarEntry): string {
 const importing = ref(false);
 const importInput = ref<HTMLInputElement | null>(null);
 
-/**
- * Reads the chosen `.ics` file into this calendar (ADR 0153). Repeatable: events the calendar already
- * holds are matched by `UID` and updated rather than added twice — see `lib/import.ts`.
- */
+/** The file chosen from the menu's "Import .ics file…". */
 async function importFile(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     // Cleared at once, so choosing the same file again — the updated timetable — fires `change`.
     input.value = "";
-    if (!file) {
+    if (file) {
+        await importFiles([file]);
+    }
+}
+
+/**
+ * Reads `.ics` files into this calendar (ADR 0153), from the menu or from a drop. Repeatable: events
+ * the calendar already holds are matched by `UID` and updated rather than added twice — see
+ * `lib/import.ts`. One at a time, so the second file is matched against what the first one wrote.
+ *
+ * Judged by the contents and not the name: an invitation saved from a mail client is as often
+ * `invite.ics` as `meeting` with no extension at all, and a file called `.ics` that is not one is
+ * refused by name in the toast rather than by a cursor that says no and does not say why.
+ */
+async function importFiles(files: readonly File[]): Promise<void> {
+    if (files.length === 0 || importing.value) {
         return;
     }
     importing.value = true;
+    const refused: string[] = [];
     try {
-        const text = await file.text();
-        if (!looksLikeIcs(text)) {
-            props.ctx.ui.toast("That is not an iCalendar file", {
-                description: "Choose an .ics file exported from a calendar.",
-                kind: "error"
-            });
-            return;
+        for (const file of files) {
+            const text = await file.text();
+            if (!looksLikeIcs(text)) {
+                refused.push(file.name);
+                continue;
+            }
+            const existing = await collectEvents(props.ctx.containers, props.ctx.containerId);
+            const plan = planImport(parseIcs(text), existing);
+            const result = await runImport(
+                props.ctx.containers,
+                props.ctx.containerId,
+                locale,
+                plan,
+                existing,
+                (error) => props.ctx.log.warn("an imported event could not be written", { error: String(error) })
+            );
+            props.ctx.ui.toast(describeImport(result), { kind: result.failed > 0 ? "warning" : "success" });
         }
-        const existing = await collectEvents(props.ctx.containers, props.ctx.containerId);
-        const plan = planImport(parseIcs(text), existing);
-        const result = await runImport(props.ctx.containers, props.ctx.containerId, locale, plan, existing, (error) =>
-            props.ctx.log.warn("an imported event could not be written", { error: String(error) })
-        );
-        props.ctx.ui.toast(describeImport(result), { kind: result.failed > 0 ? "warning" : "success" });
-        await load();
+        if (refused.length > 0) {
+            props.ctx.ui.toast(
+                refused.length === 1 ? "That is not an iCalendar file" : "Those are not iCalendar files",
+                {
+                    description: `${refused.join(", ")} — a calendar takes .ics files exported from a calendar.`,
+                    kind: "error"
+                }
+            );
+        }
+        if (refused.length < files.length) {
+            await load();
+        }
     } catch (error) {
         props.ctx.ui.toast("The file could not be imported", { description: String(error), kind: "error" });
     } finally {
         importing.value = false;
     }
+}
+
+/**
+ * **Dropping an `.ics` on the calendar imports it**, the same as choosing it from the menu.
+ *
+ * Nothing used to listen, so the browser refused the drop with a no-entry cursor while the menu
+ * beside it read the same file perfectly well (reported 2026-10-06). The whole view is the target
+ * rather than a box somebody has to find, because there is only one thing a file dropped on a
+ * calendar can mean. Only a file drag: a container dragged in from the tree is the pane's, which
+ * opens or files it, and the grid's own moves and resizes are pointer events, not drags.
+ *
+ * Not in an embed — that is a block of the document around it, whose own drop takes files — and not
+ * without edit permission, where the import would only fail.
+ */
+const droppingFiles = ref(false);
+
+function takesFiles(event: DragEvent): boolean {
+    return !isEmbed && canEdit.value && [...(event.dataTransfer?.types ?? [])].includes("Files");
+}
+
+function onFileDragOver(event: DragEvent): void {
+    if (!takesFiles(event)) {
+        return;
+    }
+    // `types` says "Files" and nothing about which, so every file is taken here and the ones that
+    // are not calendars are named on drop.
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer!.dropEffect = "copy";
+    droppingFiles.value = true;
+}
+
+/** Crossing onto a child is a `dragleave` too; only leaving the view ends the highlight. */
+function onFileDragLeave(event: DragEvent): void {
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+        droppingFiles.value = false;
+    }
+}
+
+function onFileDrop(event: DragEvent): void {
+    droppingFiles.value = false;
+    if (!takesFiles(event)) {
+        return;
+    }
+    // Both: without `preventDefault` the browser opens the file in place of the application, and the
+    // pane around this view has drop handlers of its own.
+    event.preventDefault();
+    event.stopPropagation();
+    // Read before anything is awaited: the transfer is emptied when this handler returns.
+    void importFiles([...(event.dataTransfer?.files ?? [])]);
 }
 
 function agendaDay(entry: CalendarEntry): string {
@@ -1287,7 +1365,11 @@ function agendaDay(entry: CalendarEntry): string {
     <div
         ref="root"
         class="relative flex flex-col bg-background text-foreground"
-        :class="isEmbed ? 'h-auto' : 'h-full min-h-0'"
+        :class="[isEmbed ? 'h-auto' : 'h-full min-h-0', droppingFiles && 'outline-2 -outline-offset-2 outline-brand']"
+        :data-dropping-files="droppingFiles || undefined"
+        @dragover="onFileDragOver"
+        @dragleave="onFileDragLeave"
+        @drop="onFileDrop"
     >
         <!--
             The bar. Two shapes of the same controls (`compact`): on a wide pane Today, the heading, the

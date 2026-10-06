@@ -6,8 +6,10 @@ errored.tfstate
 # Any state or variables file, not just the two default names: a second workstation applying this
 # stack leaves its own copies beside them (`terraform-<box>.tfstate`), and those were untracked
 # rather than ignored — a state file full of secrets, one `git add .` from being committed.
-*.tfstate
-*.tfstate.*
+# `*.tfstate*` and not `*.tfstate.*`: a backup written beside the state is
+# `terraform.tfstate-<box>.backup`, a dash and not a dot, which the narrower pattern misses —
+# so the file this comment warns about sat untracked-but-visible for weeks (2026-10-06).
+*.tfstate*
 *.tfvars
 !*.tfvars.example
 
@@ -18,6 +20,9 @@ pass.txt
 # The certificate in its other encodings, and a saved plan — which carries every variable value.
 *.p7b
 *.tfplan
+# And the name `-out=` actually gets given: `tfplan.<tag>` puts the word first, so the
+# extension pattern above never matched a single saved plan (2026-10-06).
+tfplan*
 
 # The Firebase service account the server sends pushes with (2026-09-22). A private key.
 fcm-service-account.json

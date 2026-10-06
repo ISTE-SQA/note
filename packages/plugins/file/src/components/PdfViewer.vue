@@ -22,8 +22,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  *
  * - **every page in one scroller**, drawn as it comes near (see `PdfPage`) rather than a page at a
  *   time behind a Next button;
- * - **zoom** with Ctrl+wheel and trackpad pinch as well as the buttons, plus fit-to-width, which is
- *   also what a document opens at;
+ * - **zoom** with Ctrl+wheel, a trackpad pinch and a two-finger pinch on a touch screen as well as the
+ *   buttons, plus fit-to-width, which is also what a document opens at;
  * - **the shell's find panel searches the document**, not the rendered page: this component extracts
  *   every page's text, counts the hits and boxes the current one over the text layer, which the
  *   browser's own find cannot do because only the pages that have been drawn are in the DOM at all.
@@ -224,6 +224,117 @@ function onWheel(event: WheelEvent): void {
     });
 }
 
+/**
+ * **A two-finger pinch on a touch screen.**
+ *
+ * The shell turns the page's own pinch-zoom off — a pinch that scales the whole application is never
+ * what a person on a phone wants — and a touch pinch is not a wheel event the way a trackpad's is, so
+ * on Android a PDF could not be zoomed by hand at all (reported 2026-10-06); only the buttons did it.
+ *
+ * During the gesture the column of pages is **transformed, not re-laid out**: every committed scale
+ * redraws each visible page's canvas, and doing that sixty times a second under a finger is a stutter
+ * where the browser's own pinch is smooth. The transform keeps the point between the fingers under the
+ * fingers, and moving both fingers pans, as every pinch on the phone does. When a finger lifts the
+ * scale is committed once, and the scroller is moved so that the same point of the document is still
+ * where the fingers were — the one place the person was looking.
+ *
+ * One finger is left to the scroller. Within the zoom range the buttons use, so a pinch cannot reach a
+ * scale the toolbar could not get back from.
+ */
+let pinch:
+    | {
+          distance: number;
+          scale: number;
+          /** The point between the fingers when the pinch began, in the column's own coordinates. */
+          at: { x: number; y: number };
+          start: { x: number; y: number };
+          now: { x: number; y: number };
+          factor: number;
+      }
+    | undefined;
+
+function pagesColumn(): HTMLElement | null {
+    return frame.value?.querySelector<HTMLElement>(".note-file-pdf-pages") ?? null;
+}
+
+function fingers(event: TouchEvent): { x: number; y: number; distance: number } | undefined {
+    const [a, b] = [event.touches[0], event.touches[1]];
+    if (!a || !b || event.touches.length !== 2) {
+        return undefined;
+    }
+    return {
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    };
+}
+
+function onTouchStart(event: TouchEvent): void {
+    const pair = fingers(event);
+    const column = pagesColumn();
+    if (!pair || !column || pair.distance < 1) {
+        return;
+    }
+    // The second finger: from here the gesture is the pinch's, and not the scroller's.
+    if (event.cancelable) {
+        event.preventDefault();
+    }
+    const box = column.getBoundingClientRect();
+    pinch = {
+        distance: pair.distance,
+        scale: scale.value,
+        at: { x: pair.x - box.left, y: pair.y - box.top },
+        start: { x: pair.x, y: pair.y },
+        now: { x: pair.x, y: pair.y },
+        factor: 1
+    };
+    column.style.transformOrigin = `${pinch.at.x}px ${pinch.at.y}px`;
+    column.style.willChange = "transform";
+}
+
+function onTouchMove(event: TouchEvent): void {
+    const pair = fingers(event);
+    const column = pagesColumn();
+    if (!pinch || !pair || !column) {
+        return;
+    }
+    if (event.cancelable) {
+        event.preventDefault();
+    }
+    const wanted = pinch.scale * (pair.distance / pinch.distance);
+    const clamped = Math.min(Math.max(wanted, MIN_SCALE), MAX_SCALE);
+    pinch.factor = clamped / pinch.scale;
+    pinch.now = { x: pair.x, y: pair.y };
+    const dx = pinch.now.x - pinch.start.x;
+    const dy = pinch.now.y - pinch.start.y;
+    column.style.transform = `translate(${dx}px, ${dy}px) scale(${pinch.factor})`;
+}
+
+async function onTouchEnd(event: TouchEvent): Promise<void> {
+    if (!pinch || event.touches.length >= 2) {
+        return;
+    }
+    const ended = pinch;
+    pinch = undefined;
+    const column = pagesColumn();
+    if (column) {
+        column.style.transform = "";
+        column.style.transformOrigin = "";
+        column.style.willChange = "";
+    }
+    setScale(ended.scale * ended.factor);
+    await nextTick();
+    const view = scroller.value;
+    const after = pagesColumn()?.getBoundingClientRect();
+    if (!view || !after) {
+        return;
+    }
+    // Where the point that was under the fingers is now, against where the fingers are.
+    const factor = scale.value / ended.scale;
+    view.scrollLeft += after.left + ended.at.x * factor - ended.now.x;
+    view.scrollTop += after.top + ended.at.y * factor - ended.now.y;
+}
+
 // --- where we are, and getting somewhere else ---------------------------------------------------
 
 function pageEl(n: number): HTMLElement | null {
@@ -421,6 +532,19 @@ onMounted(() => {
     if (host && !props.preview) {
         host.addEventListener("wheel", onWheel, { passive: false });
         cleanups.push(() => host.removeEventListener("wheel", onWheel));
+        // Non-passive for the same reason: the pinch's `preventDefault` is what keeps the scroller
+        // from panning under the fingers while the pages are being scaled.
+        const end = (event: TouchEvent): void => void onTouchEnd(event);
+        host.addEventListener("touchstart", onTouchStart, { passive: false });
+        host.addEventListener("touchmove", onTouchMove, { passive: false });
+        host.addEventListener("touchend", end);
+        host.addEventListener("touchcancel", end);
+        cleanups.push(() => {
+            host.removeEventListener("touchstart", onTouchStart);
+            host.removeEventListener("touchmove", onTouchMove);
+            host.removeEventListener("touchend", end);
+            host.removeEventListener("touchcancel", end);
+        });
     }
 
     // A preview is sized by its host, so it refits when the host changes width — and only when the

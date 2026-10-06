@@ -207,6 +207,28 @@ declined.
   querying in a loop. There is no known-good baseline recorded anywhere to compare against — the only
   CPU figures in this file are from the two wedges (1439m, 1229m) — so the first thing that would
   help is writing down what this number is on a server that is behaving.
+- **`scripts/check-in-docker.sh --test` cannot go green, and never could.** About thirty
+  `packages/server/test/*.integration.test.ts` files open a real Postgres (`createUser` is an
+  `insert into "user"`) and the check container runs no data services, so they fail
+  `ECONNREFUSED 127.0.0.1`. 32 files failed, 323 passed. CLAUDE.md §5 described `--test` as "the
+  above, then npm test" with nothing about that, which is worth two eleven-minute runs to anyone who
+  trusts it; it now says so, and says to read such a run by **which** files failed rather than by its
+  exit code. The no-flag gate is the gate.
+- **Two of the 32 were outside the integration suites, and one was a real defect.**
+  `calendar/test/ics.test.ts` asserted `startsAt(...).getHours() === 9` for
+  `DTSTART;TZID=Europe/Berlin:20260820T090000` — which is 07:00Z, so the assertion only held on a
+  host in Berlin and the UTC container got 7. Worse, it was asserting the behaviour **ADR 0029
+  deliberately removed**: the file comment above `parseIcs` says a zoned time used to be read as
+  local and that this was wrong. The implementation is correct; the test encoded the old bug and this
+  workstation's locale. Now asserts the instant (`2026-08-20T07:00:00.000Z`) and passes under UTC,
+  Europe/Berlin, America/Los_Angeles, Asia/Tokyo and Pacific/Kiritimati — UTC+14 to UTC-7.
+- **The other one is a flake, diagnosed and left alone.** `reservePort()` in
+  `packages/desktop/test/harness/peers.ts` binds port 0, reads the number, **closes the socket** and
+  returns it, so between that and `new FakeServer(world.port)` any of the 356 vitest workers can take
+  it — `EADDRINUSE 127.0.0.1:37943`, which also produced the `convergence-random` failure and three
+  unhandled errors. `listen(0)` at the use site is not the fix: the port has to stay the same across
+  `app.relaunch()`, so the harness would need to hold the listener and hand over a bound socket.
+  Recorded rather than redesigned.
 - Three `Succeeded` pods owned by Deployments are left over from the 10-02 rollout
   (`plugin-origin`, `svc-mail`, `svc-mediawiki`, all on `cluster6-5`, all exit 0 within the same
   minute). A pod that reaches a terminal phase is neither counted nor reaped by its ReplicaSet, so it

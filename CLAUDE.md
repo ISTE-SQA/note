@@ -196,6 +196,19 @@ What the container gate does **not** cover, and where those still live: `test:e2
 and `test:offline` need a browser and a running stack, and `deps:audit` verifies a constraint on
 _resolution_ that a `npm ci` from a committed lockfile never exercises. §6 is unchanged for them.
 
+**`--test` cannot go green, and that is the container and not the tree** (2026-10-06). About thirty
+`packages/server/test/*.integration.test.ts` files open a real Postgres — `createUser` is an
+`insert into "user"` — and the check container runs no data services, so they fail
+`ECONNREFUSED 127.0.0.1` every time. `npm test` is therefore a thing to run **against the compose
+stack**, not in the gate; `scripts/check-in-docker.sh` with no flag is the gate, and the three lines
+it prints are the three that mean anything. Read a `--test` run by **which** files failed rather than
+by its exit code: anything outside the integration suites is real, and two such were found the day
+this was written — a `calendar/test/ics.test.ts` case asserting `getHours()` on a zoned instant,
+which passes only on a machine in Berlin, and `reservePort()` in `packages/desktop/test/harness/peers.ts`,
+which binds port 0, **closes**, and returns the number, so one of 356 vitest workers can take it
+before `FakeServer` binds (`EADDRINUSE`, still unfixed — the port has to survive an app relaunch, so
+`listen(0)` at the use site is not the fix).
+
 One thing this rests on: `.gitattributes` makes the working tree LF everywhere. Without it a Windows
 checkout is CRLF on disk, `oxfmt --check` reports every file in the repository as unformatted, and
 git shows a clean tree throughout — a gate failing for a reason nothing in the repository can see.

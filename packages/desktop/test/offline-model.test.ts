@@ -121,6 +121,15 @@ beforeEach(async () => {
             response.end("%PDF-1.7 a paper");
             return;
         }
+        // Saved, as the server answers a save: named after the container in `content-disposition`.
+        if (request.url === `/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`) {
+            response.writeHead(200, {
+                "content-type": "application/pdf",
+                "content-disposition": `attachment; filename="Bread"; filename*=UTF-8''Bread`
+            });
+            response.end("%PDF-1.7 a paper");
+            return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         if (request.url === "/api/health") {
             response.end(JSON.stringify({ status: "ok" }));
@@ -515,6 +524,30 @@ describe("a file the copy holds", () => {
         expect(download.headers.get("content-disposition")).toBe(
             `attachment; filename="Bread"; filename*=UTF-8''Bread`
         );
+    });
+
+    /**
+     * The proxy keeps what it forwards, and the copy keeps no headers: the second save of a file was
+     * answered out of the copy with no name at all, online or not (reported 2026-10-07).
+     */
+    it("names a download it answers out of what it stored from the first one", async () => {
+        expect((await ask(`/api/containers/${parent}/children?limit=200`)).status).toBe(200);
+        const url = `/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`;
+        const named = `attachment; filename="Bread"; filename*=UTF-8''Bread`;
+        const first = await ask(url);
+        expect(first.headers.get("content-disposition")).toBe(named);
+        await first.text();
+        await projection.flush();
+
+        const again = await ask(url);
+        expect(again.headers.get(fromCopyHeader)).toBe("1");
+        expect(again.headers.get("content-disposition")).toBe(named);
+        expect(await again.text()).toContain("%PDF");
+
+        answering = false;
+        const offline = await ask(url);
+        expect(offline.status).toBe(200);
+        expect(offline.headers.get("content-disposition")).toBe(named);
     });
 
     /** A blob this machine has genuinely never been told about is still an honest refusal. */

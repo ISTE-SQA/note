@@ -801,7 +801,13 @@ export class LocalOrigin {
                 // Early, unless this proxy has evidence the server is not there — in which case the
                 // honest word for the same bytes is "offline", and the shell shows it. A blob read is
                 // never the one that *finds out*, since it no longer touches the network.
-                this.answerFromStore(path, response, held, {}, this.failedAt <= this.reachedAt);
+                this.answerFromStore(
+                    path,
+                    response,
+                    held,
+                    await this.downloadName(url),
+                    this.failedAt <= this.reachedAt
+                );
                 return;
             }
         }
@@ -1109,6 +1115,9 @@ export class LocalOrigin {
                 }
             });
             response.writeHead(200, {
+                // A 304 carries no `content-disposition`, and a download replayed without one is
+                // nameless (`downloadName`).
+                ...(await this.downloadName(url)),
                 ...unchanged,
                 "content-type": heldBefore.contentType,
                 etag: revalidate,
@@ -1298,7 +1307,7 @@ export class LocalOrigin {
         }
         if (held) {
             this.options.log.debug({ path }, "answered from the local copy");
-            this.answerFromStore(path, response, held);
+            this.answerFromStore(path, response, held, await this.downloadName(url));
             return;
         }
 
@@ -2120,6 +2129,20 @@ export class LocalOrigin {
             this.options.log.warn({ err: error, containerId }, "the local copy could not name a download");
         }
         return { "content-disposition": blobContentDisposition(title, decodeURIComponent(blobId), true) };
+    }
+
+    /**
+     * The name a download asked for with `&download=1` is saved under, for an answer out of the copy:
+     * nothing for any other request.
+     *
+     * The copy keeps the bytes and the type and not the headers, and the proxy stores what it forwards
+     * — so from the second time a file was saved, its download was answered out of the copy (the
+     * blob shortcut ahead of the network, a 304, or offline) with no `content-disposition`, and an
+     * Android WebView saved it as `content.bin` again (reported 2026-10-07, after `savedAs` had
+     * named only the one download nothing had stored).
+     */
+    private async downloadName(url: URL): Promise<Record<string, string>> {
+        return withoutDownload(url) ? this.savedAs(url) : {};
     }
 
     private answerFromStore(

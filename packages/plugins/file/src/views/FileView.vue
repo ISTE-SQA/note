@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import { ImageMenu } from "@note/ui/image-menu";
 import FileDropZone from "../components/FileDropZone.vue";
-import { formatSize, isImage, isPdf, readFileConfig, type FileConfig } from "../lib/config";
+import { formatSize, isImage, isPdf, officeFormat, readFileConfig, type FileConfig } from "../lib/config";
 import { objectUrlForBlob } from "../lib/image";
 import { attachFile } from "../lib/upload";
 import { offlineFailure, type ContainerContext, type OfflineFailure } from "@note/plugin-api";
@@ -15,6 +15,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch
  * platform's asset proxy resolves like any other asset in `/assets/*`.
  */
 const PdfViewer = defineAsyncComponent(() => import("../components/PdfViewer.vue"));
+/** The same, for the Office viewer's frame and the three bundles behind it (ADR 0225). */
+const OfficeViewer = defineAsyncComponent(() => import("../components/OfficeViewer.vue"));
 
 /**
  * The file container in all three render modes (§5, §7.2).
@@ -56,10 +58,23 @@ const uploading = ref(false);
 const progress = ref<number>();
 const uploadFailure = ref<string>();
 
-const kind = computed<"image" | "pdf" | "other">(() => {
+const kind = computed<"image" | "pdf" | "office" | "other">(() => {
     const type = config.value?.contentType ?? "";
-    return isImage(type) ? "image" : isPdf(type) ? "pdf" : "other";
+    return isImage(type) ? "image" : isPdf(type) ? "pdf" : office.value ? "office" : "other";
 });
+
+/**
+ * The Office format, when the file is one and this is a view that draws it.
+ *
+ * **In a pane of its own only.** An Office preview is a frame with a renderer in it (ADR 0225) and a
+ * page of height to fill, which an embed in a document or a card on a message does not have; those
+ * keep the card with the download, as they always did.
+ */
+const office = computed(() =>
+    props.ctx.mode === "full" && config.value
+        ? officeFormat(config.value.contentType, config.value.filename)
+        : undefined
+);
 
 /**
  * Three answers, not two, and that is the whole of what this component got wrong.
@@ -264,11 +279,15 @@ watch(
     { immediate: true }
 );
 
-/** A PDF needs the bytes rather than a URL, because the renderer parses them. */
+/**
+ * A PDF needs the bytes rather than a URL, because the renderer parses them. An Office file too, and
+ * behind the same gate: opening one is running a document format's interpreter over the bytes, so a
+ * file nobody has vouched for waits to be asked, exactly as a PDF does.
+ */
 watch(
     [previewable, kind, () => config.value?.blobId],
     async ([allowed, currentKind, blobId]) => {
-        if (!allowed || currentKind !== "pdf" || !blobId || bytes.value) {
+        if (!allowed || (currentKind !== "pdf" && currentKind !== "office") || !blobId || bytes.value) {
             return;
         }
         try {
@@ -556,7 +575,21 @@ const action =
                     :preview="ctx.mode !== 'full'"
                     @failed="failure = $event"
                 />
-                <p v-else-if="kind === 'pdf'" class="text-[0.875rem] text-muted-foreground select-none">Loading…</p>
+                <OfficeViewer
+                    v-else-if="kind === 'office' && office && bytes"
+                    :key="config.blobId"
+                    :ctx="ctx"
+                    :bytes="bytes"
+                    :format="office"
+                    :filename="config.filename"
+                    @failed="failure = $event"
+                />
+                <p
+                    v-else-if="kind === 'pdf' || kind === 'office'"
+                    class="text-[0.875rem] text-muted-foreground select-none"
+                >
+                    Loading…
+                </p>
                 <div
                     v-else
                     class="flex flex-col items-start gap-2 rounded-lg border border-border p-5"

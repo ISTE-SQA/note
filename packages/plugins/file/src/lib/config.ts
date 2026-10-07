@@ -79,6 +79,30 @@ export function isPdf(contentType: string): boolean {
     return contentType === "application/pdf" || contentType === "application/x-pdf";
 }
 
+/** The Office formats the sandboxed viewer reads (ADR 0225), by what they are called. */
+export type OfficeFormat = "docx" | "pptx" | "xlsx";
+
+const officeTypes: Record<string, OfficeFormat> = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx"
+};
+
+/**
+ * Which Office format a file is, or `undefined` for none. By its type first and its name second: an
+ * upload is typed by whatever the sender's machine thought, and a mail attachment from a stranger is
+ * as often `application/octet-stream` with a `.docx` on the end. Only a guess about which renderer
+ * to try — the bytes decide, and a file that is not what its name says is a sentence, not a crash.
+ */
+export function officeFormat(contentType: string, filename = ""): OfficeFormat | undefined {
+    const typed = officeTypes[contentType.split(";", 1)[0]!.trim().toLowerCase()];
+    if (typed) {
+        return typed;
+    }
+    const extension = /\.(docx|pptx|xlsx)$/i.exec(filename)?.[1]?.toLowerCase();
+    return extension as OfficeFormat | undefined;
+}
+
 const units = ["B", "kB", "MB", "GB", "TB"];
 
 /** Decimal units, because that is what every file manager and every storage bill uses. */

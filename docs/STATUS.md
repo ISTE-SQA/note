@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-07, later — eight phone fixes from a device report.**
+
+- **Bullet from the keyboard toolbar** left the caret before `- ` on an empty line (`block-format.ts`
+  now maps a caret in the replaced prefix to after the new marker).
+- **A tap low on a page** let the keyboard cover the caret: `keyboard-tools.ts` now scrolls the caret
+  into view 120 ms after the window gets shorter while the editor has focus.
+- **Share sheet** (`IncomingShareDialog`): full height via `BottomSheet`'s new `full` (no peek, no
+  outer `ScrollArea`), the picker as `fill`; files shared into a **directory** go through
+  `addDropped`, so a `.md` becomes a page. Other targets still use their `acceptShare`.
+- **Picker order**: an empty query keeps the tree's order (was recency) and is no longer cut at 60.
+- **Bars at the end**: `MobilePage.roomToHide` refuses when less than the bar's height is left below.
+- **Plugin sheets with the bars hidden** stopped a bar's height short and showed the composer under
+  them: `MobilePage` sets `--page-inset-bottom`, which `ContainerHost` prefers over `--mobile-bar`.
+- **RocketChat**: the long-press sheet lists reactions with names (tap toggles yours); sending on a
+  phone no longer refocuses the new draft (so the keyboard stays down).
+- **"Files…"** at the end of the tree's "New…" menus (row menu only when the row holds files).
+
+Checked in Playwright (Pixel 7 profile, CDP touch, fake `window.note` share bridge,
+`.measure/{rc-longpress,share-sheet,caret-reveal,files-menu}.mjs`). **Not checked on the phone**,
+which matters most for the keyboard reveal: Android's own resize timing is what it depends on.
+
 **2026-10-07 — Office previews in a sandbox (ADR 0225); Android downloads named and offline.**
 
 Word, PowerPoint and Excel files now open in the file view, drawn by `@silurus/ooxml` 0.88.0 inside

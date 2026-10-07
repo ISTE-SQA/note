@@ -15,6 +15,7 @@ import {
     topLevel,
     topLevelPending
 } from "@/state/containers";
+import { isHiddenInTree } from "@/state/container-types";
 import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
 import { shownUpdatedAt, type Container } from "@note/protocol";
 import { ChevronRight, CornerDownLeft, Folder, Loader2, Search } from "@lucide/vue";
@@ -148,8 +149,11 @@ const crumbs = computed<(Crumb | "gap")[]>(() => {
     return all.length <= 4 ? all : [all[0], "gap", ...all.slice(-2)];
 });
 
+/** In the tree's order and without what the tree hides, so a folder reads here as it does in the sidebar. */
 const children = computed<Container[]>(() =>
-    folder.value ? childrenOf(folder.value) : [...topLevel.value, ...sharedRoots.value]
+    (folder.value ? childrenOf(folder.value) : [...topLevel.value, ...sharedRoots.value]).filter(
+        (child) => !isHiddenInTree(child)
+    )
 );
 
 const listPending = computed(() =>
@@ -316,8 +320,9 @@ const candidates = computed<Row[]>(() => {
 });
 
 const scored = computed<Row[]>(() =>
+    // Browsing is the whole folder, as the tree shows it; only a search is cut to its best answers.
     scoreCandidates(candidates.value, query.value)
-        .slice(0, 60)
+        .slice(0, searching.value ? 60 : undefined)
         .map((entry) => ({ ...entry.candidate, ranges: entry.ranges }))
 );
 

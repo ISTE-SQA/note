@@ -73,7 +73,7 @@ describe("ordering candidates", () => {
         expect(ordered[0].ranges).toEqual([]);
     });
 
-    test("an empty query orders by place, then by what changed last", () => {
+    test("an empty query orders by place, then as given — the tree's order", () => {
         const ordered = scoreCandidates(
             [
                 { ...candidate("old", "A", "here"), updatedAt: "2026-01-01T00:00:00.000Z" },
@@ -82,7 +82,7 @@ describe("ordering candidates", () => {
             ],
             ""
         );
-        expect(ordered.map((entry) => entry.candidate.id)).toEqual(["new", "old", "far"]);
+        expect(ordered.map((entry) => entry.candidate.id)).toEqual(["old", "new", "far"]);
     });
 });
 

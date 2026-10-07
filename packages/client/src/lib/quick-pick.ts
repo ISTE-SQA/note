@@ -122,8 +122,9 @@ export interface ScoredCandidate<T extends QuickPickCandidate> {
  *
  * A body match with no title match survives with a low base — the index found the words *somewhere*,
  * which is exactly the thing browsing cannot do — and so lands under every title match and above
- * nothing. An empty query drops the matching question entirely and orders by place, then by recency,
- * which is what makes the picker useful before anybody has typed.
+ * nothing. An empty query drops the matching question entirely and orders by place, then **as given**:
+ * the candidates arrive in the tree's own order, and a list that reshuffled a folder by what changed
+ * last made the same folder read differently in the picker and in the sidebar beside it.
  */
 export function scoreCandidates<T extends QuickPickCandidate>(candidates: T[], query: string): ScoredCandidate<T>[] {
     const needle = query.trim();
@@ -139,7 +140,8 @@ export function scoreCandidates<T extends QuickPickCandidate>(candidates: T[], q
             ranges: match?.ranges ?? []
         });
     }
-    return scored.sort(compare);
+    // `sort` is stable, so equal scores keep the order they came in.
+    return needle === "" ? scored.sort((left, right) => right.score - left.score) : scored.sort(compare);
 }
 
 function compare<T extends QuickPickCandidate>(left: ScoredCandidate<T>, right: ScoredCandidate<T>): number {

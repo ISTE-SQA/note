@@ -27,6 +27,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -374,6 +375,13 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme != "http" && uri.scheme != "https") {
             return
         }
+        // The app's own origin is copied by the app: the download manager waits for a network that a
+        // file from the local copy does not need (`LocalDownload`).
+        if (uri.host == "127.0.0.1") {
+            Toast.makeText(this, getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+            LocalDownload.start(this, url, userAgent, disposition, mime, NodeHost.ready?.secret)
+            return
+        }
         // Not `URLUtil.guessFileName` on its own: it saved every file as `content.bin` (`SavedFile`).
         val name = SavedFile.name(url, disposition, mime)
         val request = DownloadManager.Request(uri)
@@ -382,11 +390,6 @@ class MainActivity : ComponentActivity() {
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-        // The origin wants its launch secret, which the WebView carries as a cookie and the download
-        // manager does not.
-        if (uri.host == "127.0.0.1") {
-            NodeHost.ready?.let { request.addRequestHeader("x-note-desktop", it.secret) }
-        }
         getSystemService(DownloadManager::class.java).enqueue(request)
     }
 

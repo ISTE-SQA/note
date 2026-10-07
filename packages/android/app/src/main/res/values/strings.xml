@@ -9,4 +9,9 @@
     <string name="confirm_server_connect">Connect</string>
     <string name="cancel">Cancel</string>
     <string name="share_label">Note</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="download_started">Downloading…</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_done">Saved %1$s to Downloads</string>
+    <string name="download_failed">The download failed</string>
 </resources>

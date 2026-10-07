@@ -1,6 +1,6 @@
 import { indentLess, indentMore } from "@codemirror/commands";
 import type { Extension } from "@codemirror/state";
-import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
+import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { activeFormats, timestampMarkup } from "@note/editor-model";
 import { caretBlock, insertCodeBlock, insertDivider, toggleLineBlock } from "./block-format.js";
 import { KEYBOARD_TARGET_EVENT, type KeyboardTarget, type KeyboardTool } from "./keyboard-target.js";
@@ -130,14 +130,54 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
     };
 }
 
+/**
+ * How long the page is left to settle after the window last got shorter before the caret is looked
+ * for. The keyboard's own resize is followed a frame later by the shell's (`--mobile-bar`: the bottom
+ * bar gives way to the toolbar), and the caret has to be found against the box that is left after both.
+ */
+const SETTLE_MS = 120;
+
 /** Offers this editor to the phone's keyboard toolbar whenever it takes the focus there. */
 export function keyboardTools(commands: readonly SlashCommand[]): Extension {
     return ViewPlugin.fromClass(
         class {
             private readonly listeners = new Set<() => void>();
             private target: KeyboardTarget | undefined;
+            private height = typeof window === "undefined" ? 0 : window.innerHeight;
+            private timer: ReturnType<typeof setTimeout> | undefined;
 
-            constructor(private readonly view: EditorView) {}
+            /**
+             * **The caret stays above the keyboard.** A tap puts the caret where the finger was and
+             * the keyboard then comes up over the lower part of the screen: the window gets shorter
+             * (`resizes-content`), and whatever was tapped there is now under it. CodeMirror does not
+             * follow — a pointer selection asks for no scroll, and a resize only re-measures — and the
+             * browser's own "scroll the focused field into view" sees `.cm-content`, which is the whole
+             * document tall here (`note-outer-scroll`), so it finds the field already in view. So the
+             * editor asks for the caret itself, once the window and the shell have stopped moving.
+             */
+            private readonly onResize = (): void => {
+                const height = window.innerHeight;
+                const shorter = height < this.height;
+                this.height = height;
+                if (!shorter || !this.view.hasFocus || !phoneShell()) {
+                    return;
+                }
+                clearTimeout(this.timer);
+                this.timer = setTimeout(() => {
+                    if (this.view.hasFocus && this.view.dom.isConnected) {
+                        this.view.dispatch({
+                            effects: EditorView.scrollIntoView(this.view.state.selection.main.head, {
+                                y: "nearest",
+                                yMargin: 24
+                            })
+                        });
+                    }
+                }, SETTLE_MS);
+            };
+
+            constructor(private readonly view: EditorView) {
+                window.addEventListener("resize", this.onResize);
+            }
 
             update(update: ViewUpdate): void {
                 if (update.focusChanged && this.view.hasFocus && phoneShell()) {
@@ -157,6 +197,8 @@ export function keyboardTools(commands: readonly SlashCommand[]): Extension {
 
             destroy(): void {
                 this.listeners.clear();
+                clearTimeout(this.timer);
+                window.removeEventListener("resize", this.onResize);
             }
         }
     );

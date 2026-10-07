@@ -1,4 +1,4 @@
-import type { ChangeSpec, EditorState, TransactionSpec } from "@codemirror/state";
+import { ChangeSet, EditorSelection, type ChangeSpec, type EditorState, type TransactionSpec } from "@codemirror/state";
 
 /**
  * What a line *is* — a heading, a list item, a quote — set from a button rather than by typing its
@@ -69,14 +69,26 @@ export function toggleLineBlock(state: EditorState, block: LineBlock): Transacti
         lines.push(state.doc.line(number));
     }
     const off = lines.every((line) => lineBlockOf(line.text) === block);
-    const changes: ChangeSpec[] = lines.map((line, index) => {
+    const edits = lines.map((line, index) => {
         const [, indent = "", marker = ""] = MARKER.exec(line.text)!;
         const heading = block === "h1" || block === "h2" || block === "h3";
         const keep = heading ? "" : indent;
         const insert = off ? indent : keep + markerFor(block, index);
         return { from: line.from, to: line.from + indent.length + marker.length, insert };
     });
-    return { changes, userEvent: "input.format.block", scrollIntoView: true };
+    const set = ChangeSet.of(edits satisfies ChangeSpec[], state.doc.length, state.lineBreak);
+    // A caret in what is replaced — the start of a line, which on an empty line is the only place it
+    // can be, or inside the old marker — goes after the new marker. Left to the transaction it was
+    // mapped backwards, stayed in front of the new `- `, and the next letter typed landed before the dash.
+    const map = (pos: number): number => {
+        const edit = edits.find((candidate) => pos >= candidate.from && pos <= candidate.to);
+        return edit ? set.mapPos(edit.from, -1) + edit.insert.length : set.mapPos(pos, 1);
+    };
+    const selection = EditorSelection.create(
+        state.selection.ranges.map((range) => EditorSelection.range(map(range.anchor), map(range.head))),
+        state.selection.mainIndex
+    );
+    return { changes: set, selection, userEvent: "input.format.block", scrollIntoView: true };
 }
 
 /**

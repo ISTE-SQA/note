@@ -35,6 +35,14 @@ describe("toggleLineBlock", () => {
     it("keeps the caret on the same character", () => {
         expect(run("buy milk", 4, 4, (s) => toggleLineBlock(s, "bullet")).head).toBe(6);
     });
+
+    it("puts a caret at the start of the line after the new marker", () => {
+        expect(run("", 0, 0, (s) => toggleLineBlock(s, "bullet"))).toEqual({ doc: "- ", head: 2 });
+        expect(run("a\n", 2, 2, (s) => toggleLineBlock(s, "task"))).toEqual({ doc: "a\n- [ ] ", head: 8 });
+        expect(run("buy milk", 0, 0, (s) => toggleLineBlock(s, "h2")).head).toBe(3);
+        expect(run("- buy", 0, 0, (s) => toggleLineBlock(s, "task")).head).toBe(6);
+        expect(run("- buy", 1, 1, (s) => toggleLineBlock(s, "bullet"))).toEqual({ doc: "buy", head: 0 });
+    });
 });
 
 describe("lineBlockOf", () => {

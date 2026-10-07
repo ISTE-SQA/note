@@ -61,6 +61,15 @@ defineProps<{
     title: string;
     description?: string;
     showTitle?: boolean;
+    /**
+     * A screen's worth of choosing rather than a menu's: as tall as the screen allows, open at that
+     * height rather than at its peek, and **without the body's `ScrollArea`** — the slot is a flex
+     * column the content fills and scrolls itself. For a list that is the whole point of the sheet, a
+     * picker the size of the sidebar's tree; with a scroller of the sheet's around one of its own, the
+     * list was capped at a menu's height inside a sheet with empty space below it, and a finger could
+     * land in either of the two scrollers.
+     */
+    full?: boolean;
     class?: HTMLAttributes["class"];
 }>();
 
@@ -75,6 +84,7 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
             />
             <DialogContent
                 data-slot="bottom-sheet"
+                :data-sheet-full="full || undefined"
                 @pointer-down-outside="noClickThrough"
                 :class="
                     cn(
@@ -96,7 +106,13 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
                     {{ title }}
                 </DialogTitle>
                 <DialogDescription v-if="description" class="sr-only">{{ description }}</DialogDescription>
-                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[var(--note-sheet-body)]">
+                <div v-if="full" class="flex min-h-0 flex-1 flex-col">
+                    <slot />
+                </div>
+                <ScrollArea
+                    v-else
+                    class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[var(--note-sheet-body)]"
+                >
                     <slot />
                 </ScrollArea>
             </DialogContent>

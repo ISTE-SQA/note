@@ -3,6 +3,7 @@ import {
     ContextMenu,
     ContextMenuContent,
     ContextMenuItem,
+    ContextMenuSeparator,
     ContextMenuSub,
     ContextMenuSubContent,
     ContextMenuSubTrigger,
@@ -25,7 +26,7 @@ import {
     topLevel,
     topLevelPending
 } from "@/state/containers";
-import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
+import { ClipboardPaste, Link2, Plus, Upload } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref, useTemplateRef } from "vue";
 import { flattenTree, rowBody, type FlatRow } from "./flatten";
@@ -48,7 +49,7 @@ import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, typeIcon } from "./icons";
 import { activeDrag, dragPayload, dropIndicator, endDrag, isContainerDrag } from "@/state/drag";
-import { addDropped, carriesExternalFiles, fileDropTarget, readDrop } from "./uploads";
+import { addDropped, carriesExternalFiles, chooseFilesInto, fileDropTarget, readDrop } from "./uploads";
 import { clearMarks, markedCount } from "./selection";
 
 /**
@@ -532,6 +533,15 @@ async function onDrop(event: DragEvent): Promise<void> {
                                         >
                                             Nothing can be added here
                                         </div>
+                                        <!-- A drop's other door, for a phone, which has no drag (`chooseFilesInto`). -->
+                                        <ContextMenuSeparator />
+                                        <ContextMenuItem
+                                            data-testid="tree-menu-files"
+                                            @select="homeContainer && chooseFilesInto(homeContainer.id)"
+                                        >
+                                            <Upload class="size-4 text-muted-foreground" />
+                                            Files…
+                                        </ContextMenuItem>
                                     </ScrollArea>
                                 </ContextMenuSubContent>
                             </ContextMenuSub>

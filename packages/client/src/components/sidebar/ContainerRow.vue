@@ -82,6 +82,7 @@ import {
     Star,
     StarOff,
     Trash2,
+    Upload,
     UserRound
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
@@ -108,7 +109,7 @@ import {
     leftElement,
     springLoaded
 } from "@/state/drag";
-import { addDropped, carriesExternalFiles, fileDropTarget, fileTargetFor, readDrop } from "./uploads";
+import { addDropped, carriesExternalFiles, chooseFilesInto, fileDropTarget, fileTargetFor, readDrop } from "./uploads";
 import { GUIDE_OFFSET, INDENT, ROW_GAP, rowBody, rowHeight } from "./flatten";
 import { compact } from "@/state/compact";
 import {
@@ -225,6 +226,9 @@ const expandable = computed(() => isExpandable(subject.value));
  */
 const isSelected = computed(() => selectedContainerId.value === props.container.id || isMarked(props.container.id));
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
+
+/** Whether files chosen from this row's "New…" would land in it rather than beside it. */
+const takesFilesHere = computed(() => fileTargetFor(props.container) === props.container.id);
 /** Which glyph this row shows — {@link containerIcon}, for the container the row stands for. */
 const icon = computed(() => containerIcon(subject.value));
 
@@ -1723,6 +1727,20 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                                 <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
                                     Nothing can be added here
                                 </div>
+                                <!--
+                            A drop's other door, for a phone, which has no drag (`chooseFilesInto`). Only
+                            where the files would land in this row: "New…" is about what goes inside it.
+                        -->
+                                <template v-if="takesFilesHere">
+                                    <ContextMenuSeparator />
+                                    <ContextMenuItem
+                                        data-testid="row-menu-files"
+                                        @select="chooseFilesInto(container.id)"
+                                    >
+                                        <Upload class="size-4 text-muted-foreground" />
+                                        Files…
+                                    </ContextMenuItem>
+                                </template>
                             </ScrollArea>
                         </ContextMenuSubContent>
                     </ContextMenuSub>

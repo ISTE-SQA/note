@@ -8,6 +8,8 @@ import {
     watchIncomingShares,
     type IncomingShare
 } from "@/lib/native-share";
+import { addDropped } from "@/components/sidebar/uploads";
+import { ensureContainer } from "@/state/containers";
 import { placeShare, shareTargetTypes } from "@/state/plugins";
 import { BottomSheet } from "@note/ui/sheet";
 import { FileIcon, LoaderCircle } from "@lucide/vue";
@@ -20,7 +22,8 @@ import { toast } from "vue-sonner";
  * The app hands the shell what was shared (`lib/native-share.ts`); this shows it and asks one
  * question, *where*, with the picker the rest of the shell uses to choose a container — narrowed to
  * the types that declare they take a share (the manifest's `share`) and loaded an `acceptShare` to do
- * it. What happens then is the chosen type's business: a page adds it at the end, a folder saves
+ * it. Files shared into a folder become what they are, exactly as a drop on the tree makes them.
+ * Everything else is the chosen type's business: a page adds it at the end, a folder saves
  * the files and makes a page of the text, a room and a mail account start a **draft** — nothing here sends anything. The result opens, so the person sees
  * where it went and can carry on there.
  *
@@ -84,11 +87,31 @@ async function place(containerId: string): Promise<void> {
     placing.value = true;
     try {
         const files = await sharedFiles(share);
-        const result = await placeShare(containerId, { text: sharedText(share), subject: share.subject, files });
+        const text = sharedText(share);
+        let open: string | undefined;
+        if (files.length > 0 && (await ensureContainer(containerId)).type === "directory") {
+            // Into a folder, files go the way a drop on the tree takes them (`addDropped`): a `.md`
+            // becomes a page, an `.excalidraw` a drawing, the rest files. The folder's own
+            // `acceptShare` only knows how to store a file, so it gets the text alone, if any.
+            const added = await addDropped(
+                containerId,
+                files.map((file) => ({ kind: "file", file }))
+            );
+            if (added.made.length === 0) {
+                // Nothing went in, and `addDropped` has said why; the share stays, to try elsewhere.
+                return;
+            }
+            open = added.made.length === 1 ? added.made[0] : containerId;
+            if (text.trim()) {
+                open = (await placeShare(containerId, { text, subject: share.subject, files: [] })).open ?? open;
+            }
+        } else {
+            open = (await placeShare(containerId, { text, subject: share.subject, files })).open;
+        }
         done(share);
         toast.success(files.length > 1 ? `Saved ${files.length} files` : "Saved");
-        if (result.open) {
-            await openContainer(result.open);
+        if (open) {
+            await openContainer(open);
         }
     } catch (error) {
         toast.error("Could not save what was shared", {
@@ -109,8 +132,8 @@ onBeforeUnmount(() => stop?.());
 </script>
 
 <template>
-    <BottomSheet v-model:open="open" title="Save to Note" show-title class="h-[85vh]">
-        <div v-if="current" class="flex h-full min-h-0 flex-col gap-3 px-4 pb-3" data-testid="incoming-share">
+    <BottomSheet v-model:open="open" title="Save to Note" show-title full>
+        <div v-if="current" class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-3" data-testid="incoming-share">
             <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
                 <p v-if="preview" class="line-clamp-4 whitespace-pre-wrap break-words">{{ preview }}</p>
                 <ul v-if="current.files.length > 0" class="flex flex-col gap-1">
@@ -140,8 +163,7 @@ onBeforeUnmount(() => stop?.());
                 </div>
                 <ContainerQuickPick
                     v-else
-                    class="min-h-0 flex-1"
-                    variant="inline"
+                    variant="fill"
                     :types="targetTypes"
                     placeholder="Where should it go?"
                     @pick="place"

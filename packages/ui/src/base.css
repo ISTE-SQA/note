@@ -941,6 +941,13 @@
     translate: 0 max(0px, calc(100% - 70vh));
 }
 
+/* A `full` sheet is a screen to choose from: its height is fixed, its content scrolls itself, no peek. */
+
+[data-slot="bottom-sheet"][data-sheet-full] {
+    height: calc(100dvh - var(--sheet-inset-bottom, 0px) - 2.5rem);
+    translate: none;
+}
+
 /*
  * The menus' peek, on the same terms — **except on a panel with a submenu open in it.** A translate (or
  * a transform) makes an element the box its `position: fixed` descendants are placed in, and reka

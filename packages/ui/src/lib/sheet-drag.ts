@@ -105,7 +105,10 @@ export function installSheetDrag(root: Document = document): () => void {
         const touch = event.touches[0]!;
         const height = sheet.getBoundingClientRect().height;
         const view = sheet.ownerDocument.defaultView;
-        const peek = Math.max(0, height - (view?.innerHeight ?? height) * PEEK);
+        // A `full` sheet opens at its full height (`base.css`), so it has no peek to come to rest at.
+        const peek = sheet.hasAttribute("data-sheet-full")
+            ? 0
+            : Math.max(0, height - (view?.innerHeight ?? height) * PEEK);
         drag = {
             sheet,
             scroller,

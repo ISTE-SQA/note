@@ -197,16 +197,49 @@ export function importerFor(
 }
 
 /**
+ * The same as a drop, from the system's file chooser: what a phone has instead of a drag (the "New…"
+ * menu's "Files…"). Must run inside the tap that asked for it — a chooser opened from anywhere else is
+ * refused by the browser without a word, so this is called from the menu item's `select` directly.
+ */
+export function chooseFilesInto(parentId: string): void {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.addEventListener(
+        "change",
+        () => {
+            const files = [...(input.files ?? [])];
+            if (files.length > 0) {
+                void addDropped(
+                    parentId,
+                    files.map((file) => ({ kind: "file", file }))
+                );
+            }
+        },
+        { once: true }
+    );
+    input.click();
+}
+
+/** What {@link addDropped} made. */
+export interface Added {
+    /** What was made at the top of the drop, in order. */
+    made: string[];
+    /** How many files could not be added; each was already reported. */
+    failed: number;
+}
+
+/**
  * Makes containers for everything dropped, into `parentId`, as one step on the undo stack.
  *
  * Sequential rather than parallel: an upload is a digest, a PUT and a server-side read of the object,
  * and ten of those at once would compete for the same bandwidth and finish no sooner — and one at a
  * time is what keeps a dropped folder in the order it was listed in.
  */
-export async function addDropped(parentId: string, dropped: readonly Dropped[]): Promise<void> {
+export async function addDropped(parentId: string, dropped: readonly Dropped[]): Promise<Added> {
     const total = countFiles(dropped);
     if (dropped.length === 0) {
-        return;
+        return { made: [], failed: 0 };
     }
     if (
         total > askAbove &&
@@ -215,7 +248,7 @@ export async function addDropped(parentId: string, dropped: readonly Dropped[]):
             confirmLabel: `Add ${total} files`
         }))
     ) {
-        return;
+        return { made: [], failed: 0 };
     }
 
     const label = dropped.length === 1 ? nameOf(dropped[0]!) : `${dropped.length} items`;
@@ -234,7 +267,7 @@ export async function addDropped(parentId: string, dropped: readonly Dropped[]):
     } catch (error) {
         toast.dismiss(progress);
         toast.error(`Could not add ${label}`, { description: String(error) });
-        return;
+        return { made: [], failed: total };
     }
 
     const made: { id: string; title: string }[] = [];
@@ -333,7 +366,7 @@ export async function addDropped(parentId: string, dropped: readonly Dropped[]):
         });
     }
     if (made.length === 0) {
-        return;
+        return { made: [], failed: failed.length };
     }
 
     await recordAdded(dropped.length === 1 ? `Added “${label}”` : `Added ${label}`, made);
@@ -349,6 +382,7 @@ export async function addDropped(parentId: string, dropped: readonly Dropped[]):
     if (lastMade) {
         select(lastMade);
     }
+    return { made: made.map((entry) => entry.id), failed: failed.length };
 }
 
 /**

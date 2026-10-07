@@ -148,6 +148,39 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-07 — cluster6 on `v1.0.31`, desktop 1.0.28 and Android 1.0.8. Both native halves, because ADR 0225 spans them.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-31` jobs Complete, nothing unready,
+  health `ok`, no `level: 50` lines. Image probed first and it passed with the corrected module
+  list.
+- **The server-side half of ADR 0225 verified by asking for it, not by the apply exiting**:
+  `/sandbox/frame.html` answers 200, nginx sends `frame-ancestors 'self'` for `/sandbox/` and
+  `'none'` for `/`, and the shell's `<meta>` CSP now reads `frame-src 'self'` where it read `'none'`.
+  The shell's main chunk hash is unchanged again (`index-BfBdqSeP`) and that is still correct — the
+  sandbox is a separate entry and a `<meta>` is not in the bundle. A hash is evidence about one
+  chunk, which is the second release running where it would have been the wrong thing to check.
+- **Windows was rebuilt, against the first guess that it would not need to be.**
+  `packages/desktop/src/shell-source.ts` gained
+  `wanted.startsWith("/sandbox/") ? "frame-ancestors 'self'" : "frame-ancestors 'none'"`, and that
+  is the _installed app's own_ local server. Shipping only the shell would have left every installed
+  desktop app framing the sandbox against a server still answering `'none'` — the Office preview
+  silently not working, which is precisely the half-delivered shape §5 warns about. `nativeContract`
+  stays 5, so no three-file bump. Android needed it too, plus its own new `LocalDownload.kt`.
+- Both published and checked by hash against the bytes on disk, by a download through
+  `https://note.example.org` (102,290,842 bytes, hash equal), and for Windows by
+  `latest.yml` naming 1.0.28 with the matching sha512. Signer cert `3fd7b2b1…`, unchanged, so
+  installed copies upgrade in place. Token revoked; zero live tokens afterwards.
+- **The 10-06 wedge did not recur, and the growth reading below was wrong.** Nineteen hours on, the
+  same pod was at 856Mi with CPU at **7m** — about 4.5Mi an _hour_ since, not the 12Mi a _minute_
+  extrapolated at the time, and idle rather than looping. That climb was a burst of reconnection
+  work and the ~950m was load. The fragility stands (nothing recovers a wedge automatically); the
+  leak does not exist.
+- `--test` re-run after the ics fix: **30 failed, 325 passed**, down from 32/323, and no ics failure.
+  Of the 30, 28 are the integration suites wanting Postgres and the other two —
+  `desktop/test/system-ca.test.ts` and `tls-verify.test.ts` — fail `spawnSync openssl ENOENT`,
+  because the check container has no openssl. All environmental. `convergence-random` passed this
+  time, which is what a port race does.
+
 **2026-10-06 — cluster6 on `v1.0.30`, Android 1.0.7. No Windows build.**
 
 - Twelve images by digest, thirteen Deployments rolled out, the five `*-v1-0-30` jobs Complete,

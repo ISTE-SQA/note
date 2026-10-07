@@ -170,6 +170,26 @@ describe("the shell source", () => {
     });
 
     /**
+     * `frame-ancestors 'none'` on everything, except the one page the shell frames (ADR 0225). Sent
+     * on the sandbox too, it is a frame that never loads and an Office file that never draws.
+     */
+    it("lets the sandbox, and only the sandbox, be framed by its own origin", async () => {
+        mkdirSync(join(dir, "bundled", "sandbox"), { recursive: true });
+        writeFileSync(join(dir, "bundled", "sandbox", "frame.html"), "<!doctype html><title>Sandbox</title>");
+        const shell = source();
+        await shell.refresh();
+
+        const sandbox = capture();
+        await shell.serve("/sandbox/frame.html", sandbox.response);
+        expect(sandbox.body()).toContain("Sandbox");
+        expect(sandbox.headers()["content-security-policy"]).toBe("frame-ancestors 'self';");
+
+        const page = capture();
+        await shell.serve("/", page.response);
+        expect(page.headers()["content-security-policy"]).toBe("frame-ancestors 'none';");
+    });
+
+    /**
      * The failure this exists to prevent: a server upgraded to a shell that uses a bridge method this
      * installer does not have would otherwise be a window that fails at load, on every machine that
      * had not been reinstalled, with no way to recover from inside itself.

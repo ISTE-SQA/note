@@ -45,6 +45,15 @@ import type { Plugin } from "vite";
  *   else — in particular it does not re-enable `eval` or `new Function` for JavaScript, which is the
  *   whole reason this token exists separately.
  *
+ * - **`frame-src 'self'`** — the sandbox (ADR 0225): `public/sandbox/frame.html`, the page a plugin
+ *   runs code over untrusted bytes in (an Office document's renderer), framed with
+ *   `sandbox="allow-scripts"` and carrying a stricter policy of its own. It has to be a page of its own
+ *   rather than a `srcdoc`, because a `srcdoc` frame inherits *this* policy, and what runs in there
+ *   needs a `blob:` worker this page deliberately refuses. `'self'` admits nothing a plugin could not
+ *   already reach — plugin code runs on this origin — and the platform's own answers are not pages: the
+ *   asset proxy will not serve HTML, and a blob carries `sandbox; default-src 'none'`. A mail's frame is
+ *   a `srcdoc`, which `frame-src` never governed.
+ *
  * There is deliberately **no** `'unsafe-eval'`, and there never will be: it would hand every plugin in
  * the page a string-to-code path, which is precisely what D4's isolation claim rests on not existing.
  */
@@ -64,7 +73,7 @@ function policy({ connect = [], frameAncestors }: PolicyOptions): string {
         `connect-src ${["'self'", ...connect].join(" ")}`,
         "img-src 'self' data: blob:",
         "font-src 'self' data:",
-        "frame-src 'none'",
+        "frame-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'self'"
@@ -102,7 +111,9 @@ export function contentSecurityPolicy(): Plugin {
             server.middlewares.use((request, response, next) => {
                 // Documents only. Setting it on module responses would be harmless but misleading:
                 // a policy applies to the document that loaded the resource, never to the resource.
-                if ((request.headers.accept ?? "").includes("text/html")) {
+                // Not the sandbox, whose own policy is the point of it (ADR 0225): this one as a
+                // header would be enforced beside it and refuse the worker it exists to allow.
+                if ((request.headers.accept ?? "").includes("text/html") && !request.url?.startsWith("/sandbox/")) {
                     response.setHeader("Content-Security-Policy", header);
                 }
                 next();

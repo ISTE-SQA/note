@@ -83,6 +83,7 @@ Nothing outstanding.
 | [0184](0184-a-mirrored-thing-keeps-its-own-dates.md)                             | A mirrored thing keeps its own dates                                                         |
 | [0223](0223-a-container-can-be-created-with-its-document.md)                     | A container can be created with its document, and creates under one root are placed together |
 | [0224](0224-a-folders-filter-matches-what-the-type-declares-through-an-index.md) | A folder's filter matches what the type declares, through one index the platform keeps       |
+| [0225](0225-office-files-are-drawn-in-a-sandbox-the-shell-serves.md)             | Office files are drawn in a sandbox the shell serves                                         |
 
 ### The shell
 

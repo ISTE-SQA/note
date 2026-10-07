@@ -424,8 +424,11 @@ export class ShellSource {
             "content-type": found.type,
             // The shell's own CSP is a `<meta>` the build injects (`packages/client/csp.ts`). What a
             // meta policy cannot carry is `frame-ancestors`, which is why it is a header here — the
-            // same division of labour the production nginx image has.
-            "content-security-policy": "frame-ancestors 'none';",
+            // same division of labour the production nginx image has. The sandbox (ADR 0225) is the
+            // one page the shell frames, so it alone may be framed by its own origin.
+            "content-security-policy": wanted.startsWith("/sandbox/")
+                ? "frame-ancestors 'self';"
+                : "frame-ancestors 'none';",
             "x-content-type-options": "nosniff",
             "cache-control": contentHashed(wanted) ? "public, max-age=31536000, immutable" : "no-store"
         });

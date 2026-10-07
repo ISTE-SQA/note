@@ -1,0 +1,35 @@
+<!doctype html>
+<!--
+    The sandbox (ADR 0225): a page a plugin can run untrusted-input code in, cut off from the shell.
+
+    The frame that loads this is `sandbox="allow-scripts"` and nothing else, so this document's origin
+    is opaque: no cookie, no storage, no reach into the shell's DOM, and every request it makes to the
+    shell's origin is cross-origin. The policy below is the second wall, and it is this document's own
+    rather than the shell's — a `srcdoc` frame would inherit the shell's policy, which is exactly what
+    the code run here cannot live with (`worker-src blob:`, and a network of nothing).
+
+    `connect-src` names no host at all: what is shown here arrives over `postMessage`, and nothing
+    in here can fetch anything from anywhere, the shell's own API included.
+-->
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; media-src blob:; font-src blob: data:; connect-src blob: data:; base-uri 'none'; form-action 'none'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="referrer" content="no-referrer" />
+        <title>Sandbox</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                overflow: hidden;
+            }
+        </style>
+        <script src="/sandbox/frame.js"></script>
+    </head>
+    <body></body>
+</html>

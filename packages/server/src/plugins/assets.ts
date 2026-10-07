@@ -113,6 +113,11 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
             // parser: sniffing would let a mislabelled file become something else entirely.
             reply.header("content-type", resource.contentType);
             reply.header("x-content-type-options", "nosniff");
+            // Over helmet's `same-site`, for this route only: the sandbox (ADR 0225) loads a plugin's
+            // bundle from an opaque origin, which is same-site with nothing, so over HTTPS Chromium
+            // refused the script (`ERR_BLOCKED_BY_RESPONSE.NotSameSite`; plain-HTTP dev let it by).
+            // It gives away nothing — the route is public by design, see the file comment.
+            reply.header("cross-origin-resource-policy", "cross-origin");
             reply.header("cache-control", isContentHashed(path) ? immutable : "no-cache");
             return reply.send(Buffer.from(resource.body));
         }

@@ -578,6 +578,13 @@ describe("the asset proxy", () => {
         expect(response.headers["content-type"]).toBe("application/javascript");
         expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
         expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        // The sandbox (ADR 0225) loads bundles from an opaque origin, which helmet's `same-site` refuses.
+        expect(response.headers["cross-origin-resource-policy"]).toBe("cross-origin");
+    });
+
+    it("keeps `same-site` on everything that is not a plugin asset", async () => {
+        const response = await app.server.inject({ method: "GET", url: "/api/plugins/runtime" });
+        expect(response.headers["cross-origin-resource-policy"]).toBe("same-site");
     });
 
     it("needs no credentials at all — an ESM import cannot carry any", async () => {

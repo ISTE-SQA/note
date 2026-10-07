@@ -22,7 +22,8 @@ import {
     readRoom,
     sameDay,
     speakerName,
-    type MessageInfo
+    type MessageInfo,
+    type SheetReactions
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import {
@@ -2617,7 +2618,7 @@ function openMessageMenu(
         above?: number;
         onClose?: () => void;
         touch?: boolean;
-        reactions?: { mine: string[]; pick: (shortcode: string) => void };
+        reactions?: SheetReactions;
     },
     where: "room" | "thread"
 ): void {
@@ -2684,7 +2685,7 @@ const sheet = ref<
     | {
           items: MenuItem[];
           title: string;
-          reactions?: { mine: string[]; pick: (shortcode: string) => void };
+          reactions?: SheetReactions;
           onClose?: () => void;
       }
     | undefined

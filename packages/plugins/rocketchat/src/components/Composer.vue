@@ -33,7 +33,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * **Nothing exists until somebody engages.** A room that is opened and read gains no container: the
  * box below is inert until it is clicked or tabbed into, and the draft is made then. An empty one is
  * removed again when the room is closed. After a message goes, a fresh draft is made straight away and
- * focused, so Enter-then-keep-typing is what it always was.
+ * focused, so Enter-then-keep-typing is what it always was — except on a phone, where focusing it
+ * raised the keyboard again the moment the send had put it away; there the fresh draft waits for a tap.
  *
  * **One box, several drafts.** A room can hold more than one unsent message and always could — two
  * windows, a person and the agent, a second thing to say before the first is finished — and this box
@@ -702,7 +703,12 @@ async function lookAtAppeared(): Promise<void> {
 }
 
 /** Clicking the inert box: the container is made, and the caret goes into the editor that replaces it. */
-async function begin(): Promise<void> {
+function begin(): Promise<void> {
+    return start(true);
+}
+
+/** `focus: false` makes the draft without taking the focus — after a send on a phone (see `send`). */
+async function start(focus: boolean): Promise<void> {
     if (draft.value || starting.value || props.ctx.permission.value === "view") {
         return;
     }
@@ -714,7 +720,9 @@ async function begin(): Promise<void> {
         // triggers a moment later agrees with this or corrects it.
         drafts.value = [...drafts.value, created];
         await attach(created);
-        await landCaret();
+        if (focus || typedAhead) {
+            await landCaret();
+        }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -1015,7 +1023,14 @@ async function send(typed?: string): Promise<void> {
         { roomId: props.roomId, threadId: props.threadId ?? "", siteUrl: props.siteUrl, policy: policy.value },
         entry
     );
-    await begin();
+    // On a phone the keyboard went down with the editor that was sent, and focusing the new draft
+    // brought it straight back up over the conversation the message just landed in. Sent is done;
+    // the next message starts with a tap on the box, as it does in every phone's chat app.
+    await start(!phoneShell());
+}
+
+function phoneShell(): boolean {
+    return document.documentElement.hasAttribute("data-phone");
 }
 
 /**

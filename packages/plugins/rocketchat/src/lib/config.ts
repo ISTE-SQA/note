@@ -8,6 +8,15 @@ export interface Reaction {
     usernames: string[];
 }
 
+/** Reacting from a phone's long-press sheet, which is also where a phone reads who reacted. */
+export interface SheetReactions {
+    /** The emoji this account has already left. */
+    mine: string[];
+    pick: (shortcode: string) => void;
+    /** What is on the message now, with the names of who left each. */
+    present: { emoji: string; mine: boolean; names: string[] }[];
+}
+
 export interface MessageInfo {
     messageId: string;
     at: string;

@@ -9,7 +9,7 @@ import { avatarColours, initialsOf } from "../lib/avatar";
 import { faceBackground, pictureLoaded } from "../lib/face";
 import { startChatDrag } from "../lib/drag";
 import { rememberReaction } from "../lib/frequent";
-import { fullLabel, speakerName, timeLabel, type MessageInfo } from "../lib/config";
+import { fullLabel, speakerName, timeLabel, type MessageInfo, type SheetReactions } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CircleAlert, Clock, Loader2 } from "@lucide/vue";
@@ -103,7 +103,7 @@ const emit = defineEmits<{
              * because everything reacting needs is here — what this account has already left, the
              * in-flight guard, and the RPC — and none of it is the sheet's business.
              */
-            reactions?: { mine: string[]; pick: (shortcode: string) => void };
+            reactions?: SheetReactions;
         }
     ];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
@@ -253,7 +253,7 @@ function onPointerDown(event: PointerEvent): void {
             y,
             touch: true,
             onClose: endPress,
-            reactions: { mine: reacted.value, pick }
+            reactions: sheetReactions()
         });
     }, LONG_PRESS_MS);
 }
@@ -301,11 +301,27 @@ function onContextMenu(event: MouseEvent): void {
             y: event.clientY,
             touch: true,
             onClose: endPress,
-            reactions: { mine: reacted.value, pick }
+            reactions: sheetReactions()
         });
         return;
     }
     emit("menu", menuAtPointer(event));
+}
+
+/**
+ * What the sheet needs to react — and to say **who already did**, which a desktop reads off the chip's
+ * hover tooltip and a finger never gets to see. Names where the room knows them, handles otherwise.
+ */
+function sheetReactions(): SheetReactions {
+    return {
+        mine: reacted.value,
+        pick,
+        present: props.info.reactions.map((reaction) => ({
+            emoji: reaction.emoji,
+            mine: mine(reaction.usernames),
+            names: reaction.usernames.map((username) => props.people?.get(username)?.name || `@${username}`)
+        }))
+    };
 }
 
 function pick(emoji: string): void {

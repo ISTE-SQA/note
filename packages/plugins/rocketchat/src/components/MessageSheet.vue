@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import ReactionGrid from "./ReactionGrid.vue";
+import ReactionMark from "./ReactionMark.vue";
+import type { SheetReactions } from "../lib/config";
 import { BottomSheet } from "@note/ui/sheet";
 import { canDrawEmoji, EMOJI_SECTIONS, emojiFor, type Emoji } from "../lib/emoji";
 import { frequentReactions } from "../lib/frequent";
@@ -35,7 +37,7 @@ const props = defineProps<{
     open: boolean;
     items: MenuItem[];
     title: string;
-    reactions?: { mine: string[]; pick: (shortcode: string) => void };
+    reactions?: SheetReactions;
 }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
 
@@ -131,6 +133,38 @@ function choose(item: MenuItem): void {
         <ReactionGrid v-if="browsing" class="h-full" touch :mine="reactions?.mine ?? []" @pick="react" />
 
         <div v-else class="flex flex-col pb-2">
+            <!--
+                Who reacted with what. A desktop reads it off the chip's hover tooltip, and a finger
+                never hovers — so on a phone the names were nowhere. One line per emoji; tapping it
+                adds or takes back this account's own, as the chip under the message does.
+            -->
+            <ul
+                v-if="reactions && reactions.present.length > 0"
+                class="m-0 flex list-none flex-col border-b border-border px-1 pt-1 pb-2"
+                aria-label="Reactions"
+                data-slot="sheet-reactions"
+            >
+                <li v-for="reaction in reactions.present" :key="reaction.emoji">
+                    <button
+                        type="button"
+                        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 py-1.5 text-left active:bg-accent data-[mine]:bg-[color-mix(in_oklab,var(--primary)_10%,transparent)]"
+                        :data-mine="reaction.mine || undefined"
+                        :data-emoji="reaction.emoji"
+                        @click="react(reaction.emoji)"
+                    >
+                        <span class="flex w-7 shrink-0 justify-center text-[1.25rem] leading-none">
+                            <ReactionMark :emoji="reaction.emoji" />
+                        </span>
+                        <span class="w-5 shrink-0 text-sm tabular-nums text-muted-foreground">
+                            {{ reaction.names.length }}
+                        </span>
+                        <span class="min-w-0 flex-1 text-sm text-popover-foreground">
+                            {{ reaction.names.join(", ") }}
+                        </span>
+                    </button>
+                </li>
+            </ul>
+
             <div
                 v-if="reactions"
                 class="flex items-center gap-1 border-b border-border px-3 pt-1 pb-3"

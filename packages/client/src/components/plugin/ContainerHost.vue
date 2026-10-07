@@ -463,7 +463,9 @@ watch(theme, () => {
             surface cannot paint over the shell either — so on a phone, where the bottom bar is the
             last 3.5rem of the window, a bottom sheet opened in here is cut off by it however high its
             `z-index` is. Telling it where the shell's chrome starts lets it stop above the bar
-            instead of behind it. Nothing outside the phone shell sets `--mobile-bar`, so everywhere
+            instead of behind it — the page's own bottom (`--page-inset-bottom`, `MobilePage`) where
+            there is one, because the bar is not always there: scrolled away, it left a strip of the
+            plugin below the sheet. Nothing outside the phone shell sets `--mobile-bar`, so everywhere
             else this is zero and a sheet reaches the bottom of the window as it should.
 
             `data-phone` is the same problem once more, for the menus a plugin opens. They are
@@ -475,7 +477,7 @@ watch(theme, () => {
         <div
             v-show="!failure && registration && !noView"
             ref="host"
-            class="h-full [--sheet-inset-bottom:var(--mobile-bar,0px)]"
+            class="h-full [--sheet-inset-bottom:var(--page-inset-bottom,var(--mobile-bar,0px))]"
             :class="mode === 'full' && 'isolate'"
             :data-phone="compact || undefined"
         />

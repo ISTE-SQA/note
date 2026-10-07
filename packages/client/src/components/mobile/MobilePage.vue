@@ -37,6 +37,14 @@ const root = useTemplateRef<HTMLElement>("root");
 
 const panes = computed(() => (activeLayout.value ? leaves(activeLayout.value) : []));
 
+/**
+ * What is below the page: the bar (or the keyboard's tools), or nothing once the bars are away.
+ * Handed down as `--page-inset-bottom` for a plugin's bottom sheet (`ContainerHost`), which has to stop
+ * where the page does — stopping at the bar's height with the bar gone left the chat's composer
+ * showing, undimmed, under a message's long-press sheet.
+ */
+const pageBottom = computed(() => (barsHidden.value && !keyboardBarShown.value ? "0px" : "var(--mobile-bar)"));
+
 let scroller: HTMLElement | undefined;
 let last = 0;
 let anchor = 0;
@@ -126,11 +134,18 @@ function onScroll(): void {
  * scroll. A list only a little longer than the screen — the library, whose sort and filter rows are
  * just enough to make it scroll at all — was clamped to its top by that, the clamp brought the bars
  * back, and the list jumped between the two for as long as the finger moved. Such a list keeps them.
+ *
+ * **Nor at the end.** The watcher below moves the scroller back by the header only; the bar's share
+ * of the growth is room at the bottom, which only exists when there is that much content left below.
+ * At the end there is not, so the browser clamps the scroll and everything drops by the bar's height
+ * just as the bars slide away — a jump at exactly the moment the reader got to the last line.
  */
 function roomToHide(element: HTMLElement): boolean {
     const page = root.value;
     const gain = page?.parentElement ? page.parentElement.clientHeight - page.clientHeight : 0;
-    return element.scrollHeight - element.clientHeight - gain > NEAR_TOP + HIDE_AFTER;
+    const range = element.scrollHeight - element.clientHeight;
+    const below = range - element.scrollTop;
+    return range - gain > NEAR_TOP + HIDE_AFTER && below >= gain - headHeight();
 }
 
 /**
@@ -175,7 +190,8 @@ onBeforeUnmount(release);
         class="absolute inset-x-0 bg-background"
         :style="{
             top: barsHidden ? '0px' : 'var(--mobile-head)',
-            bottom: barsHidden && !keyboardBarShown ? '0px' : 'var(--mobile-bar)'
+            bottom: pageBottom,
+            '--page-inset-bottom': pageBottom
         }"
         data-testid="mobile-page"
         :data-bars-hidden="barsHidden || undefined"

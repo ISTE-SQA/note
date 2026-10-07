@@ -2,6 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-07 — Office previews in a sandbox (ADR 0225); Android downloads named and offline.**
+
+Word, PowerPoint and Excel files now open in the file view, drawn by `@silurus/ooxml` 0.88.0 inside
+`/sandbox/frame.html`: an opaque-origin frame with no network, which the shell can frame now that
+`frame-src` is `'self'`. The library was reviewed before it went in (ADR 0225 lists what was
+checked). Checked in Chromium with the library's demo files: all three draw. The frame requests only
+its page, the loader, its bundle and its own `blob:` worker, and a file that is not Office fails
+with a sentence. **Not checked on the desktop app or a phone.** Both need a new build, because their
+local server sends `frame-ancestors 'none'` for every path until `shell-source.ts` ships. Until
+then the view says the preview cannot start in this version of the app.
+
+Android: a second download of the same file was answered out of the copy with no
+`content-disposition` and saved as `content.bin` (`origin.ts`, `downloadName`). Downloads from the
+app's own origin no longer go through the system download manager, which waited for a network before
+starting (`LocalDownload.kt`). Both ship with the next APK and desktop installer. Neither is released
+yet, and a debug APK is in `dist/android`.
+
 **2026-10-01, later still — pasted tables are made filled, in one request each (ADR 0223).**
 
 A create may now carry `crdt`, a new container's first Loro document. `table.fromCells` sends its

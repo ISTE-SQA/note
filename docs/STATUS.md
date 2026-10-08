@@ -2,6 +2,20 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-08, later — Office previews: Android's sandbox, and the ScrollArea bar.**
+
+- **Android never started the sandbox.** Its frame is an opaque origin, so its requests are cross-site
+  and the `SameSite=Strict` launch cookie is not sent; Electron adds the launch header to every
+  request, Android's WebView does not. `/sandbox/frame.js` was 403 and the viewer timed out.
+  `LocalOrigin` now answers GETs under `/sandbox/` and `/api/plugins/:id/assets/` without the secret
+  (`opensWithoutSecret`) — both are public on the server. A/B with `.measure/desktop-office.mjs
+NOHEADER=1`: old code 403/silent, new code `booted`. **Main-process code: reaches phones only with an
+  Android release (1.0.9), not built or published yet.** The desktop does not need a release for it.
+- **The previews' scrollbar is the component's bar**, drawn by `file/src/office/scrollbars.ts` over
+  the library's own scroller (which cannot live inside reka's viewport — the library reads its
+  `scrollTop`). Native bars hidden; 10px bar, 7px thumb ≥ 18px, hover + 600 ms, draggable, track
+  pages. docx, pptx and xlsx (two axes). `.measure/office-view.mjs` checks hover, drag and hide.
+
 **2026-10-08 — second device report: plugin sheets over the bars, the chat's first tap, a binary test.**
 
 - **Plugin sheets and menus now cover the phone's header and bar**, as the tree's do. A pane's host is

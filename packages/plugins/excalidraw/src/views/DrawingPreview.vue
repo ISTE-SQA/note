@@ -74,7 +74,18 @@ async function draw(): Promise<void> {
         shape.value = sceneBounds(elements);
 
         const files = await loadFiles(ctx, handle.doc);
-        const { exportToSvg } = await import("@excalidraw/excalidraw");
+        const { exportToSvg, Fonts } = await import("@excalidraw/excalidraw");
+        /*
+         * **The page's fonts, not copies inlined into the picture.** By default the export embeds every
+         * font the drawing uses, cut down to the glyphs it needs — and the cutting is Emscripten code
+         * that builds functions with `new Function`, which the shell's CSP refuses (D4, no
+         * `'unsafe-eval'`, ever). Each preview then waited a second for a subsetting worker that could
+         * not start, logged two errors, and inlined the whole font anyway. The picture is only ever shown
+         * in this page, so the fonts are loaded into the page instead — from this plugin's own assets
+         * (`react/fonts.ts`) — and the SVG names them. A font that does not load leaves the text in a
+         * fallback face rather than leaving the drawing undrawn.
+         */
+        await Fonts.loadElementsFonts(elements as unknown as OrderedExcalidrawElement[]).catch(() => []);
         const background = readBackground(handle.doc);
         // "transparent" is what a drawing that never chose a colour stores, and painting it would put
         // a white rectangle in the middle of a dark page.
@@ -90,7 +101,8 @@ async function draw(): Promise<void> {
                 exportEmbedScene: false
             },
             files,
-            exportPadding: EXPORT_PADDING
+            exportPadding: EXPORT_PADDING,
+            skipInliningFonts: true
         });
 
         // Sized by the box it is in rather than by the scene: `exportToSvg` stamps the drawing's own

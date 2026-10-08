@@ -26,9 +26,11 @@ import {
     type SheetReactions
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
+import { readSending } from "../lib/draft";
 import {
     deliver,
     dropOutgoing,
+    finished,
     isOutgoing,
     outgoingGone,
     outgoingIn,
@@ -396,7 +398,27 @@ function mentionable(): Mentionable[] {
  * service has turned the draft into one of them. Otherwise the translation RocketChat was sent (a table
  * as a picture) would flash up beside the row that says what was written.
  */
-const outgoing = computed(() => outgoingIn(roomId.value));
+/** Upstream ids of the messages in the window that carry what was written in Note — handed over. */
+const adopted = computed(
+    () =>
+        new Set(
+            messages.value
+                .filter((row) => typeof (row.container.config as Record<string, unknown> | null)?.written === "string")
+                .map((row) => row.info.messageId)
+        )
+);
+/** Never a draft that has already become its message, whatever brought it back (`finished`). */
+const outgoing = computed(() => outgoingIn(roomId.value).filter((entry) => !finished(entry, adopted.value)));
+// And let go of, so a draft that has been handed over is not held, or adopted again, by this window.
+watch(
+    () => outgoingIn(roomId.value).filter((entry) => finished(entry, adopted.value)),
+    (done) => {
+        for (const entry of done) {
+            outgoingGone(entry.draft.id);
+            dropOutgoing(roomId.value, entry.draft.id);
+        }
+    }
+);
 const becoming = computed(() => new Set(outgoing.value.flatMap((entry) => entry.sending.messageIds ?? [])));
 const outgoingHere = computed(() => outgoing.value.filter((entry) => !entry.threadId));
 
@@ -1601,7 +1623,11 @@ async function absorbChange(containerId: string): Promise<void> {
     if (isOutgoing(roomId.value, containerId)) {
         // A sent draft whose state moved: the service naming what it became, another window failing it.
         const draft = await maybeContainer(props.ctx.containers, containerId);
-        if (draft) {
+        if (draft && readSending(draft)?.adoptedAs) {
+            // Handed over: the same as its deletion, which is the service's next write.
+            outgoingGone(containerId);
+            handOver(containerId);
+        } else if (draft) {
             refreshOutgoing(roomId.value, draft);
         }
         return;

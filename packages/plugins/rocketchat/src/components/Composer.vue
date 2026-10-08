@@ -594,7 +594,8 @@ async function adoptOutgoing(sent: Container[]): Promise<void> {
         .catch(() => new Map<string, string>());
     for (const candidate of unknown) {
         const sending = readSending(candidate);
-        if (sending) {
+        // One that says what it became is not on its way: it is that message (`finished`).
+        if (sending && !sending.adoptedAs) {
             putOutgoing(props.roomId, {
                 draft: candidate,
                 body: texts.get(candidate.id) ?? "",

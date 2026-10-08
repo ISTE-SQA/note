@@ -2,6 +2,7 @@ import { draftConfig, readSending } from "../src/lib/draft.js";
 import {
     deliver,
     dropOutgoing,
+    finished,
     isOutgoing,
     outgoingGone,
     outgoingIn,
@@ -101,6 +102,50 @@ describe("a sent draft the service has deleted", () => {
         };
         putOutgoing(room, entry);
         expect(isOutgoing(room, "d2")).toBe(true);
+    });
+});
+
+/**
+ * A draft that has already become its message, coming back (2026-10-08).
+ *
+ * A pending row is drawn under the whole transcript and hides the message it names, so a draft that
+ * returns after the hand-over takes its message out of its place and draws it as the newest thing in
+ * the room. A draft written offline had two nodes in the tree document and was restored and deleted
+ * again at every settle; whatever does it next, a draft that says what it became, or whose message is
+ * already here with what was written, is that message and not one on its way.
+ */
+describe("a draft that has already become its message", () => {
+    it("reads back the message it became", () => {
+        const config = draftConfig(
+            { threadId: "" },
+            { at: sentAt, state: "sending", messageIds: ["m1"], adoptedAs: "message-container" }
+        );
+        expect(readSending(draft(config))?.adoptedAs).toBe("message-container");
+    });
+
+    it("is finished once it says what it became", () => {
+        const entry = outgoing({ at: sentAt, state: "sending", messageIds: ["m1"], adoptedAs: "c1" });
+        expect(finished(entry, new Set())).toBe(true);
+    });
+
+    it("is finished once its message is here with what was written, though the draft never said so", () => {
+        const entry = outgoing({ at: sentAt, state: "sending", messageIds: ["m1"] });
+        expect(finished(entry, new Set(["m1"]))).toBe(true);
+        expect(finished(entry, new Set(["m2"]))).toBe(false);
+    });
+
+    it("is not finished while RocketChat has not named a message", () => {
+        expect(finished(outgoing({ at: sentAt, state: "queued", messageIds: [] }), new Set(["m1"]))).toBe(false);
+    });
+
+    it("is never adopted from a listing", () => {
+        const room = "room-adopted";
+        const entry = {
+            ...outgoing({ at: sentAt, state: "sending", messageIds: ["m1"], adoptedAs: "c1" }),
+            draft: { ...draft({}), id: "d3" }
+        };
+        putOutgoing(room, entry);
+        expect(isOutgoing(room, "d3")).toBe(false);
     });
 });
 

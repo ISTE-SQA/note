@@ -40,6 +40,31 @@ export function outgoingIn(roomId: string): Outgoing[] {
     return held ? [...held.values()].sort((left, right) => left.sending.at.localeCompare(right.sending.at)) : [];
 }
 
+/**
+ * **Whether a sent draft has already become its message**, and so must never be drawn as one on its
+ * way again.
+ *
+ * A pending row is drawn under everything and hides the message it names (`becoming` in
+ * `Conversation.vue`), which is right for the few seconds between RocketChat having a message and Note
+ * having filed it — and exactly wrong for a draft that comes back after that: the message then leaves
+ * its place and is drawn as the newest thing in the room, under its own day divider, until the draft
+ * goes again. That happened (2026-10-08): a draft written offline had two nodes in the tree document,
+ * and every settle of the tree restored it from one and deleted it from the other, on every machine at
+ * once. That fault is fixed where it was (`ContainerTree`), and this is the rule that makes the room
+ * right whatever the next one is, by asking the two facts the hand-over leaves behind:
+ *
+ * - the draft says which message it became (`adoptedAs`), which the service writes just before it
+ *   deletes it; or
+ * - the message it names is in the room carrying what was written (`written`), which the service
+ *   writes onto the message before either.
+ *
+ * `adopted` is the upstream ids of the messages in sight that carry `written`.
+ */
+export function finished(entry: Outgoing, adopted: ReadonlySet<string>): boolean {
+    const first = entry.sending.messageIds?.[0];
+    return entry.sending.adoptedAs !== undefined || (first !== undefined && adopted.has(first));
+}
+
 export function isOutgoing(roomId: string, draftId: string): boolean {
     return rooms.value.get(roomId)?.has(draftId) ?? false;
 }
@@ -67,7 +92,7 @@ export function outgoingGone(draftId: string): void {
 }
 
 export function putOutgoing(roomId: string, entry: Outgoing): void {
-    if (gone.has(entry.draft.id)) {
+    if (gone.has(entry.draft.id) || entry.sending.adoptedAs !== undefined) {
         return;
     }
     const held = rooms.value.get(roomId) ?? new Map<string, Outgoing>();

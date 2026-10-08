@@ -530,6 +530,16 @@ async function adopt(
             await service.client.deleteContainer(message.id);
         }
     }
+    // Which message it became, on the draft itself, before it goes — or instead, when it has to stay
+    // to hold what could not move. Whatever brings this draft back afterwards — a restore, a stale
+    // copy — every window then reads it as that message and never as one still on its way, which
+    // would draw the message again as the newest in the room (`finished` in `src/lib/outgoing.ts`).
+    const sending = (configOf(draft).sending as Record<string, unknown> | undefined) ?? {};
+    await service.client
+        .updateContainer(draft.id, {
+            config: { ...configOf(draft), sending: { ...sending, messageIds: posted, adoptedAs: primary.id } }
+        })
+        .catch((error: unknown) => logger.warn("could not mark a draft as handed over", error));
     if (stranded > 0) {
         return primary.id;
     }

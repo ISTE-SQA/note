@@ -46,6 +46,12 @@ export interface DraftSending {
     offline?: boolean;
     /** The upstream messages it became, written by the service once RocketChat has them. */
     messageIds?: string[];
+    /**
+     * The message container it became, written by the service once it has handed the draft over and
+     * just before it deletes it. A draft that says this is **done**, whatever brings it back into a
+     * listing afterwards — see `finished` in `outgoing.ts`.
+     */
+    adoptedAs?: string;
 }
 
 export function readSending(container: Container): DraftSending | undefined {
@@ -61,6 +67,7 @@ export function readSending(container: Container): DraftSending | undefined {
         state,
         ...(typeof raw.error === "string" ? { error: raw.error } : {}),
         ...(raw.offline === true ? { offline: true } : {}),
+        ...(typeof raw.adoptedAs === "string" && raw.adoptedAs ? { adoptedAs: raw.adoptedAs } : {}),
         messageIds: Array.isArray(raw.messageIds)
             ? raw.messageIds.filter((id): id is string => typeof id === "string")
             : []

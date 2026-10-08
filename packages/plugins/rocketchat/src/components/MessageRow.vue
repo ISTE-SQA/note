@@ -9,6 +9,7 @@ import { avatarColours, initialsOf } from "../lib/avatar";
 import { faceBackground, pictureLoaded } from "../lib/face";
 import { startChatDrag } from "../lib/drag";
 import { rememberReaction } from "../lib/frequent";
+import { intendReaction, reactionAnswered, withPending } from "../lib/pending-reactions";
 import { fullLabel, speakerName, timeLabel, type MessageInfo, type SheetReactions } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -155,9 +156,12 @@ function buildBar(event: PointerEvent | FocusEvent): void {
     }
 }
 
+/** The reactions as drawn: the mirror's, with what this account has just asked for laid over them. */
+const reactions = computed(() => withPending(props.container.id, props.info.reactions, props.self));
+
 /** What this account has already reacted with, so the palette can show those as pressed. */
 const reacted = computed(() =>
-    props.info.reactions.filter((reaction) => mine(reaction.usernames)).map((reaction) => reaction.emoji)
+    reactions.value.filter((reaction) => mine(reaction.usernames)).map((reaction) => reaction.emoji)
 );
 
 /** The ⋯ opens the same menu the right-click does, under the button rather than at the pointer. */
@@ -316,7 +320,7 @@ function sheetReactions(): SheetReactions {
     return {
         mine: reacted.value,
         pick,
-        present: props.info.reactions.map((reaction) => ({
+        present: reactions.value.map((reaction) => ({
             emoji: reaction.emoji,
             mine: mine(reaction.usernames),
             names: reaction.usernames.map((username) => props.people?.get(username)?.name || `@${username}`)
@@ -400,14 +404,19 @@ async function react(emoji: string, on: boolean): Promise<void> {
         return;
     }
     busy.value = emoji;
+    // On screen now, not when the mirror has read it back (`pending-reactions.ts`).
+    intendReaction(props.container.id, emoji, on);
     emit("reacted");
     try {
-        await props.ctx.rpc({
+        const answer = (await props.ctx.rpc({
             containerId: props.container.id,
             action: "react",
             payload: { emoji, on }
-        });
+        })) as { queued?: boolean } | null;
+        // `queued` is the desktop app's outbox holding it until there is a network (ADR 0042).
+        reactionAnswered(props.container.id, emoji, answer?.queued ? "queued" : "delivered");
     } catch (error) {
+        reactionAnswered(props.container.id, emoji, "failed");
         props.ctx.ui.toast(error instanceof Error ? error.message : "That reaction did not go through", {
             kind: "error"
         });
@@ -740,8 +749,8 @@ const GLYPH = "size-[15px]";
                 <Button variant="ghost" size="xs" type="button" @click="emit('takeBack')">Edit</Button>
             </p>
 
-            <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
-                <li v-for="reaction in info.reactions" :key="reaction.emoji">
+            <ul v-if="reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
+                <li v-for="reaction in reactions" :key="reaction.emoji">
                     <button
                         class="group/reaction inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-[0.4rem] py-[0.05rem] text-[0.75rem]/[1.35rem] not-disabled:hover:border-primary data-[mine]:border-primary data-[mine]:bg-[color-mix(in_oklab,var(--primary)_15%,var(--background))]"
                         type="button"

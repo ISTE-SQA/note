@@ -18,6 +18,8 @@
  * it can tell the page is a string to show as text.
  */
 
+import { drawScrollbars, installScrollbarStyle } from "./scrollbars";
+
 /** What a format's entry is handed: an empty element filling the frame, and the library's options. */
 export interface Viewing {
     host: HTMLElement;
@@ -54,16 +56,20 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
     if (!port) {
         return;
     }
+    installScrollbarStyle();
     const host = document.createElement("div");
     host.style.cssText = "position:absolute;inset:0;overflow:hidden";
     document.body.append(host);
 
     let shown: Shown | undefined;
+    let bars: (() => void) | undefined;
     port.onmessage = async (event: MessageEvent<unknown>) => {
         const data = event.data as { type?: unknown; bytes?: unknown; wasm?: unknown; dark?: unknown } | null;
         if (data?.type !== "open" || !(data.bytes instanceof ArrayBuffer) || !(data.wasm instanceof ArrayBuffer)) {
             return;
         }
+        bars?.();
+        bars = undefined;
         shown?.destroy();
         shown = undefined;
         host.replaceChildren();
@@ -85,6 +91,8 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
                     background: dark ? "#1c1c1f" : "#ececee"
                 }
             });
+            // The library's scroller, with the shell's bar over it (`scrollbars.ts`).
+            bars = drawScrollbars(host);
             port.postMessage({ type: "shown" });
         } catch (error) {
             port.postMessage({ type: "failed", message: describe(error) });

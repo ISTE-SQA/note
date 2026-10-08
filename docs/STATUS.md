@@ -2,6 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-08 — second device report: plugin sheets over the bars, the chat's first tap, a binary test.**
+
+- **Plugin sheets and menus now cover the phone's header and bar**, as the tree's do. A pane's host is
+  `isolate`, so nothing inside it can out-stack the bar (z-20); instead each `ContainerHost` counts
+  what reka teleports into its mount point (popper wrappers, `role=dialog`) into
+  `state/mobile.pluginOverlays`, and `MobilePage`/`MobileScreen` go to z-30 while that is non-zero.
+  `--sheet-inset-bottom` is no longer set on a host, and yesterday's `--page-inset-bottom` is gone.
+  Probe: `.measure/rc-longpress.mjs` (`elementFromPoint` over the bar is inside the sheet; z back to
+  `auto` on close).
+- **RocketChat's first tap on the box** focused a button and then, a draft round trip later, the
+  editor — outside the gesture, so Android raised the keyboard late. On a phone the tap now focuses a
+  hidden `composer-catcher` textarea; its text joins the typed-ahead keys in `landCaret`.
+  `.measure/rc-first-tap.mjs` (draft POST slowed by 1.5 s): catcher focused at 100 ms, editor focused
+  with the text afterwards; the probe deletes its draft.
+- `calendar/test/ics.test.ts` held a literal NUL and 0x01, so git showed it as binary; now `\x00\x01`.
+- **Desktop Office preview, "frame-ancestors 'none'"**: not reproduced with current code.
+  `.measure/desktop-office.mjs` runs `LocalOrigin` + `ShellSource` under Node against the dev stack with
+  the launch header on every request (as `webRequest` adds it): `/sandbox/frame.html` gets `'self'` and
+  the pptx bundle boots. `'none'` on the sandbox is what every main process before 1.0.28 sends, so the
+  report reads as an app that has not taken the 1.0.28 update yet. Electron itself does not start on
+  this box (SIGSEGV with no display, even with `--ozone-platform=headless`). The local origin under
+  Node 24.21 also logs undici `assert(!this.paused)` on proxied requests; it did not stop the probe and
+  was not chased.
+
 **2026-10-07, later — eight phone fixes from a device report.**
 
 - **Bullet from the keyboard toolbar** left the caret before `- ` on an empty line (`block-format.ts`

@@ -192,6 +192,64 @@ describe("the tree document", () => {
 });
 
 /**
+ * One container, two nodes: what a container made with no server becomes when its create reaches the
+ * server before the tree update that placed it does (ADR 0042). Each side placed it where it had no
+ * node for it, and after the merge both nodes name it. A delete flagged one of them, so the server's
+ * reconcile restored the row from the other on one settle and deleted it again on the next — a sent
+ * chat draft that came back, for every window, at every change in the account's tree.
+ */
+describe("a container placed by two peers at once", () => {
+    function twinned(): { a: LoroDoc; b: LoroDoc; sync: () => void } {
+        const pair = peers();
+        new ContainerTree(pair.a, root).root();
+        pair.a.commit();
+        pair.sync();
+        new ContainerTree(pair.a, root).place("draft", root);
+        pair.a.commit();
+        new ContainerTree(pair.b, root).place("draft", root);
+        pair.b.commit();
+        pair.sync();
+        return pair;
+    }
+
+    it("is one placement, the same on both peers", () => {
+        const { a, b } = twinned();
+        const fromA = new ContainerTree(a, root).placements().filter((placement) => placement.containerId === "draft");
+        const fromB = new ContainerTree(b, root).placements().filter((placement) => placement.containerId === "draft");
+        expect(fromA).toHaveLength(1);
+        expect(fromA).toEqual(fromB);
+        expect(new ContainerTree(a, root).placementOf("draft")).toEqual(fromA[0]);
+    });
+
+    it("stays in the trash once either peer trashes it, and comes out whole on a restore", () => {
+        const { a, b, sync } = twinned();
+        new ContainerTree(b, root).setDeleted("draft", "2026-10-07T12:48:00.000Z");
+        b.commit();
+        sync();
+        for (const doc of [a, b]) {
+            const placements = new ContainerTree(doc, root).placements().filter((p) => p.containerId === "draft");
+            expect(placements.map((placement) => placement.deletedAt)).toEqual(["2026-10-07T12:48:00.000Z"]);
+        }
+
+        new ContainerTree(a, root).setDeleted("draft", null);
+        a.commit();
+        sync();
+        expect(new ContainerTree(b, root).placementOf("draft")?.deletedAt).toBeNull();
+    });
+
+    it("leaves the document entirely when it leaves the tree", () => {
+        const { a, b, sync } = twinned();
+        new ContainerTree(a, root).detach("draft");
+        a.commit();
+        sync();
+        expect(new ContainerTree(b, root).has("draft")).toBe(false);
+        expect(new ContainerTree(b, root).placements().some((placement) => placement.containerId === "draft")).toBe(
+            false
+        );
+    });
+});
+
+/**
  * That a view lets go of the document it was built over (ADR 0041).
  *
  * Every node this class touches is a WebAssembly handle holding a reference into Rust, and a handle

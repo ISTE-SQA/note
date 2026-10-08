@@ -78,6 +78,23 @@ export class ContainerTree {
     private readonly tree: LoroTree<ContainerTreeData>;
     /** containerId → Loro's id for its node, rebuilt from the document rather than remembered. */
     private readonly index = new Map<string, TreeID>();
+    /**
+     * containerId → **every** live node naming it, for the containers that have more than one.
+     *
+     * A container made by a peer with no server is placed in that peer's copy of this document, and
+     * its create can reach the server before the update that placed it does; the server, finding no
+     * node, places it too. Nothing is wrong on either side, and after the merge two nodes name one
+     * container. Read as two containers, they disagreed: a delete flagged the node its writer had
+     * indexed, the other still said live, and the server's reconcile restored the row from one on a
+     * settle and trashed it from the other on the next — a sent chat draft coming back for every
+     * window, days later, at each change anywhere in the tree (2026-10-08).
+     *
+     * So they are **one container**: one node answers for it ({@link index}, the same one on every
+     * peer — see {@link earlier}), a trash or a restore is written to all of them, and it is in the
+     * trash while any of them says so. Nothing is merged away: a node another peer is still moving
+     * things under is not this view's to delete.
+     */
+    private readonly twins = new Map<string, TreeID[]>();
 
     constructor(
         doc: LoroDoc,
@@ -101,7 +118,13 @@ export class ContainerTree {
         for (const node of this.tree.getNodes({ withDeleted: false })) {
             const containerId = idOf(node);
             if (containerId !== undefined) {
-                this.index.set(containerId, node.id);
+                const held = this.index.get(containerId);
+                if (held === undefined) {
+                    this.index.set(containerId, node.id);
+                } else {
+                    this.twins.set(containerId, [...(this.twins.get(containerId) ?? [held]), node.id]);
+                    this.index.set(containerId, earlier(held, node.id));
+                }
             }
             // See {@link release}: this loop is the expensive one, because it touches every node.
             release(node);
@@ -193,14 +216,16 @@ export class ContainerTree {
      * would make a restore depend on nobody having touched one of them in between.
      */
     setDeleted(containerId: string, deletedAt: string | null): void {
-        const node = this.node(containerId);
-        if (!node) {
-            return;
+        for (const id of this.nodesOf(containerId)) {
+            const node = this.tree.getNodeByID(id);
+            if (!node) {
+                continue;
+            }
+            const data = node.data;
+            data.set("deletedAt", deletedAt);
+            release(data);
+            release(node);
         }
-        const data = node.data;
-        data.set("deletedAt", deletedAt);
-        release(data);
-        release(node);
     }
 
     /**
@@ -209,17 +234,22 @@ export class ContainerTree {
      * container stays; see {@link setDeleted}.
      */
     detach(containerId: string): void {
-        const node = this.node(containerId);
-        if (!node) {
-            return;
-        }
-        for (const descendant of descendants(node)) {
-            this.index.delete(idOf(descendant) ?? "");
-            release(descendant);
+        for (const id of this.nodesOf(containerId)) {
+            const node = this.tree.getNodeByID(id);
+            if (!node) {
+                continue;
+            }
+            for (const descendant of descendants(node)) {
+                const inner = idOf(descendant) ?? "";
+                this.index.delete(inner);
+                this.twins.delete(inner);
+                release(descendant);
+            }
+            this.tree.delete(node.id);
+            release(node);
         }
         this.index.delete(containerId);
-        this.tree.delete(node.id);
-        release(node);
+        this.twins.delete(containerId);
     }
 
     /** Every container in the document, the root included, in no particular order. */
@@ -227,7 +257,8 @@ export class ContainerTree {
         const result: ContainerPlacement[] = [];
         for (const node of this.tree.getNodes({ withDeleted: false })) {
             const containerId = idOf(node);
-            if (containerId !== undefined) {
+            // One placement per container: a twin that does not answer for it says nothing of its own.
+            if (containerId !== undefined && this.index.get(containerId) === node.id) {
                 result.push(this.placementFor(node, containerId));
             }
             // A node with no container id is a node some other peer half-wrote. Skipping it is
@@ -272,12 +303,41 @@ export class ContainerTree {
                 containerId,
                 parentId: idOf(parent) ?? null,
                 sortKey: node.fractionalIndex() ?? unorderedSortKey,
-                deletedAt: typeof deletedAt === "string" ? deletedAt : null
+                deletedAt: typeof deletedAt === "string" ? deletedAt : this.trashedTwin(containerId)
             };
         } finally {
             release(data);
             release(parent);
         }
+    }
+
+    /** Every live node naming this container: usually one, see {@link twins}. */
+    private nodesOf(containerId: string): TreeID[] {
+        const twins = this.twins.get(containerId);
+        if (twins) {
+            return twins;
+        }
+        const id = this.index.get(containerId);
+        return id === undefined ? [] : [id];
+    }
+
+    /**
+     * The trash flag of whichever twin carries one. In the trash while **any** of them says so: a
+     * restore writes every twin ({@link setDeleted}), so a twin still flagged is a delete nothing has
+     * undone, and a twin that was never flagged is one the delete's writer could not see.
+     */
+    private trashedTwin(containerId: string): string | null {
+        for (const id of this.twins.get(containerId) ?? []) {
+            const node = this.tree.getNodeByID(id);
+            const data = node?.data;
+            const deletedAt = data?.get("deletedAt");
+            release(data);
+            release(node);
+            if (typeof deletedAt === "string") {
+                return deletedAt;
+            }
+        }
+        return null;
     }
 }
 
@@ -295,6 +355,14 @@ export class ContainerTree {
  */
 function release(handle: { free?: () => void } | undefined): void {
     handle?.free?.();
+}
+
+/**
+ * Which of two nodes answers for a container they both name: the same choice on every peer, because it
+ * is made from the ids alone, which every peer holds identically. Any total order would do.
+ */
+function earlier(left: TreeID, right: TreeID): TreeID {
+    return left < right ? left : right;
 }
 
 function idOf(node: LoroTreeNode<ContainerTreeData> | undefined): string | undefined {

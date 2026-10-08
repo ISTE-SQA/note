@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
             sandbox="allow-scripts"
             referrerpolicy="no-referrer"
             :title="filename"
-            class="min-h-0 w-full flex-1 rounded-lg border-0"
+            class="min-h-0 w-full flex-1 rounded-lg border-0 [:host([data-phone])_&]:rounded-none"
             :class="shown ? '' : 'opacity-0'"
             data-testid="office-frame"
         ></iframe>

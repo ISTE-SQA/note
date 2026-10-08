@@ -11,6 +11,11 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   (`opensWithoutSecret`) — both are public on the server. A/B with `.measure/desktop-office.mjs
 NOHEADER=1`: old code 403/silent, new code `booted`. **Main-process code: reaches phones only with an
   Android release (1.0.9), not built or published yet.** The desktop does not need a release for it.
+- **A file on a phone is the screen**: no view padding, the header one 45px line (name truncated, size,
+  download as an icon; content type hidden), the Office frame unrounded. A pptx's first slide moved from
+  y=207 to y=97 on a Pixel 7 (`.measure/office-touch.mjs`, which also swipes it: 0→253). Excalidraw's
+  preview now loads its fonts into the page and exports with `skipInliningFonts` (subsetting needs
+  `new Function`); the sandbox bundles' source maps are hidden (DevTools' fetch hit `connect-src`).
 - **The previews' scrollbar is the component's bar**, drawn by `file/src/office/scrollbars.ts` over
   the library's own scroller (which cannot live inside reka's viewport — the library reads its
   `scrollTop`). Native bars hidden; 10px bar, 7px thumb ≥ 18px, hover + 600 ms, draggable, track

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Download } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { ImageMenu } from "@note/ui/image-menu";
 import FileDropZone from "../components/FileDropZone.vue";
@@ -331,7 +332,15 @@ async function upload(file: File): Promise<void> {
  * two competing sets of utilities, because which padding wins would then be decided by the order
  * Tailwind emits them in.
  */
-const box = props.ctx.mode === "embed" || props.ctx.mode === "sidebar" ? "h-auto gap-2" : "h-full gap-3 px-6 py-4";
+/**
+ * On a phone the file is the screen: no margin round it and one short line above it (the header's
+ * `data-phone` classes), because a name, a size, a content type and a button on two lines with a
+ * page's padding round them cost a presentation a sixth of the screen before its first slide.
+ */
+const box =
+    props.ctx.mode === "embed" || props.ctx.mode === "sidebar"
+        ? "h-auto gap-2"
+        : "h-full gap-3 px-6 py-4 [:host([data-phone])_&]:gap-0 [:host([data-phone])_&]:p-0";
 
 /**
  * Whether the picture rounds its own corners.
@@ -398,18 +407,37 @@ const action =
         </template>
 
         <template v-else>
-            <header v-if="ctx.mode === 'full'" class="flex flex-wrap items-baseline gap-3 border-b border-border pb-3">
-                <span class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</span>
-                <span class="text-[0.8125rem] text-muted-foreground"
-                    >{{ formatSize(config.size) }} · {{ config.contentType }}</span
+            <!-- On a phone: one line — the name cut short, the size, and the download as an icon. The
+                 content type is a desktop's detail; the name's extension says the same thing. -->
+            <header
+                v-if="ctx.mode === 'full'"
+                class="flex flex-wrap items-baseline gap-3 border-b border-border pb-3 [:host([data-phone])_&]:flex-nowrap [:host([data-phone])_&]:items-center [:host([data-phone])_&]:gap-2 [:host([data-phone])_&]:py-1 [:host([data-phone])_&]:pr-1 [:host([data-phone])_&]:pl-3"
+            >
+                <span
+                    class="font-semibold [overflow-wrap:anywhere] [:host([data-phone])_&]:min-w-0 [:host([data-phone])_&]:truncate [:host([data-phone])_&]:text-[0.875rem]"
+                    >{{ config.filename }}</span
+                >
+                <span class="text-[0.8125rem] text-muted-foreground [:host([data-phone])_&]:shrink-0"
+                    >{{ formatSize(config.size)
+                    }}<span class="[:host([data-phone])_&]:hidden"> · {{ config.contentType }}</span></span
                 >
                 <a
-                    :class="[action, 'ms-auto']"
+                    :class="[action, 'ms-auto [:host([data-phone])_&]:hidden']"
                     :href="downloadUrl"
                     :download="config.filename"
                     data-testid="file-download"
                 >
                     Download
+                </a>
+                <a
+                    class="ms-auto hidden size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground no-underline hover:bg-accent [:host([data-phone])_&]:inline-flex"
+                    :href="downloadUrl"
+                    :download="config.filename"
+                    aria-label="Download"
+                    title="Download"
+                    data-testid="file-download-icon"
+                >
+                    <Download class="size-[1.125rem]" aria-hidden="true" />
                 </a>
             </header>
 

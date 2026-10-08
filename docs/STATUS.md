@@ -148,6 +148,40 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-08 — cluster6 on `v1.0.32`. No app release, and the one commit that looked like it needed one.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-32` jobs Complete, thirteen Deployments
+  rolled out, nothing unready, health `ok` (4 connections), no `level: 50` lines, no restarts. Image
+  probed before the plan and it passed. Nothing in the seven upstream commits touches
+  `packages/desktop`, `preload.cjs` or `packages/android`, so the deploy is the whole release.
+- **`server: plugin assets are cross-origin resources` is the fix this deploy exists for, and it was
+  checked in both directions rather than by the apply exiting.** On the live instance
+  `/api/plugins/dev.note.table/assets/assets/index-Chwas3Ns.js` answers 200 with
+  `cross-origin-resource-policy: cross-origin`, while `/api/health` still answers `same-site`. That
+  second half is the point: the route gets the exemption, the rest of the API does not. The entry
+  name came from the deployed manifest itself — `note-plugin-origin`'s `/table/plugin.json`, read
+  from inside the cluster — because a content hash guessed from a local `dist` is a different build.
+- **The same commit is the one that could have forced a native release and does not.** The installed
+  app's own local server serves plugin assets too, so a CORP rule the shell now depends on would be a
+  spanning change of exactly the shape §5 warns about. It is not one: `packages/desktop/src` sets no
+  `Cross-Origin-Resource-Policy` header anywhere, and **an absent CORP is not `same-site`** — it is no
+  restriction at all, which is what the sandbox needs. The header had to be added on the server
+  precisely because helmet puts `same-site` on every response there; nothing puts one on in the app.
+- **The shell's main chunk hash moved this time** (`index-BfBdqSeP` → `index-CJ-3ryCt`), and that is
+  the correct answer for six commits of client, `ui` and `editor-document` work — as the two
+  unchanged hashes before it were the correct answer for a `<meta>` and a separate entry. The hash is
+  evidence about one chunk and about nothing else; this release is the third running where reading it
+  as a pass/fail for the deploy would have given the wrong answer.
+- `/sandbox/frame.html` re-checked after the rollout: still 200, still `frame-ancestors 'self'`, `/`
+  still `'none'`.
+- Fresh server pod at 333Mi, CPU 9m. The 10-07 note stands: there is no leak, and nothing recovers a
+  wedge automatically.
+- Housekeeping: twelve stale `infra/tofu/*.tfplan` files from v1.0.20–v1.0.29 and one rollback plan
+  were deleted. Each is a copy of every variable value, the registry token and `auth_secret` among
+  them, and none could be applied any more — the registry keeps two tags per image, so every digest
+  they pin has been swept. They were ignored by git since 10-06, which is a different thing from
+  being gone.
+
 **2026-10-07 — cluster6 on `v1.0.31`, desktop 1.0.28 and Android 1.0.8. Both native halves, because ADR 0225 spans them.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-31` jobs Complete, nothing unready,

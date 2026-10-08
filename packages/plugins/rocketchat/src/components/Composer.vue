@@ -153,6 +153,7 @@ let typedAhead = "";
 const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
 const rest = useTemplateRef<HTMLButtonElement>("rest");
+const catcher = useTemplateRef<HTMLTextAreaElement>("catcher");
 const editor = useTemplateRef<{ select(from: number, to: number): boolean; toEnd(): boolean }>("editor");
 let release: (() => void) | undefined;
 let stopChanges: (() => void) | undefined;
@@ -702,8 +703,18 @@ async function lookAtAppeared(): Promise<void> {
     }
 }
 
-/** Clicking the inert box: the container is made, and the caret goes into the editor that replaces it. */
+/**
+ * Clicking the inert box: the container is made, and the caret goes into the editor that replaces it.
+ *
+ * **On a phone the keyboard comes up at the tap**, into the catcher under the box. The editor exists
+ * only once the draft has been made and its document opened — a round trip or two — and a focus that
+ * late is outside the tap, which Android answers by raising the keyboard slowly or not until a second
+ * tap. What is typed in the meantime is carried into the editor (`landCaret`), as typed-ahead keys are.
+ */
 function begin(): Promise<void> {
+    if (phoneShell() && !handle.value) {
+        catcher.value?.focus({ preventScroll: true });
+    }
     return start(true);
 }
 
@@ -815,8 +826,11 @@ function selectWhenReady(at: number, attempts = 40): void {
 
 /** A draft has just been attached: what was typed ahead goes into it, and the caret goes after that. */
 async function landCaret(): Promise<void> {
-    const ahead = typedAhead;
+    const ahead = typedAhead + (catcher.value?.value ?? "");
     typedAhead = "";
+    if (catcher.value) {
+        catcher.value.value = "";
+    }
     if (!ahead) {
         focusWhenReady();
         return;
@@ -1212,6 +1226,17 @@ const outbound = computed(() => ({
                         <span class="chat-rest-caret" aria-hidden="true"></span>
                         {{ placeholder ?? "Write a message…" }}
                     </button>
+                    <!-- Where a phone's keyboard types while the draft is being made (`begin`). Always
+                         drawn, never shown: the editor has to take the focus from it before it goes, or
+                         the keyboard drops between the two. -->
+                    <textarea
+                        ref="catcher"
+                        class="chat-catcher"
+                        tabindex="-1"
+                        aria-hidden="true"
+                        autocomplete="off"
+                        data-slot="composer-catcher"
+                    ></textarea>
 
                     <!-- Which of this room's unsent messages is in the box, and how to reach the others.
 
@@ -1346,6 +1371,18 @@ const outbound = computed(() => ({
  *
  * Only while this has the focus, because that is the whole claim it makes.
  */
+.chat-catcher {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    resize: none;
+    border: 0;
+    padding: 0;
+    /* At least 16px, or iOS zooms the page in to the box it focused. */
+    font-size: 16px;
+}
+
 .chat-rest-caret {
     align-self: center;
     height: 1.18em;

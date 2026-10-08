@@ -31,12 +31,16 @@ export function installScrollbarStyle(): void {
 
 /** Bars for every scroller under `root`. Returns what takes them away again. */
 export function drawScrollbars(root: HTMLElement): () => void {
-    const scrollers = [...root.querySelectorAll<HTMLElement>("*")].filter((element) => {
+    const removers = scrollersUnder(root).map(barsFor);
+    return () => removers.forEach((remove) => remove());
+}
+
+/** The library's scrollers: whatever under `root` scrolls, outermost first. */
+export function scrollersUnder(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>("*")].filter((element) => {
         const style = getComputedStyle(element);
         return /auto|scroll/.test(style.overflowY) || /auto|scroll/.test(style.overflowX);
     });
-    const removers = scrollers.map(barsFor);
-    return () => removers.forEach((remove) => remove());
 }
 
 function barsFor(scroller: HTMLElement): () => void {

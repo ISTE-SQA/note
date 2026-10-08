@@ -91,10 +91,8 @@ async function onPortMessage(event: MessageEvent<unknown>): Promise<void> {
             }
             // Copies, transferred: the frame owns what it is sent, and this view keeps the file.
             const bytes = props.bytes.slice(0);
-            port?.postMessage({ type: "open", bytes, wasm: parser, dark: props.ctx.platform.theme.value === "dark" }, [
-                bytes,
-                parser
-            ]);
+            const dark = props.ctx.platform.theme.value === "dark";
+            port?.postMessage({ type: "open", bytes, wasm: parser, dark, background: desk(dark) }, [bytes, parser]);
             return;
         }
         case "shown":
@@ -104,6 +102,20 @@ async function onPortMessage(event: MessageEvent<unknown>): Promise<void> {
             // Shown as text and cut short: it is the one thing the frame can say.
             fail(typeof data.message === "string" ? data.message.slice(0, 200) : "This file could not be previewed.");
     }
+}
+
+/**
+ * What the pages lie on, as a colour the frame paints behind them.
+ *
+ * In dark mode, the pane's own `--background`, read off the shell rather than restated: the frame
+ * cannot see the shell's tokens, and a near-black of its own (`#1c1c1f`) was a neutral grey beside
+ * the theme's blue-black — a panel a shade off from everything around it (reported 2026-10-08). The
+ * slides are light enough to stand out from it on their own. In light mode a grey desk is kept,
+ * because white slides on a white pane would have nothing but their shadow to tell them apart.
+ */
+function desk(dark: boolean): string {
+    const token = frame.value ? getComputedStyle(frame.value).getPropertyValue("--background").trim() : "";
+    return dark ? token || "#1c1c1f" : "#ececee";
 }
 
 /** The format's parser, read once per page and copied for each frame. */

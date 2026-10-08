@@ -1,4 +1,5 @@
 import { PptxScrollViewer } from "@silurus/ooxml/pptx";
+import { withPinch } from "./pinch";
 import { serve } from "./runtime";
 
 /**
@@ -13,5 +14,5 @@ serve(async ({ host, bytes, options }) => {
         enableMediaPlayback: false
     });
     await viewer.load(bytes);
-    return viewer;
+    return withPinch(host, viewer);
 });

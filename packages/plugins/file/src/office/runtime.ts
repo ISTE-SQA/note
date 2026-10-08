@@ -64,7 +64,13 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
     let shown: Shown | undefined;
     let bars: (() => void) | undefined;
     port.onmessage = async (event: MessageEvent<unknown>) => {
-        const data = event.data as { type?: unknown; bytes?: unknown; wasm?: unknown; dark?: unknown } | null;
+        const data = event.data as {
+            type?: unknown;
+            bytes?: unknown;
+            wasm?: unknown;
+            dark?: unknown;
+            background?: unknown;
+        } | null;
         if (data?.type !== "open" || !(data.bytes instanceof ArrayBuffer) || !(data.wasm instanceof ArrayBuffer)) {
             return;
         }
@@ -88,7 +94,8 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
                         maxTotalInflatedBytes: 128 * MiB,
                         maxArchiveEntries: 4096
                     },
-                    background: dark ? "#1c1c1f" : "#ececee"
+                    // The component's choice, from the shell's theme (`OfficeViewer.vue`'s `desk`).
+                    background: typeof data.background === "string" ? data.background : dark ? "#1c1c1f" : "#ececee"
                 }
             });
             // The library's scroller, with the shell's bar over it (`scrollbars.ts`).

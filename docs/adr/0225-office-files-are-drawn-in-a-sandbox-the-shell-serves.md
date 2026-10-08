@@ -85,7 +85,12 @@ What changed outside the plugin to allow a page of the shell's to be framed:
   is opened.
 - The library is pinned to exactly 0.88.0. Its release rate means "latest" moves daily; an upgrade
   is a fresh look at what changed, not a lockfile refresh.
+- The library zooms on Ctrl+wheel only, so a touch pinch is ours (`office/pinch.ts`, slides and
+  pages): one `setScale` per frame about the point between the fingers, which the library then
+  redraws sharp. It reaches that point through one private field, `_pendingZoomAnchor`, and
+  `test/office-pinch.test.ts` is what fails the upgrade that drops it.
 
 ## History
 
 - 2026-10-07: accepted.
+- 2026-10-08: a touch pinch zooms slides and pages; the dark desk is the shell's `--background`.

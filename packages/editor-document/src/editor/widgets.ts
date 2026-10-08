@@ -777,14 +777,62 @@ function clipTo(box: Box, card: Box): Box {
     };
 }
 
-/** The union of everything marked with this selector, or null if nothing marked is on screen. */
-function markedBox(root: ParentNode, selector: string): Box | null {
-    let box: Box | null = null;
-    for (const element of findAllMarked(root, selector)) {
-        const rect = element.getBoundingClientRect();
-        if (rect.width === 0) {
+/** The element a node is drawn inside, stepping out of a shadow root to its host. */
+function drawnInside(node: Element): Element | null {
+    if (node.parentElement) {
+        return node.parentElement;
+    }
+    const parent = node.parentNode;
+    return parent instanceof ShadowRoot ? parent.host : null;
+}
+
+/**
+ * An element's box, cut by every scroller between it and the card.
+ *
+ * `clipTo` alone is the card's edge, and that stopped being enough when the card was no longer the
+ * only thing that clips: a table's grid scrolls inside a frame that is *narrower* than the card,
+ * because the gutter its row grips stand in is beside the scroller rather than in it. Clipped to the
+ * card, the ring around a table wider than its frame took in the gutter, and the grid then scrolled to
+ * rest a grip's width inside its own outline. What is visible of a cell is what every scroller around
+ * it lets through, so each one is asked — per axis, since a scroller that clips sideways and lets the
+ * page run on downwards does not cut the top or the bottom of anything.
+ *
+ * Only up to the card, and not past it: the editor's own scroller clips a card scrolled half out of
+ * the page, and insets taken from that would put the ring in the wrong place the moment it scrolls
+ * back. The card itself is `clipTo`'s business, as it always was.
+ */
+function visibleBox(element: Element, card: Element): Box {
+    const rect = element.getBoundingClientRect();
+    let box: Box = { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
+    for (let around = drawnInside(element); around && around !== card; around = drawnInside(around)) {
+        const style = getComputedStyle(around);
+        const sideways = style.overflowX !== "visible";
+        const downwards = style.overflowY !== "visible";
+        if (!sideways && !downwards) {
             continue;
         }
+        const edge = around.getBoundingClientRect();
+        box = {
+            top: downwards ? Math.max(box.top, edge.top) : box.top,
+            right: sideways ? Math.min(box.right, edge.right) : box.right,
+            bottom: downwards ? Math.min(box.bottom, edge.bottom) : box.bottom,
+            left: sideways ? Math.max(box.left, edge.left) : box.left
+        };
+    }
+    return box;
+}
+
+/**
+ * The union of everything marked with this selector, as much of each as its scrollers let through, or
+ * null if nothing marked is on screen.
+ */
+function markedBox(card: HTMLElement, selector: string): Box | null {
+    let box: Box | null = null;
+    for (const element of findAllMarked(card.shadowRoot ?? card, selector)) {
+        if (element.getBoundingClientRect().width === 0) {
+            continue;
+        }
+        const rect = visibleBox(element, card);
         box = box
             ? {
                   top: Math.min(box.top, rect.top),
@@ -792,14 +840,13 @@ function markedBox(root: ParentNode, selector: string): Box | null {
                   bottom: Math.max(box.bottom, rect.bottom),
                   left: Math.min(box.left, rect.left)
               }
-            : { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
+            : rect;
     }
     return box;
 }
 
 /** @returns the box the container drew in, which is the card's own when it marked nothing. */
 function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): Box {
-    const root = host.shadowRoot ?? host;
     const inset = (value: number): string => `${Math.max(0, value)}px`;
     /*
      * The card's own edge, which since embeds stopped being full width by default is not the frame's.
@@ -813,7 +860,7 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): Box
     // Clipped to the card, because a container may be wider than the box it was given and then the
     // part of it past the edge is scrolled away — see `clipTo`.
     const mark = (selector: string): Box | null => {
-        const found = markedBox(root, selector);
+        const found = markedBox(host, selector);
         return found && clipTo(found, card);
     };
     const outer = mark(OUTER_EXTENT);
@@ -1069,8 +1116,7 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
  * so it has no beside.
  */
 function chromeBox(host: HTMLElement): Box | null {
-    const root = host.shadowRoot ?? host;
-    const found = markedBox(root, OUTER_EXTENT) ?? markedBox(root, CONTENT_EXTENT);
+    const found = markedBox(host, OUTER_EXTENT) ?? markedBox(host, CONTENT_EXTENT);
     return found && clipTo(found, host.getBoundingClientRect());
 }
 

@@ -311,37 +311,92 @@
 }
 
 /*
- * The gutter is exactly a grip wide, so a hovered row does not change the width of the grid, and it
- * shares its column with the "add a column" button in the strip above.
+ * **The frame: a strip of column grips, the grid's scroller under it, and a gutter beside both.**
  *
- * Qualified by `.note-table` only so that the centring beats `.note-table td`'s `vertical-align: top`,
- * which is right for a cell full of text and wrong for a control standing beside it: unqualified, this
- * rule was a class against a class-and-element and quietly lost, leaving the ⋮ near the top of its row
- * while the column grips above were centred on their columns. It is barely visible on a one-line row
- * and unmistakable on a row that has wrapped to three.
+ * The grips used to be part of the grid: the column grips its `<thead>`, the row grips and the "add a
+ * column" button its last column. That cost nothing while the table fitted, and it was wrong in two
+ * ways the moment it did not, both seen on a phone with a selected table scrolled sideways
+ * (2026-10-08):
+ *
+ * - **The grid scrolled past its own outline.** The last column was part of what scrolls, so a grid
+ *   wider than its frame could be scrolled a grip's width past its last edge, and its rounded corner
+ *   came to rest 20px inside the ring the host draws around it.
+ * - **Its corners were square, over the ring.** A grid that fits rounds its own corner cells; one
+ *   that does not is cut by the scroller, and a scroller cuts square — the header row's background ran
+ *   straight into the ring's rounded corner and over it. A radius on the scroller is the obvious fix
+ *   and could not be made, because the scroller began a strip of column grips *above* the grid and
+ *   would have rounded the strip's corners instead.
+ *
+ * So the scroller holds the grid and nothing else, and is rounded at the radius everything else is.
+ * It clips with `overflow` and not with a mask or a `clip-path`: those cut everything painted inside
+ * the element, including a cell's completion list, which is `position: fixed` and is meant to hang
+ * out over the page below the table. An overflow clip lets it through.
  */
+.note-table .note-table-grid {
+    /* The viewport inside inherits it (`rounded-[inherit]` in `@note/ui/scroll-area`). */
+    border-radius: var(--radius, 0.625rem);
+}
+
+/*
+ * The gutter is padding on the frame's two halves, outside both scrollers, and the grips are
+ * positioned in it.
+ *
+ * A row grip is still the last cell of its row in the DOM — the row's hover reaches its grip, and a
+ * grip is found from its row — but the cell is zero wide and *static*, so the grip's containing block
+ * is the scroll area's root. An absolutely positioned box whose containing block is outside a scroller
+ * is neither scrolled nor clipped by it and adds nothing to its scroll width: the scroll range ends
+ * exactly at the grid's edge, and the grips stay put in the gutter while the grid moves past them.
+ *
+ * Vertically each one keeps its static position, which is the cell's own: `vertical-align: middle`
+ * puts an empty cell's content at the row's middle, and `translate` centres the button on it. The
+ * rule is qualified by `.note-table` so that it beats `.note-table td`'s `vertical-align: top` and
+ * `position: relative`; unqualified it was a class against a class-and-element and quietly lost.
+ */
+.note-table .note-table-frame:has(> .note-table-strip) > .note-table-grid,
+.note-table .note-table-strip {
+    padding-inline-end: var(--note-table-grip);
+}
+
 .note-table .note-table-rowgrip {
-    width: var(--note-table-grip);
-    min-width: var(--note-table-grip);
+    position: static;
+    width: 0;
+    min-width: 0;
     vertical-align: middle;
     /*
-     * And the line box is the button, nothing more. `vertical-align: middle` centres the cell's
-     * *content*, and the content of this one is a line box with the button sitting on its baseline —
-     * so the strut's descender space rode along underneath and pushed the ⋮ a constant 4px down,
-     * whatever the row's height. The button carries its own `line-height: 1`.
+     * And the line box is nothing, as it was when this cell held the button in flow: an empty line
+     * box still has a strut, and its descender space would make a one-line row taller than its text.
      */
     line-height: 0;
 }
 
+.note-table .note-table-rowgrip > .note-table-grip {
+    position: absolute;
+    right: 0;
+    translate: 0 -50%;
+}
+
 /*
- * And the button off the baseline. An `inline-flex` box sits on the baseline of the ⋮ inside it, and
- * where that baseline falls is a property of whichever font drew the glyph — so the grip was centred
- * on one machine and 2px low on the same machine once another font was installed, with not a line of
- * CSS changed. At the top of a line box that is only the button, it is centred by the cell and by
- * nothing else.
+ * The strip is a table of the same columns, at the widths the grid's first row measured and with the
+ * grid's scroll position, both written by `TableView`. `fixed` so that the widths it is given are the
+ * widths it has, rather than a suggestion weighed against a row of buttons.
  */
-.note-table .note-table-rowgrip .note-table-grip {
-    vertical-align: top;
+.note-table .note-table-strip {
+    position: relative;
+}
+
+.note-table .note-table-strip-scroll {
+    overflow: hidden;
+}
+
+.note-table .note-table-strip table {
+    table-layout: fixed;
+    max-width: none;
+}
+
+.note-table .note-table-addcolumn {
+    position: absolute;
+    top: 0;
+    right: 0;
 }
 
 /*

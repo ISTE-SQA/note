@@ -507,9 +507,9 @@ const sized = computed(() => preview.value !== null || columns.value.some((colum
  * `calc((100% - var(--note-table-grip)) * 0.6)` was here first, to keep the shares clear of the column
  * the row grips stand in — arithmetic that is perfectly valid CSS and that Chromium's table layout
  * silently drops on the floor, leaving every column the width it already had. Percentages and lengths
- * are what a column width may be, so the gutter is given a length of its own instead and the browser
- * scales what is left; measured, three columns asked for 60/20/20 of a 573px table come out 332/111/111
- * beside a 20px gutter, which is 60/20/20 of what remains.
+ * are what a column width may be, so the gutter was given a length of its own instead and the browser
+ * scaled what was left. The gutter has since left the table altogether — the grips stand beside the
+ * scroller, not in it (`.note-table-frame`) — so a share is now simply a share of the grid.
  */
 function columnWidth(column: { id: string; width?: number }): string | undefined {
     const value = preview.value?.[column.id] ?? column.width;
@@ -521,6 +521,93 @@ function measureColumns(from: HTMLElement): number[] {
     const table = from.closest("table");
     const cells = table?.querySelectorAll<HTMLElement>("tbody tr:first-child td[data-cell]") ?? [];
     return [...cells].map((cell) => cell.getBoundingClientRect().width);
+}
+
+// --- the strip of column grips ------------------------------------------------------------------
+
+/**
+ * The column grips are a table of their own above the grid's scroller (see `.note-table-frame` in the
+ * stylesheet for why), so they have to be told the two things the grid's `<thead>` used to know for
+ * free: how wide each column is, and how far the grid has been scrolled.
+ *
+ * The widths are read off the grid's first row whenever one of its cells changes size — typing, a
+ * column added, a boundary dragged — rather than computed from the shares, because a share is a
+ * preference the browser weighs against the longest word in the column (see {@link columnWidth}) and
+ * only the drawn cell knows how that came out.
+ */
+const gridTable = ref<HTMLTableElement>();
+const stripScroller = ref<HTMLElement>();
+const columnPixels = ref<number[] | null>(null);
+
+/** As wide as the grid, so that it scrolls exactly as far. `max-width: none` in the stylesheet. */
+const stripWidth = computed(() =>
+    columnPixels.value ? { width: `${columnPixels.value.reduce((sum, width) => sum + width, 0)}px` } : undefined
+);
+
+function measureStrip(): void {
+    const table = gridTable.value;
+    if (!table) {
+        return;
+    }
+    const widths = measureColumns(table);
+    const known = columnPixels.value;
+    // A ResizeObserver answers once per cell; writing the same widths back would re-render the strip
+    // once per cell as well.
+    if (known && known.length === widths.length && known.every((width, index) => width === widths[index])) {
+        return;
+    }
+    columnPixels.value = widths;
+}
+
+/*
+ * The first row's cells, observed again whenever the first row or the set of columns changes — the
+ * cells are new elements then, and an observer keeps watching the ones it was given. After the DOM has
+ * been patched, since it is the patched cells that need watching.
+ */
+watchEffect(
+    (onCleanup) => {
+        const table = gridTable.value;
+        const first = rows.value[0]?.id;
+        const across = columns.value.map((column) => column.id).join();
+        if (!table || !editable.value || first === undefined || across === "") {
+            return;
+        }
+        const observer = new ResizeObserver(measureStrip);
+        for (const cell of table.querySelectorAll("tbody tr:first-child td[data-cell]")) {
+            observer.observe(cell);
+        }
+        onCleanup(() => observer.disconnect());
+    },
+    { flush: "post" }
+);
+
+/** The grid's viewport, which is reka's element and so is found rather than referenced. */
+function gridViewport(): HTMLElement | null {
+    return gridTable.value?.closest<HTMLElement>("[data-reka-scroll-area-viewport]") ?? null;
+}
+
+/**
+ * The strip follows the grid sideways. Listened for in the capture phase on the scroll area's root,
+ * since a scroll event does not bubble, and checked against the viewport because a cell can hold an
+ * embed with a scroller of its own.
+ */
+function followGrid(event: Event): void {
+    const viewport = gridViewport();
+    if (viewport && event.target === viewport && stripScroller.value) {
+        stripScroller.value.scrollLeft = viewport.scrollLeft;
+    }
+}
+
+/**
+ * …and the grid follows the strip, which can only move one way: focus. The strip clips rather than
+ * scrolls, but a browser still brings a focused element into view in a clipped box, so tabbing to the
+ * grip of a column scrolled out of sight moves the strip on its own.
+ */
+function followStrip(): void {
+    const viewport = gridViewport();
+    if (viewport && stripScroller.value && viewport.scrollLeft !== stripScroller.value.scrollLeft) {
+        viewport.scrollLeft = stripScroller.value.scrollLeft;
+    }
 }
 
 /**
@@ -608,8 +695,8 @@ function entryEdge(rowIndex: number, columnIndex: number): "start" | "end" | und
 /**
  * The corners of the grid **proper**, for the ring the host draws around a selected table.
  *
- * The `<table>` below is marked as the extent, and it has to be — it is what the ⋯ button stands
- * beside, and it includes the row grips, which the button would otherwise cover. It is the wrong
+ * The frame below is marked as the extent, and it has to be — it is what the ⋯ button stands
+ * beside, and it includes the row grips' gutter, which the button would otherwise cover. It is the wrong
  * shape for a ring: the grips and the strip of column headers above them are invisible until the
  * pointer is on them, so a ring around the whole table is a ring with an empty margin on two sides.
  * The union of these two cells is the grid without them (`EMBED_EXTENT_ATTRIBUTE`).
@@ -783,147 +870,178 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                     ctx.mode === 'full' && 'px-6 py-4'
                 "
             >
-                <ScrollArea class="w-full">
-                    <!--
+                <!--
                 The grid is as wide as its columns and no wider, so a table embedded in a document
                 leaves the right-hand side of the frame it was given empty. Marking it says how far
                 the table really reaches, and the host brings its ⋯ button in to that edge rather than
-                leaving it out in the empty part (`EMBED_EXTENT_ATTRIBUTE`). The `<table>` and not the
-                scroller, because the scroller is the full width — and the row grips live in the grid's
-                last column, so this covers them too, which is the point: the button has to clear them.
-                Where the *ring* goes is a different question with a different answer, two corner cells
-                below.
+                leaving it out in the empty part (`EMBED_EXTENT_ATTRIBUTE`). The frame and not the
+                `<table>`, because the grips stand in a gutter beside the grid rather than in it, and
+                the button has to clear them. The table always fills its scroller, so the frame is
+                the strip, the grid and the gutter and nothing else. Where the *ring* goes is a
+                different question with a different answer, two corner cells below.
             -->
-                    <table data-note-embed-extent>
-                        <!-- The shares, when somebody has arranged them. A `<colgroup>` rather than a width on
-                     each `<td>`: a column is one thing and its width is said once, and the row grips'
-                     column keeps sizing itself to the grips. Absent entirely until the first drag, so
-                     an untouched table is still as wide as its content and no wider. -->
-                        <colgroup v-if="sized">
-                            <col v-for="column in columns" :key="column.id" :style="{ width: columnWidth(column) }" />
-                            <col v-if="editable" style="width: var(--note-table-grip)" />
-                        </colgroup>
-
-                        <thead v-if="editable">
-                            <tr>
-                                <th
-                                    v-for="(column, index) in columns"
-                                    :key="column.id"
-                                    class="h-[var(--note-table-grip)] text-center"
-                                    @mouseenter="hoverColumn = column.id"
-                                    @mouseleave="hoverColumn = null"
-                                >
-                                    <button
-                                        v-tip="`Column ${index + 1}`"
-                                        type="button"
-                                        :class="[
-                                            grip,
-                                            hoverColumn === column.id || hotColumn === column.id ? 'opacity-100' : ''
-                                        ]"
-                                        :aria-label="`Column ${index + 1}`"
-                                        @mouseenter="gripColumn = column.id"
-                                        @mouseleave="gripColumn = null"
-                                        @click="openMenu('column', column.id, index, $event)"
-                                    >
-                                        ⋯
-                                    </button>
-                                </th>
-                                <th>
-                                    <button
-                                        v-tip="'Add a column'"
-                                        type="button"
-                                        :class="[control, reveal]"
-                                        aria-label="Add a column"
-                                        @click="addColumn(doc())"
-                                    >
-                                        +
-                                    </button>
-                                </th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            <tr
-                                v-for="(row, rowIndex) in rows"
-                                :key="row.id"
-                                @mouseenter="hoverRow = row.id"
-                                @mouseleave="hoverRow = null"
-                            >
-                                <td
-                                    v-for="(column, columnIndex) in columns"
-                                    :key="column.id"
-                                    :data-cell="`${rowIndex}-${columnIndex}`"
-                                    :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
-                                    :data-note-embed-extent="gridCorner(rowIndex, columnIndex)"
-                                    :class="{
-                                        'note-table-head': headerRow && rowIndex === 0,
-                                        'note-table-hot': hotColumn === column.id || hotRow === row.id,
-                                        // The four corners of the grid, named so the stylesheet can round
-                                        // them. Named here rather than found with `:first-child` because the
-                                        // last cell in a row is not the last `<td>` — the row's grip is.
-                                        'note-table-corner-tl': rowIndex === 0 && columnIndex === 0,
-                                        'note-table-corner-tr': rowIndex === 0 && columnIndex === columns.length - 1,
-                                        'note-table-corner-bl': rowIndex === rows.length - 1 && columnIndex === 0,
-                                        'note-table-corner-br':
-                                            rowIndex === rows.length - 1 && columnIndex === columns.length - 1
-                                    }"
-                                    @mouseenter="hoverColumn = column.id"
-                                    @mouseleave="hoverColumn = null"
-                                    @mousedown="onCellPointerDown(rowIndex, columnIndex, $event)"
-                                    @dragover="onCellDragOver(rowIndex, columnIndex, $event)"
-                                    @dragleave="onCellDragLeave(rowIndex, columnIndex, $event)"
-                                    @drop="onCellDrop(rowIndex, columnIndex, $event)"
-                                >
-                                    <TableCell
-                                        :doc="doc()"
-                                        :row-id="row.id"
-                                        :column-id="column.id"
-                                        :align="column.align"
-                                        :header="headerRow && rowIndex === 0"
-                                        :editable="editable"
-                                        :embed="embed"
-                                        :commands="cellCommands"
-                                        :host-extensions="cellExtensions"
-                                        @move="
-                                            (step, column0, event) => move(rowIndex, columnIndex, step, column0, event)
-                                        "
+                <div class="note-table-frame" data-note-embed-extent>
+                    <!--
+                    The column grips, in a strip of their own above the scroller rather than in the
+                    grid's `<thead>`, so that the scroller is the grid and nothing else and can round
+                    its corners (`.note-table-frame` in the stylesheet). It is a table of the same
+                    columns at the widths the grid measured, and it is moved sideways with the grid.
+                -->
+                    <div v-if="editable" class="note-table-strip">
+                        <div ref="stripScroller" class="note-table-strip-scroll" @scroll="followStrip">
+                            <table :style="stripWidth">
+                                <colgroup v-if="columnPixels">
+                                    <col
+                                        v-for="(width, index) in columnPixels"
+                                        :key="columns[index]?.id ?? index"
+                                        :style="{ width: `${width}px` }"
                                     />
+                                </colgroup>
+                                <thead>
+                                    <tr>
+                                        <th
+                                            v-for="(column, index) in columns"
+                                            :key="column.id"
+                                            class="h-[var(--note-table-grip)] text-center"
+                                            @mouseenter="hoverColumn = column.id"
+                                            @mouseleave="hoverColumn = null"
+                                        >
+                                            <button
+                                                v-tip="`Column ${index + 1}`"
+                                                type="button"
+                                                :class="[
+                                                    grip,
+                                                    hoverColumn === column.id || hotColumn === column.id
+                                                        ? 'opacity-100'
+                                                        : ''
+                                                ]"
+                                                :aria-label="`Column ${index + 1}`"
+                                                @mouseenter="gripColumn = column.id"
+                                                @mouseleave="gripColumn = null"
+                                                @click="openMenu('column', column.id, index, $event)"
+                                            >
+                                                ⋯
+                                            </button>
+                                        </th>
+                                    </tr>
+                                </thead>
+                            </table>
+                        </div>
+                        <button
+                            v-tip="'Add a column'"
+                            type="button"
+                            class="note-table-addcolumn"
+                            :class="[control, reveal]"
+                            aria-label="Add a column"
+                            @click="addColumn(doc())"
+                        >
+                            +
+                        </button>
+                    </div>
 
-                                    <!-- The boundary with the next column, on the grid line that is already
+                    <ScrollArea class="note-table-grid w-full" @scroll.capture="followGrid">
+                        <table ref="gridTable">
+                            <!-- The shares, when somebody has arranged them. A `<colgroup>` rather than a
+                         width on each `<td>`: a column is one thing and its width is said once, and the
+                         row grips' column has no width to give it — its grips stand in the gutter.
+                         Absent entirely until the first drag, so an untouched table is still as wide as
+                         its content and no wider. -->
+                            <colgroup v-if="sized">
+                                <col
+                                    v-for="column in columns"
+                                    :key="column.id"
+                                    :style="{ width: columnWidth(column) }"
+                                />
+                            </colgroup>
+
+                            <tbody>
+                                <tr
+                                    v-for="(row, rowIndex) in rows"
+                                    :key="row.id"
+                                    @mouseenter="hoverRow = row.id"
+                                    @mouseleave="hoverRow = null"
+                                >
+                                    <td
+                                        v-for="(column, columnIndex) in columns"
+                                        :key="column.id"
+                                        :data-cell="`${rowIndex}-${columnIndex}`"
+                                        :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
+                                        :data-note-embed-extent="gridCorner(rowIndex, columnIndex)"
+                                        :class="{
+                                            'note-table-head': headerRow && rowIndex === 0,
+                                            'note-table-hot': hotColumn === column.id || hotRow === row.id,
+                                            // The four corners of the grid, named so the stylesheet can round
+                                            // them. Named here rather than found with `:first-child` because the
+                                            // last cell in a row is not the last `<td>` — the row's grip is.
+                                            'note-table-corner-tl': rowIndex === 0 && columnIndex === 0,
+                                            'note-table-corner-tr':
+                                                rowIndex === 0 && columnIndex === columns.length - 1,
+                                            'note-table-corner-bl': rowIndex === rows.length - 1 && columnIndex === 0,
+                                            'note-table-corner-br':
+                                                rowIndex === rows.length - 1 && columnIndex === columns.length - 1
+                                        }"
+                                        @mouseenter="hoverColumn = column.id"
+                                        @mouseleave="hoverColumn = null"
+                                        @mousedown="onCellPointerDown(rowIndex, columnIndex, $event)"
+                                        @dragover="onCellDragOver(rowIndex, columnIndex, $event)"
+                                        @dragleave="onCellDragLeave(rowIndex, columnIndex, $event)"
+                                        @drop="onCellDrop(rowIndex, columnIndex, $event)"
+                                    >
+                                        <TableCell
+                                            :doc="doc()"
+                                            :row-id="row.id"
+                                            :column-id="column.id"
+                                            :align="column.align"
+                                            :header="headerRow && rowIndex === 0"
+                                            :editable="editable"
+                                            :embed="embed"
+                                            :commands="cellCommands"
+                                            :host-extensions="cellExtensions"
+                                            @move="
+                                                (step, column0, event) =>
+                                                    move(rowIndex, columnIndex, step, column0, event)
+                                            "
+                                        />
+
+                                        <!-- The boundary with the next column, on the grid line that is already
                                  drawn there. One per cell rather than one per column, because a cell
                                  is the only element in a table that a full-height overlay can be
                                  positioned inside; they line up into a single edge, and share the
                                  hover so the whole edge lights up rather than the row you happen to
                                  be beside. The last column has none — its edge resizes the table. -->
-                                    <span
-                                        v-if="editable && columnIndex < columns.length - 1"
-                                        class="note-resizer note-resizer--edge"
-                                        :data-on="boundary === column.id || undefined"
-                                        @pointerenter="boundary = column.id"
-                                        @pointerleave="boundary = null"
-                                        @pointerdown="startColumnDrag(columnIndex, $event)"
-                                        @dblclick.prevent="clearColumnWidths(doc())"
-                                    ></span>
-                                </td>
+                                        <span
+                                            v-if="editable && columnIndex < columns.length - 1"
+                                            class="note-resizer note-resizer--edge"
+                                            :data-on="boundary === column.id || undefined"
+                                            @pointerenter="boundary = column.id"
+                                            @pointerleave="boundary = null"
+                                            @pointerdown="startColumnDrag(columnIndex, $event)"
+                                            @dblclick.prevent="clearColumnWidths(doc())"
+                                        ></span>
+                                    </td>
 
-                                <td v-if="editable" class="note-table-rowgrip">
-                                    <button
-                                        v-tip="`Row ${rowIndex + 1}`"
-                                        type="button"
-                                        :class="[grip, hoverRow === row.id || hotRow === row.id ? 'opacity-100' : '']"
-                                        :aria-label="`Row ${rowIndex + 1}`"
-                                        @mouseenter="gripRow = row.id"
-                                        @mouseleave="gripRow = null"
-                                        @click="openMenu('row', row.id, rowIndex, $event)"
-                                    >
-                                        ⋮
-                                    </button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                    <ScrollBar orientation="horizontal" />
-                </ScrollArea>
+                                    <td v-if="editable" class="note-table-rowgrip">
+                                        <button
+                                            v-tip="`Row ${rowIndex + 1}`"
+                                            type="button"
+                                            :class="[
+                                                grip,
+                                                hoverRow === row.id || hotRow === row.id ? 'opacity-100' : ''
+                                            ]"
+                                            :aria-label="`Row ${rowIndex + 1}`"
+                                            @mouseenter="gripRow = row.id"
+                                            @mouseleave="gripRow = null"
+                                            @click="openMenu('row', row.id, rowIndex, $event)"
+                                        >
+                                            ⋮
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <ScrollBar orientation="horizontal" />
+                    </ScrollArea>
+                </div>
 
                 <div
                     v-if="editable"

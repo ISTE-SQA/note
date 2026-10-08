@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import TabCountButton from "@/components/mobile/TabCountButton.vue";
+import { pluginOverlays } from "@/state/mobile";
 import { ScrollArea } from "@note/ui/scroll-area";
 
 /**
@@ -14,7 +15,8 @@ import { ScrollArea } from "@note/ui/scroll-area";
  * way back to the page: the count is about the tabs that are open, and on the tree, the notifications
  * or the workspaces it was a button about something else sitting in their header.
  *
- * It stops above the bottom bar (`--mobile-bar`), which stays on every screen.
+ * It stops above the bottom bar (`--mobile-bar`), which stays on every screen — and is lifted over it
+ * while a plugin's sheet is open on it (`pluginOverlays`), as the page is.
  */
 const props = withDefaults(defineProps<{ title: string; scroll?: boolean; tabs?: boolean; testid?: string }>(), {
     scroll: true,
@@ -24,7 +26,8 @@ const props = withDefaults(defineProps<{ title: string; scroll?: boolean; tabs?:
 
 <template>
     <section
-        class="absolute inset-x-0 top-0 bottom-(--mobile-bar) z-10 flex flex-col bg-background"
+        class="absolute inset-x-0 top-0 bottom-(--mobile-bar) flex flex-col bg-background"
+        :class="pluginOverlays > 0 ? 'z-30' : 'z-10'"
         :aria-label="title"
         :data-testid="props.testid"
     >

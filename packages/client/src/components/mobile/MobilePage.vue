@@ -4,7 +4,7 @@ import StartPage from "@/components/start/StartPage.vue";
 import { leaves } from "@/lib/layout-tree";
 import { activeGroupId, activeLayout, layoutReady } from "@/state/layout";
 import { keyboardBarShown } from "@/state/keyboard";
-import { barsHidden, frontPane, frontTab, mobileScreen } from "@/state/mobile";
+import { barsHidden, frontPane, frontTab, mobileScreen, pluginOverlays } from "@/state/mobile";
 import { Skeleton } from "@note/ui/skeleton";
 import { computed, onBeforeUnmount, useTemplateRef, watch } from "vue";
 
@@ -28,6 +28,9 @@ import { computed, onBeforeUnmount, useTemplateRef, watch } from "vue";
  * moves the content, so the scroller is moved back by the same amount in the same frame (the watcher
  * on `barsHidden` below): the bars slide, and the text under the finger stays where it was. Without it
  * a row jumps 52px at the moment the bars go, which a per-frame probe of a row's position shows.
+ *
+ * **A plugin's sheet lifts the page over the bars** (`pluginOverlays`), so it covers them as the
+ * shell's own sheets do. Nothing else of the page reaches them: it sits between the two.
  */
 const HIDE_AFTER = 48;
 const SHOW_AFTER = 24;
@@ -37,12 +40,7 @@ const root = useTemplateRef<HTMLElement>("root");
 
 const panes = computed(() => (activeLayout.value ? leaves(activeLayout.value) : []));
 
-/**
- * What is below the page: the bar (or the keyboard's tools), or nothing once the bars are away.
- * Handed down as `--page-inset-bottom` for a plugin's bottom sheet (`ContainerHost`), which has to stop
- * where the page does — stopping at the bar's height with the bar gone left the chat's composer
- * showing, undimmed, under a message's long-press sheet.
- */
+/** What is below the page: the bar (or the keyboard's tools), or nothing once the bars are away. */
 const pageBottom = computed(() => (barsHidden.value && !keyboardBarShown.value ? "0px" : "var(--mobile-bar)"));
 
 let scroller: HTMLElement | undefined;
@@ -190,9 +188,9 @@ onBeforeUnmount(release);
         class="absolute inset-x-0 bg-background"
         :style="{
             top: barsHidden ? '0px' : 'var(--mobile-head)',
-            bottom: pageBottom,
-            '--page-inset-bottom': pageBottom
+            bottom: pageBottom
         }"
+        :class="pluginOverlays > 0 && 'z-30'"
         data-testid="mobile-page"
         :data-bars-hidden="barsHidden || undefined"
         @touchstart.capture.passive="adopt"

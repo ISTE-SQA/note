@@ -34,6 +34,14 @@ export const awayScreens: ReadonlySet<MobileScreen> = new Set(["browse", "search
  */
 export const screenView: Ref<string | undefined> = ref(undefined);
 
+/**
+ * How many plugin views have a sheet, a dialog or a menu open (`ContainerHost`). While any does, the
+ * page or screen they are on is lifted over the header and the bar, so the sheet covers them as the
+ * shell's own sheets do — a plugin's host is a stacking context of its own, and from inside it no
+ * `z-index` can reach past the bar.
+ */
+export const pluginOverlays: Ref<number> = ref(0);
+
 /** Bumped by the bar's Search pressed on its own screen: put the caret back in the box. */
 export const searchAgain: Ref<number> = ref(0);
 

@@ -412,6 +412,27 @@ const containerRoutes = new Set<RouteName>([
     "blobSource"
 ]);
 
+/**
+ * What the sandbox (ADR 0225) loads, which is answered without the launch secret.
+ *
+ * The sandbox is framed `sandbox="allow-scripts"`, so its document has an opaque origin and every
+ * request it makes is cross-site — and a `SameSite=Strict` cookie is not sent cross-site. Its own
+ * navigation is the parent's and carries the cookie; its loader and the renderer's bundle do not.
+ * The desktop app never noticed, because Electron's `webRequest` puts the header on every request
+ * whatever its origin, but Android's WebView has only the cookie: the frame loaded and its script was
+ * refused, and an Office file showed "Loading…" until the viewer gave up.
+ *
+ * Both are things the server hands to anybody without a session — the shell's static files and a
+ * plugin's content-hashed assets — so answering them here without the secret tells a page that
+ * guessed the port nothing the server would not. Reads only.
+ */
+function opensWithoutSecret(request: IncomingMessage, url: URL): boolean {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+        return false;
+    }
+    return url.pathname.startsWith("/sandbox/") || /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname);
+}
+
 export class LocalOrigin {
     private server: Server | undefined;
     private readonly secret = randomBytes(24).toString("base64url");
@@ -587,7 +608,7 @@ export class LocalOrigin {
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
 
-        if (!this.authorise(request, response, url)) {
+        if (!opensWithoutSecret(request, url) && !this.authorise(request, response, url)) {
             response.writeHead(403, { "content-type": "text/plain" });
             response.end("Not for you.");
             return;

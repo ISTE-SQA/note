@@ -198,6 +198,24 @@ describe("the launch secret", () => {
         expect(response.status).toBe(403);
     });
 
+    /*
+     * The sandbox's requests come from an opaque origin, which a `SameSite=Strict` cookie is never
+     * sent to, and Android's WebView has no header to add instead (ADR 0225).
+     */
+    it("lets the sandbox load its script and a plugin's bundle without it, and nothing else", async () => {
+        const bundle = await fetch(`http://127.0.0.1:${running.port}/api/plugins/dev.note.file/assets/assets/pptx.js`);
+        expect(bundle.status).toBe(200);
+        const loader = await fetch(`http://127.0.0.1:${running.port}/sandbox/frame.js`);
+        expect(loader.status).not.toBe(403);
+        for (const path of ["/api/plugins", "/api/plugins/dev.note.file/settings", "/api/containers/roots"]) {
+            expect((await fetch(`http://127.0.0.1:${running.port}${path}`)).status).toBe(403);
+        }
+        const write = await fetch(`http://127.0.0.1:${running.port}/api/plugins/dev.note.file/assets/x.js`, {
+            method: "POST"
+        });
+        expect(write.status).toBe(403);
+    });
+
     it("lets a navigation carry it in the query, and hands back a cookie for the subresources", async () => {
         const response = await fetch(
             `http://127.0.0.1:${running.port}/?__note_desktop=${encodeURIComponent(running.secret)}`

@@ -191,6 +191,53 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-08, later — cluster6 on `v1.0.33`, Android 1.0.9. No Windows installer, and the diff says why.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-33` jobs Complete, every Deployment rolled
+  out, no restarts, health `ok`, no `level: 50` lines. Image probed first and it passed. Live shell is
+  `index-DlHAYysT.js` with `{"contract": 3, "build": "cfff4bd209631440"}`, and `/sandbox/frame.html`
+  and `/sandbox/frame.js` both answer 200 — the second one being the file the Android fix is about.
+- **Android, because the APK ships `packages/desktop`'s compiled `dist` (ADR 0211).**
+  `packages/desktop/src/origin.ts` is the only main-process change since 1.0.28, and it is where
+  `/sandbox/frame.js` stops needing the `SameSite=Strict` launch cookie that an opaque-origin frame
+  never sends. `packages/android/` itself has not changed since 1.0.8, which is exactly why the
+  version bump has to be reasoned about rather than read off a diff of that directory.
+- **No Windows installer, and this is the mirror image of the 10-07 call.** That commit's own body
+  settles it: _"Electron puts the header on every request and never noticed; Android's WebView has
+  only the cookie."_ The change is a no-op on Electron, so a 1.0.29 would carry nothing to a Windows
+  user. Worth stating as the general rule, since the two calls a day apart went opposite ways: **what
+  decides a native release is whether the installed main process behaves differently, not whether
+  `packages/desktop/src` has a diff.** 10-07 had a diff that changed Electron's answer; this one has a
+  diff that does not.
+- Published and checked: the listing names 1.0.9 for android at 102,295,154 bytes with
+  `gUiV8C7jSj6XgZtxJbyQFr99cM…` and `nativeContract: 5`, win-x64 still at 1.0.28; the APK downloaded
+  through `https://note.example.org` is **byte-identical** to the file on disk (`cmp`,
+  not just a matching hash); and the signer cert of the _downloaded_ copy is `3fd7b2b1…`, unchanged, so
+  installed copies upgrade in place. Token revoked, zero live tokens after.
+- **`POST /api/tokens` needs a `name`.** The recipe carried from earlier sessions —
+  `{"scopes":["releases:write"],"expiresInDays":1}` — is a 400 with
+  `/name: expected string, received undefined`. Nothing is minted, so it is loud rather than silent,
+  but it costs a round trip every time.
+
+**2026-10-08, a gap in the middle — the tag can be live while the tree is unreachable here.**
+
+All twelve `v1.0.33` images existed on the registry while `origin/main` was still on the previous
+release, because the tag goes to GitLab and this checkout has only the GitHub remote. Reading the
+tree from GitLab directly does not work: the `gitlab_registry_token` in `terraform.tfvars` is
+registry-scoped, and git over HTTPS with it answers
+`remote: You are not allowed to download code.` (403). So a deploy is possible in that window and an
+app build is not — the builds compile `packages/desktop` and `packages/android` out of the working
+tree, which is a release behind until someone pushes.
+
+What the registry alone can still answer, and it is the question that matters most in that window:
+**pull the client image and read `/usr/share/nginx/html/native-contract.json` out of it.** A shell
+that raised the contract would strand every installed app, and that is decidable from the image with
+no source at all. v1.0.33 reads `contract: 3`, unchanged, against the 5 the apps provide.
+
+The other half of the gap was the kubectl OIDC token, which had expired into
+`authcode-browser error: … context deadline exceeded` — a browser sign-in nobody was present to
+complete, not a cluster fault.
+
 **2026-10-08 — cluster6 on `v1.0.32`. No app release, and the one commit that looked like it needed one.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-32` jobs Complete, thirteen Deployments

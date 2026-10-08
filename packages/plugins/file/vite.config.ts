@@ -25,7 +25,7 @@ export default defineConfig({
          * needs none.
          */
         format: "iife",
-        plugins: () => [classicParseWorkers()]
+        plugins: () => [classicParseWorkers(), unlinkedSourceMaps()]
     },
     build: {
         /**
@@ -71,6 +71,23 @@ function classicParseWorkers(): Plugin {
                 );
             }
             return { code: code.replace(prelude, "new Blob([").replace(moduleWorker, "$1"), map: null };
+        }
+    };
+}
+
+/**
+ * The sandbox's bundles keep their source maps but do not name them.
+ *
+ * A `//# sourceMappingURL=` comment is DevTools' cue to fetch the map, and from inside the sandbox
+ * that fetch is the frame's own: `connect-src blob: data:` refuses it, and the console says so every
+ * time a document opens. "Hidden" maps are still written beside the bundle, for a person who loads
+ * one into DevTools by hand.
+ */
+function unlinkedSourceMaps(): Plugin {
+    return {
+        name: "note:unlinked-sandbox-source-maps",
+        outputOptions(options) {
+            return options.sourcemap ? { ...options, sourcemap: "hidden" } : null;
         }
     };
 }

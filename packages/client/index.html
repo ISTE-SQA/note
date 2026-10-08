@@ -2,9 +2,12 @@
 <html lang="en" class="h-full">
     <head>
         <meta charset="UTF-8" />
+        <!-- No page zoom on a phone: a pinch that scales the whole application is never what anybody
+             wants from it. What does zoom — a PDF, a slide, a drawing — takes the pinch itself, and
+             `touch-action` on the root (`index.css`) says the same to browsers that ignore this. -->
         <meta
             name="viewport"
-            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+            content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
         />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <!-- Rasterised for the two places an SVG icon is still refused: iOS home screens, and the

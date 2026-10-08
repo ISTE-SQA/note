@@ -239,6 +239,16 @@
 }
 
 @layer base {
+    /*
+     * Panning, never pinch-zoom, anywhere in the page (see the viewport `<meta>` in `index.html`).
+     * Browsers intersect `touch-action` down the tree, and a scroller resets only the panning half of
+     * it, so this one rule reaches every element and every frame without taking a scroll from any of
+     * them. A view that zooms — the PDF and Office viewers, the drawing canvases — handles the two
+     * fingers itself, as it already had to for a trackpad.
+     */
+    html {
+        touch-action: pan-x pan-y;
+    }
     body {
         @apply bg-background text-foreground;
     }

@@ -27,6 +27,9 @@
                 margin: 0;
                 height: 100%;
                 overflow: hidden;
+                /* The shell's rule, restated for a document of its own: a pinch in here zooms the
+                   preview (`office/pinch.ts`) and never the application around it. */
+                touch-action: pan-x pan-y;
             }
         </style>
         <script src="/sandbox/frame.js"></script>

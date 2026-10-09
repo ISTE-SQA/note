@@ -28,6 +28,7 @@ import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
 import type { ContainerModel } from "./store/model.js";
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
+import { answerRange } from "./byte-range.js";
 
 /**
  * The desktop app's own origin (ADR 0002).
@@ -827,7 +828,8 @@ export class LocalOrigin {
                     response,
                     held,
                     await this.downloadName(url),
-                    this.failedAt <= this.reachedAt
+                    this.failedAt <= this.reachedAt,
+                    rangeOf(request)
                 );
                 return;
             }
@@ -1328,7 +1330,7 @@ export class LocalOrigin {
         }
         if (held) {
             this.options.log.debug({ path }, "answered from the local copy");
-            this.answerFromStore(path, response, held, await this.downloadName(url));
+            this.answerFromStore(path, response, held, await this.downloadName(url), false, rangeOf(request));
             return;
         }
 
@@ -1353,7 +1355,7 @@ export class LocalOrigin {
             }
             if (bytes) {
                 this.options.log.debug({ path }, "answered a download from the copy's own bytes");
-                this.answerFromStore(plain, response, bytes, await this.savedAs(url));
+                this.answerFromStore(plain, response, bytes, await this.savedAs(url), false, rangeOf(request));
                 return;
             }
         }
@@ -2171,9 +2173,13 @@ export class LocalOrigin {
         response: ServerResponse,
         held: { status: number; contentType: string; body: Buffer; fetchedAt: number },
         extra: Record<string, string> = {},
-        ahead: boolean | "whole" = false
+        ahead: boolean | "whole" = false,
+        range?: string
     ): void {
-        response.writeHead(held.status, {
+        // A file's bytes, for the part of them a player asked for (`byte-range.ts`). Only a blob, and
+        // only one the server answered whole: nothing else this copy keeps is ever asked for in parts.
+        const ranged = held.status === 200 && immutableBlobPath(path) ? answerRange(held.body, range) : undefined;
+        response.writeHead(ranged?.status ?? held.status, {
             "content-type": held.contentType,
             // Said out loud, so the shell can tell the difference between "the server says this" and
             // "this is what this machine remembers", and show it. Early is not offline (ADR 0002):
@@ -2186,9 +2192,10 @@ export class LocalOrigin {
                   : { [offlineHeader]: "1" }),
             "x-note-fetched-at": new Date(held.fetchedAt).toISOString(),
             ...blobPolicy(path),
+            ...ranged?.headers,
             ...extra
         });
-        response.end(held.body);
+        response.end(ranged?.body ?? held.body);
     }
 
     /**
@@ -2728,6 +2735,17 @@ function immutableAsset(url: URL): boolean {
  */
 function immutableBlob(url: URL): boolean {
     return /^\/api\/blobs\/[^/]+\/content$/.test(url.pathname);
+}
+
+/** {@link immutableBlob}, for a path and query as the copy keys them. */
+function immutableBlobPath(path: string): boolean {
+    return /^\/api\/blobs\/[^/]+\/content$/.test(path.split("?", 1)[0]!);
+}
+
+/** The `Range` a request asked for, if it asked for one part of a file. */
+function rangeOf(request: IncomingMessage): string | undefined {
+    const header = request.headers.range;
+    return typeof header === "string" && header ? header : undefined;
 }
 
 /** The bearer a request carries, or nothing. */

@@ -763,6 +763,42 @@ describe("a launch read asked for copy-first while connected", () => {
      * A blob's bytes are content-addressed, so they are answered from the store whether or not there
      * is a server and whether or not anything asked for that — an `<img src>` cannot send a header.
      */
+    /**
+     * **A video seeks by asking for a part of the file**, and the copy answered every file whole.
+     *
+     * A file attached on this machine is here before it is on the server, and every file is here
+     * offline, so for a video those are the copy's answers and nobody else's. Whole, with a 200, a
+     * player can play from the start and cannot jump anywhere it has not already been sent.
+     */
+    it("answers the part of a kept file a player asks for, connected or not", async () => {
+        const clip = "/api/blobs/clip/content?containerId=c1";
+        const bytes = Buffer.from(Array.from({ length: 256 }, (_, index) => index));
+        store.put(clip, { status: 200, contentType: "video/webm", body: bytes });
+
+        const seek = await ask(clip, { headers: { range: "bytes=200-209" } });
+        expect(seek.status).toBe(206);
+        expect(seek.headers.get("content-range")).toBe("bytes 200-209/256");
+        expect(seek.headers.get("accept-ranges")).toBe("bytes");
+        expect(seek.headers.get("content-type")).toBe("video/webm");
+        expect([...new Uint8Array(await seek.arrayBuffer())]).toEqual([
+            200, 201, 202, 203, 204, 205, 206, 207, 208, 209
+        ]);
+        expect(asked).toEqual([]);
+
+        disconnect();
+        await ask("/api/containers/roots");
+        const offline = await ask(clip, { headers: { range: "bytes=-6" } });
+        expect(offline.status).toBe(206);
+        expect(offline.headers.get(offlineHeader)).toBe("1");
+        expect(offline.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+        expect([...new Uint8Array(await offline.arrayBuffer())]).toEqual([250, 251, 252, 253, 254, 255]);
+
+        const whole = await ask(clip);
+        expect(whole.status).toBe(200);
+        expect(whole.headers.get("accept-ranges")).toBe("bytes");
+        expect((await whole.arrayBuffer()).byteLength).toBe(256);
+    });
+
     it("answers a blob's bytes off the disk while connected, with no header asked for", async () => {
         expect((await ask("/api/blobs/drawing/content?containerId=c1")).status).toBe(200);
         asked = [];

@@ -128,9 +128,9 @@ export const placeholderTheme = EditorView.theme({
         color: "var(--muted-foreground, #888)",
         pointerEvents: "none"
     },
-    // A paste still uploading into an empty page is drawn on this line (`UploadingWidget`), and the
-    // hint over the picture of it would say the page is empty when it is not.
-    ".cm-placeholder-line:has(.cm-note-uploading)::before": {
+    // A paste still uploading into an empty page is drawn above this line (`UploadingWidget`), and the
+    // hint under the picture of it would say the page is empty when it is not.
+    ".cm-content:has(.cm-note-uploading) .cm-placeholder-line::before": {
         content: "none"
     }
 });

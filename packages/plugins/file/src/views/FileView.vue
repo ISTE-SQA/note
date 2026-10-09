@@ -145,13 +145,25 @@ const previewable = computed(
  * `aspect-ratio` with the picture's own width and height when the config has them — an upload
  * measures itself and the wiki mirror carries MediaWiki's numbers over — and a modest box when it
  * does not, which is the honest answer to "something is coming and I do not know how tall".
+ *
+ * **The width is the picture's own, in pixels, and not `100%`** (ADR 0227). Embedded in a page a
+ * picture's card is as wide as what it holds (`embedSize: "natural"`, `fit-content`), and a box that
+ * asks for 100% of a box that asks for the width of its contents is a box of no width at all — so
+ * the space held open for a picture on its way was 0 by 0, and the card was a hairline until the
+ * bytes came. The picture's own width, capped at what it is offered, is exactly what the `<img>`
+ * takes once it is there; the width a person chose on the card wins, as it does for the picture.
  */
 const frame = computed(() => {
     const current = config.value;
     if (current?.width && current.height) {
-        return { aspectRatio: `${current.width} / ${current.height}`, maxWidth: `${current.width}px` };
+        return {
+            aspectRatio: `${current.width} / ${current.height}`,
+            width: `${current.width}px`,
+            maxWidth: "100%",
+            ...sizedTo(current.width)
+        };
     }
-    return { minHeight: "6rem" };
+    return { width: "100%", minHeight: "6rem" };
 });
 
 /**
@@ -321,6 +333,34 @@ watch(
 );
 
 /**
+ * **A file another machine is still delivering** (ADR 0227), asked for again when it lands.
+ *
+ * The desktop and Android apps take a picture at once and send its bytes afterwards, and the
+ * container naming it reaches everybody else first — so this view, in a browser beside that app, can
+ * be drawn for a blob the platform does not hold yet, and its row answers 404. The platform moves the
+ * container on when the bytes arrive (`BlobService.receiveUpload` touches it), which is the moment
+ * there is something to ask again; nothing else would, because the blob id itself never changes.
+ */
+watch(
+    () => props.ctx.container.value.updatedAt,
+    async () => {
+        const blobId = config.value?.blobId;
+        if (!blobId || blob.value !== undefined || failure.value === undefined || offline.value !== undefined) {
+            return;
+        }
+        try {
+            const row = await props.ctx.blobs.get(blobId, props.ctx.containerId);
+            if (config.value?.blobId === blobId) {
+                failure.value = undefined;
+                blob.value = row;
+            }
+        } catch {
+            // Still not there; the next move of the container asks again.
+        }
+    }
+);
+
+/**
  * An image and a PDF are fetched the same way and under the same condition: only once the file is
  * allowed to be previewed, so an unsafe file's bytes are not pulled down until somebody asks for them.
  */
@@ -425,8 +465,23 @@ const rounded = props.ctx.mode === "full" ? "rounded-lg" : "";
  *
  * Only where there is a host with an opinion. In `full` mode the pane is the viewer and the picture
  * fits it; in `sidebar` mode there is no picture at all.
+ *
+ * **When the config knows the picture's width, that width is said in pixels** (ADR 0227), and the
+ * chosen width is a floor over it instead: `min(100%, var(…))` is `100%` when the host gave a width
+ * and invalid — so no floor at all — when it wrote `auto`. Left to `auto`, an `<img>` has no width
+ * until its bytes are decoded, so the picture was a box of nothing for the frames between its element
+ * and its pixels, and the card around it collapsed for exactly that long.
  */
-const given = props.ctx.mode === "embed" ? { inlineSize: "var(--note-embed-inline-size, auto)" } : undefined;
+function sizedTo(width: number | undefined): Record<string, string> | undefined {
+    if (props.ctx.mode !== "embed") {
+        return undefined;
+    }
+    if (!width) {
+        return { inlineSize: "var(--note-embed-inline-size, auto)" };
+    }
+    return { width: `${width}px`, maxWidth: "100%", minWidth: "min(100%, var(--note-embed-inline-size, 0px))" };
+}
+const given = computed(() => sizedTo(config.value?.width));
 
 /**
  * {@link given}, for a video — whose fallback is its own width rather than `auto`.
@@ -534,7 +589,7 @@ const action =
             -->
             <div
                 v-else-if="pending"
-                class="mx-auto w-full bg-muted"
+                class="mx-auto bg-muted"
                 :class="rounded"
                 :style="frame"
                 aria-busy="true"
@@ -664,7 +719,7 @@ const action =
                 -->
                 <div
                     v-else-if="kind === 'image'"
-                    class="mx-auto w-full bg-muted"
+                    class="mx-auto bg-muted"
                     :class="rounded"
                     :style="frame"
                     aria-busy="true"

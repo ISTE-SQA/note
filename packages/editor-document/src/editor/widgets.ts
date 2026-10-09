@@ -577,6 +577,44 @@ function rememberSizeIfLarger(key: string, wrapper: HTMLElement, host: HTMLEleme
     drawnSizes.set(key, { block, card });
 }
 
+/**
+ * The shape the shell is going to give a card, said ahead of it, for a card the editor already knows
+ * the answer for (ADR 0227).
+ *
+ * The shell decides a card's shape asynchronously — it has to find the row and the type's plugin
+ * first — and until it has, the card is drawn as a card: a grey box a line tall at the width of the
+ * page. For a picture just pasted that box is the second of the sizes it used to flicker through, and
+ * the editor does know the answer, because it drew the picture there a moment ago. One use each: the
+ * shell's own answer is the truth from then on.
+ */
+const knownShapes = new Map<
+    string,
+    { chrome: "card" | "none"; size: "natural" | "measure" | "page"; keepsAspect: boolean }
+>();
+
+/**
+ * Tells the card about to be drawn for `containerId` how big it will be and what shape (ADR 0227).
+ *
+ * The paste path calls this with the stand-in's measurements just before it writes the embed, so the
+ * card holds that height open while the file's view mounts (`watchCard`'s reserve) and wears the
+ * picture's shape from its first frame.
+ */
+export function primeEmbed(
+    containerId: string,
+    drawn: {
+        block: number;
+        card: number;
+        shape?: { chrome: "card" | "none"; size: "natural" | "measure" | "page"; keepsAspect: boolean };
+    }
+): void {
+    if (drawn.block > 0 && drawn.card > 0) {
+        drawnSizes.set(sizeKey({ containerId, mode: "embed" }), { block: drawn.block, card: drawn.card });
+    }
+    if (drawn.shape) {
+        knownShapes.set(containerId, drawn.shape);
+    }
+}
+
 /** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
 const CARD_GRIP = 30.4;
 
@@ -1225,6 +1263,17 @@ export class EmbedWidget extends WidgetType {
         // the layout it was left in rather than at the default for a frame. Keeping it there
         // afterwards is `embedResize`'s job, for the reason `eq` gives above.
         showWidth(host, this.ref.width);
+        // The shape, when the editor already knows it (`primeEmbed`); the shell writes the same
+        // attributes once it has looked, and its answer is the one that stays.
+        const shape = this.block && this.ref.mode === "embed" ? knownShapes.get(this.ref.containerId) : undefined;
+        if (shape) {
+            knownShapes.delete(this.ref.containerId);
+            host.dataset.noteEmbedChrome = shape.chrome;
+            host.dataset.noteEmbedSize = shape.size;
+            if (shape.keepsAspect) {
+                host.dataset.noteEmbedAspect = "";
+            }
+        }
 
         // A block embed is wrapped: the wrapper owns the vertical space as padding, the card owns the
         // border. A margin on the card would be space CodeMirror's height map cannot see, and every

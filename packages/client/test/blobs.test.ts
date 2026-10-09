@@ -1,6 +1,9 @@
 import {
     blobContentUrl,
     fetchBlobBytes,
+    getBlob,
+    RecentUploads,
+    recentUploads,
     setBlobSafety,
     sha256Hex,
     uploadBlob,
@@ -71,6 +74,8 @@ const destination = {
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+    // Every case starts with a tab that has uploaded nothing; the cases about it say so.
+    recentUploads.clear();
     // The upload route answers with the verified blob, which is what `uploadBlob` resolves to.
     fetchMock = vi.fn(
         async () =>
@@ -199,5 +204,61 @@ describe("setBlobSafety", () => {
 
         expect(api.calls[0].path).toBe(`/api/blobs/${blobId}?containerId=${containerId}`);
         expect(api.calls[0].options).toMatchObject({ method: "PATCH", body: { safety: "safe" } });
+    });
+});
+
+/**
+ * What this tab has just uploaded is read back from this tab (ADR 0227): a pasted picture's viewer
+ * asks for the row and the bytes a moment after the upload, and both were already here.
+ */
+describe("recentUploads", () => {
+    it("answers the row and the bytes of a fresh upload without asking the platform", async () => {
+        const api = new FakeApi();
+        api.answers.set("POST /api/blobs", ticket(destination));
+        await uploadBlob(api, new File(["abc"], "notes.txt", { type: "text/plain" }), { containerId });
+        fetchMock.mockClear();
+        const asked = api.calls.length;
+
+        const row = await getBlob(api, blobId, containerId);
+        const bytes = await fetchBlobBytes(api, blobId, containerId);
+
+        expect(row.id).toBe(blobId);
+        expect(new TextDecoder().decode(bytes)).toBe("abc");
+        expect(api.calls).toHaveLength(asked);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("answers only through the container the bytes were uploaded into", async () => {
+        const api = new FakeApi();
+        api.answers.set("POST /api/blobs", ticket(destination));
+        await uploadBlob(api, new File(["abc"], "notes.txt"), { containerId });
+        const elsewhere = "01912f00-0000-7000-8000-000000000002";
+        api.answers.set(`GET /api/blobs/${blobId}`, blob({ safety: "unsafe" }));
+
+        expect((await getBlob(api, blobId, elsewhere)).safety).toBe("unsafe");
+        expect(api.calls.at(-1)?.path).toBe(`/api/blobs/${blobId}?containerId=${elsewhere}`);
+    });
+
+    it("keeps the flag a person changed", async () => {
+        const api = new FakeApi();
+        api.answers.set("POST /api/blobs", ticket(destination));
+        await uploadBlob(api, new File(["abc"], "notes.txt"), { containerId });
+        api.answers.set(`PATCH /api/blobs/${blobId}`, blob({ safety: "unsafe" }));
+
+        await setBlobSafety(api, blobId, containerId, "unsafe");
+
+        expect((await getBlob(api, blobId, containerId)).safety).toBe("unsafe");
+    });
+
+    it("forgets an upload after a while, and the oldest first when it is full", () => {
+        let now = 0;
+        const recent = new RecentUploads(10, 1000, () => now);
+        recent.remember(blob({ id: "a" }), containerId, new Blob(["123456"]));
+        recent.remember(blob({ id: "b" }), containerId, new Blob(["123456"]));
+        // Twelve bytes against a limit of ten: the first one goes.
+        expect(recent.get("a", containerId)).toBeUndefined();
+        expect(recent.get("b", containerId)).toBeDefined();
+        now = 1001;
+        expect(recent.get("b", containerId)).toBeUndefined();
     });
 });

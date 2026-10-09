@@ -230,9 +230,20 @@ export interface BlobUploadOptions {
  */
 export interface BlobApi {
     /**
-     * The upload of ADR 0005 as one call: digest here, send the bytes to the platform, and resolve
-     * once it has hashed them on their way to storage and agreed they are what was promised. A blob
-     * that comes out of here is `ready` and safe to reference.
+     * The upload of ADR 0005 as one call, for bytes of any kind — a picture, a video, a PDF, a mail's
+     * attachment. Resolves once the bytes are **held**, and the id it resolves with is final and safe
+     * to reference at once (ADR 0227):
+     *
+     * - In a browser, held means the platform has hashed them on their way to storage and agreed they
+     *   are what was promised; `status` is `ready`.
+     * - In the desktop and Android apps, held means **this machine** has them: the app keeps the
+     *   bytes, answers at once, and delivers them to the server from its outbox — across a restart,
+     *   and whenever there is a network. `status` is `pending` until then. Reading them back
+     *   ({@link get}, {@link bytes}, {@link contentUrl}) works immediately, from the machine.
+     *
+     * Nothing has to wait for the server copy by hand. A plugin call or a render that names the blob —
+     * by its id, or by the container it was stored through — is held by the app until the bytes are
+     * delivered, so a service on the server that reads them finds them there. Name it in the call.
      */
     upload(containerId: string, file: File, options?: BlobUploadOptions): Promise<BlobRecord>;
     /** Every blob referenced by a container, in the order the platform stores the references. */

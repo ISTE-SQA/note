@@ -77,11 +77,92 @@ export function blobContentUrl(blobId: string, containerId: string, options: { d
     return url("blobContent", { id: blobId }, { containerId, ...(options.download && { download: "1" }) });
 }
 
+/**
+ * **What this tab has just uploaded, kept in this tab for a while** (ADR 0227).
+ *
+ * A picture pasted into a page is uploaded and then, a moment later, drawn by the file's own viewer —
+ * which asked the server for the blob's row and then downloaded the bytes it had just sent, two
+ * round trips during which the space where the picture goes was an empty box of the wrong size. The
+ * bytes were in this tab the whole time. So the file an upload sent is kept beside the row it came
+ * back as, and {@link getBlob} and {@link fetchBlobBytes} answer from here for that blob through that
+ * container: a just-pasted picture is drawn in the same frame its embed mounts.
+ *
+ * Only through the container it was uploaded into — that is the one this person has just proved they
+ * may write, and so may read — and only for a few minutes and a bounded number of bytes, because this
+ * is a shortcut over the server's answer and never a second copy of the instance. A `File` the person
+ * picked is usually backed by the disk rather than by memory, so the bound mostly concerns pastes.
+ */
+export class RecentUploads {
+    private readonly entries = new Map<string, { blob: BlobRecord; file: Blob; at: number }>();
+
+    constructor(
+        private readonly maxBytes = 64 * 1024 * 1024,
+        private readonly maxAgeMs = 5 * 60 * 1000,
+        private readonly now: () => number = Date.now
+    ) {}
+
+    remember(blob: BlobRecord, containerId: string, file: Blob): void {
+        if (file.size > this.maxBytes) {
+            return;
+        }
+        this.entries.set(key(blob.id, containerId), { blob, file, at: this.now() });
+        // Oldest first, which is the order a `Map` keeps: the newest upload is the one being drawn.
+        let total = 0;
+        for (const entry of this.entries.values()) {
+            total += entry.file.size;
+        }
+        for (const [name, entry] of this.entries) {
+            if (total <= this.maxBytes) {
+                break;
+            }
+            this.entries.delete(name);
+            total -= entry.file.size;
+        }
+    }
+
+    /** The row and the bytes, while they are still worth answering from. */
+    get(blobId: string, containerId: string): { blob: BlobRecord; file: Blob } | undefined {
+        const name = key(blobId, containerId);
+        const entry = this.entries.get(name);
+        if (!entry) {
+            return undefined;
+        }
+        if (this.now() - entry.at > this.maxAgeMs) {
+            this.entries.delete(name);
+            return undefined;
+        }
+        return entry;
+    }
+
+    /** The flag changed, so the row kept here did too. */
+    update(blob: BlobRecord, containerId: string): void {
+        const entry = this.entries.get(key(blob.id, containerId));
+        if (entry) {
+            entry.blob = blob;
+        }
+    }
+
+    clear(): void {
+        this.entries.clear();
+    }
+}
+
+function key(blobId: string, containerId: string): string {
+    return `${blobId} ${containerId}`;
+}
+
+/** The one this tab keeps. Exported for the tests, which start each case without it. */
+export const recentUploads = new RecentUploads();
+
 export async function listContainerBlobs(transport: BlobTransport, containerId: string): Promise<BlobRecord[]> {
     return transport.request<BlobRecord[]>(url("containerBlobs", { id: containerId }));
 }
 
 export async function getBlob(transport: BlobTransport, blobId: string, containerId: string): Promise<BlobRecord> {
+    const recent = recentUploads.get(blobId, containerId);
+    if (recent) {
+        return recent.blob;
+    }
     return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }));
 }
 
@@ -104,10 +185,12 @@ export async function setBlobSafety(
     containerId: string,
     safety: BlobSafety
 ): Promise<BlobRecord> {
-    return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }), {
+    const blob = await transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }), {
         method: "PATCH",
         body: { safety }
     });
+    recentUploads.update(blob, containerId);
+    return blob;
 }
 
 /**
@@ -122,6 +205,10 @@ export async function fetchBlobBytes(
     containerId: string,
     options: { signal?: AbortSignal } = {}
 ): Promise<ArrayBuffer> {
+    const recent = recentUploads.get(blobId, containerId);
+    if (recent) {
+        return recent.file.arrayBuffer();
+    }
     const token = await transport.validToken();
     const response = await fetch(blobContentUrl(blobId, containerId), {
         headers: token ? { authorization: `Bearer ${token}` } : {},
@@ -134,11 +221,10 @@ export async function fetchBlobBytes(
 }
 
 /**
- * Both steps, in order. Resolves to a blob the platform has verified and will serve.
- *
- * A ticket with no `upload` means the instance already had these bytes: the reference has been
- * recorded, there is nothing to send, and there is nothing to verify either — the bytes were hashed
- * when whoever uploaded them first sent them.
+ * Both steps, in order. Resolves to a blob that is **held**: verified by the platform in a browser,
+ * or — in the desktop and Android apps — kept by the app on this machine and queued for delivery,
+ * which answers the `PUT` itself (ADR 0227). `status` says which (`ready` or `pending`); the id is
+ * final either way, and anything the server does with the bytes waits for them there.
  */
 export async function uploadBlob(transport: BlobTransport, file: File, options: UploadOptions): Promise<BlobRecord> {
     const bytes = await file.arrayBuffer();
@@ -160,7 +246,9 @@ export async function uploadBlob(transport: BlobTransport, file: File, options: 
     });
 
     const url = `${ticket.upload.url}?containerId=${encodeURIComponent(options.containerId)}`;
-    return putBytes({ ...ticket.upload, url }, bytes, await transport.validToken(), options);
+    const stored = await putBytes({ ...ticket.upload, url }, bytes, await transport.validToken(), options);
+    recentUploads.remember(stored, options.containerId, file);
+    return stored;
 }
 
 /**

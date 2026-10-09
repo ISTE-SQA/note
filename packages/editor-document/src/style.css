@@ -1033,6 +1033,43 @@ a.cm-note-format-button {
     --cm-note-embed-menu-shown: 0;
 }
 
+/*
+ * **A paste on its way, drawn as the picture it is about to become** (`UploadingWidget`, ADR 0227).
+ *
+ * The same box the embed that replaces it is: a block with the card wrapper's padding, as wide as the
+ * picture and never wider than the column (`data-note-embed-size="natural"` below), rounded as a
+ * chrome-less picture is. The caption sits *over* the picture rather than under it, so the swap to
+ * the real embed changes nothing on the page but the caption — it used to be a faded thumbnail of a
+ * different size, which was the first of the sizes a pasted picture flickered through.
+ */
+.cm-note-uploading {
+    position: relative;
+    display: block;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    padding: 0.5rem 0;
+    color: var(--muted-foreground, currentColor);
+    font-size: 0.8125rem;
+    pointer-events: none;
+}
+
+.cm-note-uploading-picture {
+    display: block;
+    max-inline-size: 100%;
+    block-size: auto;
+    border-radius: var(--radius, 0.625rem);
+}
+
+.cm-note-uploading-picture + .cm-note-uploading-label {
+    position: absolute;
+    inset-block-end: 1rem;
+    inset-inline-start: 0.5rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--background, Canvas) 85%, transparent);
+    color: var(--foreground, CanvasText);
+}
+
 .cm-note-embed-block > .cm-note-embed,
 .note-embed {
     display: block;

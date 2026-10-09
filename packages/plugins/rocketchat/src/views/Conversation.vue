@@ -27,6 +27,7 @@ import {
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { readSending } from "../lib/draft";
+import { pendingEdit } from "../lib/pending-edits";
 import {
     deliver,
     dropOutgoing,
@@ -885,6 +886,24 @@ function bodyOf(container: Container): string {
 }
 
 /**
+ * A message as the row draws it: the mirror's words and stamp, or a correction saved from here that
+ * the mirror has not caught up with yet (`pending-edits.ts`) — its words, and "edited" from the moment
+ * it was saved rather than from when RocketChat's stamp is read back.
+ *
+ * The same object as before when nothing is pending, so a row with no correction on it is handed
+ * exactly what it was and does not redraw for this.
+ */
+function shownInfo(entry: { container: Container; info: MessageInfo }): MessageInfo {
+    const intent = pendingEdit(entry.container.id, bodyOf(entry.container), entry.info.editedAt);
+    return intent ? { ...entry.info, hasText: true, editedAt: entry.info.editedAt || intent.at } : entry.info;
+}
+
+function shownBody(entry: { container: Container; info: MessageInfo }): string {
+    const body = bodyOf(entry.container);
+    return pendingEdit(entry.container.id, body, entry.info.editedAt)?.text ?? body;
+}
+
+/**
  * The thread panel's edge, which is also the handle that moves it — `ChatView`'s rail splitter, mirrored.
  *
  * Mirrored in the arithmetic as well as in the look: this panel is on the *right*, so a pointer moving
@@ -959,10 +978,10 @@ function nudgeThread(by: number): void {
  */
 const policy = computed(() => readEditPolicy(server.value));
 
-function lastCorrectable(): { containerId: string } | undefined {
+function lastCorrectable(rows: readonly Pick<Entry, "container" | "info">[]): { containerId: string } | undefined {
     const now = Date.now();
-    for (let index = channel.value.length - 1; index >= 0; index -= 1) {
-        const entry = channel.value[index]!;
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const entry = rows[index]!;
         if (!editable(entry.info, policy.value, self.value, now)) {
             // Only the newest of mine is offered — ↑↑ walking back through a conversation is a
             // different gesture, and one whose ↓ half has to exist too. The scan continues past
@@ -986,7 +1005,15 @@ function lastCorrectable(): { containerId: string } | undefined {
  * paragraph above: a value would be computed at some earlier moment and the window would have been
  * open then. Asked at the keystroke, it answers about now.
  */
-const correctable = (): { containerId: string } | undefined => lastCorrectable();
+const correctable = (): { containerId: string } | undefined => lastCorrectable(channel.value);
+
+/**
+ * The thread panel's box has its own ↑: the last thing said **in the thread**, the message that
+ * started it included — a reply is corrected where it was written. It had none, so ↑ in a thread
+ * did nothing while the same key in the room below it worked.
+ */
+const threadCorrectable = (): { containerId: string } | undefined =>
+    threadParent.value ? lastCorrectable([threadParent.value, ...threadReplies.value]) : undefined;
 
 /**
  * The message the box below is rewriting, while it is rewriting one — told to us by the composer.
@@ -3103,8 +3130,8 @@ defineExpose({
                                 <MessageRow
                                     :ctx="ctx"
                                     :container="entry.container"
-                                    :info="entry.info"
-                                    :body="entry.sent ? entry.sent.body : bodyOf(entry.container)"
+                                    :info="entry.sent ? entry.info : shownInfo(entry)"
+                                    :body="entry.sent ? entry.sent.body : shownBody(entry)"
                                     :run="entry.run && !entry.day"
                                     :avatars="avatars"
                                     :people="people"
@@ -3317,8 +3344,8 @@ defineExpose({
                             <MessageRow
                                 :ctx="ctx"
                                 :container="threadParent.container"
-                                :info="threadParent.info"
-                                :body="bodyOf(threadParent.container)"
+                                :info="shownInfo(threadParent)"
+                                :body="shownBody(threadParent)"
                                 :run="false"
                                 :avatars="avatars"
                                 :people="people"
@@ -3343,8 +3370,8 @@ defineExpose({
                                 <MessageRow
                                     :ctx="ctx"
                                     :container="reply.container"
-                                    :info="reply.info"
-                                    :body="reply.sent ? reply.sent.body : bodyOf(reply.container)"
+                                    :info="reply.sent ? reply.info : shownInfo(reply)"
+                                    :body="reply.sent ? reply.sent.body : shownBody(reply)"
                                     :run="reply.run && !reply.day"
                                     :avatars="avatars"
                                     :people="people"
@@ -3370,6 +3397,7 @@ defineExpose({
                         :ctx="ctx"
                         :room-id="roomId"
                         :thread-id="threadParent.info.messageId"
+                        :correctable="threadCorrectable"
                         :site-url="siteUrl"
                         :uploads="uploads"
                         :mentionable="mentionable"

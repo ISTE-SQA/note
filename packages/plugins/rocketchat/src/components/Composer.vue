@@ -2,6 +2,7 @@
 import { convert } from "../lib/outbound";
 import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/draft";
 import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
+import { editAnswered, intendEdit } from "../lib/pending-edits";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import {
     CONTENT,
@@ -310,6 +311,13 @@ watch(correcting, (value) => emit("correcting", value?.containerId));
 let stashed = "";
 
 /**
+ * The message's text as it was when the correction took it over — what the row above is drawing.
+ * Handed to `pending-edits.ts` on save, because the row goes on drawing the correction until the
+ * mirror's text has moved off this.
+ */
+let original = "";
+
+/**
  * Takes the offer, if there is one. Answers whether it did — `editOnUp` hands the key back when not,
  * so ↑ in a box with nothing to correct is ↑ in an empty document, which does nothing.
  */
@@ -364,6 +372,7 @@ async function fill(containerId: string): Promise<void> {
     if (correcting.value?.containerId !== containerId) {
         return;
     }
+    original = markdown;
     setText(markdown);
     await nextTick();
     focusWhenReady();
@@ -1090,14 +1099,30 @@ async function sendCorrection(body: string): Promise<void> {
     try {
         // A message sent from Note shows what was written, embeds and all; RocketChat gets the words.
         const message = await props.ctx.containers.get(target.containerId).catch(() => undefined);
-        const written = typeof (message?.config as Record<string, unknown> | null)?.written === "string";
+        const config = (message?.config as Record<string, unknown> | null) ?? {};
+        const written = typeof config.written === "string";
         const outbound = written ? await textForEdit(props.ctx, props.siteUrl, body) : body;
-        await props.ctx.rpc({
-            containerId: target.containerId,
-            action: "edit",
-            payload: { markdown: convert(outbound).trim(), ...(written ? { written: body } : {}) }
+        // On screen now, not when the mirror has read it back (`pending-edits.ts`) — which with no
+        // network is whenever the desktop app's outbox gets to send it.
+        intendEdit(target.containerId, {
+            text: body,
+            before: original,
+            editedAt: typeof config.editedAt === "string" ? config.editedAt : ""
         });
+        try {
+            const answer = (await props.ctx.rpc({
+                containerId: target.containerId,
+                action: "edit",
+                payload: { markdown: convert(outbound).trim(), ...(written ? { written: body } : {}) }
+            })) as { queued?: boolean } | null;
+            // `queued` is the desktop app's outbox holding it until there is a network (ADR 0042).
+            editAnswered(target.containerId, answer?.queued ? "queued" : "delivered");
+        } catch (error) {
+            editAnswered(target.containerId, "failed");
+            throw error;
+        }
         correcting.value = undefined;
+        original = "";
         // The message being written before the correction interrupted it comes back, as it does on
         // Escape: the correction was the detour, not the thing that replaced it.
         setText(stashed);

@@ -557,6 +557,109 @@ describe("the two steps of an upload", () => {
 });
 
 /**
+ * **An id the client chose before it could ask** (ADR 0227).
+ *
+ * The desktop and Android apps keep a file the moment it is chosen and queue its upload, so the id is
+ * already in a container's config when the ticket reaches the server. New bytes are stored under it;
+ * bytes the instance already holds are reached through it as an alias, by every route.
+ */
+describe("a blob named by the client", () => {
+    async function namedTicket(id: string, containerId: string, bytes: Uint8Array) {
+        return app.server.inject({
+            method: "POST",
+            url: "/api/blobs",
+            headers: auth(owner.token),
+            payload: {
+                id,
+                containerId,
+                sha256: digestOf(bytes),
+                size: bytes.byteLength,
+                contentType: "application/octet-stream"
+            }
+        });
+    }
+
+    it("stores new bytes under the id it was given", async () => {
+        const bytes = randomBytes(64);
+        const id = uuidv7();
+        const ticketResponse = await namedTicket(id, folderA, bytes);
+        expect(ticketResponse.statusCode).toBe(201);
+        const ticket = ticketResponse.json() as UploadTicket;
+        expect(ticket.blob.id).toBe(id);
+        expect(ticket.upload.url).toBe(`/api/blobs/${id}/content`);
+
+        const stored = await putBytes(ticket, folderA, owner.token, bytes);
+        expect(stored.statusCode).toBe(200);
+        expect((stored.json() as Blob).id).toBe(id);
+
+        // Asked twice — a queue replaying a ticket whose answer it never saw — is the same ticket.
+        const again = await namedTicket(id, folderA, bytes);
+        expect(again.statusCode).toBe(201);
+        expect((again.json() as UploadTicket).blob.id).toBe(id);
+    });
+
+    it("reaches bytes the instance already holds through the id, as an alias", async () => {
+        const bytes = randomBytes(64);
+        const first = await upload(owner.token, folderA, bytes, "application/octet-stream");
+
+        const alias = uuidv7();
+        const ticketResponse = await namedTicket(alias, folderB, bytes);
+        expect(ticketResponse.statusCode).toBe(201);
+        const ticket = ticketResponse.json() as UploadTicket;
+        // The row is the one that holds the bytes; the PUT goes to the name the caller gave.
+        expect(ticket.blob.id).toBe(first.id);
+        expect(ticket.upload.url).toBe(`/api/blobs/${alias}/content`);
+        const stored = await putBytes(ticket, folderB, owner.token, bytes);
+        expect(stored.statusCode).toBe(200);
+        expect((stored.json() as Blob).id).toBe(first.id);
+
+        // Every door resolves it: the row, the bytes, and the safety flag.
+        const row = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${alias}?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(row.statusCode).toBe(200);
+        expect((row.json() as Blob).sha256).toBe(digestOf(bytes));
+        const content = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${alias}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(content.statusCode).toBe(200);
+        expect(Buffer.compare(content.rawPayload, Buffer.from(bytes))).toBe(0);
+        const flagged = await app.server.inject({
+            method: "PATCH",
+            url: `/api/blobs/${alias}?containerId=${folderB}`,
+            headers: auth(owner.token),
+            payload: { safety: "unsafe" }
+        });
+        expect(flagged.statusCode).toBe(200);
+        expect((await blobRow(first.id))?.safety).toBe("unsafe");
+    });
+
+    it("grants nothing by itself: a container that never received the bytes still cannot read them", async () => {
+        const bytes = randomBytes(64);
+        await upload(owner.token, folderA, bytes, "application/octet-stream");
+        const alias = uuidv7();
+        expect((await namedTicket(alias, folderB, bytes)).statusCode).toBe(201);
+        // No PUT: the ticket is a claim, and an alias of a claim is still a claim.
+        const content = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${alias}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(content.statusCode).toBe(404);
+    });
+
+    it("refuses an id that already names other bytes", async () => {
+        const first = await upload(owner.token, folderA, randomBytes(64), "application/octet-stream");
+        const refused = await namedTicket(first.id, folderA, randomBytes(64));
+        expect(refused.statusCode).toBe(409);
+    });
+});
+
+/**
  * **What a picture is a picture of** (`BlobService.exportedFrom`), 2026-09-15.
  *
  * The chat's reader draws an attachment as the container it was exported from. A picture pasted into

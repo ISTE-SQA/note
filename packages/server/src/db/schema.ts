@@ -697,7 +697,34 @@ export const blobReferences = pgTable(
     ]
 );
 
-// --- storage accounting (ADR 0163) -------------------------------------------------------------------
+/**
+ * **A second name for a blob, chosen by a client before it could ask** (ADR 0227).
+ *
+ * The desktop and Android apps take a file with no server: the bytes are kept on the machine, a blob
+ * id is decided there and written into whatever points at the file, and the upload is queued. Its
+ * ticket names that id (`CreateUploadRequest.id`), and for bytes this instance has never seen the row
+ * is simply created under it. For bytes it already holds — somebody uploaded the same photo last
+ * week — the row exists under another id, `sha256` is unique, and the name the client has already
+ * handed out cannot be taken back: it is in a container's config, in a drawing's document, in a queued
+ * send. So it becomes an alias of the row that holds the bytes, resolved at every door
+ * `BlobService` has, and an id once handed out names the file for ever.
+ *
+ * An alias grants nothing. Reading through it still needs a verified reference for the container the
+ * caller names, which only the bytes themselves can earn.
+ */
+export const blobAliases = pgTable(
+    "blob_alias",
+    {
+        id: uuid("id").primaryKey(),
+        blobId: uuid("blob_id")
+            .notNull()
+            .references(() => blobs.id, { onDelete: "cascade" }),
+        createdAt
+    },
+    (table) => [index("blob_alias_blob_idx").on(table.blobId)]
+);
+
+// --- storage accounting (ADR 0163)-------------------------------------------------------------------
 
 /**
  * **What an account costs, by container type** — the numbers under Settings → Storage.

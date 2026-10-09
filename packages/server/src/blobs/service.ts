@@ -19,7 +19,7 @@ import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
 import type { Database, Queryable } from "../db/index.js";
-import { blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
+import { blobAliases, blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
@@ -91,7 +91,17 @@ export class BlobService {
             throw badRequest(`This file is larger than the ${this.config.MAX_UPLOAD_BYTES} byte upload limit`);
         }
 
-        const existing = await this.byDigest(request.sha256);
+        // A name the caller has already handed out (ADR 0227). It may be this very upload asked again
+        // — a queue replaying a ticket whose answer it never saw — which is the ordinary retry, and it
+        // may name bytes this instance already holds under another id, which becomes an alias below.
+        // What it may never do is name *different* bytes: that would be one account deciding what
+        // another account's id points at.
+        const named = request.id === undefined ? undefined : await this.byId(await this.canonical(request.id));
+        if (named && named.sha256 !== request.sha256) {
+            throw conflict("That blob id already names other bytes");
+        }
+
+        const existing = named ?? (await this.byDigest(request.sha256));
 
         // The instance may already hold these bytes, and this is still a ticket rather than an answer.
         // Deduplication happens in `receiveUpload`, against the bytes themselves: a digest is a claim
@@ -121,14 +131,21 @@ export class BlobService {
         // so a claim on a `ready` blob confers nothing until the uploader has proved they hold it.
         await this.db.transaction(async (tx) => {
             await this.addReference(tx, row.id, request.containerId, request.role, false);
+            if (request.id !== undefined && request.id !== row.id) {
+                await tx.insert(blobAliases).values({ id: request.id, blobId: row.id }).onConflictDoNothing();
+            }
         });
 
         // A route on this origin, not a signature on the store's (ADR 0005). Nothing about the bucket
         // — not its address, not its credentials, not a URL good for one object — leaves this process.
+        //
+        // Under the name the caller asked by, when it asked by one: the PUT resolves it like every
+        // other route, and a client that compares the two can tell an instance that honoured its name
+        // from one too old to know the field (ADR 0227).
         return {
             blob: toDto(row),
             upload: {
-                url: `/api/blobs/${row.id}/content`,
+                url: `/api/blobs/${request.id ?? row.id}/content`,
                 method: "PUT",
                 headers: { "content-type": request.contentType }
             }
@@ -146,8 +163,9 @@ export class BlobService {
      * goes with it — a client cannot decide what another account's file contains, which was the whole
      * reason verification exists.
      */
-    async receiveUpload(actor: Actor, blobId: string, containerId: string, body: Readable): Promise<Blob> {
+    async receiveUpload(actor: Actor, named: string, containerId: string, body: Readable): Promise<Blob> {
         await this.acl.requireActor(actor, containerId, "edit");
+        const blobId = await this.canonical(named);
         let row = await this.row(blobId);
 
         // The ticket. `requestUpload` wrote it, which means this container asked for these bytes and
@@ -314,7 +332,7 @@ export class BlobService {
     }
 
     async get(actor: Actor, blobId: string, containerId: string): Promise<Blob> {
-        return toDto(await this.reachable(actor, blobId, containerId, "view"));
+        return toDto(await this.reachable(actor, await this.canonical(blobId), containerId, "view"));
     }
 
     /**
@@ -334,7 +352,8 @@ export class BlobService {
      * nothing about who may read the diagram. Somebody who may not gets `null` and sees the picture,
      * which is exactly what was sent.
      */
-    async exportedFrom(actor: Actor, blobId: string, containerId: string): Promise<{ containerId: string } | null> {
+    async exportedFrom(actor: Actor, named: string, containerId: string): Promise<{ containerId: string } | null> {
+        const blobId = await this.canonical(named);
         await this.reachable(actor, blobId, containerId, "view");
         const rows = await this.db
             .select({ containerId: blobReferences.containerId })
@@ -521,7 +540,7 @@ export class BlobService {
           }
         | { status: 304; etag: string }
     > {
-        const row = await this.reachable(actor, blobId, containerId, "view");
+        const row = await this.reachable(actor, await this.canonical(blobId), containerId, "view");
         if (row.status !== "ready") {
             // Unverified bytes are not served at all, to anyone, for any reason.
             throw notFound("No such blob");
@@ -637,7 +656,8 @@ export class BlobService {
     }
 
     /** The `safe`/`unsafe` override (§7.2). */
-    async setSafety(actor: Actor, blobId: string, containerId: string, safety: BlobSafety): Promise<Blob> {
+    async setSafety(actor: Actor, named: string, containerId: string, safety: BlobSafety): Promise<Blob> {
+        const blobId = await this.canonical(named);
         await this.reachable(actor, blobId, containerId, "edit");
         // The flag travels with the bytes rather than with the reference: clearing it means "I have
         // looked at this file", and that is a statement about the file, not about one of its homes.
@@ -768,7 +788,8 @@ export class BlobService {
     }
 
     /** Drops a container's reference to a blob, decrementing the count the collector reads. */
-    async dereference(blobId: string, containerId: string, role?: string): Promise<void> {
+    async dereference(named: string, containerId: string, role?: string): Promise<void> {
+        const blobId = await this.canonical(named);
         await this.db.transaction(async (tx) => {
             const conditions = [eq(blobReferences.blobId, blobId), eq(blobReferences.containerId, containerId)];
             if (role !== undefined) {
@@ -1124,7 +1145,7 @@ export class BlobService {
 
     /** The §5 text projection of a blob's bytes, for the search index. Empty until extraction runs. */
     async text(blobId: string): Promise<string> {
-        const row = await this.byId(blobId);
+        const row = await this.byId(await this.canonical(blobId));
         return row?.extractedText ?? "";
     }
 
@@ -1219,6 +1240,21 @@ export class BlobService {
         }
     }
 
+    /**
+     * The id of the row a name refers to: itself, or the blob it is an alias of (ADR 0227).
+     *
+     * Asked at every public door that takes a blob id from outside, and nowhere inside them — past
+     * the door the id is the row's, so a query below never has to know aliases exist.
+     */
+    private async canonical(blobId: string): Promise<string> {
+        const [alias] = await this.db
+            .select({ blobId: blobAliases.blobId })
+            .from(blobAliases)
+            .where(eq(blobAliases.id, blobId))
+            .limit(1);
+        return alias?.blobId ?? blobId;
+    }
+
     private async byId(blobId: string): Promise<BlobRow | undefined> {
         const [row] = await this.db.select().from(blobs).where(eq(blobs.id, blobId)).limit(1);
         return row;
@@ -1241,7 +1277,8 @@ export class BlobService {
         const [row] = await this.db
             .insert(blobs)
             .values({
-                id: uuidv7(),
+                // The caller's name when it gave one (ADR 0227) — checked free in `requestUpload`.
+                id: request.id ?? uuidv7(),
                 sha256: request.sha256,
                 size: request.size,
                 contentType: request.contentType,

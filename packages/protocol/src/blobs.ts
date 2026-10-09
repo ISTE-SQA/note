@@ -46,6 +46,17 @@ export type Blob = z.infer<typeof blobSchema>;
  * makes deduplication possible: a file the instance already has costs one round trip and no bytes.
  */
 export const createUploadRequestSchema = z.object({
+    /**
+     * The id the caller has **already given** these bytes, when it had to give them one before it
+     * could ask (ADR 0227).
+     *
+     * The desktop and Android apps keep a file on the machine the moment it is chosen and queue the
+     * upload; the id is decided there and is in a container's config before the server hears of it.
+     * Honoured as the row's id for bytes this instance has never had, and recorded as an alias of the
+     * row for bytes it has. An id that already names *different* bytes is refused (409). Omitted, the
+     * platform chooses, which is what every browser upload does.
+     */
+    id: idSchema.optional(),
     /** The container the bytes will belong to. Requires `edit`, and is what the reference points at. */
     containerId: idSchema,
     sha256: sha256Schema,

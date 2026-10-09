@@ -85,6 +85,13 @@
       "when": 1790961541237,
       "tag": "0011_every_hard_delete_leaves_a_tombstone",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1791571110876,
+      "tag": "0012_blob_alias",
+      "breakpoints": true
     }
   ]
 }

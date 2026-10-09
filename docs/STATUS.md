@@ -191,6 +191,53 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-09 — cluster6 on `v1.0.34`. No app release.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-34` jobs Complete, every Deployment rolled
+  out, no restarts, health `ok`, no `level: 50` lines. Image probed first and it passed. Live shell is
+  `index-DxbLpNBW.js` with `{"contract": 3, "build": "99c9324071281e35"}`, and both `/sandbox/`
+  files still answer 200.
+- Nothing under `packages/desktop`, `preload.cjs` or `packages/android` is touched by the six
+  commits, so there is no native half to deliver and the deploy is the whole release.
+
+**2026-10-09 — the LiteLLM gateway: it is alive, and it is too slow to accept a connection.**
+
+Looked into on request and **nothing was changed** — the gateway is not ours, and the user is taking
+it to its administrator. Recorded here because the diagnosis is not obvious from the symptom and the
+next person to look will otherwise start where this started.
+
+`LLM_BASE_URL=http://llm.example.org:4000`, `LLM_MODEL=qwen-38-27B`, probed from inside
+the `note-server` pod:
+
+| probe                                         | result                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| DNS                                           | `192.0.2.45` **and** `2001:7c0:2015:217:2::245`                                  |
+| TCP to the IPv6 address                       | `ENETUNREACH` in 6 ms — the cluster has no IPv6 route                                |
+| TCP to `192.0.2.45:4000`                  | **OPEN, but 1014 ms** to complete the handshake                                      |
+| `/health/liveliness`                          | 200 `"I'm alive!"` in 2.1 s                                                          |
+| `/health/readiness`                           | 200 `{"status":"healthy","db":"connected"}` in **32 s**                              |
+| `GET /v1/models`                              | 200 in 231 ms, 26 models, `qwen-38-27B` among them                                   |
+| `POST /v1/chat/completions`, configured model | **200 in 12.5 s** — the model answered                                               |
+| the same POST, moments later                  | `UND_ERR_CONNECT_TIMEOUT … attempted address: 192.0.2.45:4000, timeout: 10000ms` |
+
+So the gateway is up, the key is valid, the configured model exists and answers. What fails is the
+**TCP accept**: undici's default connect timeout is 10 s, and this host sometimes takes longer than
+that to accept, which is why the failure is intermittent and why it surfaces as
+`TypeError: fetch failed` with nothing useful in `message` — the errno is two `cause` levels down.
+
+Two things that made it read as something else on the way in, both worth knowing before the next look:
+
+- **`fetch` by hostname fails fast and misleadingly.** Node resolves both families and tries the
+  IPv6 address, which is `ENETUNREACH` here, so a probe by name can come back `fetch failed` in
+  250 ms and look like a dead host. The IPv4 literal is the only honest probe from this cluster.
+- **Reading a truncated `/v1/models` is how to invent a wrong cause.** The first 300 bytes show
+  `qwen-36-27B` and not `qwen-38-27B`, so a renamed model is a tempting and completely wrong answer;
+  the full list has both.
+
+Nothing in the server's own log says any of this, because every LLM failure there is an
+`agent`-scoped request error and the pod had been alive for minutes after the rollout. Dating the
+onset needs a log sink that outlives a pod, which this instance does not have.
+
 **2026-10-08, later — cluster6 on `v1.0.33`, Android 1.0.9. No Windows installer, and the diff says why.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-33` jobs Complete, every Deployment rolled

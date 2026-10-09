@@ -43,14 +43,33 @@ const emit = defineEmits<{ "update:open": [boolean] }>();
 
 /** Whether `＋` has been tapped: the same sheet, showing the whole grid instead of the actions. */
 const browsing = ref(false);
+
+/**
+ * Whether a finger has come down **on the sheet** since it opened.
+ *
+ * The sheet opens under a finger that is still on the glass: the long press is timed by the row, and
+ * the sheet rises over the bottom of the screen — which is where the newest messages are, the ones
+ * anybody corrects. Lifting that finger can then arrive as a click on whatever row of the sheet is
+ * under it. Measured in an emulated Pixel 7: a long press on the last message, released, started a
+ * correction of it, because "Edit" is the first action and was exactly where the finger had been.
+ *
+ * So a click counts only once a press has started inside the sheet. A click with `detail` 0 is the
+ * keyboard's, which is always meant.
+ */
+const armed = ref(false);
 watch(
     () => props.open,
     (open) => {
+        armed.value = false;
         if (!open) {
             browsing.value = false;
         }
     }
 );
+
+function meant(event: MouseEvent): boolean {
+    return armed.value || event.detail === 0;
+}
 
 /**
  * How many go in the quick row. Six fits a 360px screen at 44px a tap with the `＋` beside it, and
@@ -82,7 +101,10 @@ function label(emoji: Emoji): string {
     return canDrawEmoji(emoji.char) ? emoji.char : emoji.shortcode.replace(/^:|:$/g, "").replace(/_/g, " ");
 }
 
-function react(shortcode: string): void {
+function react(shortcode: string, event?: MouseEvent): void {
+    if (event && !meant(event)) {
+        return;
+    }
     props.reactions?.pick(shortcode);
     emit("update:open", false);
 }
@@ -106,8 +128,8 @@ const rows = computed(() =>
     }))
 );
 
-function choose(item: MenuItem): void {
-    if (item.disabled) {
+function choose(item: MenuItem, event: MouseEvent): void {
+    if (item.disabled || !meant(event)) {
         return;
     }
     // Closed first: an action that opens something of its own — a thread, a discussion dialog — would
@@ -132,7 +154,7 @@ function choose(item: MenuItem): void {
         -->
         <ReactionGrid v-if="browsing" class="h-full" touch :mine="reactions?.mine ?? []" @pick="react" />
 
-        <div v-else class="flex flex-col pb-2">
+        <div v-else class="flex flex-col pb-2" @pointerdown.capture="armed = true">
             <!--
                 Who reacted with what. A desktop reads it off the chip's hover tooltip, and a finger
                 never hovers — so on a phone the names were nowhere. One line per emoji; tapping it
@@ -150,7 +172,7 @@ function choose(item: MenuItem): void {
                         class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-3 py-1.5 text-left active:bg-accent data-[mine]:bg-[color-mix(in_oklab,var(--primary)_10%,transparent)]"
                         :data-mine="reaction.mine || undefined"
                         :data-emoji="reaction.emoji"
-                        @click="react(reaction.emoji)"
+                        @click="react(reaction.emoji, $event)"
                     >
                         <span class="flex w-7 shrink-0 justify-center text-[1.25rem] leading-none">
                             <ReactionMark :emoji="reaction.emoji" />
@@ -180,7 +202,7 @@ function choose(item: MenuItem): void {
                     :data-mine="reactions.mine.includes(emoji.shortcode) || undefined"
                     :data-emoji="emoji.shortcode"
                     :aria-label="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
-                    @click="react(emoji.shortcode)"
+                    @click="react(emoji.shortcode, $event)"
                 >
                     {{ label(emoji) }}
                 </button>
@@ -195,7 +217,7 @@ function choose(item: MenuItem): void {
                     class="flex size-11 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-muted p-0 text-muted-foreground active:bg-accent"
                     aria-label="More reactions"
                     data-slot="more-reactions"
-                    @click="browsing = true"
+                    @click="meant($event) && (browsing = true)"
                 >
                     <Plus class="size-5" />
                 </button>
@@ -211,7 +233,7 @@ function choose(item: MenuItem): void {
                         role="menuitem"
                         class="flex h-12 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 text-left text-[0.9375rem] text-popover-foreground active:bg-accent disabled:cursor-default disabled:opacity-45"
                         :disabled="row.item.disabled"
-                        @click="choose(row.item)"
+                        @click="choose(row.item, $event)"
                     >
                         <span
                             ref="icons"

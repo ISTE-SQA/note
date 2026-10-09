@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatSize, isImage, isPdf, readFileConfig } from "../lib/config";
+import { formatSize, isImage, isPdf, isVideo, readFileConfig } from "../lib/config";
 import { objectUrlForBlob } from "../lib/image";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
@@ -23,9 +23,15 @@ const PdfViewer = defineAsyncComponent(() => import("../components/PdfViewer.vue
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const config = computed(() => readFileConfig(props.ctx.container.value));
-const kind = computed<"image" | "pdf" | "other">(() => {
+const kind = computed<"image" | "video" | "pdf" | "other">(() => {
     const type = config.value?.contentType ?? "";
-    return isImage(type) ? "image" : isPdf(type) ? "pdf" : "other";
+    if (isImage(type)) {
+        return "image";
+    }
+    if (isVideo(type, config.value?.filename)) {
+        return "video";
+    }
+    return isPdf(type) ? "pdf" : "other";
 });
 
 const bytes = shallowRef<ArrayBuffer>();
@@ -45,16 +51,25 @@ onBeforeUnmount(() => {
     }
 });
 
+/**
+ * A video exports as its still, when it has one: a print or a picture of a film is a frame of it, and
+ * the render service's browser has no cookie for a player to fetch the film with anyway. Without a
+ * still it is the card, like any file there is nothing to draw of.
+ */
+const posterBlobId = computed(() => (kind.value === "video" ? config.value?.posterBlobId : undefined));
+
 onMounted(async () => {
     const current = config.value;
-    if (!current || kind.value === "other") {
+    if (!current || kind.value === "other" || (kind.value === "video" && !posterBlobId.value)) {
         // Nothing to wait for: the card below is the whole export.
         ready.value = true;
         return;
     }
-    if (kind.value === "image") {
+    if (kind.value === "image" || kind.value === "video") {
         try {
-            objectUrl.value = await objectUrlForBlob(props.ctx, current.blobId, current.contentType);
+            objectUrl.value = posterBlobId.value
+                ? await objectUrlForBlob(props.ctx, posterBlobId.value, "image/jpeg")
+                : await objectUrlForBlob(props.ctx, current.blobId, current.contentType);
         } catch (error) {
             props.ctx.log.warn("could not read an image for export", { containerId: props.ctx.containerId });
             // Released either way: a render that waits out its own timeout reports a hang, when what
@@ -83,7 +98,7 @@ onMounted(async () => {
             <p class="text-[0.875rem] text-muted-foreground">No file has been uploaded yet.</p>
         </template>
         <img
-            v-else-if="kind === 'image'"
+            v-else-if="kind === 'image' || (kind === 'video' && posterBlobId)"
             class="mx-auto block max-w-full rounded-lg object-contain"
             :src="imageUrl"
             :alt="config.filename"

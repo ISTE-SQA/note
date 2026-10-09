@@ -23,6 +23,17 @@ export interface FileConfig {
      */
     width?: number;
     height?: number;
+    /**
+     * A still of a video, taken from it while it was being uploaded and stored as a blob of its own
+     * beside it (role `poster`).
+     *
+     * A `<video>` shows nothing until it has fetched enough of the file to decode a frame, a phone's
+     * WebView draws a grey play button in its place until then, and the render service — which has
+     * no cookie for the player to send — never fetches it at all. The still is a small picture read
+     * through the plugin API like any other, so all three have something to show at once. Absent for a
+     * video this browser could not decode, and for every video uploaded before it existed.
+     */
+    posterBlobId?: string;
 }
 
 /**
@@ -48,7 +59,8 @@ export function readFileConfig(container: Container): FileConfig | undefined {
                 ? config.contentType
                 : "application/octet-stream",
         size: typeof config.size === "number" && Number.isFinite(config.size) ? config.size : 0,
-        ...(positive(config.width) && positive(config.height) ? { width: config.width, height: config.height } : {})
+        ...(positive(config.width) && positive(config.height) ? { width: config.width, height: config.height } : {}),
+        ...(typeof config.posterBlobId === "string" && config.posterBlobId ? { posterBlobId: config.posterBlobId } : {})
     };
 }
 
@@ -68,6 +80,29 @@ export function extensionOf(filename: string): string | undefined {
 
 export function isImage(contentType: string): boolean {
     return contentType.startsWith("image/");
+}
+
+/**
+ * The extensions a video goes by, for a file whose type says nothing.
+ *
+ * A browser types a dropped `.mp4` as `video/mp4`, and a mail attachment from a stranger is as often
+ * `application/octet-stream` with the extension as the only clue — the same reason
+ * {@link officeFormat} reads the name. Which of these this browser can *play* is not decided here:
+ * the player is asked, and a video it cannot decode becomes the card with the download.
+ */
+const videoExtensions = new Set(["mp4", "m4v", "webm", "mov", "ogv", "mkv", "3gp"]);
+
+/** Whether a file is a video: by its type, or by its name when its type is no type at all. */
+export function isVideo(contentType: string, filename = ""): boolean {
+    const type = contentType.split(";", 1)[0]!.trim().toLowerCase();
+    if (type.startsWith("video/")) {
+        return true;
+    }
+    if (type !== "" && type !== "application/octet-stream") {
+        return false;
+    }
+    const extension = extensionOf(filename);
+    return extension !== undefined && videoExtensions.has(extension);
 }
 
 /**

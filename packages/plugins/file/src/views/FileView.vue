@@ -3,7 +3,7 @@ import { Download } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { ImageMenu } from "@note/ui/image-menu";
 import FileDropZone from "../components/FileDropZone.vue";
-import { formatSize, isImage, isPdf, officeFormat, readFileConfig, type FileConfig } from "../lib/config";
+import { formatSize, isImage, isPdf, isVideo, officeFormat, readFileConfig, type FileConfig } from "../lib/config";
 import { objectUrlForBlob } from "../lib/image";
 import { attachFile } from "../lib/upload";
 import { offlineFailure, type ContainerContext, type OfflineFailure } from "@note/plugin-api";
@@ -22,9 +22,9 @@ const OfficeViewer = defineAsyncComponent(() => import("../components/OfficeView
 /**
  * The file container in all three render modes (§5, §7.2).
  *
- * `full` is the viewer — an `<img>`, a rendered PDF, or a typed card with a download for everything
- * else — and, before anything has been uploaded, a drop zone. `embed` is the same preview with no
- * chrome, sized by whatever is hosting it. `sidebar` is one line.
+ * `full` is the viewer — an `<img>`, a `<video>`, a rendered PDF, or a typed card with a download for
+ * everything else — and, before anything has been uploaded, a drop zone. `embed` is the same preview
+ * with no chrome, sized by whatever is hosting it. `sidebar` is one line.
  *
  * The safe/unsafe flag (§3.4) gates the rendering of anything nobody has vouched for — wherever it
  * appears *without having been asked for*. A mail attachment that renders itself the moment a message
@@ -59,9 +59,15 @@ const uploading = ref(false);
 const progress = ref<number>();
 const uploadFailure = ref<string>();
 
-const kind = computed<"image" | "pdf" | "office" | "other">(() => {
+const kind = computed<"image" | "video" | "pdf" | "office" | "other">(() => {
     const type = config.value?.contentType ?? "";
-    return isImage(type) ? "image" : isPdf(type) ? "pdf" : office.value ? "office" : "other";
+    if (isImage(type)) {
+        return "image";
+    }
+    if (isVideo(type, config.value?.filename)) {
+        return "video";
+    }
+    return isPdf(type) ? "pdf" : office.value ? "office" : "other";
 });
 
 /**
@@ -101,11 +107,12 @@ const unsafe = computed(() => blob.value?.safety === "unsafe");
  * already been asked for — and answering that with a panel saying "show it anyway" is one click
  * between a person and a photograph they chose to look at, every single time.
  *
- * **Images only.** A picture goes through the browser's own image decoder, which is the one renderer in
- * this product that faces the internet everywhere else too. A PDF still waits to be asked, because
- * opening it means running a document format's interpreter over bytes nobody has vouched for.
+ * **Pictures and videos only.** Both go through the browser's own decoders, which are the renderers in
+ * this product that face the internet everywhere else too — and a video does not even start: it waits
+ * for its play button. A PDF still waits to be asked, because opening it means running a document
+ * format's interpreter over bytes nobody has vouched for.
  */
-const openedByHand = computed(() => props.ctx.mode === "full" && kind.value === "image");
+const openedByHand = computed(() => props.ctx.mode === "full" && (kind.value === "image" || kind.value === "video"));
 
 /**
  * The picture, at the size of the window.
@@ -231,7 +238,52 @@ async function showImage(): Promise<void> {
     }
 }
 
+/**
+ * **A video streams from the platform's own URL**, unlike a picture, and that is a decision.
+ *
+ * A picture is read whole through the plugin API (`objectUrl` above) so that a revoked permission
+ * stops the next render. A video read that way would be its every byte in this tab's memory before
+ * its first frame, for a file that may be hundreds of megabytes and is mostly watched for ten seconds.
+ * The player instead asks the platform for the parts it needs (`Range`, ADR 0005) and seeks by asking
+ * for more — which the media cookie authenticates in a browser, and the desktop and Android origins
+ * answer with the bearer they hold. The permission is still the platform's to check on every one of
+ * those requests.
+ *
+ * The still in front of it is a picture, so it is read the picture's way.
+ */
+const videoUrl = computed(() =>
+    config.value && kind.value === "video" ? props.ctx.blobs.contentUrl(config.value.blobId, props.ctx.containerId) : ""
+);
+const posterUrl = ref<string>();
+/**
+ * Set when the player gives up on the file: a codec this browser does not have (HEVC from a phone, in
+ * a browser without it), or bytes it cannot reach. The card with the download is then the honest
+ * picture, as it is for every file this view cannot draw.
+ */
+const videoFailed = ref(false);
+
+function releasePoster(): void {
+    if (posterUrl.value) {
+        URL.revokeObjectURL(posterUrl.value);
+        posterUrl.value = undefined;
+    }
+}
+
+async function showPoster(): Promise<void> {
+    const posterBlobId = config.value?.posterBlobId;
+    if (!posterBlobId || posterUrl.value) {
+        return;
+    }
+    try {
+        posterUrl.value = await objectUrlForBlob(props.ctx, posterBlobId, "image/jpeg");
+    } catch {
+        // A video without its still is still a video: the player draws its own first frame.
+        props.ctx.log.debug("could not read a video's poster", { containerId: props.ctx.containerId });
+    }
+}
+
 onBeforeUnmount(releaseObjectUrl);
+onBeforeUnmount(releasePoster);
 
 // The blob row carries the safety flag and the status, neither of which is in the container's config
 // — they belong to the bytes, which several containers may share.
@@ -243,7 +295,9 @@ watch(
         revealed.value = false;
         failure.value = undefined;
         offline.value = undefined;
+        videoFailed.value = false;
         releaseObjectUrl();
+        releasePoster();
         if (!blobId) {
             return;
         }
@@ -275,6 +329,8 @@ watch(
     async ([allowed, currentKind]) => {
         if (allowed && currentKind === "image") {
             await showImage();
+        } else if (allowed && currentKind === "video") {
+            await showPoster();
         }
     },
     { immediate: true }
@@ -371,6 +427,24 @@ const rounded = props.ctx.mode === "full" ? "rounded-lg" : "";
  * fits it; in `sidebar` mode there is no picture at all.
  */
 const given = props.ctx.mode === "embed" ? { inlineSize: "var(--note-embed-inline-size, auto)" } : undefined;
+
+/**
+ * {@link given}, for a video — whose fallback is its own width rather than `auto`.
+ *
+ * A picture's `auto` is its own size the moment it decodes, which is a moment after it is fetched. A
+ * video's is the player's default of 300 pixels until the file's header has arrived, so `auto` drew
+ * every video as a postage stamp that then grew into place. The width the upload measured is the
+ * width it will have.
+ */
+const videoGiven = computed(() =>
+    props.ctx.mode === "embed"
+        ? {
+              inlineSize: config.value?.width
+                  ? `var(--note-embed-inline-size, ${config.value.width}px)`
+                  : "var(--note-embed-inline-size, auto)"
+          }
+        : undefined
+);
 
 /** "Download", "Open", "Show anyway" — a link that is a control, so it is drawn as one. */
 const action =
@@ -596,6 +670,46 @@ const action =
                     aria-busy="true"
                     data-testid="file-pending"
                 ></div>
+                <!--
+                    A video, in the browser's own player: its controls, nothing that starts by itself,
+                    and `playsinline` so a phone plays it in the page rather than taking the screen.
+                    Sized like a picture — at its own width, inside whatever the host gave it, the
+                    still holding its shape until the first frame arrives — and black behind, because
+                    a frame that does not fill its box is letterboxed in either theme.
+                -->
+                <video
+                    v-else-if="kind === 'video' && !videoFailed"
+                    :class="['mx-auto block h-auto max-h-full max-w-full bg-black', rounded]"
+                    :style="videoGiven"
+                    :src="videoUrl"
+                    :poster="posterUrl"
+                    :width="config.width"
+                    :height="config.height"
+                    :aria-label="config.filename"
+                    controls
+                    preload="metadata"
+                    playsinline
+                    data-testid="file-video"
+                    @error="videoFailed = true"
+                ></video>
+                <div
+                    v-else-if="kind === 'video'"
+                    class="flex flex-col items-start gap-2 rounded-lg border border-border p-5"
+                    data-testid="file-video-unplayable"
+                >
+                    <p class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</p>
+                    <p class="text-[0.8125rem] text-muted-foreground">
+                        This video cannot be played here. {{ formatSize(config.size) }} · {{ config.contentType }}
+                    </p>
+                    <a
+                        :class="action"
+                        :href="downloadUrl"
+                        :download="config.filename"
+                        data-testid="file-video-download"
+                    >
+                        Download
+                    </a>
+                </div>
                 <PdfViewer
                     v-else-if="kind === 'pdf' && bytes"
                     :ctx="ctx"

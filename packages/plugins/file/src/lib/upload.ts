@@ -1,5 +1,6 @@
 import { imageSize } from "./image";
-import type { FileConfig } from "./config";
+import { isVideo, type FileConfig } from "./config";
+import { videoFacts } from "./video";
 import type { BlobApi, ContainerApi, ContainerContext, PluginLogger } from "@note/plugin-api";
 
 /**
@@ -30,21 +31,57 @@ export async function attachFile(
 ): Promise<FileConfig> {
     // Measured before the upload, while the file is in hand: a viewer that knows a picture's shape
     // holds the space open instead of jumping when the bytes land (see `imageSize`).
-    const [blob, size] = await Promise.all([
+    const [blob, size, video] = await Promise.all([
         target.blobs.upload(target.containerId, file, { role: "content", onProgress }),
-        imageSize(file)
+        imageSize(file),
+        posterFor(target, file)
     ]);
     const config: FileConfig = {
         blobId: blob.id,
         filename: file.name,
         contentType: blob.contentType,
         size: blob.size,
-        ...(size ?? {})
+        ...(size ?? {}),
+        ...(video ?? {})
     };
     // The title is the file name (§7.2). Renaming the container afterwards is allowed and does not
     // change `filename`, so a download keeps its extension.
     await target.containers.update(target.containerId, { title: file.name, config: { ...config } });
     return config;
+}
+
+/**
+ * A video's size and a still from it, the still uploaded beside it under the role `poster`.
+ *
+ * Alongside the video's own upload rather than after it, and by the same `upload` every other byte
+ * goes through, so whatever that does with a file — the platform's digest, the desktop's copy — it
+ * does with this one too. Nothing here can fail the upload: a video this browser cannot read, or a
+ * still that does not arrive, is a video without one (see `videoFacts`).
+ */
+async function posterFor(
+    target: UploadTarget,
+    file: File
+): Promise<Pick<FileConfig, "width" | "height" | "posterBlobId"> | undefined> {
+    if (!isVideo(file.type, file.name)) {
+        return undefined;
+    }
+    const facts = await videoFacts(file);
+    if (!facts) {
+        return undefined;
+    }
+    const size = { width: facts.width, height: facts.height };
+    if (!facts.poster) {
+        return size;
+    }
+    try {
+        const still = new File([facts.poster], `${file.name.replace(/\.[^.]+$/, "")} (poster).jpg`, {
+            type: "image/jpeg"
+        });
+        const poster = await target.blobs.upload(target.containerId, still, { role: "poster" });
+        return { ...size, posterBlobId: poster.id };
+    } catch {
+        return size;
+    }
 }
 
 /**

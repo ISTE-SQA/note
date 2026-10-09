@@ -63,8 +63,10 @@ No credential, signature, URL or store address reaches the browser, or even the 
   because Fastify's JSON and text parsers consume the body first (a `text/plain` upload once arrived as
   zero bytes). `bodyLimit` does not apply to a parser that declines to read; `BlobService` enforces the
   size as it counts.
-- **Download** is `GET /api/blobs/:id/content`, streamed, with `Range` passed through. Disposition,
-  content type and filename come from the platform's rows, so a rename changes the next download's name.
+- **Download** is `GET /api/blobs/:id/content`, streamed, with `Range` passed through — and answered
+  by the desktop and Android origin for a blob it holds
+  ([0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)). Disposition, content type and
+  filename come from the platform's rows, so a rename changes the next download's name.
 - **The media cookie** `note_media` is how an `<img src>` or `<a download>` authenticates: the same
   signed access token, `path=/api/blobs`, `httpOnly`, `SameSite=Strict`, accepted **only** on a `GET` of a
   `/content` route. It authenticates; `AclService` still decides.
@@ -120,3 +122,4 @@ touch object storage.
 - 2026-08-12 — Content addressing, platform-verified digests, refcounts and container-scoped access; transport by presigned URLs (was ADR 0005).
 - 2026-08-12 — Presigned transport reversed: every byte streams through the platform, digest in-stream, `note_media` cookie (was ADR 0007).
 - 2026-09-16 — zstd compression at rest on server and desktop, behind `BLOB_COMPACTION_ENABLED` (was ADR 0181; its installer pruning is in [0101](0101-installers-and-updates-come-from-the-instance.md)).
+- 2026-10-09 — The desktop and Android origin answers `Range` for a blob it holds, so a video on the device seeks ([0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)).

@@ -3,7 +3,7 @@ import FileView from "./views/FileView.vue";
 import { readerFor, whenReader } from "./lib/readers";
 import "./style.css";
 import { manifest } from "../manifest";
-import { extensionOf, isImage, isPdf, readFileConfig } from "./lib/config";
+import { extensionOf, isImage, isPdf, isVideo, readFileConfig } from "./lib/config";
 import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
 import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import { defaultExportOffers, type ExportOffer } from "@note/protocol";
@@ -66,10 +66,14 @@ const file: ContainerTypeImpl = {
      * page it would either sit in the corner of an empty box or be blown up past its own resolution.
      * The person dragging the handle still has the last word (`EmbedRef.width`), and past that width
      * the picture does fill what it is given — see `FileView`'s `--note-embed-inline-size`.
+     *
+     * **A video is a picture that moves**, and gets the same answer for the same reasons: a clip
+     * recorded and dropped into a page is part of the page, its proportions are fixed, and the
+     * player's own controls are all the chrome it needs.
      */
     embedShape({ container, contained }) {
         const config = readFileConfig(container);
-        if (!contained || !config || !isImage(config.contentType)) {
+        if (!contained || !config || !(isImage(config.contentType) || isVideo(config.contentType, config.filename))) {
             return undefined;
         }
         return { chrome: "none", size: "natural", keepsAspect: true };

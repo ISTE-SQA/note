@@ -31,6 +31,12 @@ import type { Plugin } from "vite";
  *   Object *storage* is deliberately absent: no byte ever travels between the browser and the bucket,
  *   in either direction, so there is no origin here to name (ADR 0005).
  *
+ * - **`media-src blob:`** — a video being uploaded is read from an object URL by a `<video>` in this
+ *   page: once to measure it and take the still that stands in for it (`plugins/file`, `video.ts`), and
+ *   once to draw it faded where it is about to land in a document while it uploads. Everything else a
+ *   player plays is the platform's own `/api/blobs/…/content`, which `'self'` already covers — that is
+ *   how a video seeks, by `Range`, without ever being in this tab's memory whole.
+ *
  * - **`font-src data:`** — the same Vite inlining threshold applies to fonts in a plugin's bundle,
  *   and the plugin's build is not ours to configure per plugin.
  *
@@ -72,6 +78,7 @@ function policy({ connect = [], frameAncestors }: PolicyOptions): string {
         "style-src 'self' 'unsafe-inline'",
         `connect-src ${["'self'", ...connect].join(" ")}`,
         "img-src 'self' data: blob:",
+        "media-src 'self' blob:",
         "font-src 'self' data:",
         "frame-src 'self'",
         "object-src 'none'",

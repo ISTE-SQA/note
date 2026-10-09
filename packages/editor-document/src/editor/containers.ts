@@ -132,7 +132,7 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
         {
             id: "upload",
             label: "Upload a file",
-            keywords: ["attach", "file", "image", "photo", "picture"],
+            keywords: ["attach", "file", "image", "photo", "picture", "video", "movie", "clip"],
             /**
              * The system's file chooser — on a phone, the one that also offers the camera and the
              * photos — and then exactly what a paste of those files does: a `file` container each,
@@ -937,10 +937,11 @@ let nextUpload = 0;
  */
 function takeFiles(ctx: ContainerContext, into: string, view: EditorView, pos: number, files: File[]): void {
     const id = ++nextUpload;
-    const picture = files.find((file) => file.type.startsWith("image/"));
+    const picture = files.find((file) => file.type.startsWith("image/") || file.type.startsWith("video/"));
     uploading.set(id, {
         label: files.length === 1 ? files[0]!.name || "file" : `${files.length} files`,
-        preview: picture ? URL.createObjectURL(picture) : undefined
+        preview: picture ? URL.createObjectURL(picture) : undefined,
+        video: picture?.type.startsWith("video/") === true
     });
     view.dispatch({ effects: holdPaste.of({ id, pos }) });
     void uploadFiles(ctx, into, view, id, files);
@@ -950,7 +951,7 @@ function takeFiles(ctx: ContainerContext, into: string, view: EditorView, pos: n
  * What each held paste is, for the stand-in drawn where it will land. Outside the state because it
  * never changes and holds an object URL that has to be revoked exactly once, when the paste is done.
  */
-const uploading = new Map<number, { label: string; preview: string | undefined }>();
+const uploading = new Map<number, { label: string; preview: string | undefined; video: boolean }>();
 
 /**
  * **The paste, shown where it is going while it uploads.**
@@ -960,6 +961,9 @@ const uploading = new Map<number, { label: string; preview: string | undefined }
  * round trips, seconds on a phone, with the screenshot simply not there and no sign that it would be.
  * The picture is on this machine already, so it is drawn from it at once, faded and captioned, and
  * the real embed replaces it when the upload is done. Anything that is not a picture gets its name.
+ *
+ * A video is drawn the same way, by a muted `<video>` that never plays — which shows its first frame,
+ * and is the same picture of "this is where it goes" for a clip that takes ten times as long to send.
  */
 class UploadingWidget extends WidgetType {
     constructor(readonly id: number) {
@@ -979,9 +983,15 @@ class UploadingWidget extends WidgetType {
             "display:inline-flex;flex-direction:column;align-items:flex-start;gap:0.25rem;vertical-align:top;" +
             "margin:0.25rem 0;color:var(--muted-foreground);font-size:0.8125rem;pointer-events:none";
         if (what?.preview) {
-            const picture = document.createElement("img");
+            const picture = document.createElement(what.video ? "video" : "img");
+            if (picture instanceof HTMLVideoElement) {
+                picture.muted = true;
+                picture.playsInline = true;
+                picture.preload = "metadata";
+            } else {
+                picture.alt = "";
+            }
             picture.src = what.preview;
-            picture.alt = "";
             picture.style.cssText = "max-width:min(100%,24rem);max-height:16rem;border-radius:0.5rem;opacity:0.55";
             box.append(picture);
         }

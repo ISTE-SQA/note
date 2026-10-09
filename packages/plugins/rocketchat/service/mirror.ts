@@ -804,11 +804,16 @@ export class ChatMirror {
             try {
                 // Asked of the session rather than read off the config: a token account has no username
                 // stored anywhere (ADR 0010), and this is what tells it which messages are its own.
-                const self = await source.whoami().catch(() => settings.username);
+                // A lookup that fails is not an answer. It used to fall back to the typed username and
+                // mirror that — which, for an account renamed since it was added, is a handle nobody
+                // has any more: every direct message drew this account as a second person, and every
+                // reaction it made as somebody else's. The last answer the server gave stands instead.
+                const asked = await source.whoami().catch(() => undefined);
+                const self = asked ?? (textAt(server, "selfUsername") || settings.username);
                 const avatars = await this.syncAvatars(source, server, speakers);
                 await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
                 if (options.settings) {
-                    await this.syncSettings(source, serverId, self);
+                    await this.syncSettings(source, serverId, asked);
                 }
             } finally {
                 await source.close();
@@ -1177,7 +1182,7 @@ export class ChatMirror {
      * Written only when something has changed, for the reason `read` gives: an update writes a
      * revision and wakes every browser watching this tree, and this runs on every pass.
      */
-    private async syncSettings(source: ChatSource, serverId: string, self: string): Promise<void> {
+    private async syncSettings(source: ChatSource, serverId: string, asked: string | undefined): Promise<void> {
         let settings: Awaited<ReturnType<ChatSource["serverSettings"]>>;
         try {
             settings = await source.serverSettings();
@@ -1187,6 +1192,7 @@ export class ChatMirror {
         }
         const server = await this.deps.client.getContainer(serverId);
         const config = configOf(server);
+        const self = asked ?? config.selfUsername;
         const current = (config.editing ?? {}) as { allowed?: unknown; minutes?: unknown };
         const unchanged =
             current.allowed === settings.editing.allowed &&
@@ -1206,7 +1212,7 @@ export class ChatMirror {
                 ...config,
                 editing: settings.editing,
                 siteUrl: settings.siteUrl,
-                selfUsername: self,
+                ...(self ? { selfUsername: self } : {}),
                 // What this server will take as an attachment, so the composer negotiates an export
                 // it can actually upload rather than one `rooms.media` answers 400 to.
                 uploads: settings.uploads

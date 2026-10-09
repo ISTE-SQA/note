@@ -894,6 +894,33 @@ describe("mirroring a chat server", () => {
         expect(anna.config).toMatchObject({ self: true });
     });
 
+    /**
+     * A lookup that fails is not an answer (2026-10-09). It fell back to the typed username, which for
+     * an account renamed since it was added is a handle nobody has any more — and once mirrored, every
+     * direct message drew the account beside the person it was talking to.
+     */
+    it("keeps who the account is when the server cannot say, rather than the name typed long ago", async () => {
+        const platform = fakePlatform();
+        const server = platform.make({
+            type: "rocketchat-server",
+            parentId: null,
+            title: "Chat",
+            config: { url: "http://chat.test", username: "anna.old", recent: 50, selfUsername: "anna" }
+        });
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" })]);
+        source.whoami = async () => {
+            throw new Error("429");
+        };
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect(platform.containers.get(server.id)!.config).toMatchObject({ selfUsername: "anna" });
+        const anna = ofType(platform, "rocketchat-user").find((person) => person.title === "Anna Meier")!;
+        expect(anna.config).toMatchObject({ self: true });
+    });
+
     it("titles a message with its own first line, so the tree can tell two apart", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);

@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -36,6 +37,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -95,6 +97,9 @@ class MainActivity : ComponentActivity() {
     private var pendingActivation: String? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
     private var unlisten: (() -> Unit)? = null
+    /** A video the page put in full screen ([Chrome.onShowCustomView]), and how to hand it back. */
+    private var fullscreen: View? = null
+    private var fullscreenDone: WebChromeClient.CustomViewCallback? = null
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         chooser?.onReceiveValue(uris.toTypedArray())
@@ -149,6 +154,11 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // A video in full screen is left first, as it is everywhere else on the phone.
+                if (fullscreen != null) {
+                    leaveFullscreen()
+                    return
+                }
                 // The shell first (ADR 0210): a dialog, one of the phone's screens, a tab it opened.
                 // A shell too old to answer, or not loaded yet, says nothing and is treated as "no".
                 if (web.visibility != View.VISIBLE) {
@@ -422,7 +432,54 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Puts the page's video back where it was and the system bars back on screen. */
+    private fun leaveFullscreen() {
+        val view = fullscreen ?: return
+        val done = fullscreenDone
+        // Cleared before the callback: the WebView answers it by calling `onHideCustomView`, which
+        // lands back here and must find nothing left to do.
+        fullscreen = null
+        fullscreenDone = null
+        (window.decorView as ViewGroup).removeView(view)
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        done?.onCustomViewHidden()
+    }
+
     private inner class Chrome : WebChromeClient() {
+        /**
+         * The full-screen button on a `<video>`'s controls. A WebView draws nothing for it unless the
+         * app does: the player hands over a view and the app is expected to put it on top of
+         * everything, which is all this is — over the whole window, bars hidden until a swipe.
+         */
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (fullscreen != null) {
+                callback.onCustomViewHidden()
+                return
+            }
+            fullscreen = view
+            fullscreenDone = callback
+            view.setBackgroundColor(Color.BLACK)
+            (window.decorView as ViewGroup).addView(
+                view,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+
+        override fun onHideCustomView() {
+            leaveFullscreen()
+        }
+
+        /**
+         * What a `<video>` shows before it has a frame. The WebView's own is a grey play button
+         * drawn over the page; a transparent pixel lets the still the file plugin sets (`poster`), or
+         * the video's own first frame, be what is seen instead.
+         */
+        override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
         override fun onShowFileChooser(
             view: WebView,
             callback: ValueCallback<Array<Uri>>,

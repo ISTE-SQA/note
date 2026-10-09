@@ -85,6 +85,7 @@ Nothing outstanding.
 | [0224](0224-a-folders-filter-matches-what-the-type-declares-through-an-index.md) | A folder's filter matches what the type declares, through one index the platform keeps       |
 | [0225](0225-office-files-are-drawn-in-a-sandbox-the-shell-serves.md)             | Office files are drawn in a sandbox the shell serves                                         |
 | [0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)             | A video is a file that streams by range, and keeps a still of itself beside it               |
+| [0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)                  | A file is taken by the machine it was chosen on, and delivered from there                    |
 
 ### The shell
 

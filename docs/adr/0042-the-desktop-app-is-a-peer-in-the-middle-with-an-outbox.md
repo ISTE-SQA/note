@@ -133,3 +133,4 @@ workspace patch (`viewGroupUpdate`) is one. The two destructive trash routes are
 - 2026-09-08 — Durability made true: snapshot plus log, unsent marks, `edit()` carrier, no eviction of documents, no empty exports (was ADR 0143).
 - 2026-09-08 — A window's `containersSince` held and answered from the copy (0143's amendment); since dropped, the app asks for itself (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 - 2026-09-29 — An offline update applies its configuration here too; undelivered writes are laid over the server's rows in the copy and in forwarded frames; the courier drains on every welcome.
+- 2026-10-09 — The outbox carries files: an upload's `PUT` is answered from the copy and queued with a stored body, and a call naming a waiting file goes after it ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)).

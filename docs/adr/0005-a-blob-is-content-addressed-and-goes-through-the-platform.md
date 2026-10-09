@@ -4,7 +4,7 @@
 - **Date:** 2026-08-12
 - **Revised:** 2026-09-16
 - **Absorbs:** 0007, 0181
-- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0163](0163-storage-is-counted-by-triggers.md)
+- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0163](0163-storage-is-counted-by-triggers.md), [0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)
 
 ## Context
 
@@ -63,6 +63,11 @@ No credential, signature, URL or store address reaches the browser, or even the 
   because Fastify's JSON and text parsers consume the body first (a `text/plain` upload once arrived as
   zero bytes). `bodyLimit` does not apply to a parser that declines to read; `BlobService` enforces the
   size as it counts.
+- **The ticket may name the id** (`CreateUploadRequest.id`), for a client that had to hand one out
+  before it could ask — the desktop and Android apps, which take a file at once and deliver it from
+  their outbox ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)). New bytes are stored
+  under it; bytes already held under another id are reached through it as a `blob_alias`, resolved at
+  every door of `BlobService`. An id naming other bytes is refused, and an alias grants nothing.
 - **Download** is `GET /api/blobs/:id/content`, streamed, with `Range` passed through — and answered
   by the desktop and Android origin for a blob it holds
   ([0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)). Disposition, content type and
@@ -123,3 +128,4 @@ touch object storage.
 - 2026-08-12 — Presigned transport reversed: every byte streams through the platform, digest in-stream, `note_media` cookie (was ADR 0007).
 - 2026-09-16 — zstd compression at rest on server and desktop, behind `BLOB_COMPACTION_ENABLED` (was ADR 0181; its installer pruning is in [0101](0101-installers-and-updates-come-from-the-instance.md)).
 - 2026-10-09 — The desktop and Android origin answers `Range` for a blob it holds, so a video on the device seeks ([0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)).
+- 2026-10-09 — A ticket may name the blob's id, honoured as the row's or as an alias of it, for a file taken offline by the apps ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)).

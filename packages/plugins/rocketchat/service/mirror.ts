@@ -809,11 +809,12 @@ export class ChatMirror {
                 // has any more: every direct message drew this account as a second person, and every
                 // reaction it made as somebody else's. The last answer the server gave stands instead.
                 const asked = await source.whoami().catch(() => undefined);
+                const askedId = await source.whoamiId?.().catch(() => undefined);
                 const self = asked ?? (textAt(server, "selfUsername") || settings.username);
                 const avatars = await this.syncAvatars(source, server, speakers);
                 await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
                 if (options.settings) {
-                    await this.syncSettings(source, serverId, asked);
+                    await this.syncSettings(source, serverId, asked, askedId);
                 }
             } finally {
                 await source.close();
@@ -1182,7 +1183,12 @@ export class ChatMirror {
      * Written only when something has changed, for the reason `read` gives: an update writes a
      * revision and wakes every browser watching this tree, and this runs on every pass.
      */
-    private async syncSettings(source: ChatSource, serverId: string, asked: string | undefined): Promise<void> {
+    private async syncSettings(
+        source: ChatSource,
+        serverId: string,
+        asked: string | undefined,
+        askedId?: string
+    ): Promise<void> {
         let settings: Awaited<ReturnType<ChatSource["serverSettings"]>>;
         try {
             settings = await source.serverSettings();
@@ -1193,12 +1199,14 @@ export class ChatMirror {
         const server = await this.deps.client.getContainer(serverId);
         const config = configOf(server);
         const self = asked ?? config.selfUsername;
+        const selfId = askedId ?? config.selfUserId;
         const current = (config.editing ?? {}) as { allowed?: unknown; minutes?: unknown };
         const unchanged =
             current.allowed === settings.editing.allowed &&
             current.minutes === settings.editing.minutes &&
             config.siteUrl === settings.siteUrl &&
             config.selfUsername === self &&
+            config.selfUserId === selfId &&
             // Compared structurally, for the reason `same` gives: `uploads` is built here as
             // `{ allow, deny }` and stored by Postgres as `{ deny, allow }`, so comparing the two as
             // text was false on every pass — and this container is one this service also *listens*
@@ -1213,6 +1221,9 @@ export class ChatMirror {
                 editing: settings.editing,
                 siteUrl: settings.siteUrl,
                 ...(self ? { selfUsername: self } : {}),
+                // Which messages are this account's by the id RocketChat never changes: a handle
+                // goes stale the day the account is renamed, and with it every Edit (`isMine`).
+                ...(selfId ? { selfUserId: selfId } : {}),
                 // What this server will take as an attachment, so the composer negotiates an export
                 // it can actually upload rather than one `rooms.media` answers 400 to.
                 uploads: settings.uploads

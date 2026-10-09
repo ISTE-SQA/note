@@ -410,6 +410,11 @@ export interface ChatSource {
      * Empty when the server will not say, which costs those two things and nothing else.
      */
     whoami(): Promise<string>;
+    /**
+     * The account's user id, which — unlike the handle — survives the account being renamed. Optional
+     * because only the real source has a session to read it from.
+     */
+    whoamiId?(): Promise<string>;
     close(): Promise<void>;
 }
 

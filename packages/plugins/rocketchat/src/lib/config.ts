@@ -215,6 +215,25 @@ export function readSelf(server: Container | undefined): string {
     return text(raw, "selfUsername") || text(raw, "username");
 }
 
+/** This account's RocketChat user id, off the server container. Empty until a pass has mirrored it. */
+export function readSelfId(server: Container | undefined): string {
+    return server ? text(config(server), "selfUserId") : "";
+}
+
+/**
+ * Whether this account wrote a message: by user id when both sides have one, by handle otherwise.
+ *
+ * The id first because it is the one that survives a rename. Matched by handle alone, an account
+ * renamed since it was added — or one whose mirrored handle was stale — owned none of its messages,
+ * and every Edit vanished with no word as to why (2026-10-09).
+ */
+export function isMine(info: MessageInfo, self: string, selfId = ""): boolean {
+    if (selfId && info.authorId) {
+        return info.authorId === selfId;
+    }
+    return self.length > 0 && info.username === self;
+}
+
 /** Who said it, as a chat labels a message: the display name, falling back to the handle. */
 export function speakerName(info: MessageInfo): string {
     return info.authorName || info.username || "someone";
@@ -447,8 +466,8 @@ export function readSiteUrl(server: Container | undefined): string {
  * conversation from this morning should do nothing rather than open a box whose Enter is a failure
  * message. The server checks again regardless; this only decides what to offer.
  */
-export function editable(info: MessageInfo, policy: EditPolicy, self: string, now: number): boolean {
-    if (!policy.allowed || !self || info.username !== self) {
+export function editable(info: MessageInfo, policy: EditPolicy, self: string, now: number, selfId = ""): boolean {
+    if (!policy.allowed || !isMine(info, self, selfId)) {
         return false;
     }
     // A message with a file on it is the file, and its text is the caption RocketChat stores beside

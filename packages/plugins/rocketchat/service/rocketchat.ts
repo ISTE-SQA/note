@@ -865,6 +865,11 @@ export class RocketChatSource implements ChatSource {
         return (await this.login()).username;
     }
 
+    /** The account's user id, off the same session — free for the same reason. */
+    async whoamiId(): Promise<string> {
+        return (await this.login()).userId;
+    }
+
     /**
      * The signed-in session, for the realtime socket to resume (`ddp.ts`).
      *

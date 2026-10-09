@@ -61,6 +61,12 @@ describe("what ↑ may offer", () => {
         expect(editable(message({ username: "anna" }), open, "me", noon)).toBe(false);
     });
 
+    it("knows my message by my user id when the handle it carries is no longer what I am called", () => {
+        // Renamed: the message says "me.old", and the mirrored handle may say either name.
+        expect(editable(message({ username: "me.old" }), open, "me", noon, "u1")).toBe(true);
+        expect(editable(message({ username: "me" }), open, "me", noon, "u2")).toBe(false);
+    });
+
     it("offers nothing at all when the server has editing turned off", () => {
         expect(editable(message(), { allowed: false, minutes: 0 }, "me", noon)).toBe(false);
     });

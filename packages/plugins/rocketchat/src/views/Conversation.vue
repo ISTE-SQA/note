@@ -19,6 +19,8 @@ import {
     readEditPolicy,
     readMessage,
     readSelf,
+    readSelfId,
+    isMine,
     readRoom,
     sameDay,
     speakerName,
@@ -362,6 +364,8 @@ function peopleChanged(): void {
 props.ctx.onDispose(() => clearTimeout(peopleSoon));
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
 const self = computed(() => readSelf(server.value));
+/** The same account by the id a rename does not change (`isMine`). */
+const selfId = computed(() => readSelfId(server.value));
 
 /**
  * Who `@` offers in the box: the people who spoke here, the last to speak first, then everybody else
@@ -486,7 +490,7 @@ function withOutgoing(messageRows: { container: Container; info: MessageInfo }[]
 const selfName = computed(() => {
     for (let index = messages.value.length - 1; index >= 0; index -= 1) {
         const info = messages.value[index]!.info;
-        if (info.username === self.value && info.authorName) {
+        if (isMine(info, self.value, selfId.value) && info.authorName) {
             return info.authorName;
         }
     }
@@ -982,11 +986,11 @@ function lastCorrectable(rows: readonly Pick<Entry, "container" | "info">[]): { 
     const now = Date.now();
     for (let index = rows.length - 1; index >= 0; index -= 1) {
         const entry = rows[index]!;
-        if (!editable(entry.info, policy.value, self.value, now)) {
+        if (!editable(entry.info, policy.value, self.value, now, selfId.value)) {
             // Only the newest of mine is offered — ↑↑ walking back through a conversation is a
             // different gesture, and one whose ↓ half has to exist too. The scan continues past
             // somebody else's messages and stops at the first of mine that is out of the window.
-            if (entry.info.username === self.value) {
+            if (isMine(entry.info, self.value, selfId.value)) {
                 return undefined;
             }
             continue;
@@ -1076,7 +1080,9 @@ onMounted(() => {
 
 /** Whether this message's pencil should be there at all. */
 function canEdit(entry: Entry): boolean {
-    return props.ctx.permission.value !== "view" && editable(entry.info, policy.value, self.value, now.value);
+    return (
+        props.ctx.permission.value !== "view" && editable(entry.info, policy.value, self.value, now.value, selfId.value)
+    );
 }
 
 /** The address the chat server calls itself by — what a quote has to be written against. */
@@ -2681,7 +2687,7 @@ function openMessageMenu(
     }
     // The box beside the message that was clicked: in the thread panel that is the thread's own.
     const box = where === "thread" ? threadComposer.value : composer.value;
-    const mine = self.value.length > 0 && entry.info.username === self.value;
+    const mine = isMine(entry.info, self.value, selfId.value);
     const items: MenuItem[] = [];
     if (mine) {
         items.push({
@@ -2690,7 +2696,8 @@ function openMessageMenu(
             // The clock is read here, at the click, for the same reason `correctable` is a function:
             // the window closes while the room is open, and an item decided earlier lies about now.
             disabled:
-                props.ctx.permission.value === "view" || !editable(entry.info, policy.value, self.value, Date.now()),
+                props.ctx.permission.value === "view" ||
+                !editable(entry.info, policy.value, self.value, Date.now(), selfId.value),
             run: () => void box?.startCorrection(entry.container.id)
         });
     }

@@ -23,6 +23,8 @@ import { shallowRef, triggerRef } from "vue";
 interface Intent {
     /** Whether this account wants to be among the people who reacted with it. */
     on: boolean;
+    /** Who the mirror said had reacted with it when it was chosen ({@link whoReacted}). */
+    was?: string;
     /** When the call came back answered, after which the mirror is given a while and no longer. */
     answered?: ReturnType<typeof setTimeout>;
 }
@@ -39,11 +41,14 @@ export const UNMIRRORED_MS = 60_000;
 /** containerId → emoji → intent. */
 const intents = shallowRef(new Map<string, Map<string, Intent>>());
 
-/** A reaction chosen: drawn from now on, until the mirror agrees or the call fails. */
-export function intendReaction(containerId: string, emoji: string, on: boolean): void {
+/**
+ * A reaction chosen: drawn from now on, until the mirror agrees, the mirror's reaction moves, or the
+ * call fails. `mirrored` is what the row drew when it was chosen.
+ */
+export function intendReaction(containerId: string, emoji: string, on: boolean, mirrored?: Reaction[]): void {
     const held = intents.value.get(containerId) ?? new Map<string, Intent>();
     clearTimeout(held.get(emoji)?.answered);
-    held.set(emoji, { on });
+    held.set(emoji, mirrored ? { on, was: whoReacted(mirrored, emoji) } : { on });
     intents.value.set(containerId, held);
     triggerRef(intents);
 }
@@ -87,10 +92,17 @@ export function withPending(containerId: string, mirrored: Reaction[], self: str
  * The overlay itself, pure. Adding puts this account at the end of the people who reacted, or makes a
  * chip at the end of the row for an emoji nobody had used; taking away removes it, and the chip with
  * it when nobody is left.
+ *
+ * **An emoji whose people the mirror has changed since it was chosen is the mirror's again**, whether
+ * or not this account is among them by the name `self` gives. That name is the one thing here that can
+ * be wrong — an account renamed since it was added is listed under its new handle while a stale
+ * `selfUsername` still says the old one — and then "agrees" never came, and the chip drew the account
+ * twice, once by each name, for the minute {@link UNMIRRORED_MS} allows (2026-10-09). The mirror
+ * moving after the call is the mirror answering it.
  */
 export function overlay(
     mirrored: Reaction[],
-    held: ReadonlyMap<string, { on: boolean }>,
+    held: ReadonlyMap<string, { on: boolean; was?: string }>,
     self: string
 ): { drawn: Reaction[]; agreed: string[] } {
     const agreed: string[] = [];
@@ -98,7 +110,8 @@ export function overlay(
     for (const [emoji, intent] of held) {
         const at = drawn.findIndex((reaction) => reaction.emoji === emoji);
         const mine = at !== -1 && drawn[at]!.usernames.includes(self);
-        if (mine === intent.on) {
+        const moved = intent.was !== undefined && whoReacted(mirrored, emoji) !== intent.was;
+        if (mine === intent.on || moved) {
             agreed.push(emoji);
             continue;
         }
@@ -113,6 +126,11 @@ export function overlay(
         }
     }
     return { drawn: drawn.filter((reaction) => reaction.usernames.length > 0), agreed };
+}
+
+/** Who the mirror lists for one emoji, as one comparable string. */
+function whoReacted(mirrored: Reaction[], emoji: string): string {
+    return JSON.stringify(mirrored.find((reaction) => reaction.emoji === emoji)?.usernames ?? []);
 }
 
 function forget(containerId: string, emoji: string): void {

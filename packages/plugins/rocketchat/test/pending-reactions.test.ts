@@ -42,6 +42,26 @@ describe("a reaction laid over the mirror's", () => {
         expect(agreed).toEqual([thumbs]);
     });
 
+    it("lets go once the mirror's people for the emoji move, whatever name this account has there", () => {
+        // Renamed: the mirror lists the account as "me", but a stale `self` still says "me.old".
+        const before = JSON.stringify(["ana"]);
+        const mirrored = [{ emoji: thumbs, usernames: ["ana", "me"] }];
+        const { drawn, agreed } = overlay(mirrored, new Map([[thumbs, { on: true, was: before }]]), "me.old");
+        expect(drawn).toEqual(mirrored);
+        expect(agreed).toEqual([thumbs]);
+    });
+
+    it("holds on while the mirror's people for the emoji are what they were", () => {
+        const was = JSON.stringify(["ana"]);
+        const { drawn, agreed } = overlay(
+            [{ emoji: thumbs, usernames: ["ana"] }],
+            new Map([[thumbs, { on: true, was }]]),
+            "me"
+        );
+        expect(drawn).toEqual([{ emoji: thumbs, usernames: ["ana", "me"] }]);
+        expect(agreed).toEqual([]);
+    });
+
     it("never changes what it was given", () => {
         const mirrored = [{ emoji: thumbs, usernames: ["ana"] }];
         overlay(mirrored, new Map([[thumbs, { on: true }]]), "me");

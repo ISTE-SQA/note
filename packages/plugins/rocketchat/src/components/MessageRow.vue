@@ -405,7 +405,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
     }
     busy.value = emoji;
     // On screen now, not when the mirror has read it back (`pending-reactions.ts`).
-    intendReaction(props.container.id, emoji, on);
+    intendReaction(props.container.id, emoji, on, props.info.reactions);
     emit("reacted");
     try {
         const answer = (await props.ctx.rpc({

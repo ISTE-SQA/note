@@ -80,6 +80,8 @@ export interface RoomInfo {
     lastBy: string;
     /** Who is in a direct message, by handle, this account included. Empty for every other room. */
     members: string[];
+    /** The other person in a one-to-one direct message, as RocketChat names the room. Empty otherwise. */
+    peer: string;
     /** How many people the room has. Zero when the mirror has not said. */
     memberCount: number;
 }
@@ -132,6 +134,7 @@ export function readRoom(container: Container): RoomInfo {
         members: Array.isArray(raw.members)
             ? raw.members.filter((member): member is string => typeof member === "string")
             : [],
+        peer: text(raw, "peer"),
         memberCount: count(raw, "memberCount")
     };
 }

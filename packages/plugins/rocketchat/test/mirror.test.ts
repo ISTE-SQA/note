@@ -528,6 +528,7 @@ describe("mirroring a chat server", () => {
                     unread: 0,
                     lastAt: "2026-08-02T09:00:00.000Z",
                     members: ["anna", "ben"],
+                    peer: "ben",
                     memberCount: 2
                 },
                 {
@@ -552,10 +553,12 @@ describe("mirroring a chat server", () => {
         expect(rooms.get("Ben Okafor")).toMatchObject({
             lastAt: "2026-08-02T09:00:00.000Z",
             members: ["anna", "ben"],
+            peer: "ben",
             memberCount: 2
         });
         expect(rooms.get("Ben Okafor, Chris Lindqvist")).toMatchObject({ members: ["anna", "ben", "chris"] });
         expect(rooms.get("Ben Okafor, Chris Lindqvist")).not.toHaveProperty("lastAt");
+        expect(rooms.get("Ben Okafor, Chris Lindqvist")).not.toHaveProperty("peer");
         // Somebody this account has only ever had a direct message with, and never heard from in a
         // room, is still somebody whose face and status the rail draws.
         const people = ofType(platform, "rocketchat-user").map(

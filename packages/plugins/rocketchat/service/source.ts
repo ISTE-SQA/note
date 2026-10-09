@@ -108,6 +108,12 @@ export interface ChatRoom {
      * needs faces for the rooms that *are* people.
      */
     members?: string[];
+    /**
+     * The other person in a one-to-one direct message, by handle — RocketChat's own name for the room,
+     * which it keeps current when either side is renamed. The face is theirs whatever this account
+     * believes its own handle to be, which `members` less that belief cannot promise.
+     */
+    peer?: string;
     /** How many people the room has, as the server counts them. What a group message shows instead of a face. */
     memberCount?: number;
 }

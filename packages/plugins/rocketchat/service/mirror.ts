@@ -1272,6 +1272,7 @@ export class ChatMirror {
             ...(room.lastText ? { lastText: room.lastText } : {}),
             ...(room.lastBy ? { lastBy: room.lastBy } : {}),
             ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
+            ...(room.kind === "d" && room.peer ? { peer: room.peer } : {}),
             ...(room.memberCount ? { memberCount: room.memberCount } : {})
         };
         /**

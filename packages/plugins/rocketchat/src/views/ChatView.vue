@@ -391,7 +391,10 @@ function faceOf(row: RoomRow): InstanceType<typeof RoomFace>["$props"] {
     if (row.info.kind !== "d") {
         return base;
     }
-    let others = row.info.members.filter((member) => member !== self.value);
+    // RocketChat's own name for a conversation of two is the other person, and it is the one answer
+    // here that does not lean on knowing this account's handle — which, renamed and stale, drew every
+    // direct message as a pair of faces with this account in it (2026-10-09).
+    let others = row.info.peer ? [row.info.peer] : row.info.members.filter((member) => member !== self.value);
     if (others.length === 0 && row.info.members.length > 0) {
         // A conversation with yourself: the face is your own.
         others = row.info.members;

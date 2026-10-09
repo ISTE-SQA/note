@@ -403,6 +403,11 @@ export class RocketChatSource implements ChatSource {
                         // account joined, which is a fact about the account and not about the room.
                         createdAt: room?.ts,
                         ...(subscription.t === "d" && room?.usernames?.length ? { members: room.usernames } : {}),
+                        // A group conversation's `name` is every handle in it run together, so only a
+                        // conversation of two (or one, with yourself) has a peer to name.
+                        ...(subscription.t === "d" && subscription.name && [1, 2].includes(room?.usernames?.length ?? 0)
+                            ? { peer: subscription.name }
+                            : {}),
                         ...(typeof room?.usersCount === "number" ? { memberCount: room.usersCount } : {})
                     };
                 })

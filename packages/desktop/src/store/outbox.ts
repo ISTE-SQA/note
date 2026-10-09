@@ -156,6 +156,25 @@ export class Outbox {
         return edits;
     }
 
+    /**
+     * The queued file uploads (ADR 0227): every `PUT` of a blob's bytes still here, failed ones too,
+     * without opening a single payload.
+     *
+     * Asked on every plugin call the origin forwards and every time the copy's limit is enforced, so
+     * it reads three plain columns rather than unsealing the queue — which is empty, or nearly, almost
+     * always, and must cost nothing then.
+     */
+    uploads(): { id: string; path: string; containerId: string; state: OutboxState }[] {
+        const rows = this.db
+            .prepare(
+                `select id, path, container_id, state from outbox
+                  where method = 'PUT' and path like '/api/blobs/%/content%'
+                  order by queued_at asc`
+            )
+            .all() as { id: string; path: string; container_id: string; state: OutboxState }[];
+        return rows.map((row) => ({ id: row.id, path: row.path, containerId: row.container_id, state: row.state }));
+    }
+
     all(): OutboxItem[] {
         return this.read("select * from outbox order by queued_at asc");
     }

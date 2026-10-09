@@ -113,8 +113,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
 
     // --- blobs --------------------------------------------------------------------------------
     // The bytes of a container are copied with it, under the URL the shell builds (`lib/blobs.ts`),
-    // `containerId` and all. Uploading needs somewhere to put them: an upload is a presigned ticket
-    // against object storage (ADR 0005), which is not something this app can issue or stand in for.
+    // `containerId` and all. An upload is taken by this machine and queued (ADR 0227), below.
     /**
      * **From rows, because no walk has ever fetched this URL.**
      *
@@ -146,8 +145,14 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * which `exportSources` reads as "a file", the right fallback.
      */
     blobSource: "copy",
-    blobContentSet: needsServer,
-    blobCreate: needsServer,
+    /**
+     * **A file is taken here and delivered later** (ADR 0227). The ticket is made on this machine with
+     * an id decided here, the bytes are kept in the copy, and both calls are queued; the platform
+     * honours the id (`CreateUploadRequest.id`). Answered by `LocalOrigin.takeUpload` whether or not
+     * there is a server, so this entry only ever describes the no-copy case's absence of one.
+     */
+    blobContentSet: "outbox",
+    blobCreate: "outbox",
     blobUpdate: needsServer,
 
     // --- the assistant's conversations --------------------------------------------------------

@@ -26,6 +26,7 @@ import { excerptTypesIn, LocalSearch } from "./store/search.js";
 import { Snapshots, UnreadableSnapshot } from "./store/snapshot.js";
 import { restore, type RestoreProgress } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
+import { LocalUploads } from "./store/uploads.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { forgetContainer as forgetOne, forgetUntracedSources } from "./store/forget.js";
@@ -840,6 +841,10 @@ function openCopy(account: { id: string; email: string }): void {
     const queued = outbox;
     projection.layOver(() => queued.pendingEdits());
     offlineContainers = new OfflineContainers(store, documents, outbox, log, projection, model);
+    // Files taken on this machine and delivered from it (ADR 0227). Their bytes are the one thing in
+    // the copy that exists nowhere else until they are delivered, so the size limit keeps them.
+    const uploads = new LocalUploads(store, outbox, log);
+    store.keepWhile(() => uploads.keptPaths());
     courier = new Courier({
         session: held,
         outbox,
@@ -849,8 +854,15 @@ function openCopy(account: { id: string; email: string }): void {
         // does with no network.
         token: () => (networkAllowed() ? gateway?.token : undefined),
         store,
-        onChange: () => host.broadcast("note:outbox-changed")
+        onChange: () => host.broadcast("note:outbox-changed"),
+        delivered: (item, answer) => {
+            if (item.method === "PUT") {
+                uploads.delivered(item.path, answer);
+            }
+        }
     });
+    const delivering = courier;
+    uploads.connect(() => delivering.drain());
     courier.start();
     // Something may have been waiting since the last time this machine was on. Tried once at
     // startup rather than only on the sweep, so opening the app is enough to send it.
@@ -863,6 +875,7 @@ function openCopy(account: { id: string; email: string }): void {
         projection,
         model,
         containers: offlineContainers,
+        uploads,
         outbox: {
             queue: outbox,
             // Which actions may wait is the plugin's declaration, read from the registry the

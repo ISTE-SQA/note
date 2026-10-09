@@ -8,6 +8,7 @@ import {
     acceptsEncodingHeader,
     blobContentDisposition,
     childrenQuerySchema,
+    createUploadRequestSchema,
     decodeBase64,
     idSchema,
     isContentHashed,
@@ -15,7 +16,8 @@ import {
     match,
     updateContainerRequestSchema,
     type LaunchRead,
-    type RouteName
+    type RouteName,
+    type UploadTicket
 } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
@@ -27,6 +29,7 @@ import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
 import type { ContainerModel } from "./store/model.js";
+import { contentPath, rowPath, UploadRefused, type LocalUploads } from "./store/uploads.js";
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 import { answerRange } from "./byte-range.js";
 
@@ -67,7 +70,7 @@ import { answerRange } from "./byte-range.js";
 /** The parts of {@link OriginOptions} that are the local copy's, and come and go with it. */
 export type CopyParts = Pick<
     OriginOptions,
-    "store" | "gateway" | "outbox" | "search" | "projection" | "containers" | "model"
+    "store" | "gateway" | "outbox" | "search" | "projection" | "containers" | "model" | "uploads"
 >;
 const copyKeys = [
     "store",
@@ -76,7 +79,8 @@ const copyKeys = [
     "search",
     "projection",
     "model",
-    "containers"
+    "containers",
+    "uploads"
 ] as const satisfies readonly (keyof CopyParts)[];
 
 export interface OriginOptions {
@@ -142,6 +146,11 @@ export interface OriginOptions {
     model?: ContainerModel;
     /** Makes, renames, moves and deletes containers with no server (ADR 0042). */
     containers?: OfflineContainers;
+    /**
+     * Takes a file on this machine at once and delivers it afterwards (ADR 0227): the upload's `PUT`
+     * is answered here, and a call that needs the server to hold those bytes waits for them.
+     */
+    uploads?: LocalUploads;
     /**
      * How to reach the server (ADR 0048).
      *
@@ -808,6 +817,9 @@ export class LocalOrigin {
         // every face in a chat rail and every picture in a document waiting for a round trip to be
         // told what this machine is holding. An `<img src>` cannot carry a header, so there is nothing
         // for the shell to ask for here: this is the answer whenever the copy has it.
+        if (store && (await this.answerWaitingUpload(request, url, response, store))) {
+            return;
+        }
         if (store && immutableAsset(url)) {
             const held = store.get(path);
             if (held) {
@@ -1006,6 +1018,7 @@ export class LocalOrigin {
          */
         if (url.pathname !== probePath && isOfflineToken(bearerOf(request))) {
             if (
+                (await this.takeUpload(request, url, response, false)) ||
                 (await this.deferIfSend(request, url, response, false)) ||
                 (await this.structureOffline(request, url, response, false)) ||
                 (await this.layoutOffline(request, url, response, false))
@@ -1013,6 +1026,12 @@ export class LocalOrigin {
                 return;
             }
             await this.answerWithoutServer(request, url, response, path, store);
+            return;
+        }
+
+        // A file, taken here and delivered from here (ADR 0227): the ticket from the server when there
+        // is one, the bytes always into the copy and the outbox.
+        if (await this.takeUpload(request, url, response, true)) {
             return;
         }
 
@@ -1075,6 +1094,8 @@ export class LocalOrigin {
                 headers.set("if-none-match", revalidate);
             }
         }
+
+        await this.afterUploadsItNames(request, url, url.pathname);
 
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
@@ -1735,6 +1756,171 @@ export class LocalOrigin {
     }
 
     /**
+     * **A file, taken by this machine** (ADR 0227): the two calls of an upload (ADR 0005).
+     *
+     * `POST /api/blobs` asks the server for a ticket when there is one, because the server decides
+     * quota and access and its id is good on every version of it; with no server the ticket is made
+     * here and queued (`LocalUploads.ticketHere`). `PUT /api/blobs/:id/content` is never forwarded:
+     * the bytes go into the copy under the URL they are read from, the `PUT` goes into the outbox, and
+     * the window has its answer before a byte has left — which is what makes a pasted picture appear
+     * at once rather than after the network has carried it there and back.
+     *
+     * Nothing changes for an installation that keeps no copy: with no `uploads` both calls go to the
+     * server as they always did.
+     */
+    private async takeUpload(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        tryServer: boolean
+    ): Promise<boolean> {
+        const uploads = this.options.uploads;
+        const method = request.method ?? "GET";
+        const route = match(method, url.pathname);
+        if (
+            !uploads ||
+            (route !== "blobCreate" && route !== "blobContentSet") ||
+            this.options.session.policy().mode === "nothing"
+        ) {
+            return false;
+        }
+        const body = await collect(request);
+
+        if (route === "blobContentSet") {
+            const blobId = /^\/api\/blobs\/([^/]+)\/content$/.exec(url.pathname)?.[1];
+            const containerId = url.searchParams.get("containerId");
+            if (
+                !blobId ||
+                !containerId ||
+                !idSchema.safeParse(blobId).success ||
+                !idSchema.safeParse(containerId).success
+            ) {
+                this.answerJson(response, 400, platformError("bad_request", "A file needs a blob and a container."));
+                return true;
+            }
+            const contentType = String(request.headers["content-type"] ?? "application/octet-stream");
+            try {
+                const blob = await uploads.take(blobId, containerId, body, contentType);
+                response.writeHead(200, { "content-type": "application/json" });
+                response.end(JSON.stringify(blob));
+            } catch (error) {
+                if (!(error instanceof UploadRefused)) {
+                    throw error;
+                }
+                this.answerJson(response, 400, platformError("bad_request", error.message));
+            }
+            return true;
+        }
+
+        let parsed: ReturnType<typeof createUploadRequestSchema.safeParse>;
+        try {
+            parsed = createUploadRequestSchema.safeParse(JSON.parse(body.toString("utf8")));
+        } catch {
+            parsed = createUploadRequestSchema.safeParse(undefined);
+        }
+        const server = tryServer ? this.options.session.serverUrl() : undefined;
+        if (server) {
+            try {
+                const forwarded = await this.forwardJson(request, url, body, server);
+                const answer = Buffer.from(await forwarded.arrayBuffer());
+                if (forwarded.ok && parsed.success) {
+                    try {
+                        uploads.ticketed(parsed.data, JSON.parse(answer.toString("utf8")) as UploadTicket);
+                    } catch {
+                        // Not a ticket after all; the window gets whatever it was, as it always did.
+                    }
+                }
+                const out: Record<string, string> = {};
+                forwarded.headers.forEach((value, name) => {
+                    if (
+                        !hopByHop.has(name) &&
+                        !decodedAway.has(name) &&
+                        name !== "set-cookie" &&
+                        name !== "content-length"
+                    ) {
+                        out[name] = value;
+                    }
+                });
+                response.writeHead(forwarded.status, out);
+                response.end(answer);
+                return true;
+            } catch {
+                // No server. The ticket is made here, below.
+            }
+        }
+        if (!parsed.success) {
+            // Nothing to queue: the platform would refuse it, so this says so now rather than later.
+            this.answerJson(response, 400, platformError("bad_request", "That is not an upload request."));
+            return true;
+        }
+        this.answerJson(response, 201, uploads.ticketHere(parsed.data));
+        return true;
+    }
+
+    /**
+     * **A file still on its way, read back from this machine** (ADR 0227).
+     *
+     * Its bytes are in the copy under the content URL, which the blob shortcut below already answers —
+     * but only that exact URL, and the server has nothing at all yet: it answers 404 for a blob whose
+     * bytes have not arrived. So the three reads of a waiting file are answered here, ahead of both:
+     * its row (what the viewer reads its safety flag off), what it is an export of (nothing — it was
+     * just made), and its bytes in any form the shell asks, a download included.
+     */
+    private async answerWaitingUpload(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        store: LocalStore
+    ): Promise<boolean> {
+        const uploads = this.options.uploads;
+        if (!uploads || !url.pathname.startsWith("/api/blobs/")) {
+            return false;
+        }
+        const route = match("GET", url.pathname);
+        const blobId = /^\/api\/blobs\/([^/]+)/.exec(url.pathname)?.[1];
+        const containerId = url.searchParams.get("containerId");
+        if (!blobId || !containerId || !uploads.isWaiting(blobId)) {
+            return false;
+        }
+        if (route === "blobSource") {
+            this.answerJson(response, 200, { containerId: null }, false);
+            return true;
+        }
+        const held =
+            route === "blob"
+                ? store.get(rowPath(blobId, containerId))
+                : route === "blobContent"
+                  ? await store.getAsync(contentPath(blobId, containerId))
+                  : undefined;
+        if (!held) {
+            return false;
+        }
+        const download = route === "blobContent" && url.searchParams.has("download") ? await this.savedAs(url) : {};
+        this.answerFromStore(url.pathname + url.search, response, held, download, "whole", request.headers.range);
+        return true;
+    }
+
+    /**
+     * Holds a call that acts on a file until that file is on the server (ADR 0227).
+     *
+     * A render of the container a picture was just stored in, or a change to a waiting file's safety
+     * flag, is work the server does on bytes it does not have yet. Tried once with a delivery in
+     * front of it; if the file cannot go, the call goes anyway and the server says what it says,
+     * which is no worse than before this existed.
+     */
+    private async afterUploadsItNames(request: IncomingMessage, url: URL, text: string): Promise<void> {
+        const uploads = this.options.uploads;
+        const route = match(request.method ?? "GET", url.pathname);
+        if (!uploads || (route !== "containerExportCreate" && route !== "blobUpdate")) {
+            return;
+        }
+        const named = uploads.namedIn(text);
+        if (named.length > 0 && !this.seemsOffline()) {
+            await uploads.deliver(named);
+        }
+    }
+
+    /**
      * Takes a plugin call that cannot be made now and puts it in the outbox, if it is one of the
      * few that may wait.
      *
@@ -1771,7 +1957,15 @@ export class LocalOrigin {
         // reachable server must never end up with a send sitting in a queue instead.
         // Not asked at all when the window holds a token this process invented: that token must never
         // leave this machine, and a request carrying one is offline by definition (ADR 0002).
-        const server = tryServer ? this.options.session.serverUrl() : undefined;
+        //
+        // **And not before the files it names** (ADR 0227). A send carrying a picture this machine
+        // took a moment ago is read by a service on the server, which needs the bytes there; so the
+        // upload goes first, now, and a call it could not go ahead of is not made. With no server the
+        // send is queued, which puts it behind the upload in the outbox's own order.
+        const uploads = this.options.uploads;
+        const named = uploads?.namedIn(body.toString("utf8")) ?? [];
+        const ahead = named.length === 0 || (tryServer && (await uploads!.deliver(named)));
+        const server = tryServer && ahead ? this.options.session.serverUrl() : undefined;
         if (server) {
             try {
                 const forwarded = await this.forwardJson(request, url, body, server);
@@ -2062,8 +2256,14 @@ export class LocalOrigin {
         }
     }
 
-    private answerJson(response: ServerResponse, status: number, body: unknown): void {
-        response.writeHead(status, { "content-type": "application/json", [offlineHeader]: "1" });
+    /**
+     * `offline` says the answer stands in for a server that is not there. An answer this process gives
+     * *instead of* asking — a waiting file's row (ADR 0227) — passes `false` unless the server is
+     * believed gone, so the window does not conclude it is offline from an answer that was only quick.
+     */
+    private answerJson(response: ServerResponse, status: number, body: unknown, offline = true): void {
+        const marked = offline || this.seemsOffline();
+        response.writeHead(status, { "content-type": "application/json", ...(marked && { [offlineHeader]: "1" }) });
         response.end(JSON.stringify(body));
     }
 
@@ -2829,6 +3029,11 @@ function withoutDownload(url: URL): string | undefined {
  * versioned apart (CLAUDE.md, "Releasing") — a body that satisfies both readings cannot be the thing
  * that breaks a shell this build has never met.
  */
+/** The platform's error envelope for a refusal that is not about being offline. See {@link offlineError}. */
+function platformError(code: string, message: string): Record<string, unknown> {
+    return { error: { code, message }, code, message };
+}
+
 function offlineError(message: string, details?: { copyable: boolean }): Record<string, unknown> {
     return {
         error: { code: "offline", message },

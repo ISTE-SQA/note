@@ -3,6 +3,7 @@ import type { Logger } from "../logger.js";
 import type { Session } from "../session.js";
 import type { Outbox, OutboxItem } from "../store/outbox.js";
 import type { LocalStore } from "../store/store.js";
+import { isStoredBody } from "../store/uploads.js";
 
 /**
  * Sends what the outbox is holding, once there is somewhere to send it (ADR 0042).
@@ -31,13 +32,33 @@ export interface CourierOptions {
     token: () => string | undefined;
     /** Told when something has been sent or has failed, so the window can be updated. */
     onChange?: () => void;
-    /** The local copy, so a send that succeeded does not leave a stale answer behind it. */
+    /**
+     * The local copy, so a send that succeeded does not leave a stale answer behind it — and where a
+     * queued file's bytes are kept (ADR 0227), since a call whose body is a file is queued without it.
+     */
     store?: LocalStore;
+    /** Told what the platform answered for a call that was delivered, for the few that care. */
+    delivered?: (item: OutboxItem, answer: unknown) => void;
+}
+
+/**
+ * How long a delivery may take: thirty seconds for a call, and for a file as long as it would take at
+ * a slow 50 kB/s on top of that.
+ *
+ * One number for everything was right while everything was a few kilobytes of JSON. A file is not:
+ * at thirty seconds flat a photo on a poor connection would time out, be tried again from its first
+ * byte, time out again, and stand at the front of the queue for ever with everything behind it.
+ */
+function deadlineFor(bytes: number): number {
+    return 30_000 + Math.ceil(bytes / 50);
 }
 
 export class Courier {
     private timer: ReturnType<typeof setInterval> | undefined;
-    private draining = false;
+    /** The pass under way, if one is. */
+    private running: Promise<boolean> | undefined;
+    /** The one pass queued behind it, which every caller who arrived meanwhile shares. */
+    private next: Promise<boolean> | undefined;
 
     constructor(private readonly options: CourierOptions) {}
 
@@ -52,56 +73,94 @@ export class Courier {
     }
 
     /**
-     * Tries everything waiting, oldest first, stopping at the first one that cannot leave.
+     * Tries everything waiting, oldest first, stopping at the first one that cannot leave — and
+     * answers whether it got to the end.
      *
      * Stopping matters: the queue is ordered per container, and pressing on past an item that could
      * not be sent would post the second reply to a conversation before the first.
+     *
+     * **A call made while a pass is under way gets the next one**, rather than nothing. It used to
+     * return at once, which was fine for a timer and wrong for anybody waiting on the answer: a file
+     * queued a moment after a pass started is not in that pass's list, and a send waiting for that
+     * file (`LocalUploads.deliver`) would have been told the queue was done with it. One pass at most
+     * waits behind the running one, and everyone who asks meanwhile shares it.
      */
-    async drain(): Promise<void> {
-        if (this.draining) {
-            return;
+    drain(): Promise<boolean> {
+        if (this.next) {
+            return this.next;
         }
+        if (this.running) {
+            this.next = this.running.then(() => {
+                this.next = undefined;
+                return this.drain();
+            });
+            return this.next;
+        }
+        this.running = this.pass().finally(() => {
+            this.running = undefined;
+        });
+        return this.running;
+    }
+
+    private async pass(): Promise<boolean> {
         const token = this.options.token();
         // Whichever server is configured **now**, which is why a change of server empties the queue
         // rather than leaving it to be posted somewhere it was never meant for (`main.ts`, configure).
         const server = this.options.session.serverUrl();
         if (!token || !server) {
-            return;
+            return false;
         }
-
-        this.draining = true;
-        try {
-            for (const item of this.options.outbox.pending()) {
-                const outcome = await this.send(server, token, item);
-                if (outcome === "wait") {
-                    return;
-                }
+        for (const item of this.options.outbox.pending()) {
+            const outcome = await this.send(server, token, item);
+            if (outcome === "wait") {
+                return false;
             }
-        } finally {
-            this.draining = false;
         }
+        return true;
+    }
+
+    /**
+     * What goes on the wire for an item: its JSON, or — for a file (ADR 0227) — the bytes the copy is
+     * keeping for it. `undefined` when those bytes are gone, which is a failure and not a wait: the
+     * copy was cleared, and no amount of retrying brings a file back.
+     */
+    private async bodyOf(
+        item: OutboxItem
+    ): Promise<{ body?: Uint8Array<ArrayBuffer> | string; contentType?: string } | undefined> {
+        if (isStoredBody(item.payload)) {
+            const held = await this.options.store?.getAsync(item.payload.storedBody, { touch: false });
+            return held ? { body: new Uint8Array(held.body), contentType: item.payload.contentType } : undefined;
+        }
+        // **Only when there is a body.** Fastify refuses a request that declares JSON and sends nothing
+        // — "Body cannot be empty when content-type is set to 'application/json'" — so a bodiless item
+        // (a queued delete) would be rejected 400 for a reason that has nothing to do with what it was
+        // asking for, and a 4xx is where the courier stops trying.
+        return item.payload === null ? {} : { body: JSON.stringify(item.payload), contentType: "application/json" };
     }
 
     private async send(server: string, token: string, item: OutboxItem): Promise<"sent" | "failed" | "wait"> {
         this.options.outbox.attempted(item.id);
+        const outgoing = await this.bodyOf(item);
+        if (!outgoing) {
+            const message = "The file is no longer on this machine, so it cannot be sent.";
+            this.options.outbox.fail(item.id, message);
+            this.options.log.warn({ path: item.path }, "a queued file's bytes are gone from the copy");
+            this.options.onChange?.();
+            return "failed";
+        }
         let response: Response;
         try {
             response = await fetch(new URL(item.path, server), {
                 method: item.method,
                 headers: {
                     authorization: `Bearer ${token}`,
-                    // **Only when there is a body.** Fastify refuses a request that declares JSON and
-                    // sends nothing — "Body cannot be empty when content-type is set to
-                    // 'application/json'" — so a bodiless item (a queued delete) would be rejected
-                    // 400 for a reason that has nothing to do with what it was asking for, and a 4xx
-                    // is where the courier stops trying.
-                    ...(item.payload !== null && { "content-type": "application/json" }),
+                    ...(outgoing.contentType && { "content-type": outgoing.contentType }),
                     // The same key on every attempt, which is what makes a replay interrupted halfway
                     // a replay rather than a second send.
                     "idempotency-key": item.key
                 },
-                ...(item.payload !== null && { body: JSON.stringify(item.payload) }),
-                signal: AbortSignal.timeout(30_000)
+                ...(outgoing.body !== undefined && { body: outgoing.body }),
+                signal: AbortSignal.timeout(deadlineFor(outgoing.body?.length ?? 0))
             });
         } catch {
             // Still no network. Nothing is said and nothing is marked: this is the ordinary state of
@@ -112,6 +171,11 @@ export class Courier {
         if (response.ok || (response.status === 409 && item.method === "POST")) {
             // A 409 on a create is the row already being there, which is what an interrupted replay
             // looks like — the id was the caller's (ADR 0045), so "already exists" means "done".
+            // Read before the item goes, for the one kind of call whose answer this machine keeps.
+            if (this.options.delivered) {
+                const answer: unknown = await response.json().catch(() => undefined);
+                this.options.delivered(item, answer);
+            }
             this.options.outbox.remove(item.id);
             // Whatever the send changed, the copy's answer for that container is now out of date.
             this.options.store?.forget(url("container", { id: item.containerId }));

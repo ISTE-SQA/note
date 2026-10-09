@@ -37,6 +37,7 @@ import { batchWithPendingEdits } from "../packages/desktop/src/store/pending-edi
 import { LocalStore } from "../packages/desktop/src/store/store.js";
 import { pushedPosition, pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
 import { Courier } from "../packages/desktop/src/sync/courier.js";
+import { LocalUploads } from "../packages/desktop/src/store/uploads.js";
 import { LocalDocuments } from "../packages/desktop/src/sync/documents.js";
 import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
 
@@ -584,7 +585,22 @@ export async function startHarness(): Promise<Harness> {
     projection.layOver(() => outbox.pendingEdits());
     documents.onChanged((containerId) => projection.touched(containerId));
     let token: string | undefined;
-    const courier = new Courier({ session, outbox, log, token: () => token, store });
+    // Files taken here and delivered from here (ADR 0227), wired as `core.ts` wires them.
+    const uploads = new LocalUploads(store, outbox, log);
+    store.keepWhile(() => uploads.keptPaths());
+    const courier = new Courier({
+        session,
+        outbox,
+        log,
+        token: () => token,
+        store,
+        delivered: (item, answer) => {
+            if (item.method === "PUT") {
+                uploads.delivered(item.path, answer);
+            }
+        }
+    });
+    uploads.connect(() => courier.drain());
 
     // `bundled` is the installer's copy of the shell, and in a checkout that is the build `npm run
     // dev` is already serving. Nothing is fetched from the server for it, so the window is the real
@@ -720,6 +736,7 @@ export async function startHarness(): Promise<Harness> {
         projection,
         model: scopedModel,
         search: new LocalSearch(database),
+        uploads,
         // The same wiring as `main.ts`, down to where the answer comes from: which actions may wait is
         // the plugin's own declaration, read out of the registry the copy is holding. Without this the
         // origin has no outbox, `deferIfSend` returns at its first line, and every plugin call in the

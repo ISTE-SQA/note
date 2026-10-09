@@ -709,6 +709,24 @@ export class LocalStore {
         return held;
     }
 
+    /** See {@link keepWhile}. */
+    private keptBy: (() => Iterable<string>) | undefined;
+
+    /**
+     * Paths the size limit must not evict, asked each time it is enforced (ADR 0227).
+     *
+     * A file taken by this machine and not yet delivered is kept under the URL it is read from, beside
+     * everything that is merely an answer — and it is the one row in here that is not an answer. Like
+     * a document's offline edits (see `document` above) it exists nowhere else until the server has
+     * been given it, so dropping it as least recently used would be losing somebody's file with
+     * nothing failing anywhere. The outbox knows which paths those are; this asks it.
+     *
+     * Turning the copy off entirely still takes them: `clear()` is not this loop.
+     */
+    keepWhile(source: () => Iterable<string>): void {
+        this.keptBy = source;
+    }
+
     /**
      * Brings the store within the policy's limit, dropping the least recently used first.
      *
@@ -730,6 +748,8 @@ export class LocalStore {
         if (bytes <= policy.limitBytes) {
             return { dropped: 0, bytes };
         }
+        // Asked once per enforcement rather than per victim: a handful of paths at most.
+        const kept = new Set(this.keptBy?.() ?? []);
         /*
          * **A page of the oldest at a time, not all of them.**
          *
@@ -774,7 +794,7 @@ export class LocalStore {
                  *
                  * Turning the copy off entirely still takes it: `clear()` is not this loop.
                  */
-                if (pluginAsset(victim.path) || document(victim.path)) {
+                if (pluginAsset(victim.path) || document(victim.path) || kept.has(victim.path)) {
                     continue;
                 }
                 remove.run(victim.path);

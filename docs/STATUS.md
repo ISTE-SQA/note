@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-09 — five reports: a renamed chat account, uploads, video, notifications, chat editing.**
+
+- **A renamed RocketChat account drew itself twice** (every DM's face showed it beside the peer, a
+  reaction showed both names) and **lost Edit** — all of it read off one stale `selfUsername`. Not
+  confirmed against the user's data; `/home/devbox/workspace/rc-self-check.js` (console, read-only)
+  prints it. Now: a failed `whoami` no longer mirrors the typed username; a DM's face is RocketChat's
+  own `peer` (the subscription's `name`, current through renames); messages are mine by `selfUserId`
+  (`isMine`); a pending reaction yields once the mirror's people for that emoji move. RocketChat
+  keeps the _old_ handle in reactions made before a rename (`.measure/rc-rename.mjs`).
+- **Editing chat messages already existed**; now a saved correction is on the row at once
+  (`pending-edits.ts`), ↑ works in a thread, and lifting a long press no longer taps the sheet's Edit.
+  Four empty probe drafts the agent could not delete are left in the Administrator DM.
+- **Uploads are taken by the machine (ADR 0227).** Desktop/Android core stores the bytes locally and
+  queues ticket + PUT in the outbox; a plugin call naming a pending blob waits for it. Server gains
+  an optional client-chosen blob id and `blob_alias` (migration `0012`). The pasted picture's four
+  sizes (stand-in, loading card, 16px card, picture) are one size from the first frame, on the web
+  too. **Core changes need a new installer and APK.**
+- **Video in documents and files (ADR 0226)**: `<video controls preload=metadata playsinline>`, a
+  poster still and size taken at upload, and Range answers from the local origin (installer/APK).
+  `MainActivity.kt`: full screen and no grey play button (APK).
+- **A notification for a tab in another saved workspace** switched workspace but kept its old tab:
+  `adopt()` preferred the draft over the dirty working layout. Fixed in `layout.ts`.
+
 **2026-10-08, later — Office previews: Android's sandbox, and the ScrollArea bar.**
 
 - **Android never started the sandbox.** Its frame is an opaque origin, so its requests are cross-site

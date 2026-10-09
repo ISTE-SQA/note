@@ -1246,7 +1246,15 @@ function persistLocal(): void {
  */
 function adopt(group: ViewGroup): void {
     savedLayouts.set(group.id, group.layout);
-    const working = drafts.get(group.id) ?? (dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined);
+    /*
+     * **The arrangement on screen first, the draft only when nothing is pending.** The draft is what
+     * {@link save} last wrote, a debounce behind the working layout, so while the group is dirty it is
+     * the *older* of the two. It used to win anyway, and the commonest response of all is the one
+     * that brought it in: `activateViewGroup`'s PATCH answers well inside the debounce, so a switch
+     * followed at once by a tab — what a notification does in `openWhereShown` — landed in the right
+     * saved workspace with the tab it had before, and the pending save then wrote that back.
+     */
+    const working = (dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined) ?? drafts.get(group.id);
     groupsById.set(group.id, working ? { ...group, layout: working } : group);
 }
 

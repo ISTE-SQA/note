@@ -214,6 +214,43 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-10 — cluster6 on `v1.0.35`, desktop 1.0.29 and Android 1.0.10. The first schema change since 1.0.0, and it was verified rather than assumed.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-35` jobs Complete, every Deployment rolled
+  out, no restarts, health `ok`. Live shell `index-QyhcqRnA.js`,
+  `{"contract": 3, "build": "1973d8d876f6780c"}`. `plugins-sync` adopted 3 rebuilt plugins.
+- **`0012_blob_alias.sql` applied, and that was checked against the database rather than read off the
+  job's exit code.** The §5 warning is that drizzle's migrator records a hash and never compares one,
+  so `Migrations applied.` is printed whether or not anything ran. Before the apply, `blob_alias` did
+  not exist and the newest `drizzle.__drizzle_migrations` row was `1790961541237` (0011). After it:
+  the table has `id`/`blob_id`/`created_at`, `blob_alias_blob_id_blob_id_fk` and
+  `blob_alias_blob_idx` are both there, and the newest row is `1791571110876` — 0012's own `when`.
+  This is the first migration this instance has applied as a numbered file instead of a folded
+  baseline, so it is also the first proof that the post-1.0.0 rule works end to end.
+- The image probe was extended to check that `drizzle/0012_blob_alias.sql` is actually **in** the
+  image, beside the seven modules. A migration the image does not carry is a job that goes green over
+  a schema that never changed, and the probe can see it half a minute before the apply can.
+- **Both native halves, and this one was never in doubt**: `packages/desktop/src` gains
+  `uploads.ts` (+283) and `byte-range.ts`, with `origin.ts` +247 and `courier.ts` reworked, and
+  `MainActivity.kt` gains full-screen video. `nativeContract` stays 5 — the new IPC answers are
+  additive, which is the §5 rule that every older app sends nothing and the shell must read the
+  absence as _this app cannot say_.
+- Published and checked: `latest.yml` names 1.0.29 with the matching sha512 and size; the listing has
+  win-x64 1.0.29 at 132,111,305 and android 1.0.10 at 102,319,250, both `nativeContract: 5`; **both
+  artefacts downloaded through `https://note.example.org` are byte-identical to the
+  files on disk** (`cmp`, not a hash comparison); and the signer cert of the downloaded APK is
+  `3fd7b2b1…`, unchanged. Token revoked, zero live tokens after.
+- **Two `level: 50` lines, both the rollout and not a fault.** The server called
+  `note-svc-rocketchat:4312` while that pod was being replaced — one `ECONNREFUSED`, one
+  `Connect Timeout Error` two seconds later. They sit 77 and 79 seconds in the past against a pod
+  that became ready after them, and the following 60 seconds are clean. Worth writing down because
+  every previous deploy in this run reported zero, so a non-zero count reads as alarming until it is
+  timestamped.
+- `package-lock.json` still records `packages/desktop` at **1.0.27**, two releases behind now. It has
+  been stale since before 1.0.28 and `npm ci` in the gate does not mind, so it is left alone: fixing
+  it means running npm on the workstation, which §5 forbids for reasons that are worse than a wrong
+  version string in a field nothing reads.
+
 **2026-10-09 — cluster6 on `v1.0.34`. No app release.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-34` jobs Complete, every Deployment rolled

@@ -243,6 +243,7 @@ object NodeHost {
                 network.metered?.let { send(JSONObject().put("type", "metered").put("value", it)) }
                 Push.token(app)?.let { send(JSONObject().put("type", "push-token").put("token", it)) }
                 send(JSONObject().put("type", "foreground").put("value", MainActivity.visible))
+                send(JSONObject().put("type", "downloading").put("value", DownloadService.active))
             }
             "notify" -> {
                 val notification = message.getJSONObject("notification")

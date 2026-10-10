@@ -139,8 +139,9 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         val result = NodeHost.pass(budget)
         val outcome = result?.optString("outcome") ?: "no answer"
         Log.i("NoteSync", "background pass: $outcome")
-        if (!MainActivity.alive) {
-            // Nobody is using the app, so nothing needs the Node until the next job or launch.
+        if (!MainActivity.alive && !DownloadService.active) {
+            // Nobody is using the app, so nothing needs the Node until the next job or launch — unless
+            // a file is still being saved out of it, which reads through the Node to the last byte.
             NodeHost.stop()
         }
         // A server that could not be reached is tried again with WorkManager's backoff; signed out

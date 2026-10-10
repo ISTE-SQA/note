@@ -12,6 +12,8 @@ app/src/main/java/org/note/android/
   Sync.kt            the WorkManager job; unmetered unless allowed
   Notifier.kt        system notifications, tagged by the notification's id
   NetworkWatcher.kt  metered or not, and the DNS servers for the VPN helper
+  LocalDownload.kt   a file from the app's own origin, copied into Downloads, never half-written
+  DownloadService.kt the foreground service a download runs in, with its progress notification
 app/src/main/assets/bridge.js   window.note, over /__native/* on the origin
 scripts/prepare.mjs             the Node, the tunnel and the payload, beside the project
 scripts/node-runtime.json       which Termux build, by hash
@@ -88,6 +90,10 @@ adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
 7. **Sharing into Note.** Share a link, a picture or a few files from another app and pick Note:
    the "Save to Note" panel asks where it goes (ADR 0211). A share can also be sent from adb:
    `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "hello" org.note.android/.MainActivity`.
+
+8. **Downloads.** Save a large file and go to the home screen: the notification shows its progress
+   and Cancel, the file finishes, and the notification becomes "Download complete", which opens it.
+   Cancelled or failed, nothing is left in Downloads. `adb logcat -s NoteDownload` says what happened.
 
 The Node's own log is inside the app's data:
 

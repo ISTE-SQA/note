@@ -411,10 +411,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         // The app's own origin is copied by the app: the download manager waits for a network that a
-        // file from the local copy does not need (`LocalDownload`).
+        // file from the local copy does not need (`LocalDownload`). In a service of its own, so that it
+        // finishes when the app leaves the screen (`DownloadService`).
         if (uri.host == "127.0.0.1") {
             Toast.makeText(this, getString(R.string.download_started), Toast.LENGTH_SHORT).show()
-            LocalDownload.start(this, url, userAgent, disposition, mime, NodeHost.ready?.secret)
+            DownloadService.start(this, LocalDownload.Request(url, userAgent, disposition, mime, NodeHost.ready?.secret))
             return
         }
         // Not `URLUtil.guessFileName` on its own: it saved every file as `content.bin` (`SavedFile`).

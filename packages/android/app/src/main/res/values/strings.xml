@@ -14,4 +14,6 @@
     <string name="download_complete">Download complete</string>
     <string name="download_done">Saved %1$s to Downloads</string>
     <string name="download_failed">The download failed</string>
+    <string name="download_progress">%1$s of %2$s</string>
+    <string name="download_unnamed">Download</string>
 </resources>

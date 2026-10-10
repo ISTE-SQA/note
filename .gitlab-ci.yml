@@ -99,7 +99,7 @@ stages:
 # same wall.
 # ---------------------------------------------------------------------------------------------
 default:
-  tags: [devonport]
+  # tags: [devonport]
   retry:
     max: 2
     when:

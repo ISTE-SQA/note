@@ -303,7 +303,10 @@ function overEmptySpace(event: DragEvent): boolean {
         // tree made it a row of its own, and this guard went on naming the box — so the tree claimed
         // it, and a container dropped on an empty folder was moved to the top level instead. Both
         // handlers ran, which is why it showed up as a flake rather than as a straight failure.
-        event.target.closest("[data-slot=container-placeholder]") === null
+        event.target.closest("[data-slot=container-placeholder]") === null &&
+        // The rows pinned at the top (`sticky.ts`) are copies of rows several levels down: a drop on
+        // one is that row's, and one in the hairline between two of them is nobody's.
+        event.target.closest("[data-slot=sidebar-pinned]") === null
     );
 }
 

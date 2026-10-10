@@ -94,6 +94,7 @@ import {
     neighbourOf,
     pointerLeftRecently,
     renameRequestId,
+    requestRename,
     rowBlurred,
     rowFocused,
     type DropPosition
@@ -160,6 +161,23 @@ const props = defineProps<{
      * favourites is an ordering of somebody's shortcuts rather than a move in the containment tree.
      */
     scope?: TreeScope;
+    /**
+     * Drawn as the copy of an open row pinned at the top of the sidebar while its children scroll past
+     * (`sticky.ts`), rather than as the row itself.
+     *
+     * The copy is this component so that it *is* the row to the hand: the same chevron, click, menu,
+     * drag and drop. What it gives up is everything that would make it a second row to anything else —
+     * it is not a `treeitem`, takes no focus, carries no `data-container-id` (every lookup of a row by
+     * id must keep finding the one in the tree), answers no rename request and makes no offer to the
+     * Delete key. A drop on it only ever means "into it": its siblings are not beside it on screen, so
+     * a line above or below it would name a place nobody can see.
+     */
+    pinned?: boolean;
+}>();
+
+const emit = defineEmits<{
+    /** A pinned copy asks for its real row to be brought to where the copy is (`SidebarRows`). */
+    reveal: [];
 }>();
 
 const scope = computed<TreeScope>(() => props.scope ?? "tree");
@@ -520,11 +538,12 @@ function cancelRename(): void {
     renaming.value = false;
 }
 
-// A row created from a sibling's context menu asks to be renamed as soon as it is mounted.
+// A row created from a sibling's context menu asks to be renamed as soon as it is mounted. The real
+// row, never its pinned copy: the two would open a box each.
 watch(
     renameRequestId,
     (id) => {
-        if (id === props.container.id) {
+        if (id === props.container.id && !props.pinned) {
             clearRenameRequest(id);
             void startRename();
         }
@@ -657,6 +676,13 @@ async function pasteLinkHere(): Promise<void> {
 }
 
 async function renameFromMenu(): Promise<void> {
+    if (props.pinned && !compact.value) {
+        // The box belongs in the real row: the copy is not a place the caret can live, and it may stop
+        // being drawn the moment the list moves. Brought into view first, so it exists to be asked.
+        emit("reveal");
+        requestRename(props.container.id);
+        return;
+    }
     if (compact.value) {
         // A phone's row is too narrow for a box and scrolls under the keyboard; it asks in a dialog.
         if (!canEdit.value) {
@@ -802,6 +828,9 @@ const deletable = computed(() => canEdit.value && !derived.value);
 const focusWalkedHere = ref(false);
 
 function onFocusIn(): void {
+    if (props.pinned) {
+        return;
+    }
     focusWalkedHere.value = focusWasWalkedHere();
     if (renaming.value) {
         return;
@@ -816,12 +845,19 @@ function onFocusIn(): void {
 }
 
 function onFocusOut(): void {
-    rowBlurred(props.container.id);
+    if (!props.pinned) {
+        rowBlurred(props.container.id);
+    }
 }
 
 // A row that goes away while it has the focus — deleted, moved, or its parent collapsed — gets no
-// blur, and the offer would outlive the row that made it.
-onBeforeUnmount(() => rowBlurred(props.container.id));
+// blur, and the offer would outlive the row that made it. A pinned copy made no offer, and a copy
+// coming and going as the list scrolls must not withdraw the one its real row made.
+onBeforeUnmount(() => {
+    if (!props.pinned) {
+        rowBlurred(props.container.id);
+    }
+});
 
 // --- drag and drop ----------------------------------------------------------------------------
 
@@ -1106,6 +1142,9 @@ function positionFor(event: DragEvent): DropPosition | undefined {
         return undefined;
     }
     const linkOnly = drag.origin !== "tree";
+    if (props.pinned) {
+        return isValidDrop("inside", dragged, linkOnly) ? "inside" : undefined;
+    }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
     const candidate: DropPosition = ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "inside";
@@ -1459,16 +1498,17 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         rows are siblings in the DOM now rather than nested. The guide rules beside the row are the
         visual half of the same fact.
     -->
+    <!-- A pinned copy is none of that: it is drawn in a layer the tree's semantics do not reach. -->
     <div
         v-else
-        role="treeitem"
+        :role="pinned ? undefined : 'treeitem'"
         class="relative"
-        :aria-label="title || 'Untitled'"
-        :aria-expanded="expandable ? isOpen : undefined"
-        :aria-selected="isSelected"
-        :aria-level="depth + 1"
-        :aria-posinset="position"
-        :aria-setsize="siblings"
+        :aria-label="pinned ? undefined : title || 'Untitled'"
+        :aria-expanded="!pinned && expandable ? isOpen : undefined"
+        :aria-selected="pinned ? undefined : isSelected"
+        :aria-level="pinned ? undefined : depth + 1"
+        :aria-posinset="pinned ? undefined : position"
+        :aria-setsize="pinned ? undefined : siblings"
     >
         <span
             v-for="guide in guides"
@@ -1494,11 +1534,16 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     outset ring on the first row is cut off along the top edge and reads as the row
                     being cropped rather than as focus.
                 -->
+                <!--
+                    `scroll-mt` is the room the pinned rows above will take once this row is scrolled
+                    to (`--pinned-clearance`, set per line by `SidebarRows`), so `scrollIntoView` and
+                    the browser's own focus scrolling do not park it underneath its own parent.
+                -->
                 <div
                     v-tooltip.delayed="title"
-                    data-slot="container-row"
-                    :tabindex="placeholder ? -1 : 0"
-                    class="group relative flex cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
+                    :data-slot="pinned ? 'container-row-pinned' : 'container-row'"
+                    :tabindex="pinned ? undefined : placeholder ? -1 : 0"
+                    class="group relative flex cursor-pointer scroll-mt-[var(--pinned-clearance,0.5rem)] scroll-mb-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
                     :class="[
                         // Only for a focus the keyboard actually walked here — see `focusWalkedHere`.
                         focusWalkedHere && 'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
@@ -1511,7 +1556,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                             `before:absolute before:-inset-y-px before:-right-1.5 before:left-(--row-reach) before:content-['']`
                     ]"
                     :style="{ '--row-reach': reach, marginLeft: indent, height: `${rowBody}px` }"
-                    :data-container-id="container.id"
+                    :data-container-id="pinned ? undefined : container.id"
+                    :data-pinned-id="pinned ? container.id : undefined"
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"
                     @pointerdown="onPointerDown"

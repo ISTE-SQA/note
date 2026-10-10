@@ -12,6 +12,7 @@ import {
 import ContainerRow from "./ContainerRow.vue";
 import { rowHeight, type FlatRow } from "./flatten";
 import { anchorAt, markRange, publishRows } from "./selection";
+import { offsetToClear, pinnedRows, stickyCap, stickyShape, type PinnedRow } from "./sticky";
 
 /**
  * A window over a flat list of tree rows — the virtualisation, and nothing else.
@@ -39,6 +40,14 @@ const host = useTemplateRef<HTMLElement>("host");
 const viewport = ref<HTMLElement | undefined>(undefined);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
+/**
+ * Where the rows begin inside the scroll box's content: the section's own padding above them, and the
+ * skeleton lines while the top level is loading. Row `i` is at `hostTop + i × stride` in the box's
+ * coordinates, which is the one conversion the pinned rows need to be exact rather than close.
+ *
+ * Measured when the box or the rows change, never on scroll — a scroll moves both by the same amount.
+ */
+const hostTop = ref(0);
 
 /**
  * How many rows above and below the visible run are kept mounted.
@@ -65,6 +74,102 @@ const windowed = computed(() =>
 
 /** The full height the rows would occupy, so the scrollbar means what it says. */
 const totalHeight = computed(() => props.rows.length * rowHeight.value);
+
+/* --- the pinned rows ----------------------------------------------------------------------------- */
+
+/**
+ * **The open levels the reader is inside, drawn at the top of the scroll box** (`sticky.ts`).
+ *
+ * The shape is one pass over the rows when they change; the stack is a few steps up its parent
+ * pointers per scroll. Neither measures anything, which is what lets this run on every scroll event of
+ * a list that is itself only cheap because it never measures.
+ */
+const shape = computed(() => stickyShape(props.rows));
+const cap = computed(() => stickyCap(viewportHeight.value, rowHeight.value));
+/** How far the rows have been scrolled past their own first line. */
+const offset = computed(() => scrollTop.value - hostTop.value);
+
+/**
+ * The stack, as the template draws it. Hands back the previous array when nothing moved — most scroll
+ * events inside one level change no row and no position — so the pinned rows are not re-rendered for
+ * every pixel the list travels.
+ */
+const pinned = computed<(PinnedRow & { row: FlatRow })[]>((previous) => {
+    const next = pinnedRows(shape.value, offset.value, rowHeight.value, cap.value).flatMap((entry) => {
+        const row = props.rows[entry.index];
+        return row ? [{ ...entry, row }] : [];
+    });
+    const same =
+        previous !== undefined &&
+        previous.length === next.length &&
+        next.every((entry, slot) => entry.row === previous[slot]!.row && entry.top === previous[slot]!.top);
+    return same ? previous : next;
+});
+
+/**
+ * How much room a row needs above it to be seen when something scrolls it into view: as many pinned
+ * rows as it has levels above it, up to the stack's limit, and the 8px every row asks for anyway. A
+ * row brought in at the top edge otherwise lands under its own ancestors. Handed down as a variable
+ * the row's `scroll-margin-top` reads, so `scrollIntoView` and the browser's own focus scrolling both
+ * honour it.
+ */
+function clearance(row: FlatRow): string {
+    return `${Math.min(cap.value, row.depth) * rowHeight.value + 8}px`;
+}
+
+/**
+ * Takes the reader to a pinned row's own line, at the height its copy was drawn — so the row under the
+ * pointer stays under the pointer and the rest of the list moves instead. VS Code does the same.
+ *
+ * This is what makes closing a level from its copy land somewhere sensible. The level shuts, the rows
+ * that were its children are gone, and without this the reader would be left wherever the shorter list
+ * happens to put them — usually at whatever came a thousand rows after the level, with no idea how
+ * they got there. With it, the row they just closed is where their eye already is.
+ *
+ * Every plain click on a copy does it, not only the ones that close: opening a document from its
+ * pinned row is a gesture about that row, and the list showing that row's beginning is what the
+ * reader has just asked to look at. Shift and Ctrl clicks are left alone — they build a selection,
+ * and a selection is built where you are.
+ *
+ * @param focus put the keyboard on the real row afterwards, which a click means and a rename from the
+ *   menu does not: the rename box takes the caret itself, a moment later.
+ */
+async function revealPinned(index: number, slot: number, focus = true): Promise<void> {
+    const element = viewport.value;
+    if (!element) {
+        return;
+    }
+    element.scrollTop = hostTop.value + (index - slot) * rowHeight.value;
+    readViewport();
+    if (!focus) {
+        return;
+    }
+    await nextTick();
+    host.value
+        ?.querySelector<HTMLElement>(`[data-row-index="${index}"] [data-slot=container-row]`)
+        ?.focus({ preventScroll: true });
+}
+
+/**
+ * Captured, because the chevron stops its click from bubbling (it must not also open the row) and a
+ * click on the chevron is the commonest way to close a level from its copy.
+ *
+ * The scroll waits for the next frame: the click is still being handled when this runs, and the level
+ * has not shut yet. The frame comes before anything is painted, so the list is never drawn closed at
+ * the old position.
+ */
+function onPinnedClick(event: MouseEvent): void {
+    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+    }
+    const cell = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-pinned-index]");
+    if (!cell) {
+        return;
+    }
+    const index = Number(cell.dataset.pinnedIndex);
+    const slot = Number(cell.dataset.pinnedSlot);
+    requestAnimationFrame(() => void revealPinned(index, slot));
+}
 
 /**
  * What this section is drawing, told to {@link publishRows} so a Shift-click has an order to measure a
@@ -166,10 +271,15 @@ async function focusRow(index: number): Promise<void> {
     if (element) {
         // A row's worth of margin either side, so an arrow key never parks a row flush against the
         // edge — which reads as "and that is the last one" when there are forty more below it.
-        const top = index * rowHeight.value - rowHeight.value;
-        const bottom = (index + 1) * rowHeight.value + rowHeight.value;
-        if (top < element.scrollTop) {
-            element.scrollTop = Math.max(0, top);
+        //
+        // The top edge is the bottom of the pinned rows rather than of the box: walking up the tree
+        // brings rows in under the very levels that pin themselves there, and a focused row hidden
+        // behind its own parent's copy is a focus nobody can see.
+        const stride = rowHeight.value;
+        const bottom = hostTop.value + (index + 1) * stride + stride;
+        const clear = offsetToClear(shape.value, index, element.scrollTop - hostTop.value, stride, cap.value, stride);
+        if (clear < element.scrollTop - hostTop.value) {
+            element.scrollTop = hostTop.value + clear;
         } else if (bottom > element.scrollTop + element.clientHeight) {
             element.scrollTop = bottom - element.clientHeight;
         }
@@ -335,6 +445,18 @@ function readViewport(): void {
     }
 }
 
+/**
+ * Where the rows start in the scroll box's content — see {@link hostTop}. A layout read, so it is done
+ * when the box is resized or the rows change and never from the scroll handler.
+ */
+function measureHost(): void {
+    const element = viewport.value;
+    const rows = host.value;
+    if (element && rows) {
+        hostTop.value = rows.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+    }
+}
+
 let observer: ResizeObserver | undefined;
 
 onMounted(() => {
@@ -357,8 +479,12 @@ onMounted(() => {
      */
     element.tabIndex = -1;
     element.addEventListener("scroll", readViewport, { passive: true });
-    observer = new ResizeObserver(readViewport);
+    observer = new ResizeObserver(() => {
+        measureHost();
+        readViewport();
+    });
     observer.observe(element);
+    measureHost();
     readViewport();
 });
 
@@ -369,7 +495,12 @@ onBeforeUnmount(() => {
 
 // Collapsing a level shortens the list, and a scroll position past the new end leaves the window
 // looking at nothing. The browser corrects `scrollTop` itself; this is what notices that it did.
-watch(totalHeight, () => requestAnimationFrame(readViewport));
+watch(totalHeight, () =>
+    requestAnimationFrame(() => {
+        measureHost();
+        readViewport();
+    })
+);
 </script>
 
 <template>
@@ -380,6 +511,54 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
     -->
     <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown">
         <!--
+            The pinned rows (`sticky.ts`). A layer of no height that the browser keeps at the top of the
+            scroll box (`sticky`), so it moves with the compositor's scrolling and never a frame behind
+            it; only the rows inside it are placed by script, and only when the stack changes.
+
+            **`aria-hidden`, and nothing in it takes the focus.** Each copy is a second drawing of a row
+            that is still in the tree below, with its `treeitem`, its level and its place in the set —
+            announcing both would read the reader's ancestors to them again at every scroll. The real
+            rows stay the tree: the arrows and Left reach every one of them, and a click on a copy puts
+            the focus on its real row. `data-slot` is how a section tells this layer from its own empty
+            space when a drag passes over it.
+
+            Each copy is a full stride tall and opaque, gap included, so nothing of the rows passing
+            beneath shows between two of them; the outer ones lie over the inner ones, so a row being
+            pushed out slides under its parent rather than over it.
+        -->
+        <div
+            v-if="pinned.length > 0"
+            class="sticky top-0 z-10 h-0"
+            aria-hidden="true"
+            data-slot="sidebar-pinned"
+            data-testid="sidebar-pinned"
+            @click.capture="onPinnedClick"
+        >
+            <div
+                v-for="(entry, slot) in pinned"
+                :key="entry.row.key"
+                class="absolute inset-x-0 bg-background"
+                :class="
+                    slot === pinned.length - 1 &&
+                    'shadow-[0_3px_3px_-3px_rgb(0_0_0/0.3)] dark:shadow-[0_3px_3px_-3px_rgb(0_0_0/0.8)]'
+                "
+                :style="{ top: `${entry.top}px`, height: `${rowHeight}px`, zIndex: pinned.length - slot }"
+                :data-pinned-index="entry.index"
+                :data-pinned-slot="slot"
+            >
+                <slot v-if="entry.row.kind === 'group'" name="group" :row="entry.row" :pinned="true" />
+                <ContainerRow
+                    v-else-if="entry.row.kind === 'row'"
+                    :container="entry.row.container"
+                    :depth="entry.row.depth"
+                    :scope="scope"
+                    pinned
+                    @reveal="revealPinned(entry.index, slot, false)"
+                />
+            </div>
+        </div>
+
+        <!--
             `data-row-index` is how a key press finds out which row it happened on. The row itself
             cannot say: the same container is two rows when a link names it, so its id is not an
             answer, and the index is what every one of these keys is arithmetic about anyway.
@@ -389,11 +568,11 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
             :key="entry.row.key"
             class="absolute inset-x-0"
             :data-row-index="entry.index"
-            :style="{ top: `${entry.top}px` }"
+            :style="{ top: `${entry.top}px`, '--pinned-clearance': clearance(entry.row) }"
         >
             <!-- A row this component does not know how to draw is the section's own — the person a
                  group of shared containers belongs to, and nothing else so far. -->
-            <slot v-if="entry.row.kind === 'group'" name="group" :row="entry.row" />
+            <slot v-if="entry.row.kind === 'group'" name="group" :row="entry.row" :pinned="false" />
             <ContainerRow
                 v-else-if="entry.row.kind === 'row'"
                 :container="entry.row.container"

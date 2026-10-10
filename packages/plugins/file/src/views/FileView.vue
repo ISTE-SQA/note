@@ -4,6 +4,7 @@ import { Button } from "@note/ui/button";
 import { ImageMenu } from "@note/ui/image-menu";
 import FileDropZone from "../components/FileDropZone.vue";
 import { formatSize, isImage, isPdf, isVideo, officeFormat, readFileConfig, type FileConfig } from "../lib/config";
+import { drawsUnvouched, videoPreload, type FileKind } from "../lib/gate";
 import { objectUrlForBlob } from "../lib/image";
 import { attachFile } from "../lib/upload";
 import { offlineFailure, type ContainerContext, type OfflineFailure } from "@note/plugin-api";
@@ -29,8 +30,9 @@ const OfficeViewer = defineAsyncComponent(() => import("../components/OfficeView
  * The safe/unsafe flag (§3.4) gates the rendering of anything nobody has vouched for — wherever it
  * appears *without having been asked for*. A mail attachment that renders itself the moment a message
  * is opened is the thing the flag exists to prevent, and embedded, quoted or listed, an unsafe file is
- * still described rather than drawn. A picture opened in its own pane is the exception, because
- * opening it is the asking; see `previewable`.
+ * still described rather than drawn. A picture opened in its own pane is an exception, because
+ * opening it is the asking, and a video anywhere is the other, because its play button is; see
+ * `previewable`.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -59,7 +61,7 @@ const uploading = ref(false);
 const progress = ref<number>();
 const uploadFailure = ref<string>();
 
-const kind = computed<"image" | "video" | "pdf" | "office" | "other">(() => {
+const kind = computed<FileKind>(() => {
     const type = config.value?.contentType ?? "";
     if (isImage(type)) {
         return "image";
@@ -99,20 +101,15 @@ const pending = computed(() => blob.value === undefined && failure.value === und
 const unsafe = computed(() => blob.value?.safety === "unsafe");
 
 /**
- * Opening a picture *is* asking for it.
+ * Opening a picture *is* asking for it, and so is pressing a video's play button.
  *
  * The flag exists to stop a mail attachment from rendering itself the moment a message is opened, and
  * that is what it still does: embedded, quoted, listed in a folder, an unsafe file is described rather
  * than drawn. But a file container the reader has navigated to, on its own, in a pane of its own, has
- * already been asked for — and answering that with a panel saying "show it anyway" is one click
- * between a person and a photograph they chose to look at, every single time.
- *
- * **Pictures and videos only.** Both go through the browser's own decoders, which are the renderers in
- * this product that face the internet everywhere else too — and a video does not even start: it waits
- * for its play button. A PDF still waits to be asked, because opening it means running a document
- * format's interpreter over bytes nobody has vouched for.
+ * already been asked for — and a video, embedded or not, reads nothing until it is asked for
+ * (`videoPreload`). See `drawsUnvouched` for both, and for why a PDF still waits.
  */
-const openedByHand = computed(() => props.ctx.mode === "full" && (kind.value === "image" || kind.value === "video"));
+const askedFor = computed(() => drawsUnvouched(kind.value, props.ctx.mode));
 
 /**
  * The picture, at the size of the window.
@@ -136,7 +133,7 @@ const previewable = computed(
     () =>
         (blob.value !== undefined && !unsafe.value) ||
         revealed.value ||
-        (blob.value !== undefined && openedByHand.value)
+        (blob.value !== undefined && askedFor.value)
 );
 
 /**
@@ -268,6 +265,12 @@ const videoUrl = computed(() =>
 );
 const posterUrl = ref<string>();
 /**
+ * `none` for a video nobody has vouched for, embedded: it is drawn without the gate (`drawsUnvouched`)
+ * on the understanding that its play button is the asking, so nothing of it — not the header, not the
+ * first frame, not its still — is read before that button is pressed.
+ */
+const preload = computed(() => videoPreload(!unsafe.value || revealed.value, props.ctx.mode));
+/**
  * Set when the player gives up on the file: a codec this browser does not have (HEVC from a phone, in
  * a browser without it), or bytes it cannot reach. The card with the download is then the honest
  * picture, as it is for every file this view cannot draw.
@@ -365,11 +368,11 @@ watch(
  * allowed to be previewed, so an unsafe file's bytes are not pulled down until somebody asks for them.
  */
 watch(
-    [previewable, kind, () => config.value?.blobId],
+    [previewable, kind, () => config.value?.blobId, preload],
     async ([allowed, currentKind]) => {
         if (allowed && currentKind === "image") {
             await showImage();
-        } else if (allowed && currentKind === "video") {
+        } else if (allowed && currentKind === "video" && preload.value !== "none") {
             await showPoster();
         }
     },
@@ -482,24 +485,6 @@ function sizedTo(width: number | undefined): Record<string, string> | undefined 
     return { width: `${width}px`, maxWidth: "100%", minWidth: "min(100%, var(--note-embed-inline-size, 0px))" };
 }
 const given = computed(() => sizedTo(config.value?.width));
-
-/**
- * {@link given}, for a video — whose fallback is its own width rather than `auto`.
- *
- * A picture's `auto` is its own size the moment it decodes, which is a moment after it is fetched. A
- * video's is the player's default of 300 pixels until the file's header has arrived, so `auto` drew
- * every video as a postage stamp that then grew into place. The width the upload measured is the
- * width it will have.
- */
-const videoGiven = computed(() =>
-    props.ctx.mode === "embed"
-        ? {
-              inlineSize: config.value?.width
-                  ? `var(--note-embed-inline-size, ${config.value.width}px)`
-                  : "var(--note-embed-inline-size, auto)"
-          }
-        : undefined
-);
 
 /** "Download", "Open", "Show anyway" — a link that is a control, so it is drawn as one. */
 const action =
@@ -731,18 +716,24 @@ const action =
                     Sized like a picture — at its own width, inside whatever the host gave it, the
                     still holding its shape until the first frame arrives — and black behind, because
                     a frame that does not fill its box is letterboxed in either theme.
+
+                    By `given`, the picture's own rule, and not by a fallback of its own: that was
+                    `var(--note-embed-inline-size, <width>px)`, and the editor writes `auto` into that
+                    property whenever nobody chose a width, so the fallback never applied and the
+                    player was its default 300 pixels until the file's header arrived — or, with
+                    `preload="none"`, until somebody pressed play.
                 -->
                 <video
                     v-else-if="kind === 'video' && !videoFailed"
                     :class="['mx-auto block h-auto max-h-full max-w-full bg-black', rounded]"
-                    :style="videoGiven"
+                    :style="given"
                     :src="videoUrl"
                     :poster="posterUrl"
                     :width="config.width"
                     :height="config.height"
                     :aria-label="config.filename"
                     controls
-                    preload="metadata"
+                    :preload="preload"
                     playsinline
                     data-testid="file-video"
                     @error="videoFailed = true"

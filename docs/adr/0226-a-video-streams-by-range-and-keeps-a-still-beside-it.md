@@ -41,9 +41,12 @@ Three things make a video unlike a picture, and each one narrowed the design:
 preload="metadata" playsinline>`, never autoplay. It is recognised by a `video/*` type, or by its
 extension when the type is empty or `application/octet-stream` (`isVideo`). `embedShape` answers for a
 video exactly as for a picture — no card, natural size, aspect kept — so the editor's grips, the
-selection ring and `{width=…}` work unchanged. A file opened in its own pane is shown without the
-unsafe gate, as a picture is: opening it is the asking, and the player waits for its button. A video
-the browser cannot decode falls back to the card with a download.
+selection ring and `{width=…}` work unchanged. A video is drawn without the
+unsafe gate wherever it is drawn — in its own pane, where opening it is the asking, as for a picture,
+and embedded in a page or a message too, because its play button is the asking. An embedded video
+nobody vouched for is drawn with `preload="none"` and no still, so its player reads nothing of it until
+that button is pressed (`lib/gate.ts`). A video the browser cannot decode falls back to the card with
+a download.
 
 **The player streams from the platform's own URL.** `ctx.blobs.contentUrl` is authenticated by the
 media cookie in a browser and by the bearer the origin holds in the desktop and Android apps, and the
@@ -77,3 +80,9 @@ callbacks and a transparent default poster, which a page cannot do for itself.
 ## History
 
 - 2026-10-09 — Written with the change it describes.
+- 2026-10-10 — The unsafe gate no longer applies to a video embedded in a page or a message
+  (reported: "videos are not properly embedded in documents, I want to be able to play these inline").
+  Embedded, an unvouched video was the panel with "Show it anyway" rather than a player, and the flag
+  belongs to the bytes, so a clip a chat or a mail had mirrored first stayed that panel when it was
+  pasted into a page. Its play button is the asking, and `preload="none"` without the still keeps the
+  player from reading any of it before then.

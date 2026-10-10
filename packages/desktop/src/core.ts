@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path";
 import { url } from "@note/protocol";
 import type { Logger } from "./logger.js";
+import { awayHolds } from "./away.js";
 import { buildDefaults } from "./build-defaults.js";
 import type { SetupDefaults } from "./setup-page.js";
 import { LocalOrigin, type OriginOptions, type RunningOrigin } from "./origin.js";
@@ -127,6 +128,8 @@ function backgroundAllowed(): boolean {
 let away = false;
 /** Set while a background pass runs, which is allowed the VPN it would otherwise not have. */
 let passing = false;
+/** Set while the Android app saves a file read through this origin ({@link setDownloading}). */
+let downloading = false;
 let vpnIdle: ReturnType<typeof setTimeout> | undefined;
 /** How long the VPN outlives the app leaving the screen. */
 const vpnIdleMs = 5 * 60_000;
@@ -150,11 +153,30 @@ export function networkAllowed(): boolean {
  * is the one time the network is really there. Notifications are the push's job, not the socket's.
  */
 function applyAway(): void {
-    const allowed = networkAllowed();
-    gateway?.hold(!allowed || (away && !passing));
-    // Idle once the five minutes are up: the timer is pending until then, and cleared on return.
-    const idle = away && !passing && vpnIdle === undefined;
-    void vpn?.hold(!allowed ? "metered" : idle ? "idle" : undefined);
+    const holds = awayHolds({
+        away,
+        allowed: networkAllowed(),
+        passing,
+        downloading,
+        // Idle once the five minutes are up: the timer is pending until then, and cleared on return.
+        idleDue: vpnIdle === undefined
+    });
+    gateway?.hold(holds.socket);
+    void vpn?.hold(holds.vpn);
+}
+
+/**
+ * The Android app says whether it is saving a file out of this origin (`DownloadService.kt`), which
+ * keeps the VPN up for as long as it does ({@link awayHolds}). Android keeps the process itself alive
+ * and online for that long, because the download runs in a foreground service.
+ */
+export function setDownloading(value: boolean): void {
+    if (value === downloading) {
+        return;
+    }
+    downloading = value;
+    log.info({ downloading: value }, "a download holds the network");
+    applyAway();
 }
 
 /**

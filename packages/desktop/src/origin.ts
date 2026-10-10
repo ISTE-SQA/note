@@ -1172,7 +1172,20 @@ export class LocalOrigin {
         }
 
         const out: Record<string, string | string[]> = {};
+        const decoded = upstream.headers.has("content-encoding");
         upstream.headers.forEach((value, name) => {
+            /*
+             * **The length, when it is still the length of what is sent** — a body `fetch` did not
+             * decode. It is hop-by-hop in general, because a decoded body is longer than the length
+             * the server gave; but a file that was not compressed arrives byte for byte, and without
+             * its length the Android app's download of a file the copy does not hold could only say
+             * "busy", never how far it was (`DownloadService.kt`), and could not tell a file the
+             * server stopped sending half way from a whole one.
+             */
+            if (name === "content-length" && !decoded) {
+                out[name] = value;
+                return;
+            }
             if (hopByHop.has(name) || decodedAway.has(name)) {
                 return;
             }

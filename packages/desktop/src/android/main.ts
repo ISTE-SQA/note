@@ -14,6 +14,7 @@ import {
     outboxCommand,
     refreshShellBehindTheWindow,
     setAway,
+    setDownloading,
     setMetered,
     vpnIdleNow,
     startCore,
@@ -38,7 +39,7 @@ import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
  * - **stdin**, one JSON object per line. The first is the launch — where the files dir is, where the
  *   shell and the tunnel helper were unpacked, and the key the Android keystore unwrapped for this
  *   launch. After that, commands: the network changed, a push token arrived, run a background pass,
- *   the window came to the front or went away, answer a question, stop.
+ *   the window came to the front or went away, a file is being saved, answer a question, stop.
  * - **stdout**, the same shape the other way: the origin is serving, load this URL, draw this
  *   notification, here is the account's push key, ask the person this. Nothing else may write to it,
  *   which is why the logger writes to a file only.
@@ -70,6 +71,7 @@ type Command =
     | { type: "answer"; id: string; value: unknown }
     | { type: "resume" }
     | { type: "vpn-idle" }
+    | { type: "downloading"; value: boolean }
     | { type: "stop" };
 
 function send(message: Record<string, unknown>): void {
@@ -385,6 +387,10 @@ async function main(): Promise<void> {
                         passes -= 1;
                         considerHeadless();
                     });
+                break;
+            case "downloading":
+                // A file being saved out of this origin, by a foreground service (`DownloadService.kt`).
+                setDownloading(command.value === true);
                 break;
             case "vpn-idle":
                 // The five minutes, from a WorkManager job: a frozen process runs no timer of its own.

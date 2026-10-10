@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import type { SetupDefaults } from "../src/setup-page.js";
@@ -62,6 +63,21 @@ beforeAll(async () => {
                     "set-cookie": "note_refresh=abc123; Path=/api/auth; HttpOnly; SameSite=Strict"
                 });
                 response.end(JSON.stringify({ accessToken: "token" }));
+                return;
+            }
+            if (request.url === "/api/blobs/plain/content") {
+                response.writeHead(200, { "content-type": "application/octet-stream", "content-length": "100000" });
+                response.end(Buffer.alloc(100_000, 1));
+                return;
+            }
+            if (request.url === "/api/blobs/packed/content") {
+                const packed = gzipSync(Buffer.alloc(100_000, 1));
+                response.writeHead(200, {
+                    "content-type": "application/octet-stream",
+                    "content-encoding": "gzip",
+                    "content-length": String(packed.length)
+                });
+                response.end(packed);
                 return;
             }
             if (request.url === "/style.css?inline") {
@@ -350,6 +366,22 @@ describe("the API proxy", () => {
         const response = await withSecret("/api/blobs/upload", { method: "PUT", body });
         expect(response.status).toBe(200);
         expect(seen.at(-1)?.body.length).toBe(body.length);
+    });
+
+    /**
+     * A file the copy does not hold, saved by the Android app: its notification's bar is the length
+     * the server gave, which survives the proxy whenever the body is passed on byte for byte — and
+     * only then, since a decoded body is longer than the length of the compressed one.
+     */
+    it("passes a file's length on when it did not decode the body, and only then", async () => {
+        const plain = await withSecret("/api/blobs/plain/content");
+        expect(plain.headers.get("content-length")).toBe("100000");
+        expect((await plain.arrayBuffer()).byteLength).toBe(100_000);
+
+        const packed = await withSecret("/api/blobs/packed/content");
+        expect(packed.headers.get("content-encoding")).toBeNull();
+        expect(packed.headers.get("content-length")).toBeNull();
+        expect((await packed.arrayBuffer()).byteLength).toBe(100_000);
     });
 
     /**

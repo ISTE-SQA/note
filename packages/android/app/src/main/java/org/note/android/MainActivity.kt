@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -71,6 +73,27 @@ class MainActivity : ComponentActivity() {
         /** The longest the launch screen is held. See [holdingSplash]. */
         private const val SPLASH_AT_MOST = 15_000L
 
+        /**
+         * The shape of the video in full screen, for [turnForVideo]: `landscape`, `portrait`, `pending`
+         * while the page has not caught up, `none` for anything else in full screen, and `old-shell` for a
+         * shell that does not keep its layout through a rotation — one from before that rule, or any
+         * shell on a tablet, which has its room in either orientation and is not turned.
+         */
+        private val VIDEO_SHAPE = """
+            (() => {
+                if (!document.documentElement.hasAttribute("data-phone-screen")) return "old-shell";
+                let element = document.fullscreenElement;
+                while (element && element.shadowRoot && element.shadowRoot.fullscreenElement) {
+                    element = element.shadowRoot.fullscreenElement;
+                }
+                if (!element) return "pending";
+                const video = element instanceof HTMLVideoElement ? element : element.querySelector("video");
+                if (!video) return "none";
+                if (!video.videoWidth || !video.videoHeight) return "pending";
+                return video.videoWidth > video.videoHeight ? "landscape" : "portrait";
+            })()
+        """.trimIndent()
+
         /** Whether a window exists at all; the background job leaves the Node running while one does. */
         @Volatile
         var alive = false
@@ -100,6 +123,8 @@ class MainActivity : ComponentActivity() {
     /** A video the page put in full screen ([Chrome.onShowCustomView]), and how to hand it back. */
     private var fullscreen: View? = null
     private var fullscreenDone: WebChromeClient.CustomViewCallback? = null
+    /** What the window's orientation was before a video in full screen turned it ([turnForVideo]). */
+    private var orientationBefore: Int? = null
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         chooser?.onReceiveValue(uris.toTypedArray())
@@ -432,7 +457,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Puts the page's video back where it was and the system bars back on screen. */
+    /** Puts the page's video back where it was, the bars back on screen, and the screen back the way it was held. */
     private fun leaveFullscreen() {
         val view = fullscreen ?: return
         val done = fullscreenDone
@@ -442,7 +467,61 @@ class MainActivity : ComponentActivity() {
         fullscreenDone = null
         (window.decorView as ViewGroup).removeView(view)
         WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        orientationBefore?.let { requestedOrientation = it }
+        orientationBefore = null
         done?.onCustomViewHidden()
+    }
+
+    /** Over the whole window, bars hidden until a swipe brings them back for a moment. */
+    private fun hideBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /**
+     * Turned while a video is in full screen: the bars stay hidden. The activity is not recreated by a
+     * rotation (`configChanges` in the manifest), and the hidden bars are the window's state rather
+     * than the activity's, but some phones bring them back as part of the turn.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (fullscreen != null) {
+            hideBars()
+        }
+    }
+
+    /**
+     * **A video wider than it is tall turns the screen** when it goes full screen, as a phone's own
+     * video players do, and the screen is given back when it leaves. `SENSOR_LANDSCAPE` rather than
+     * a fixed landscape, so the phone can still be turned the other way up.
+     *
+     * The page is asked what it is showing: the video that is in full screen, followed down through the
+     * plugins' shadow roots, and its own size. Asked again for a moment if the page has not caught up
+     * yet — `onShowCustomView` can come before the document says which element is in full screen, and
+     * before the player has read the file's header.
+     *
+     * **Only for a shell that keeps its layout through the turn** (`data-phone-screen`,
+     * `state/compact.ts` in the client). An older one swaps the phone's layout for the desktop's when
+     * the window is wider than 768 pixels, which takes the video out of the page and so out of full
+     * screen — turning the screen for it would end it at once, every time.
+     */
+    private fun turnForVideo(tries: Int = 0) {
+        web.evaluateJavascript(VIDEO_SHAPE) { answer ->
+            if (fullscreen == null || orientationBefore != null) {
+                return@evaluateJavascript
+            }
+            when (answer) {
+                "\"landscape\"" -> {
+                    orientationBefore = requestedOrientation
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                "\"pending\"" -> if (tries < 10) {
+                    web.postDelayed({ turnForVideo(tries + 1) }, 150)
+                }
+            }
+        }
     }
 
     private inner class Chrome : WebChromeClient() {
@@ -463,10 +542,8 @@ class MainActivity : ComponentActivity() {
                 view,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                hide(WindowInsetsCompat.Type.systemBars())
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+            hideBars()
+            turnForVideo()
         }
 
         override fun onHideCustomView() {

@@ -153,7 +153,13 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      */
     blobContentSet: "outbox",
     blobCreate: "outbox",
-    blobUpdate: needsServer,
+    /**
+     * **The safe/unsafe flag, changed here and delivered later** (§7.2). It was `server`, which put
+     * "This needs the server" in front of a PDF this machine held in full, over a decision that is
+     * the person's own. The flag is a field of a row the copy holds, so `LocalOrigin.safetyOffline`
+     * changes it there and queues the `PATCH`, the way a saved workspace's patch is.
+     */
+    blobUpdate: "outbox",
 
     // --- the assistant's conversations --------------------------------------------------------
     // A chat is readable — the transcript is a container like any other — and cannot be added to,

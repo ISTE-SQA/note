@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { url } from "@note/protocol";
+import { match, url } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { awayHolds } from "./away.js";
 import { buildDefaults } from "./build-defaults.js";
@@ -880,6 +880,14 @@ function openCopy(account: { id: string; email: string }): void {
         delivered: (item, answer) => {
             if (item.method === "PUT") {
                 uploads.delivered(item.path, answer);
+            } else if (
+                item.method === "PATCH" &&
+                answer !== undefined &&
+                match("PATCH", item.path.split("?", 1)[0]!) === "blobUpdate"
+            ) {
+                // A file's flag changed with no server (`LocalOrigin.safetyOffline`): the platform's
+                // row, now that it has one, into every listing that names those bytes.
+                projection?.absorb("application/json", Buffer.from(JSON.stringify(answer)), item.path);
             }
         }
     });

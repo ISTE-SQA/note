@@ -84,7 +84,9 @@ and answered locally only when there was nothing to try (`store/containers.ts`):
   `permission: "admin"` and `ownerId` read from the parent's row.
 
 Which routes are `outbox` is declared per route in `store/offline.ts` ([0107](0107-the-platform-has-a-declared-surface-and-two-backends.md)); the saved
-workspace patch (`viewGroupUpdate`) is one. The two destructive trash routes are never `outbox`.
+workspace patch (`viewGroupUpdate`) is one, and a file's safe/unsafe flag (`blobUpdate`) another: the
+row is changed in the copy, every listing naming the bytes with it, and the `PATCH` is queued. The two
+destructive trash routes are never `outbox`.
 
 ### 4. An unsendable call waits, and goes exactly once
 
@@ -134,3 +136,4 @@ workspace patch (`viewGroupUpdate`) is one. The two destructive trash routes are
 - 2026-09-08 — A window's `containersSince` held and answered from the copy (0143's amendment); since dropped, the app asks for itself (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 - 2026-09-29 — An offline update applies its configuration here too; undelivered writes are laid over the server's rows in the copy and in forwarded frames; the courier drains on every welcome.
 - 2026-10-09 — The outbox carries files: an upload's `PUT` is answered from the copy and queued with a stored body, and a call naming a waiting file goes after it ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)).
+- 2026-10-10 — "Mark safe" works offline: `blobUpdate` became `outbox`, changed in the copy and queued, instead of "This needs the server".

@@ -2,6 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-10 — "videos are not properly embedded in documents".**
+
+- **Reproduced first, in Chromium on the dev stack** (`.measure/video-inline/`): a pasted, safe H.264
+  clip already played, paused, seeked and went full screen inline with a mouse, with a finger
+  (Pixel 7 emulation, and with Android's overlay play button forced on), through the desktop
+  app's `LocalOrigin`, and as a card in another page. Blink's media controls take their input before
+  any page listener — `touchSelectsFirst` and `selectOnClick` cannot eat a press on them.
+- **What did fail: the unsafe gate.** The flag belongs to the bytes, so a clip a chat or mail mirror
+  had first (unsafe) was the "not marked safe" panel when pasted into a page. Now a video is drawn
+  wherever it is embedded, with `preload="none"` and no still while unvouched (`lib/gate.ts`, ADR
+  0226 History). Plugin bundle only: a server release, no installer or APK.
+- **Also fixed:** the embedded player's width fallback was defeated by the editor's `auto`, so it
+  was ~250 px until its header arrived.
+- **Not fixed, seen:** with the media cookie gone (it expires with the access token and is re-set by
+  the socket's reauth), the player's 401 turns it into "cannot be played here" for good. Not on a
+  real device: the WebView itself.
+
 **2026-10-09 — five reports: a renamed chat account, uploads, video, notifications, chat editing.**
 
 - **A renamed RocketChat account drew itself twice** (every DM's face showed it beside the peer, a

@@ -130,10 +130,7 @@ function showPicture(): void {
     });
 }
 const previewable = computed(
-    () =>
-        (blob.value !== undefined && !unsafe.value) ||
-        revealed.value ||
-        (blob.value !== undefined && askedFor.value)
+    () => (blob.value !== undefined && !unsafe.value) || revealed.value || (blob.value !== undefined && askedFor.value)
 );
 
 /**

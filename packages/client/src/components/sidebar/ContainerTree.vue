@@ -304,8 +304,8 @@ function overEmptySpace(event: DragEvent): boolean {
         // it, and a container dropped on an empty folder was moved to the top level instead. Both
         // handlers ran, which is why it showed up as a flake rather than as a straight failure.
         event.target.closest("[data-slot=container-placeholder]") === null &&
-        // The rows pinned at the top (`sticky.ts`) are copies of rows several levels down: a drop on
-        // one is that row's, and one in the hairline between two of them is nobody's.
+        // The strip above the rows pinned at the top (`sticky.ts`) covers rows scrolling beneath it:
+        // a drop there is on nothing anybody can see, so it is not the top level's either.
         event.target.closest("[data-slot=sidebar-pinned]") === null
     );
 }

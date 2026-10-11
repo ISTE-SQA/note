@@ -107,30 +107,26 @@ function address(ownerId: string): string {
             data-testid="shared-tree"
         >
             <SidebarRows :rows="rows" scope="shared">
-                <template #group="{ row, pinned }">
+                <template #group="{ row }">
                     <!--
                         A heading, drawn where a folder row would be so the section reads like the rest
                         of the sidebar — and deliberately not a `treeitem` with a container behind it:
                         it is `role="treeitem"` for the keyboard and carries no id, no drop target and
                         no context menu, because there is nothing underneath it to act on.
                     -->
-                    <!-- `pinned` is the copy drawn at the top while this person's things scroll past
-                         (`SidebarRows`): hidden from the tree's semantics there, and out of the tab order,
-                         because the real heading is still in the list below. -->
                     <div
-                        :role="pinned ? undefined : 'treeitem'"
-                        :aria-expanded="pinned ? undefined : isOpen(row.ownerId)"
-                        :aria-label="pinned ? undefined : displayName(row.ownerId)"
+                        role="treeitem"
+                        :aria-expanded="isOpen(row.ownerId)"
+                        :aria-label="displayName(row.ownerId)"
                         class="relative"
                     >
                         <button
                             v-tooltip="address(row.ownerId)"
                             type="button"
-                            :tabindex="pinned ? -1 : undefined"
                             class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none hover:bg-accent/75 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                             :style="{ height: `${rowBody}px` }"
-                            :data-owner-id="pinned ? undefined : row.ownerId"
-                            :data-testid="pinned ? 'shared-owner-pinned' : 'shared-owner'"
+                            :data-owner-id="row.ownerId"
+                            data-testid="shared-owner"
                             @click="toggleGroup(row.ownerId)"
                         >
                             <ChevronRight

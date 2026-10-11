@@ -45,7 +45,7 @@ function overEmptySpace(event: DragEvent): boolean {
     return (
         event.target.closest("[data-slot=container-row]") === null &&
         event.target.closest("[data-slot=container-placeholder]") === null &&
-        // A pinned copy of a row (`sticky.ts`) is that row, not the end of the list.
+        // The strip above the pinned rows (`sticky.ts`) covers rows, not the end of the list.
         event.target.closest("[data-slot=sidebar-pinned]") === null
     );
 }

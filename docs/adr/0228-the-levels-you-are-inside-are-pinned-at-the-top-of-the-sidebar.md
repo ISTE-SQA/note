@@ -37,8 +37,8 @@ the Browse screen, on the phone.
 
 ### What is pinned
 
-While an open row's children are on screen and the row itself has scrolled off the top, a copy of it is
-drawn at the top of the scroll box; nested open levels stack, outermost on top, each at its own
+While an open row's children are on screen and the row itself has scrolled off the top, the row stays
+at the top of the scroll box; nested open levels stack, outermost on top, each at its own
 indentation. The algorithm is VS Code's (`findStickyState`), on indices (`components/sidebar/sticky.ts`):
 look at the row under the bottom edge of what is pinned so far, walk up to the row directly inside the
 last pinned one, pin it — unless it is that very row and its real line starts exactly at the edge — and
@@ -56,42 +56,42 @@ any away. A full stack **keeps its outermost rows and drops the innermost**, as 
 - the stack stays a path from the top level with no gap in it, so it reads as a breadcrumb without an
   ellipsis;
 - it stays continuous — each pinned row is found just below the stack that is actually drawn. Dropping
-  the outer rows would find the inner ones below a stack that is not drawn, so a row's real line could
-  show beneath its own copy and the stack would jump a whole row whenever a level opened or ended.
+  the outer rows would find the inner ones below a stack that is not drawn, so a row could show both in
+  the stack and in its own place, and the stack would jump a whole row whenever a level opened or ended.
 
 Nothing becomes unreachable: the deepest pinned row closes everything inside it, and Left climbs one
 level at a time.
 
 ### What a pinned row is
 
-It is `ContainerRow` itself with `pinned` set, so to the hand it is the row: the chevron, a click, a
-double-click, the context menu, a drag from it and a drop on it, the selected and hover styles. To
-everything else it is not a second row:
+**It is the row itself, held by the browser.** An open row within the cap is drawn inside a box as tall
+as its whole level and is `position: sticky` in it, at the section's top padding (`inset`, where the
+first row stands with the list at its top) plus one stride per level above it. The browser keeps it
+there on the compositor and the end of its box pushes it out, which is exactly where `pinnedRows` puts
+it. Everything that makes it a row is its own: the `treeitem`, the focus, the rename box, the chevron,
+the menu, the drag, and the selected and hover styles. The box lets the pointer through to the rows it
+lies over; only the row takes it. The virtual list keeps the rows the visible run is inside mounted,
+however far above it they are — one path up the tree.
 
-- The layer is `aria-hidden` and nothing in it takes the focus (no `tabindex`, the Shared heading's
-  button `-1`). The real rows stay the tree for the keyboard and for a screen reader.
-- It carries `data-pinned-id`, not `data-container-id`, and `data-slot="container-row-pinned"`, so every
-  lookup of a row by id — auto-reveal, `focusRow`, tests — keeps finding the real one. A section tells
-  the layer from its own empty space by `data-slot="sidebar-pinned"`.
-- It answers no rename request (the real row does; Rename from its menu brings the real row in and asks
-  it), makes no offer to the Delete key, and a drop on it only ever means **into it** — its siblings are
-  not beside it on screen.
+`pinnedRows` still runs on scroll, a frame behind, for what the script needs to know and nobody can see
+lag: which row casts the shadow, which rows take a drop only **into** themselves (their siblings are not
+beside them on screen), what a click brings back, and how far the keyboard must scroll to clear the
+stack.
 
-**A plain click on a copy takes the reader to the row**, at the height the copy was drawn, and puts the
-focus on the real row. That is what makes closing a level from its copy land somewhere sensible: the
-closed row is where the eye already is, with its parents pinned above it, instead of wherever the
-shorter list happens to leave the reader. The scroll waits for the next animation frame — the click is
-still being handled, and the frame comes before any paint — and the capture listener sees the chevron,
-which stops its own click. Shift and Ctrl clicks build a selection and move nothing.
+**A plain click on a pinned row takes the reader to its own line**, at the height it was held at.
+That is what makes closing a level from the stack land somewhere sensible: the closed row is where the
+eye already is, with its parents pinned above it, instead of wherever the shorter list happens to leave
+the reader. The scroll waits for the next animation frame — the click is still being handled, and the
+frame comes before any paint — and a capture listener sees the chevron, which stops its own click.
+Shift and Ctrl clicks build a selection and move nothing.
 
 ### Living with the stack
 
-- **The layer is `position: sticky`** inside the rows' box, so the compositor keeps it at the top
-  without a frame of lag; only the rows inside it are placed by script, and the computed stack hands
-  back the previous array when nothing moved, so a scroll inside one level re-renders nothing.
-- **Each copy is a full stride tall and opaque** (`bg-background`, both themes), gap included; the last
-  one casts a small shadow. Outer copies lie over inner ones, so a row being pushed out slides under its
-  parent.
+- **Each pinned row is a full stride tall and opaque** (`bg-background`, both themes), gap included;
+  the deepest casts a small shadow. Outer rows lie over inner ones, so a row being pushed out slides
+  under its parent. The strip of padding above the stack is covered by a sticky layer of its own
+  (`data-slot="sidebar-pinned"`, which the sections tell from their empty space), so rows passing
+  beneath do not show through it.
 - **The keyboard does not focus a row under the stack.** `focusRow` scrolls by `offsetToClear`, which
   finds the offset at which the row clears the stack it will have _there_; and every line sets
   `--pinned-clearance` (its depth, capped, in strides) which the row's `scroll-margin-top` reads, so
@@ -109,10 +109,16 @@ which stops its own click. Shift and Ctrl clicks build a selection and move noth
 - Shell only. It reaches a browser on the next deploy of the client, and every desktop and Android app
   on its next launch against that server — nothing in an installer changes.
 - Verified against a 300-row folder holding a 100-row folder (`.measure/sticky-probe.mjs`): pinning,
-  push-out, wheel, collapse from a copy and from its chevron, the menu, a drop onto a copy, the keyboard
-  walking up, the dark theme, and the phone layout with touch scrolling. A real phone's touch drag onto
-  a copy was not tried (no device here).
+  push-out, wheel, collapse from the stack and from its chevron, the menu, a drop onto a pinned row, the
+  keyboard walking up, the dark theme, and the phone layout with touch scrolling. A real phone's touch
+  drag onto a pinned row was not tried (no device here). The native rows were checked again with
+  `.measure/sticky-native.mjs`: two levels held at 4 and 38 px, pushed out 38 → 28 → 8 px, and a level
+  collapsed from its chevron in the stack stays at 38 px with the focus.
 
 ## History
 
 - 2026-10-10 — Written with the change it describes.
+- 2026-10-11 — The pinned rows are the real rows, made `sticky`, instead of copies placed from the
+  scroll event, which arrives a frame after the compositor has drawn: each level visibly scrolled past
+  and snapped back as it pinned (reported). The stack also stands at the section's top padding rather
+  than at the very edge, where a pinned row sat 4 px higher than the row had a moment before.

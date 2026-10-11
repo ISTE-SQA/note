@@ -5,7 +5,7 @@
  * A level with a thousand things in it is a level whose own row is a thousand rows away by the time
  * anybody is reading the middle of it, and the row is the only place it can be closed from. Scrolling
  * back up to it is not a gesture anyone will make twice. So while an open row's children are on screen
- * and the row itself has scrolled off the top, a copy of it is drawn at the top of the scroll box: the
+ * and the row itself has scrolled off the top, the row is held at the top of the scroll box: the
  * same row, the same chevron, the same click and menu, with the levels around it stacked outermost
  * first.
  *
@@ -22,8 +22,8 @@
  *    actually see.
  * 2. Walk up from it to the row that sits directly inside the last pinned one. That is the next level
  *    the reader is inside; pin it.
- * 3. Unless it *is* the row being looked at and that row starts exactly at the edge: its real line is
- *    already showing, and a copy over it would only hide that it is there.
+ * 3. Unless it *is* the row being looked at and that row starts exactly at the edge: it is already
+ *    standing where it would be held, so there is nothing to pin.
  * 4. Repeat with the edge one row lower, until there is nothing more to pin or the stack is full.
  *
  * A pinned row is never drawn lower than its own last descendant. When the level ends and the next
@@ -104,8 +104,8 @@ export function stickyCap(viewportHeight: number, stride: number): number {
  *   that starts four levels down, looks like the top of the tree, and needs an ellipsis to be honest.
  * - **It stays continuous.** Each row is found by looking just below the stack drawn so far; with the
  *   outer rows dropped the inner ones would be found by looking below a stack that is *not* drawn,
- *   one or more rows further down — so a row's real line could show beneath its own copy, and the
- *   whole stack would jump a row each time a level opened or ended under it.
+ *   one or more rows further down — so a row could show both in the stack and in its own place, and
+ *   the whole stack would jump a row each time a level opened or ended under it.
  *
  * Nothing becomes unreachable either way: the deepest pinned row closes everything inside it and lands
  * the reader on it, and the keyboard's Left climbs one level at a time from any row.

@@ -231,6 +231,42 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-11 — cluster6 on `v1.0.36`, desktop 1.0.30 and Android 1.0.11. The APK build broke on a swept Termux pin, which is the one failure in this that nothing in the release caused.**
+
+- Deploy clean: twelve images by digest, the five `*-v1-0-36` jobs Complete, every Deployment rolled
+  out, no restarts, health `ok`, **no `level: 50` lines at all**, and `plugins-sync` reports all 13
+  installed plugins in step with their origins. Live shell `index-BnRnDdco.js`,
+  `{"contract": 3, "build": "0f86f3118c88d647"}`. No new migration in this range; the probe now
+  counts the migrations in the image and saw 13, newest `0012_blob_alias.sql`.
+- **Windows was needed, and for a reason worth naming.** Reading the two desktop commits rather than
+  the file list is what settles it: `desktop: mark a file safe with no server` is an Electron-visible
+  fix, not an Android one — `PATCH /api/blobs/:id` was classified `server`, so "Mark safe" on a PDF
+  the local copy already held in full answered _This needs the server_ and kept nothing to send. It is
+  `outbox` now. The other one (`a download keeps the VPN`) is mostly Android, but its
+  `content-length` passthrough is in the shared forward path too. Android was never in doubt: a new
+  `DownloadService.kt` (+320), `LocalDownload.kt` (+296), `MainActivity.kt` (+92).
+  `nativeContract` stays 5.
+- **The first APK build failed, and the tree was not at fault.** `prepare.mjs` threw
+  `libsqlite 3.53.4: 404. Termux keeps only current versions; bump the pin in node-runtime.json` —
+  precisely the failure that file's own comment predicts. Termux had swept 3.53.4 for 3.54.0.
+  The pin was bumped from Termux's `Packages.gz` for **both** architectures rather than from a guess,
+  and both `.deb`s were downloaded and hashed before the file changed (they matched the index). Only
+  `libsqlite` had moved: `nodejs-lts`, `zlib`, `libicu`, `libc++`, `c-ares` and `openssl` still match
+  the index exactly, which is worth knowing because the build stops at the **first** 404 and says
+  nothing about the other six. `libsqlite3.so` is still a symlink in the new package, so the soname
+  rename map needed no change, and the built APK carries `libnote_sqlite3.so` for both ABIs —
+  checked inside the zip, because the pin is the thing that was changed.
+- Published and checked: `latest.yml` names 1.0.30 with the matching sha512 and size; the listing has
+  win-x64 1.0.30 at 132,125,143 and android 1.0.11 at 102,373,942, both `nativeContract: 5`; **both
+  artefacts downloaded through `https://note.example.org` are byte-identical to the
+  files on disk** (`cmp`); signer cert of the downloaded APK `3fd7b2b1…`, unchanged. Token revoked,
+  zero live after.
+- The standing expectation this sets: **a pin sweep is a build failure waiting on a calendar, not on a
+  commit.** Nothing in the repository changes on the day Termux drops a version, so the next one will
+  also arrive as a red build in the middle of an unrelated release. `Packages.gz` for both
+  architectures is the fifteen-second answer; the temptation to bump only the architecture that
+  failed is the trap, since the build stops at the first one.
+
 **2026-10-10 — cluster6 on `v1.0.35`, desktop 1.0.29 and Android 1.0.10. The first schema change since 1.0.0, and it was verified rather than assumed.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-35` jobs Complete, every Deployment rolled

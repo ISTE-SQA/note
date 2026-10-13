@@ -1524,8 +1524,8 @@ export class ChatMirror {
             }
         }
         const start = windowStart(stored);
-        // Who this account is, so that a message it wrote is stored but never announced: it is not
-        // news to you, whichever client you wrote it from. Free here — `fetchSince`
+        // Who this account is, so that what it did itself is stored but never announced: a message
+        // you wrote is not news to you, whichever client you wrote it from. Free here — `fetchSince`
         // has just made the login `whoami` reads. Unknown means nothing is held back.
         const self = await source.whoami().catch(() => undefined);
 
@@ -1553,7 +1553,7 @@ export class ChatMirror {
                 if (existing) {
                     // One of the uploads a written message absorbed: it has no row of its own to update.
                     if (textAt(existing, "messageId") === message.id) {
-                        await this.updateMessage(existing, message, stored, room, server, source);
+                        await this.updateMessage(existing, message, stored, room, server, source, self);
                     }
                 } else if (before(message, start)) {
                     // Older than anything this room holds: an old message whose `_updatedAt` moved —
@@ -2076,7 +2076,8 @@ export class ChatMirror {
         stored: Map<string, Container>,
         channel: ChatRoom,
         server: Container,
-        source: ChatSource
+        source: ChatSource,
+        self: string | undefined
     ): Promise<void> {
         message = withQuotedFile(message, stored);
         const held = configOf(container) as Partial<ChatMessageConfig>;
@@ -2125,15 +2126,14 @@ export class ChatMirror {
                 ...dates
             });
         }
-        // Your own reactions are announced too, unlike your own messages. A reaction is a gesture
-        // made *at* a workflow — 📌 to file this, ✅ to mark it dealt with — and the trigger reaches
-        // only the server owner's workflows, so skipping the owner's reactions left the trigger
-        // firing for nobody who could have set it up. There is no loop: nothing a workflow or the
-        // agent does can react (react is a push, 🔴 in every mode).
         if (reread && message.file && held.hasFile !== true) {
             await this.attachFile(source, container, message, fileSafety(server));
         }
         for (const reaction of arrived) {
+            // Your own reaction is no more news than your own message.
+            if (self && reaction.username === self) {
+                continue;
+            }
             await this.announceReaction(container, message, reaction, channel, server);
         }
     }

@@ -1933,10 +1933,9 @@ describe("fetching a whole room", () => {
         expect(config.lastBy).toBe("Ben");
     });
 
-    it("stores what the account said without announcing it, and announces every reaction", async () => {
+    it("stores what the account said and reacted itself, and announces only other people", async () => {
         // A message you wrote — here or in any other RocketChat client — is not news to you, and a
-        // workflow that notifies on new messages must not tell you about your own. A reaction is the
-        // opposite: your own 📌 is how you start your own workflow.
+        // workflow that notifies on new messages must not tell you about your own.
         const platform = fakePlatform();
         const server = serverIn(platform);
         const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "ben" })];
@@ -1963,7 +1962,6 @@ describe("fetching a whole room", () => {
         ]);
         // `direct` rides on both of them, and a channel is where it is false (ADR 0057).
         expect(platform.triggers.map((entry) => [entry.triggerId, entry.payload.from, entry.payload.direct])).toEqual([
-            ["rocketchat.reaction", "anna", false],
             ["rocketchat.reaction", "chris", false],
             ["rocketchat.message", "ben", false]
         ]);

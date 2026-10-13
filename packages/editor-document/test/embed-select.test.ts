@@ -514,4 +514,29 @@ describe("typing, with a card selected", () => {
         type(view, "y");
         expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\ny`);
     });
+
+    /**
+     * An image pasted into an empty composer: the card is the whole editor, the caret has nowhere but
+     * its own line, and the browser sends a keydown and no input at all (2026-10-13).
+     */
+    it("writes a key after a card that is the whole editor, where no input ever arrives", () => {
+        const view = openComposer(EMBED);
+        selectEmbed(view, view.state.doc.line(1));
+        press(view, "h", 72);
+        // The card is let go of, so the next key is the browser's own input on the new line.
+        expect(view.state.doc.toString()).toBe(`${EMBED}\nh`);
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+
+    it("opens the line for an input method, and leaves shortcuts alone", () => {
+        const view = open(EMBED);
+        selectEmbed(view, view.state.doc.line(1));
+        view.contentDOM.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "c", keyCode: 67, ctrlKey: true, bubbles: true, cancelable: true })
+        );
+        expect(view.state.doc.toString()).toBe(EMBED);
+        press(view, "Unidentified", 229);
+        expect(view.state.doc.toString()).toBe(`${EMBED}\n`);
+        expect(view.state.selection.main.head).toBe(EMBED.length + 1);
+    });
 });

@@ -692,7 +692,7 @@ function openLineAfter(view: EditorView): boolean {
  * is not what anybody meant by starting to write (2026-10-02).
  */
 function typeOverEmbed(): Extension {
-    return EditorView.inputHandler.of((view, _from, _to, text) => {
+    const typeAfter = (view: EditorView, text: string): boolean => {
         const line = selectedEmbed(view.state);
         if (!line || view.state.readOnly) {
             return false;
@@ -705,7 +705,48 @@ function typeOverEmbed(): Extension {
             scrollIntoView: true
         });
         return true;
-    });
+    };
+    return [
+        EditorView.inputHandler.of((view, _from, _to, text) => typeAfter(view, text)),
+        /**
+         * **And from the key itself**, because the input may never come.
+         *
+         * A card that is the whole of the editor — an image pasted into an empty composer, which ADR
+         * 0084 lets fill it — leaves the caret parked on the card's own line ({@link park}), and that
+         * line is one atomic widget: the browser holds no text selection at all, so a keystroke fires
+         * `keydown` and nothing after it, no `beforeinput`, no DOM change for the handler above to
+         * read. What was typed simply vanished (reported 2026-10-13, measured with
+         * `.measure/paste-type.mjs`: five keys, five keydowns, an unchanged document).
+         *
+         * So a key that writes a character is written from here, after the card. A key an input
+         * method is composing with (`Process`, or Android's `Unidentified` with keyCode 229) carries
+         * no character yet: the line is opened instead, and the caret put on it, so the composition
+         * has somewhere to land. A shortcut — Ctrl or ⌘ without AltGr — is left alone.
+         */
+        EditorView.domEventHandlers({
+            keydown(event, view) {
+                if (!selectedEmbed(view.state) || view.state.readOnly || event.isComposing || event.metaKey) {
+                    return false;
+                }
+                if (event.ctrlKey && !event.altKey) {
+                    return false;
+                }
+                if (event.key === "Process" || event.key === "Unidentified" || event.keyCode === 229) {
+                    openLineAfter(view);
+                    return false;
+                }
+                // One character — `Enter`, `ArrowUp` and `Backspace` are names, and have handlers of their own.
+                if ([...event.key].length !== 1) {
+                    return false;
+                }
+                if (!typeAfter(view, event.key)) {
+                    return false;
+                }
+                event.preventDefault();
+                return true;
+            }
+        })
+    ];
 }
 
 /**

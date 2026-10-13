@@ -441,7 +441,32 @@ function railChanged(): void {
     );
 }
 
-async function load(): Promise<void> {
+/**
+ * The rail's listing, one at a time, and once more after a change that came in while it was out.
+ *
+ * Two listings racing each other used to leave whichever finished last on screen, and that was not
+ * always the later one — so a burst of messages across rooms could leave the rail in an order from
+ * before the last of them, with no further change coming to redraw it.
+ */
+let railRead: Promise<void> | undefined;
+let railAgain = false;
+function load(): Promise<void> {
+    if (railRead) {
+        railAgain = true;
+        return railRead;
+    }
+    railRead = (async () => {
+        do {
+            railAgain = false;
+            await readRail();
+        } while (railAgain);
+    })().finally(() => {
+        railRead = undefined;
+    });
+    return railRead;
+}
+
+async function readRail(): Promise<void> {
     failure.value = "";
     try {
         const own = props.ctx.container.value;

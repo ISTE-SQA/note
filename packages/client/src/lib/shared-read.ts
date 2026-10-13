@@ -26,3 +26,20 @@ export function sharedRead<T>(question: string, read: () => Promise<T>, copy: (v
     }
     return running.then(copy);
 }
+
+/**
+ * Lets go of every read in flight whose question starts with `prefix`, so the next caller asks anew.
+ *
+ * A read already sent cannot see a change that is pushed while it is out, and handing that read to a
+ * view that is re-reading *because of* the push is how the chat rail stayed in its old order after a
+ * burst of messages: its second listing joined the first, whose answer predated the change, and no
+ * further push came to correct it. Whoever is already waiting still gets the old answer — and has a
+ * push of its own coming to tell it to read again.
+ */
+export function forgetReads(prefix: string): void {
+    for (const question of [...inFlight.keys()]) {
+        if (question.startsWith(prefix)) {
+            inFlight.delete(question);
+        }
+    }
+}

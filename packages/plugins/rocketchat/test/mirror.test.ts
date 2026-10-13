@@ -646,6 +646,20 @@ describe("mirroring a chat server", () => {
         expect(lastAt()).toBe("2026-08-03T08:00:00.000Z");
     });
 
+    it("does not let a listing older than a realtime hint pull a room back down the rail", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = (): Container => ofType(platform, "rocketchat-channel")[0]!;
+
+        await mirror.syncOneRoom(server.id, "GENERAL", { lastAt: "2026-08-03T08:00:00.000Z", lastText: "Newest" });
+        // The listing still says what it said before the hint: GENERAL's fixture time, a day earlier.
+        await mirror.syncServer(server.id);
+        expect(room().config).toMatchObject({ lastAt: "2026-08-03T08:00:00.000Z", lastText: "Newest" });
+    });
+
     it("writes a status the socket announced onto the person, and ignores a stranger", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);

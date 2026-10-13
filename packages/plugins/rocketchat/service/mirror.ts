@@ -1312,6 +1312,17 @@ export class ChatMirror {
         if (existing.parentId !== section.id) {
             await this.deps.client.moveContainer(existing.id, { parentId: section.id });
         }
+        // Forward only, as a realtime hint is (`applyHints`). A listing can be older than a message
+        // the socket has already delivered, and one whose `rooms.get` failed falls back to the date
+        // this account *joined* each room — either way, writing it would pull a room down the rail
+        // past rooms that have said nothing since, and it would stay there until it spoke again.
+        const heldAt = configOf(existing).lastAt;
+        if (typeof heldAt === "string" && room.lastAt && room.lastAt < heldAt) {
+            delete (config as { lastAt?: string }).lastAt;
+            delete (config as { lastText?: string }).lastText;
+            delete (config as { lastBy?: string }).lastBy;
+            delete (dates as { sourceUpdatedAt?: string }).sourceUpdatedAt;
+        }
         const merged = { ...configOf(existing), ...config };
         const moved = datesMoved(existing, dates);
         if (

@@ -2,7 +2,7 @@ import { bootMark } from "@/lib/boot-timeline";
 import { api, currentUser } from "@/state/auth";
 import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
-import { sharedRead } from "@/lib/shared-read";
+import { forgetReads, sharedRead } from "@/lib/shared-read";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
@@ -1389,6 +1389,17 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
 connection.on((message) => {
     if (message.channel === "sync" && message.type === "containers") {
         applyPushed(message);
+        for (const row of message.rows) {
+            if (row.parentId !== null) {
+                forgetReads(`children:${row.parentId}:`);
+            }
+        }
+    } else if (message.channel === "system" && message.type === "containerChanged") {
+        // Before any view hears of it — this listener is registered first — so a listing a view starts
+        // in answer to this change is a new request, not one that left before the change was made.
+        if (message.parentId) {
+            forgetReads(`children:${message.parentId}:`);
+        }
     }
 });
 

@@ -1,5 +1,5 @@
 import type { WorkflowGraph } from "@note/protocol";
-import { and, eq, isNotNull, lt, lte, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, notInArray } from "drizzle-orm";
 import { allTriggers, payloadMatches, type TriggerDefinition } from "./triggers.js";
 import type { WorkflowRunner } from "./runner.js";
 import type { AclService } from "../containers/acl.js";
@@ -16,8 +16,8 @@ import type { PluginRegistry } from "../plugins/registry.js";
  *
  * A workflow's rows in `workflow_trigger` are a projection of its graph, rebuilt whenever the graph
  * settles. Nothing else writes them. That is what makes "delete the trigger node", "turn the workflow
- * off" and "put the workflow in the trash" all mean the same thing to delivery, with no second place
- * to keep in step — and it is why the enable switch is a property of the *graph* rather than a column
+ * off" and "put the workflow in the trash" all mean the same thing to delivery (the last checked when a
+ * run would start, since the trash changes no graph), with no second place to keep in step — and it is why the enable switch is a property of the *graph* rather than a column
  * somewhere: one source of truth, one write path.
  *
  * ### A delivery is matched, permitted, deduplicated, then run
@@ -175,9 +175,13 @@ export class WorkflowSubscriptions {
 
         const definitions = await allTriggers(this.deps.plugins);
         const definition = definitions.find((candidate) => candidate.id === request.triggerId);
+        const live = await this.liveWorkflows(subscriptions.map((subscription) => subscription.workflowId));
         let started = 0;
 
         for (const subscription of subscriptions) {
+            if (!live.has(subscription.workflowId)) {
+                continue;
+            }
             if (started >= maxRunsPerDelivery) {
                 this.deps.log.warn(
                     { trigger: request.triggerId, user: request.userId },
@@ -214,6 +218,26 @@ export class WorkflowSubscriptions {
             }
         }
         return started;
+    }
+
+    /**
+     * The workflows among these that are not in the trash.
+     *
+     * A workflow's rows are rebuilt when its graph settles, and putting it in the trash changes no
+     * graph — nor does trashing the folder it is in, which marks the whole subtree. So the rows of a
+     * trashed workflow stayed, and it went on running on every trigger it had: a pipeline deleted and
+     * built again ran twice. Asked here, at the moment of starting, rather than kept in step with the
+     * trash, because a workflow restored from it should simply work again.
+     */
+    private async liveWorkflows(ids: string[]): Promise<Set<string>> {
+        if (ids.length === 0) {
+            return new Set();
+        }
+        const rows = await this.deps.db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(and(inArray(containers.id, [...new Set(ids)]), isNull(containers.deletedAt)));
+        return new Set(rows.map((row) => row.id));
     }
 
     /**
@@ -367,6 +391,7 @@ export class WorkflowSubscriptions {
                 )
             );
 
+        const live = await this.liveWorkflows(due.map((subscription) => subscription.workflowId));
         let fired = 0;
         for (const subscription of due) {
             // The next time is written **before** the run starts. A schedule whose graph throws must
@@ -380,6 +405,10 @@ export class WorkflowSubscriptions {
                         eq(workflowTriggers.nodeId, subscription.nodeId)
                     )
                 );
+            // Moved on all the same, so a workflow taken back out of the trash is not owed a backlog.
+            if (!live.has(subscription.workflowId)) {
+                continue;
+            }
             try {
                 await this.deps.runner.start({
                     workflowId: subscription.workflowId,

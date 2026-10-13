@@ -876,6 +876,47 @@ describe("a plugin's trigger starts the workflows that asked for it", () => {
         await app.server.jobs.idle();
         expect(await runsOf(workflowId)).toHaveLength(0);
     });
+    it("does not run a workflow that is in the trash, and runs it again once restored", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "mail.received" })], [], {
+            enabled: true
+        });
+        const mail = await containers.create(owner.id, {
+            type: "document",
+            parentId: rootId,
+            title: `${prefix}-trashed-workflow-mail`
+        });
+        const deliver = (key: string) =>
+            app.server.workflows.subscriptions.deliver({
+                triggerId: "mail.received",
+                userId: owner.id,
+                containerId: mail.id,
+                payload: { subject: "anything" },
+                dedupeKey: `${prefix}-${key}`
+            });
+
+        // Trashing changes no graph, so the subscription rows are still there: delivery must ask.
+        await containers.remove(owner.id, workflowId);
+        await deliver("while-trashed");
+        await app.server.jobs.idle();
+        expect(await runsOf(workflowId)).toHaveLength(0);
+
+        // Restoring must subscribe it again even if its graph was synced while it was trashed, which
+        // is what happens here: the graph is still settling from `makeWorkflow` when it is trashed.
+        await containers.restore(owner.id, workflowId);
+        // The change event is handled behind the request, as every container trigger is.
+        for (let tries = 0; tries < 50; tries += 1) {
+            const [row] = await db.execute<{ count: string }>(
+                sql`select count(*) from workflow_trigger where workflow_id = ${workflowId}`
+            );
+            if (Number(row?.count) > 0) {
+                break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await deliver("after-restore");
+        await app.server.jobs.idle();
+        expect(await runsOf(workflowId)).toHaveLength(1);
+    });
 });
 
 describe("a model step that cannot answer still leaves a way through (ADR 0149)", () => {

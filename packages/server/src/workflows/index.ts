@@ -6,6 +6,8 @@ import { WorkflowSubscriptions } from "./subscriptions.js";
 import { buildRegistry } from "../agent/operations/index.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
+import { containers } from "../db/schema.js";
+import { sql } from "drizzle-orm";
 
 export { WorkflowRunner } from "./runner.js";
 export { WorkflowSubscriptions, nextDue } from "./subscriptions.js";
@@ -113,5 +115,34 @@ export class Workflows {
 
     async onContainerChanged(event: ContainerChangeEvent): Promise<void> {
         await this.subscriptions.onContainerChanged(event);
+        if (event.change === "restored") {
+            await this.resubscribeUnder(event.containerId);
+        }
+    }
+
+    /**
+     * Every workflow at or under a container taken back out of the trash, subscribed again from its graph.
+     *
+     * A graph that settled while it was in the trash was synced as *trashed* — no rows — and restoring
+     * changes no graph, so nothing put them back: the workflow looked restored and never ran again
+     * until somebody edited it. Restoring a folder brings back its whole subtree, so the walk is over
+     * the subtree and not the one container the event names.
+     */
+    private async resubscribeUnder(containerId: string): Promise<void> {
+        const rows = await this.deps.db.execute<{ id: string }>(sql`
+            with recursive subtree as (
+                select id, type from ${containers} where id = ${containerId}
+                union all
+                select c.id, c.type from ${containers} c join subtree on c.parent_id = subtree.id
+            )
+            select id from subtree where type = 'workflow'
+        `);
+        for (const { id } of rows) {
+            try {
+                await this.subscriptions.sync(id, readGraph(await this.deps.crdt.document(id)));
+            } catch (error) {
+                this.deps.log.warn({ err: error, workflow: id }, "could not subscribe a restored workflow");
+            }
+        }
     }
 }

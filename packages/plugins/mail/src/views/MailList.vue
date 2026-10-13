@@ -27,7 +27,7 @@ import { isFiled, readSummary, summarise, type ThreadSummary } from "../lib/thre
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
 import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
-import { maybeContainer } from "@note/plugin-api";
+import { maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -949,17 +949,38 @@ async function showRevealed(): Promise<void> {
             : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
     };
     let at = find();
+    traceOpen("mail: list searched", at >= 0 ? "found" : "missing");
+    if (at < 0) {
+        /**
+         * **Listed again from the top before paging down**, because the row is most often *newer*
+         * than the list, not older: a notification is about a mail that has just arrived, and a
+         * folder already on screen has rows from before it — the change that would have redrawn it is
+         * still on its way, or was missed while the phone slept. Paging only ever reads further
+         * *down*, past the end of what is drawn, so it could not find that row at all: it read up
+         * to forty pages of two hundred, one after the other, and then gave up (2026-10-13).
+         */
+        await load({ quiet: true });
+        at = find();
+        traceOpen("mail: list read again", at >= 0 ? "found" : "missing");
+    }
+    let pages = 0;
     for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
         await loadMore();
+        pages += 1;
         at = find();
     }
+    if (pages > 0) {
+        traceOpen("mail: paged down", pages);
+    }
     if (at < 0) {
+        traceOpen("mail: row not found", undefined, "failed");
         return;
     }
     selectedSubject.value = shown.value[at]!.subject;
     selectedRow.value = shown.value[at]!.id;
     await nextTick();
     scrollToIndex(at);
+    traceOpen("mail: row selected");
 }
 
 /**

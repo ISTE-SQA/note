@@ -2,6 +2,7 @@ import type {
     ChatAttachment,
     ChatHistory,
     ChatMessage,
+    ChatQuote,
     ChatReaction,
     ChatRoom,
     ChatSource,
@@ -100,6 +101,56 @@ interface RawMessage {
     tcount?: number;
     editedAt?: string;
     reactions?: Record<string, { usernames?: string[] }>;
+    attachments?: RawAttachment[];
+}
+
+/**
+ * The part of a RocketChat attachment this mirror reads. A quote — and so a forward — is one with a
+ * `message_link`; a file it carried is a nested attachment of `type: "file"` with its `fileId`.
+ */
+interface RawAttachment {
+    message_link?: string;
+    author_name?: string;
+    text?: string;
+    ts?: string;
+    type?: string;
+    fileId?: string;
+    title?: string;
+    image_type?: string;
+    audio_type?: string;
+    video_type?: string;
+    attachments?: RawAttachment[];
+}
+
+/** The quotes a message carries — what a reply quoting a message, or a forward of one, attaches. */
+function quotesOf(raw: RawMessage): ChatQuote[] {
+    const quotes: ChatQuote[] = [];
+    for (const attachment of raw.attachments ?? []) {
+        const messageId = attachment.message_link ? messageIdIn(attachment.message_link) : undefined;
+        if (!messageId) {
+            continue;
+        }
+        const files = (attachment.attachments ?? [])
+            .filter((inner) => inner.type === "file" && typeof inner.fileId === "string" && inner.fileId)
+            .map((inner) => ({
+                id: inner.fileId!,
+                name: inner.title || "attachment",
+                contentType: inner.image_type ?? inner.video_type ?? inner.audio_type ?? "application/octet-stream"
+            }));
+        quotes.push({
+            messageId,
+            author: attachment.author_name ?? "",
+            text: attachment.text ?? "",
+            at: typeof attachment.ts === "string" ? attachment.ts : undefined,
+            files
+        });
+    }
+    return quotes;
+}
+
+function messageIdIn(link: string): string | undefined {
+    const query = link.indexOf("?");
+    return query < 0 ? undefined : (new URLSearchParams(link.slice(query + 1)).get("msg") ?? undefined);
 }
 
 interface RawUser {
@@ -127,6 +178,7 @@ function toMessage(raw: RawMessage): ChatMessage {
         emoji,
         usernames: value.usernames ?? []
     }));
+    const quotes = quotesOf(raw);
     return {
         id: raw._id,
         at: raw.ts,
@@ -148,7 +200,8 @@ function toMessage(raw: RawMessage): ChatMessage {
         threadId: raw.tmid,
         replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
         reactions,
-        editedAt: raw.editedAt
+        editedAt: raw.editedAt,
+        ...(quotes.length > 0 ? { quotes } : {})
     };
 }
 

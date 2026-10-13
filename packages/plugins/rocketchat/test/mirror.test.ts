@@ -465,6 +465,67 @@ describe("mirroring a chat server", () => {
         expect([...platform.content.values()]).toEqual(["[ ](http://chat.example/channel/general?msg=gone) yes"]);
     });
 
+    it("draws a forward of a message from another room as a quote of what it said, with its file", async () => {
+        // What RocketChat 8.8's Forward button posts: a bare link to the original, and the card the
+        // server built from it.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const link = "http://chat.example/channel/random?msg=ORIG";
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", `[ ](${link})`, {
+                quotes: [
+                    {
+                        messageId: "ORIG",
+                        author: "ben",
+                        text: "The *build* is green\nShip it",
+                        at: "2026-07-30T09:00:00.000Z",
+                        files: [{ id: "F1", name: "build.png", contentType: "image/png" }]
+                    }
+                ]
+            })
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const [forward] = ofType(platform, "rocketchat-message");
+        expect(forward!.title).toBe("The *build* is green");
+        expect(forward!.config).toMatchObject({ hasFile: true, hasText: true });
+        expect(platform.content.get(forward!.id)).toBe("> **ben**\n> The **build** is green\n> Ship it");
+        expect(ofType(platform, "file").map((file) => [file.parentId, file.title])).toEqual([
+            [forward!.id, "build.png"]
+        ]);
+    });
+
+    it("rewrites a forward stored before quotes were read, once", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const link = "http://chat.example/channel/random?msg=ORIG";
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", `[ ](${link})`)];
+        const { source } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        // What the mirror before this one stored: the link as the body, and as the title.
+        const [stored] = ofType(platform, "rocketchat-message");
+        stored!.title = `[ ](${link})`;
+        delete (ofType(platform, "rocketchat-channel")[0]!.config as Record<string, unknown>).quotesRead;
+
+        // The same message, read by a mirror that reads quotes.
+        messages[0] = {
+            ...messages[0]!,
+            quotes: [{ messageId: "ORIG", author: "ben", text: "Ship it", at: undefined, files: [] }]
+        };
+        await mirror.syncServer(server.id);
+
+        const [after] = ofType(platform, "rocketchat-message");
+        expect(after!.title).toBe("Ship it");
+        expect(platform.content.get(after!.id)).toBe("> **ben**\n> Ship it");
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect(room.config).toMatchObject({ quotesRead: true });
+    });
+
     it("keeps the server's own address, which is what makes a quote a quote", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);

@@ -4,7 +4,7 @@ import type { BlobSafety, Container } from "@note/protocol";
 import type { RoomHints } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
-import { embedQuotes, quotedIds } from "../src/lib/quote.js";
+import { embedQuotes, quoteBlock, quotedIds } from "../src/lib/quote.js";
 import {
     groupOf,
     missingCredential,
@@ -158,9 +158,32 @@ function textAt(container: Container, key: string): string | undefined {
  * "Message", which is a thousand rows nobody can tell apart.
  */
 export function titleOf(message: ChatMessage): string {
-    const firstLine = message.markdown.split("\n").find((line) => line.trim().length > 0) ?? "";
-    const clipped = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
-    return clipped || (message.file ? message.file.name : NO_TEXT);
+    const firstLine = (text: string) =>
+        // A quote link is a card, not words: a forward is nothing else, and was titled with its URL.
+        text
+            .replace(/\[\s*]\(\S+?\)/g, "")
+            .split("\n")
+            .find((line) => line.trim().length > 0)
+            ?.trim() ?? "";
+    const line = firstLine(message.markdown) || firstLine(message.quotes?.[0]?.text ?? "");
+    const clipped = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+    const file = message.file ?? message.quotes?.[0]?.files[0];
+    return clipped || (file ? file.name : NO_TEXT);
+}
+
+/**
+ * The message as this mirror stores it: with the file a **forward** carried, when it has none of its own.
+ *
+ * A forwarded picture is the forward's picture — RocketChat's own client draws it inside the card, and
+ * a forward that showed only the words of a screenshot would be showing nothing. Only for a quote this
+ * mirror does not hold: one it does is drawn as an embed of the original, file and all.
+ */
+function withQuotedFile(message: ChatMessage, stored: Map<string, Container>): ChatMessage {
+    if (message.file) {
+        return message;
+    }
+    const file = message.quotes?.find((quote) => !stored.has(quote.messageId))?.files[0];
+    return file ? { ...message, file } : message;
 }
 
 /** The title of a message that has neither words nor a file. */
@@ -172,6 +195,20 @@ const NO_TEXT = "(no text)";
  */
 const FACTS_KEY = "messageFacts";
 const FACTS_VERSION = 1;
+
+/**
+ * Stamped on a room once no message in it is still titled with a bare quote link — what a forward was
+ * stored as before the mirror read the quote RocketChat attached to it (`ChatMirror.rereadQuotes`).
+ */
+const QUOTES_KEY = "quotesRead";
+/** A title that starts with a quote link: the forward, or the quoting reply, stored before quotes were read. */
+const BARE_QUOTE_TITLE = /^\[\s*\]\(\S*[?&]msg=/;
+/**
+ * How many such messages one turn asks the server about. Each is a `chat.getMessage`, and RocketChat
+ * allows ten a minute by default, so a room with a hundred would otherwise hold the server's queue for
+ * ten minutes. The rest are left for the next pass, and the room is stamped only once none are left.
+ */
+const QUOTES_PER_TURN = 5;
 
 /**
  * Stamped on a room once every file mirrored into it is marked safe (`ChatMirror.trustFiles`), and
@@ -1018,6 +1055,16 @@ export class ChatMirror {
                 this.deps.logger.warn(`could not record what the messages in ${room.title} carry`, error);
             });
         }
+        for (const room of listing.containers) {
+            if (configOf(room)[QUOTES_KEY] === true) {
+                continue;
+            }
+            await this.serialize(serverId, () => this.rereadQuotes(serverId, room.id), "later").catch(
+                (error: unknown) => {
+                    this.deps.logger.warn(`could not read the forwarded messages in ${room.title} again`, error);
+                }
+            );
+        }
         const trusted = settings.trustFiles;
         for (const room of listing.containers) {
             if ((configOf(room)[TRUSTED_KEY] === true) === trusted) {
@@ -1089,6 +1136,66 @@ export class ChatMirror {
         await this.deps.client.updateContainer(roomId, {
             config: { ...configOf(room), [FACTS_KEY]: FACTS_VERSION }
         });
+    }
+
+    /**
+     * The messages of one room that were stored as a bare quote link, read again and rewritten — a few
+     * per turn, and the room stamped once there are none.
+     *
+     * A forward is a link to a message in another room and nothing else, and until the mirror read the
+     * quote RocketChat attaches to it, that link was all it stored: an invisible anchor in an empty
+     * bubble, titled with its own URL. Fixing the reader fixes new forwards only, so the old ones are
+     * found by that title and written the way they would be today — body, title and file.
+     */
+    private async rereadQuotes(serverId: string, roomId: string): Promise<void> {
+        const broken: Container[] = [];
+        for await (const message of this.deps.client.iterateChildren(roomId)) {
+            const config = configOf(message) as Partial<ChatMessageConfig>;
+            if (message.type === messageType && BARE_QUOTE_TITLE.test(message.title) && config.written === undefined) {
+                broken.push(message);
+            }
+        }
+        if (broken.length > 0) {
+            const server = await this.deps.client.getContainer(serverId);
+            const settings = readSettings(configOf(server), await this.deps.client.getSecrets(serverId));
+            const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+            try {
+                for (const container of broken.slice(0, QUOTES_PER_TURN)) {
+                    const messageId = textAt(container, "messageId");
+                    const upstream = messageId ? await source.fetchMessage(messageId) : undefined;
+                    if (!upstream) {
+                        // Gone upstream: what is here is all there will ever be. Titled so that it is
+                        // not asked about again.
+                        await this.deps.client.updateContainer(container.id, { title: NO_TEXT });
+                        continue;
+                    }
+                    const stored = await this.storedMessages(roomId, { ids: quotedIds(upstream.markdown) });
+                    const message = withQuotedFile(upstream, stored);
+                    const body = this.bodyOf(message, stored);
+                    await this.deps.client.writeContent(container.id, body, "replace");
+                    const held = configOf(container) as Partial<ChatMessageConfig>;
+                    await this.deps.client.updateContainer(container.id, {
+                        title: titleOf(message),
+                        config: {
+                            ...configOf(container),
+                            hasFile: held.hasFile === true || message.file !== undefined,
+                            hasText: saysSomething(body)
+                        }
+                    });
+                    if (message.file && held.hasFile !== true) {
+                        await this.attachFile(source, container, message, fileSafety(server));
+                    }
+                }
+            } finally {
+                await source.close();
+            }
+            if (broken.length > QUOTES_PER_TURN) {
+                return;
+            }
+        }
+        // Read again rather than spread from the listing's copy: a turn since has likely moved `lastSync`.
+        const room = await this.deps.client.getContainer(roomId);
+        await this.deps.client.updateContainer(roomId, { config: { ...configOf(room), [QUOTES_KEY]: true } });
     }
 
     /** The first turn of a pass: every room's row, created, moved or renamed to match the listing. */
@@ -1446,7 +1553,7 @@ export class ChatMirror {
                 if (existing) {
                     // One of the uploads a written message absorbed: it has no row of its own to update.
                     if (textAt(existing, "messageId") === message.id) {
-                        await this.updateMessage(existing, message, stored, room, server);
+                        await this.updateMessage(existing, message, stored, room, server, source);
                     }
                 } else if (before(message, start)) {
                     // Older than anything this room holds: an old message whose `_updatedAt` moved —
@@ -1968,8 +2075,10 @@ export class ChatMirror {
         message: ChatMessage,
         stored: Map<string, Container>,
         channel: ChatRoom,
-        server: Container
+        server: Container,
+        source: ChatSource
     ): Promise<void> {
+        message = withQuotedFile(message, stored);
         const held = configOf(container) as Partial<ChatMessageConfig>;
         // A message sent from Note keeps what was written, and says it has no file: the pictures
         // RocketChat was sent are not what this shows (ADR 0025). An edit upstream replaces the words,
@@ -1991,7 +2100,11 @@ export class ChatMirror {
         // whatever this mirror last stored. A moment later it is the new side.
         const arrived = newReactions(configOf(container).reactions, message.reactions);
         const dates = sourceDates(message);
-        if (message.editedAt && !keeps) {
+        // A forward stored before this mirror read quotes was a bare link titled with its URL. Its
+        // title moving is the sign, and the body and the file it carried are written as they would
+        // be today.
+        const reread = !keeps && Boolean(message.quotes?.length) && container.title !== titleOf(message);
+        if ((message.editedAt || reread) && !keeps) {
             // Only for an edit: rewriting the body of every message whose reactions moved would burn
             // a CRDT update per reaction, and produce a document history of edits nobody made. Before
             // the config, because the config change is what an open conversation hears, and it should
@@ -2017,6 +2130,9 @@ export class ChatMirror {
         // only the server owner's workflows, so skipping the owner's reactions left the trigger
         // firing for nobody who could have set it up. There is no loop: nothing a workflow or the
         // agent does can react (react is a push, 🔴 in every mode).
+        if (reread && message.file && held.hasFile !== true) {
+            await this.attachFile(source, container, message, fileSafety(server));
+        }
         for (const reaction of arrived) {
             await this.announceReaction(container, message, reaction, channel, server);
         }
@@ -2073,7 +2189,24 @@ export class ChatMirror {
      * it arrived as — honest, and still clickable.
      */
     private bodyOf(message: ChatMessage, stored: Map<string, Container>): string {
-        return embedQuotes(fromRocketChat(message.markdown), (id) => stored.get(id)?.id);
+        let wrote = false;
+        const body = embedQuotes(
+            fromRocketChat(message.markdown),
+            (id) => stored.get(id)?.id,
+            (id) => {
+                const quote = message.quotes?.find((each) => each.messageId === id);
+                if (!quote) {
+                    return undefined;
+                }
+                wrote = true;
+                return quoteBlock({
+                    author: quote.author,
+                    text: fromRocketChat(quote.text),
+                    files: quote.files.filter((file) => file.id !== message.file?.id).map((file) => file.name)
+                });
+            }
+        );
+        return wrote ? body.replace(/\n{3,}/g, "\n\n").trim() : body;
     }
 
     /**
@@ -2124,6 +2257,7 @@ export class ChatMirror {
         extra: Record<string, unknown> = {},
         written?: WrittenMessage
     ): Promise<Container> {
+        message = withQuotedFile(message, stored);
         const config: ChatMessageConfig = written
             ? {
                   ...messageConfig(message),
@@ -2157,13 +2291,27 @@ export class ChatMirror {
         if (!message.file || written) {
             return container;
         }
+        await this.attachFile(source, container, message, safety);
+        return container;
+    }
+
+    /** The file a message carried, fetched and filed under it. */
+    private async attachFile(
+        source: ChatSource,
+        container: Container,
+        message: ChatMessage,
+        safety: BlobSafety
+    ): Promise<void> {
+        if (!message.file) {
+            return;
+        }
         // §7.7's *especially*: RocketChat's retention deletes uploads, so the copy that matters is
         // this one. A file the server has already dropped simply does not arrive, and the message
         // stays — which is the honest record of what happened.
         const attachment = await source.fetchFile(message.file);
         if (!attachment) {
             this.deps.logger.warn(`${message.file.name} is no longer on the server`);
-            return container;
+            return;
         }
         const file = await this.deps.client.createContainer({
             type: "file",
@@ -2185,7 +2333,6 @@ export class ChatMirror {
                 size: attachment.content.byteLength
             }
         });
-        return container;
     }
 
     /**

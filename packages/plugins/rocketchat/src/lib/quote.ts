@@ -66,12 +66,39 @@ function messageIdOf(href: string): string | undefined {
  * that mirrors the quoted message does not go back and rewrite them, and that is a deliberate limit
  * rather than an oversight — the alternative is re-reading every message in the room on every pass.
  */
-export function embedQuotes(text: string, resolve: (messageId: string) => string | undefined): string {
+export function embedQuotes(
+    text: string,
+    resolve: (messageId: string) => string | undefined,
+    unresolved?: (messageId: string) => string | undefined
+): string {
     return text.replace(/\[\s*]\((\S+?)\)/g, (whole, href: string) => {
         const messageId = messageIdOf(href);
         const containerId = messageId ? resolve(messageId) : undefined;
-        return containerId ? `!embed[${containerId}]{mode=embed}` : whole;
+        if (containerId) {
+            return `!embed[${containerId}]{mode=embed}`;
+        }
+        return (messageId && unresolved?.(messageId)) || whole;
     });
+}
+
+/**
+ * A quoted message this mirror does not hold, written out as a block quote of what the server said it
+ * said — which is what a **forward** is drawn as, since its original is in another room.
+ *
+ * Its own paragraph, so whatever was written after the link stays a paragraph of its own. `text` is
+ * already in this platform's dialect; `files` are the names of anything it carried that is not
+ * attached to the message itself.
+ */
+export function quoteBlock(quote: { author: string; text: string; files: string[] }): string {
+    const lines = [
+        ...(quote.author ? [`**${quote.author}**`] : []),
+        ...(quote.text.trim() ? quote.text.trim().split("\n") : []),
+        ...quote.files.map((name) => `📎 ${name}`)
+    ];
+    if (lines.length === 0) {
+        return "";
+    }
+    return `\n\n${lines.map((line) => (line.trim() ? `> ${line}` : ">")).join("\n")}\n\n`;
 }
 
 /**

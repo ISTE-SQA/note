@@ -48,7 +48,13 @@ export function previewFor(message: ChatMessage): { lastText: string; lastBy: st
     if (said) {
         return { lastText: said, lastBy: by };
     }
-    return { lastText: message.file ? previewOf(message.file.name) : "", lastBy: by };
+    // A forward is a bare link to the original, so its words are the quoted message's.
+    const quoted = previewOf(previewText(message.quotes?.[0]?.text ?? ""));
+    if (quoted) {
+        return { lastText: quoted, lastBy: by };
+    }
+    const file = message.file ?? message.quotes?.[0]?.files[0];
+    return { lastText: file ? previewOf(file.name) : "", lastBy: by };
 }
 
 export interface ChatRoom {
@@ -144,6 +150,28 @@ export interface ChatReaction {
     usernames: string[];
 }
 
+/**
+ * A message quoted inside another, as RocketChat hands it over: a `message_link` attachment.
+ *
+ * RocketChat builds one whenever a message carries a link to another message on its own server — a
+ * reply quoting something, and also a **forward**, which is nothing but such a link posted into
+ * another room. A quote of a message this mirror holds is drawn as an embed of that container; this
+ * is what is left to draw when it does not, which for a forward is nearly always, because the
+ * original is in another room.
+ */
+export interface ChatQuote {
+    /** The quoted message's id, from the link's `msg` parameter. */
+    messageId: string;
+    /** Who wrote it, as RocketChat names them on the card — usually the handle. */
+    author: string;
+    /** What it said, in RocketChat's own markdown. */
+    text: string;
+    /** ISO 8601: when it was said. */
+    at: string | undefined;
+    /** The files it carried, by their identity, as {@link ChatMessage.file} names one. */
+    files: { id: string; name: string; contentType: string }[];
+}
+
 export interface ChatMessage {
     id: string;
     /** ISO 8601: when it was said. What the transcript orders by and what a reader sees. */
@@ -178,6 +206,8 @@ export interface ChatMessage {
     reactions: ChatReaction[];
     /** Set when the message has been edited upstream, so the reader can be told. */
     editedAt: string | undefined;
+    /** The messages this one quotes or forwards, as the server attached them. Absent when none. */
+    quotes?: ChatQuote[];
 }
 
 /**

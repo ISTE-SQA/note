@@ -82,4 +82,25 @@ describe("previewFor", () => {
         });
         expect(stored.lastText).toBe("plan.pdf");
     });
+
+    it("shows what a forward forwarded, or the file it carried", () => {
+        const link = "[ ](https://chat.example/channel/random?msg=ORIG)";
+        const quote = { messageId: "ORIG", author: "anna", at: undefined };
+        expect(
+            previewFor({
+                ...message,
+                markdown: link,
+                file: undefined,
+                quotes: [{ ...quote, text: "Ship it", files: [] }]
+            }).lastText
+        ).toBe("Ship it");
+        expect(
+            previewFor({
+                ...message,
+                markdown: link,
+                file: undefined,
+                quotes: [{ ...quote, text: "", files: [{ id: "f", name: "build.png", contentType: "image/png" }] }]
+            }).lastText
+        ).toBe("build.png");
+    });
 });

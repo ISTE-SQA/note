@@ -57,7 +57,7 @@ import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type Mentionable, type MenuItem } from "@note/editor-document";
-import { everyChild, maybeContainer } from "@note/plugin-api";
+import { everyChild, maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -736,6 +736,7 @@ function showWhenSettled(ids: string[]): void {
         if (roomId.value !== room) {
             return;
         }
+        traceOpen("rc: rows shown", ids.length);
         const next = new Set(settling.value);
         for (const id of ids) {
             next.delete(id);
@@ -1214,8 +1215,15 @@ onBeforeUnmount(() => clearTimeout(landingLight));
 async function revealMessage(containerId: string): Promise<boolean> {
     // The room's own read has to have happened; the message itself need not be in the window.
     await settles(() => (loading.value ? undefined : true));
-    const entry = messages.value.find((row) => row.container.id === containerId) ?? (await loadAround(containerId));
+    traceOpen("rc: room loaded", messages.value.length);
+    let entry = messages.value.find((row) => row.container.id === containerId);
     if (!entry) {
+        // Not in the newest page — older than it, or newer than the copy that answered for it.
+        entry = await loadAround(containerId);
+        traceOpen("rc: loaded around the message", entry ? "found" : "missing");
+    }
+    if (!entry) {
+        traceOpen("rc: message not found", undefined, "failed");
         return false;
     }
 
@@ -1261,8 +1269,10 @@ async function revealMessage(containerId: string): Promise<boolean> {
     const row = await settles(() => rowFor(containerId));
     const viewport = row ? scrollerFor(row) : undefined;
     if (!row || !viewport) {
+        traceOpen("rc: row never drawn", undefined, "failed");
         return false;
     }
+    traceOpen("rc: message drawn", undefined, "shown");
     void land(containerId);
     /**
      * Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
@@ -1503,6 +1513,7 @@ async function load(): Promise<void> {
     reading.catch(() => undefined);
     try {
         const container = await props.ctx.containers.get(roomId.value);
+        traceOpen("rc: room read");
         reachedStart.value = readRoom(container).reachedStart;
 
         // The server is for the faces and the header, not for the messages: a lookup that failed is
@@ -1518,7 +1529,9 @@ async function load(): Promise<void> {
                 return undefined;
             })
         ]);
+        traceOpen("rc: newest page read", page.rows.length);
         await loadBodies(page.rows);
+        traceOpen("rc: bodies read");
 
         room.value = container;
         server.value = owner;
@@ -1543,6 +1556,7 @@ async function load(): Promise<void> {
         void loadServerParts(owner);
         if (fresh) {
             await drawFirstScreen(firstScreen);
+            traceOpen("rc: first screen drawn", firstScreen.length);
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);

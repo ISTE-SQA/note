@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { bootFinished } from "@/lib/boot-timeline";
+import { openMark } from "@/lib/open-trace";
 import { Button } from "@note/ui/button";
 import { Skeleton } from "@note/ui/skeleton";
 import { pluginBaseSheet } from "@/lib/plugin-shadow";
@@ -345,6 +346,7 @@ function mountInstance(): void {
         // The first container drawn as a whole view is what somebody opening the app was waiting for.
         if (props.mode === "full") {
             bootFinished("content", { type: active.type, plugin: pluginId });
+            openMark("mounted", active.type);
         }
     } catch (error) {
         fail(pluginId, mine, error);

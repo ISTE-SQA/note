@@ -11,7 +11,7 @@ import { previewOf } from "../lib/preview";
 import { justStarted } from "../lib/draft";
 import { markRead } from "../lib/read";
 import { registerThread, takeRevealed, type RevealOptions } from "../lib/navigators";
-import { everyChild } from "@note/plugin-api";
+import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
@@ -190,6 +190,9 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         // One read, answered by this machine's copy where it holds the conversation (ADR 0135): a
         // conversation already read opens at the speed of the disk rather than of the network.
         const children = await everyChild(props.ctx.containers, props.ctx.containerId);
+        if (!options.quiet) {
+            traceOpen("mail: conversation read", children.length);
+        }
         const rows = children
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
@@ -216,6 +219,9 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
             start = (rows.find((row) => !row.info.seen) ?? lastRow)?.container.id;
         }
         entries.value = rows;
+        if (!options.quiet) {
+            void nextTick(() => traceOpen("mail: conversation drawn", rows.length, "shown"));
+        }
 
         // Asked for while this conversation was still mounting: a search hit under the account, three
         // mounts ago. See `lib/navigators.ts`.

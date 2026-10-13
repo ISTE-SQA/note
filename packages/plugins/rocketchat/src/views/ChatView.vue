@@ -21,7 +21,7 @@ import { readPeople } from "../lib/people";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { noClickThrough } from "@note/ui/lib/click-through";
-import { everyChild } from "@note/plugin-api";
+import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { previewText } from "../lib/preview";
@@ -115,10 +115,13 @@ const MEASURED_WITHIN = 2000;
 props.ctx.onDispose(
     registerNavigator(props.ctx, {
         async reveal(roomId, messageId): Promise<boolean> {
+            traceOpen("rc: reveal");
             await settles(() => (paneWidth.value > 0 ? paneWidth.value : undefined), MEASURED_WITHIN);
+            traceOpen("rc: pane measured", paneWidth.value);
             if (roomId && selected.value !== roomId) {
                 selected.value = roomId;
                 await nextTick();
+                traceOpen("rc: room selected");
             }
             if (roomId) {
                 // Drawn is not shown: a room past the first screen of the rail was selected and marked,

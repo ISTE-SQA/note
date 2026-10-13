@@ -8,3 +8,4 @@ export * from "./navigation.js";
 export * from "./plugin.js";
 export * from "./prose.js";
 export * from "./search.js";
+export * from "./open-trace.js";

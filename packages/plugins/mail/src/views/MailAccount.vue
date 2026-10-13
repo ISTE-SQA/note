@@ -14,7 +14,7 @@ import { draftConfig } from "../lib/draft";
 import { railEntries, type RailEntry } from "../lib/folders";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { startMailDrag } from "../lib/drag";
-import { everyChild } from "@note/plugin-api";
+import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -193,7 +193,9 @@ async function compose(): Promise<void> {
  * it is meant to be showing.
  */
 async function reveal(target: MailTarget): Promise<boolean> {
+    traceOpen("mail: reveal");
     await listed;
+    traceOpen("mail: folders listed");
     if (!folders.value.some((folder) => folder.id === target.folderId)) {
         /**
          * Listed again before giving up, because of mirror-on-demand (ADR 0062).
@@ -205,8 +207,10 @@ async function reveal(target: MailTarget): Promise<boolean> {
          * opened in a tab of its own, and the second one worked.
          */
         await load();
+        traceOpen("mail: folders listed again");
     }
     if (!folders.value.some((folder) => folder.id === target.folderId)) {
+        traceOpen("mail: folder not on the rail", undefined, "failed");
         // A folder nested inside another one is not on the rail, and neither is one this account has
         // not mirrored. Selecting its parent would be showing a different folder's mail and calling
         // it the answer.

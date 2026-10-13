@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Switch } from "@note/ui/switch";
+import OpenTraces from "@/components/settings/OpenTraces.vue";
 import { api } from "@/state/auth";
 import {
     ensureMutesLoaded,
@@ -132,6 +133,8 @@ async function toggle(workflowId: string, enabled: boolean): Promise<void> {
             <h3 class="text-sm font-medium">This phone</h3>
             <p class="text-xs text-muted-foreground">{{ pushLine }}</p>
         </div>
+
+        <OpenTraces />
 
         <h3 class="text-sm font-medium">Workflows</h3>
 

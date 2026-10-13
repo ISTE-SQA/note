@@ -2,6 +2,7 @@ import { connection, type ConnectionState } from "@/lib/connection";
 import { announceNotification, retractNotifications } from "@/lib/desktop-notifications";
 import { desktopServerSocket } from "@/lib/desktop-server";
 import { logger } from "@/lib/logger";
+import { finishOpenTrace, openMark, startOpenTrace } from "@/lib/open-trace";
 import { api, authStatus } from "@/state/auth";
 import type {
     Notification,
@@ -396,16 +397,26 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         return answer;
     }
 
-    async function openNotification(notification: Notification): Promise<void> {
+    async function openNotification(notification: Notification, traced = false): Promise<void> {
         void markRead([notification.id]);
         openedSomething = centreOpen.value && notification.containerId !== null;
         centreOpen.value = false;
         if (notification.containerId === null) {
             return;
         }
+        if (!traced) {
+            startOpenTrace("list", notification.containerId);
+        }
+        openMark("notification", {
+            source: notification.source,
+            kind: notification.kind,
+            containerId: notification.containerId
+        });
         try {
             await options.open?.(notification.containerId);
+            openMark("navigated");
         } catch (error) {
+            finishOpenTrace("failed", String(error));
             // A notification outlives the thing it is about: the container may have been deleted, or
             // the grant that made it readable withdrawn. Either way this is a message, not a crash.
             report("That container is no longer available", error);
@@ -422,18 +433,22 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
      * right there and the row is in it.
      */
     async function activate(id: string): Promise<void> {
+        startOpenTrace("system", "");
         const find = (): Notification | undefined => items.value.find((item) => item.id === id);
         let held = find();
         if (!held && id !== "" && enabled()) {
             // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
             // and the page they are asking about is the first one.
+            openMark("refreshing list");
             await refresh();
+            openMark("list refreshed");
             held = find();
         }
         if (held) {
-            await openNotification(held);
+            await openNotification(held, true);
             return;
         }
+        finishOpenTrace("failed", "not in the list");
         centreOpen.value = true;
         await ensureLoaded();
     }

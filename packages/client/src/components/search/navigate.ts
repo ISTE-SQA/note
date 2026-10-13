@@ -1,4 +1,5 @@
 import { logger } from "@/lib/logger";
+import { openMark } from "@/lib/open-trace";
 import type { Container } from "@note/protocol";
 import { containerInstance, embeddedInstance, whenContainerShown } from "@/state/container-instances";
 import type { ContainerSearchHit, RevealTarget } from "@note/plugin-api";
@@ -215,8 +216,14 @@ export async function openContainer(containerId: string, options: OpenOptions = 
  */
 export async function openWhereShown(containerId: string): Promise<void> {
     await ensureViewGroupsLoaded();
+    openMark("workspaces loaded");
     const container = await findContainer(containerId);
+    openMark("container found", container ? { type: container.type } : "missing");
     const found = container && !container.linkTo ? await tabShowing(container) : undefined;
+    openMark(
+        "tab chosen",
+        found ? { group: found.group.name, open: found.group.open, tab: found.tab.containerId } : "none"
+    );
     if (!container || !found) {
         await openContainer(containerId);
         return;
@@ -227,10 +234,12 @@ export async function openWhereShown(containerId: string): Promise<void> {
     }
     if (group.id !== activeGroup.value?.id) {
         await activateViewGroup(group.id);
+        openMark("workspace switched");
     }
     focusPane(pane.id);
     activateTab(pane.id, tab.id);
     select(container.id);
+    openMark("tab active");
     const application = tab.containerId;
     if (application === null || application === container.id) {
         return;
@@ -240,9 +249,11 @@ export async function openWhereShown(containerId: string): Promise<void> {
     // mounts first, which after a workspace switch is this tab's.
     const key = tabViewKey(tab.id);
     if (containerInstance(key)) {
+        openMark("application already mounted");
         await revealIn(key, target);
     } else {
         whenContainerShown(application, (instance) => {
+            openMark("application mounted");
             void revealIn(instance.viewKey, target);
         });
     }
@@ -252,6 +263,7 @@ type Showing = { group: ViewGroup; pane: LayoutNode; tab: LayoutTab; path: NonNu
 
 async function tabShowing(container: Container): Promise<Showing | undefined> {
     const ancestry = anythingCapturesOpen.value && container.type !== fileType ? await loadAncestors(container.id) : [];
+    openMark("ancestors loaded", ancestry.length);
     const path = ancestry.map((entry) => ({ id: entry.id, title: entry.title, type: entry.type }));
     const applications = new Set(ancestry.filter((entry) => capturesOpen(entry.type)).map((entry) => entry.id));
     const active = activeGroup.value;
@@ -325,15 +337,21 @@ export async function revealIn(viewKey: string, target: RevealTarget): Promise<v
     const instance = containerInstance(viewKey);
     if (instance?.impl.reveal) {
         try {
+            openMark("reveal asked", instance.type);
             if ((await instance.impl.reveal(instance.ctx, target)) !== false) {
+                // A mark and not the end: a chat answers once the message is drawn, a mail account the
+                // moment it has said which folder and row to show — the plugin says when it is shown.
+                openMark("reveal returned");
                 await revealInsideEmbed(viewKey, target);
                 return;
             }
+            openMark("reveal declined");
         } catch (error) {
             // A plugin that throws here has still been asked, and the container is still openable.
             logger.warn("a container type failed to reveal a target", instance.type, error);
         }
     }
+    openMark("opening on its own");
     await openContainer(target.containerId, { exact: true });
 }
 

@@ -1,0 +1,218 @@
+import { logger } from "@/lib/logger";
+import { OPEN_TRACE_EVENT } from "@note/plugin-api";
+
+/**
+ * A timeline of each **open from a notification**, kept so that a slow one can be read afterwards
+ * (2026-10-13).
+ *
+ * Reported: "on mobile, when clicking on notifications, both RC and mail sometimes take extensively
+ * long to load". Reading the path found many candidates and no one culprit that could be proved on a
+ * development machine — the network after the phone wakes, the lookups made before anything is shown,
+ * a workspace mounted cold, a room or folder listed, a message searched for — and the answer depends
+ * on which of them a particular tap ran into. So each tap writes down what it waited for.
+ *
+ * A trace starts when a notification is opened ({@link startOpenTrace}), collects **marks** — from
+ * the shell ({@link openMark}) and from plugins (`traceOpen` in `@note/plugin-api`, an event on
+ * `window`) — and every request the page made meanwhile, and ends when a plugin says the target is on
+ * screen, when nothing has happened for {@link QUIET_MS}, or after {@link LIMIT_MS}. The last
+ * {@link KEPT} are kept in local storage, so they survive the app being closed, and Settings →
+ * Notifications copies them out. Each finished trace is also logged as one `[note:open]` line.
+ *
+ * Nothing in here may throw into the open it is measuring: every step is wrapped.
+ */
+
+export interface OpenTraceMark {
+    name: string;
+    /** Milliseconds since the trace started. */
+    ms: number;
+    detail?: unknown;
+}
+
+export interface OpenTraceRequest {
+    path: string;
+    /** When it started, in milliseconds since the trace started. */
+    at: number;
+    ms: number;
+    /** Until the first byte of the answer, where the browser could tell. */
+    waitMs?: number;
+}
+
+export interface OpenTrace {
+    /** "list" for a row in the notification centre, "system" for the operating system's notification. */
+    via: string;
+    containerId: string;
+    startedAt: string;
+    /** How long the page had been running: a few seconds means the tap launched the app. */
+    pageAgeMs: number;
+    hidden: boolean;
+    online: boolean;
+    marks: OpenTraceMark[];
+    requests: OpenTraceRequest[];
+    outcome?: "shown" | "failed" | "quiet" | "limit" | "superseded";
+    totalMs?: number;
+}
+
+const STORAGE_KEY = "note:open-traces";
+const KEPT = 25;
+/** With no new mark for this long, the open is taken to be over: the last mark is where it ended. */
+const QUIET_MS = 15_000;
+const LIMIT_MS = 90_000;
+/** The slowest requests kept per trace — the long tail of fast ones says nothing. */
+const REQUESTS_KEPT = 25;
+
+interface Active {
+    trace: OpenTrace;
+    started: number;
+    quiet: ReturnType<typeof setTimeout> | undefined;
+    limit: ReturnType<typeof setTimeout>;
+    observer: PerformanceObserver | undefined;
+    requests: OpenTraceRequest[];
+}
+
+let active: Active | undefined;
+
+/** Starts tracing an open, ending any still running (which is said to have been superseded). */
+export function startOpenTrace(via: string, containerId: string): void {
+    try {
+        if (active) {
+            finishOpenTrace("superseded");
+        }
+        const started = performance.now();
+        const trace: OpenTrace = {
+            via,
+            containerId,
+            startedAt: new Date().toISOString(),
+            pageAgeMs: Math.round(started),
+            hidden: document.visibilityState === "hidden",
+            online: navigator.onLine,
+            marks: [],
+            requests: []
+        };
+        const requests: OpenTraceRequest[] = [];
+        let observer: PerformanceObserver | undefined;
+        try {
+            observer = new PerformanceObserver((list) => {
+                for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+                    requests.push({
+                        path: pathOf(entry.name),
+                        at: Math.round(entry.startTime - started),
+                        ms: Math.round(entry.duration),
+                        ...(entry.responseStart > 0 && { waitMs: Math.round(entry.responseStart - entry.startTime) })
+                    });
+                }
+            });
+            observer.observe({ type: "resource" });
+        } catch {
+            observer = undefined;
+        }
+        active = {
+            trace,
+            started,
+            quiet: undefined,
+            limit: setTimeout(() => finishOpenTrace("limit"), LIMIT_MS),
+            observer,
+            requests
+        };
+        openMark("start");
+    } catch (error) {
+        logger.warn("could not start tracing an open", error);
+    }
+}
+
+/** A step of the open being traced, if one is. */
+export function openMark(name: string, detail?: unknown): void {
+    const current = active;
+    if (!current) {
+        return;
+    }
+    current.trace.marks.push({
+        name,
+        ms: Math.round(performance.now() - current.started),
+        ...(detail !== undefined && { detail })
+    });
+    clearTimeout(current.quiet);
+    current.quiet = setTimeout(() => finishOpenTrace("quiet"), QUIET_MS);
+}
+
+/** Ends the open being traced, if one is, and keeps it. */
+export function finishOpenTrace(outcome: NonNullable<OpenTrace["outcome"]>, detail?: unknown): void {
+    const current = active;
+    if (!current) {
+        return;
+    }
+    if (outcome === "shown" || outcome === "failed") {
+        openMark(outcome, detail);
+    }
+    active = undefined;
+    clearTimeout(current.quiet);
+    clearTimeout(current.limit);
+    try {
+        // What has finished but not yet been delivered to the observer's callback.
+        current.observer?.takeRecords?.();
+        current.observer?.disconnect();
+    } catch {
+        // Nothing to be done about an observer that will not let go.
+    }
+    const trace = current.trace;
+    const last = trace.marks.at(-1)?.ms ?? 0;
+    trace.outcome = outcome;
+    // Up to the last mark: a quiet or limited trace ended when it last made progress, not when the
+    // timer gave up on it.
+    trace.totalMs = last;
+    trace.requests = [...current.requests]
+        .filter((request) => request.at <= last + 1000)
+        .sort((left, right) => right.ms - left.ms)
+        .slice(0, REQUESTS_KEPT);
+    try {
+        logger.report(`[note:open] ${JSON.stringify(trace)}`);
+    } catch {
+        // A logger that cannot say it is no reason to lose the trace.
+    }
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([trace, ...openTraces()].slice(0, KEPT)));
+    } catch {
+        // Private mode or a full store: the trace is still in the log line above.
+    }
+}
+
+/** The traces kept, newest first. */
+export function openTraces(): OpenTrace[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? (parsed as OpenTrace[]) : [];
+    } catch {
+        return [];
+    }
+}
+
+export function clearOpenTraces(): void {
+    try {
+        localStorage.removeItem(STORAGE_KEY);
+    } catch {
+        // Nothing kept, then.
+    }
+}
+
+/** Plugins' marks (`traceOpen` in `@note/plugin-api`). Installed once, at module load. */
+if (typeof window !== "undefined") {
+    window.addEventListener(OPEN_TRACE_EVENT, (event) => {
+        const detail = (event as CustomEvent<{ name?: unknown; detail?: unknown; finish?: unknown }>).detail;
+        if (!detail || typeof detail.name !== "string") {
+            return;
+        }
+        openMark(detail.name, detail.detail);
+        if (detail.finish === "shown" || detail.finish === "failed") {
+            finishOpenTrace(detail.finish);
+        }
+    });
+}
+
+/** A path and not a URL: query strings can carry tokens. */
+function pathOf(name: string): string {
+    try {
+        return new URL(name).pathname;
+    } catch {
+        return name;
+    }
+}

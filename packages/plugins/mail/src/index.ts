@@ -7,6 +7,7 @@ import MailThread from "./views/MailThread.vue";
 import { draftConfig, readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
 import { roleOf } from "./lib/folders";
+import { parseMailto } from "./lib/mailto";
 import { searchContacts, sendInvitation } from "./lib/contacts";
 import { findInMail, isPlaceInMail, markMail, showInMail } from "./lib/finder";
 import { messageOf, navigatorFor, showInThread, targetOf } from "./lib/navigators";
@@ -84,6 +85,35 @@ function findsInItself(ctx: ContainerContext): SearchScope[] {
     return [{ containerId: ctx.containerId, label: ctx.container.value.title, answeredHere: true }];
 }
 
+/** A new, unsent message in this account's drafts folder, addressed as given. Answers its id. */
+async function newDraft(
+    ctx: ContainerContext,
+    fields: { to: string[]; cc: string[]; subject: string }
+): Promise<string> {
+    const children = await everyChild(ctx.containers, ctx.containerId);
+    const drafts = children.find((child) => child.type === "mail-folder" && roleOf(child) === "drafts");
+    if (!drafts) {
+        throw new Error("This account has no drafts folder to put a new message in.");
+    }
+    const draft = await ctx.containers.create({
+        type: "mail-draft",
+        parentId: drafts.id,
+        title: fields.subject || "New message",
+        config: draftConfig({
+            mode: "new",
+            to: fields.to,
+            cc: fields.cc,
+            subject: fields.subject,
+            inReplyTo: "",
+            references: [],
+            answering: null,
+            attachmentIds: [],
+            quoteOnSend: false
+        })
+    });
+    return draft.id;
+}
+
 const account: ContainerTypeImpl = {
     type: "mail-account",
     render(): Component {
@@ -96,32 +126,31 @@ const account: ContainerTypeImpl = {
      * exports as an attachment. Nobody is addressed and nothing is sent; the draft opens for that.
      */
     async acceptShare(content, ctx) {
-        const children = await everyChild(ctx.containers, ctx.containerId);
-        const drafts = children.find((child) => child.type === "mail-folder" && roleOf(child) === "drafts");
-        if (!drafts) {
-            throw new Error("This account has no drafts folder to put a new message in.");
-        }
         const subject = content.subject?.trim() ?? "";
-        const draft = await ctx.containers.create({
-            type: "mail-draft",
-            parentId: drafts.id,
-            title: subject || "New message",
-            config: draftConfig({
-                mode: "new",
-                to: [],
-                cc: [],
-                subject,
-                inReplyTo: "",
-                references: [],
-                answering: null,
-                attachmentIds: [],
-                quoteOnSend: false
-            })
-        });
+        const draft = await newDraft(ctx, { to: [], cc: [], subject });
         // The subject is the subject here, so it is not also the body's first line.
         const text = subject && content.text.startsWith(subject) ? content.text.slice(subject.length) : content.text;
-        await writeShared(ctx, draft.id, { ...content, text });
-        return { open: draft.id };
+        await writeShared(ctx, draft, { ...content, text });
+        return { open: draft };
+    },
+    /**
+     * A `mailto:` link anywhere in Note starts a new message from this account — addressed, with the
+     * subject and body the link carries — and opens it. Nothing is sent. With more than one account,
+     * the shell asks the most recently changed first.
+     */
+    links: {
+        claims: () => ["mailto:"],
+        async open(url, ctx) {
+            const fields = parseMailto(url);
+            if (!fields) {
+                return undefined;
+            }
+            const draft = await newDraft(ctx, fields);
+            if (fields.body.trim()) {
+                await writeShared(ctx, draft, { text: fields.body, files: [] });
+            }
+            return draft;
+        }
     },
     /**
      * The folder list, each marked with what the server declares it is for.

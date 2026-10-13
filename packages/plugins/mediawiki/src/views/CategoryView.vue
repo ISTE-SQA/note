@@ -214,7 +214,13 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                          saying them twice on one screen made neither of them mean anything. -->
                     <span v-if="info.editedAt">Described on the wiki {{ editedLabel(info.editedAt) }}</span>
                     <!-- The one link that deliberately leaves: the category is written on the wiki. -->
-                    <a v-if="externalUrl" :href="externalUrl" target="_blank" rel="noreferrer noopener">
+                    <a
+                        v-if="externalUrl"
+                        :href="externalUrl"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        data-note-external
+                    >
                         Open on the wiki
                     </a>
                 </p>

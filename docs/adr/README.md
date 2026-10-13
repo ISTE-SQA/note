@@ -89,18 +89,19 @@ Nothing outstanding.
 
 ### The shell
 
-| #                                                                              | Decision                                                                                                                 |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| [0008](0008-a-workspace-layout-is-one-document-saved-on-purpose.md)            | A workspace's layout is one flat document, saved on purpose and drawn by the shell; what a view is doing lives beside it |
-| [0016](0016-a-container-reserves-the-box-it-drew-and-chrome-climbs.md)         | A container reserves the box it drew, and the shell's floating chrome climbs over it                                     |
-| [0018](0018-one-tooltip-opened-only-when-asked-for.md)                         | One tooltip for the whole product, `data-tip`, and it opens only when the user asked                                     |
-| [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md)   | Opening is a gesture: a click inside a view is a glance, and an application captures what is beneath it                  |
-| [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)             | `Ctrl+F` asks the open container a list of questions, and the shell draws the answer                                     |
-| [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md) | A search matches the word being typed, forgives a misspelt name, and ranks the name first                                |
-| [0194](0194-downloads-beside-the-window-controls.md)                           | Downloads, beside the window controls                                                                                    |
-| [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md)                   | A phone reads the layout without dividing it, and its back undoes the newest thing                                       |
-| [0222](0222-the-phones-keyboard-has-the-editors-tools-on-top.md)               | The phone's keyboard has the editor's tools on top, drawn by the shell and run by the editor                             |
-| [0228](0228-the-levels-you-are-inside-are-pinned-at-the-top-of-the-sidebar.md) | The levels you are inside are pinned at the top of the sidebar, and a click on one takes you to it                       |
+| #                                                                              | Decision                                                                                                                         |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| [0008](0008-a-workspace-layout-is-one-document-saved-on-purpose.md)            | A workspace's layout is one flat document, saved on purpose and drawn by the shell; what a view is doing lives beside it         |
+| [0016](0016-a-container-reserves-the-box-it-drew-and-chrome-climbs.md)         | A container reserves the box it drew, and the shell's floating chrome climbs over it                                             |
+| [0018](0018-one-tooltip-opened-only-when-asked-for.md)                         | One tooltip for the whole product, `data-tip`, and it opens only when the user asked                                             |
+| [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md)   | Opening is a gesture: a click inside a view is a glance, and an application captures what is beneath it                          |
+| [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)             | `Ctrl+F` asks the open container a list of questions, and the shell draws the answer                                             |
+| [0066](0066-a-search-matches-the-word-being-typed-and-ranks-the-name-first.md) | A search matches the word being typed, forgives a misspelt name, and ranks the name first                                        |
+| [0194](0194-downloads-beside-the-window-controls.md)                           | Downloads, beside the window controls                                                                                            |
+| [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md)                   | A phone reads the layout without dividing it, and its back undoes the newest thing                                               |
+| [0222](0222-the-phones-keyboard-has-the-editors-tools-on-top.md)               | The phone's keyboard has the editor's tools on top, drawn by the shell and run by the editor                                     |
+| [0228](0228-the-levels-you-are-inside-are-pinned-at-the-top-of-the-sidebar.md) | The levels you are inside are pinned at the top of the sidebar, and a click on one takes you to it                               |
+| [0229](0229-a-link-to-something-note-holds-opens-in-note.md)                   | A link to something Note holds — a mirrored wiki's page, a `mailto:` — opens in Note, decided by the type that knows the address |
 
 ### Plugins
 

@@ -13,6 +13,7 @@ import { TooltipProvider } from "@note/ui/tooltip";
 import { installShellBindings } from "@/lib/shell-bindings";
 import { installTips } from "@/state/tooltip";
 import { watchForImagePreviews } from "@/state/lightbox";
+import { installLinkHandling } from "@/state/links";
 import { theme } from "@/lib/theme";
 import { onBeforeUnmount, onMounted } from "vue";
 
@@ -28,6 +29,7 @@ let disposeBindings: (() => void) | undefined;
  * nothing on screen owns it, and it has to outlive whichever view is.
  */
 let disposeTips: (() => void) | undefined;
+let disposeLinks: (() => void) | undefined;
 onMounted(() => {
     disposeBindings = installShellBindings();
     disposeTips = installTips();
@@ -35,10 +37,13 @@ onMounted(() => {
     // viewer by dispatching a composed event, and this is what hears it — through shadow roots, for
     // every plugin at once. See `state/lightbox.ts`.
     watchForImagePreviews();
+    // And links: a wiki's address or a `mailto:` opens inside Note, from wherever it was drawn.
+    disposeLinks = installLinkHandling();
 });
 onBeforeUnmount(() => {
     disposeBindings?.();
     disposeTips?.();
+    disposeLinks?.();
 });
 </script>
 

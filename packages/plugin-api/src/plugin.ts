@@ -191,6 +191,29 @@ export interface ShareResult {
     open?: string;
 }
 
+/**
+ * Links a type opens **inside Note** rather than handing to the browser — a wiki's article URLs open
+ * the mirrored page, a `mailto:` starts a new message (2026-10-13).
+ *
+ * Two halves, because the shell must decide on the click itself whether to keep a link: a click
+ * handler that awaited a lookup before calling `preventDefault` would be too late to stop the
+ * navigation. So `claims` is a pure reading of a container's row, which the shell asks of every
+ * instance of the type ahead of time, and `open` is the slow half it calls once it has kept the click.
+ */
+export interface LinkHandler {
+    /**
+     * The prefixes of the links an instance answers for, from its row alone: an origin with its slash
+     * (`https://wiki.example.org/`) or a scheme (`mailto:`). Empty when it answers for none.
+     */
+    claims(container: Container): string[];
+    /**
+     * Opens `url` from this instance, called headless with a context on it: the container to show, or
+     * nothing when this one cannot after all (a page the wiki does not have, an address that is not
+     * an article) — the shell then tries the next claimant and finally the browser.
+     */
+    open(url: string, ctx: ContainerContext): Promise<string | undefined>;
+}
+
 export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNavigation {
     type: string;
     /**
@@ -318,6 +341,8 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * write.
      */
     importFile?(file: File, ctx: ContainerContext): Promise<void>;
+    /** Links this type opens inside Note; see {@link LinkHandler}. */
+    links?: LinkHandler;
     /**
      * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
      * account must not block on fetching every folder. Omitted when SQL children are the whole story,

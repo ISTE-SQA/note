@@ -242,7 +242,13 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     <span v-if="info.editedAt">Edited on the wiki {{ editedLabel(info.editedAt) }}</span>
                     <span v-if="info.revisionId" class="tabular-nums">revision {{ info.revisionId }}</span>
                     <!-- The one link that deliberately leaves: the wiki is where this page is written. -->
-                    <a v-if="externalUrl" :href="externalUrl" target="_blank" rel="noreferrer noopener">
+                    <a
+                        v-if="externalUrl"
+                        :href="externalUrl"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        data-note-external
+                    >
                         Open on the wiki
                     </a>
                 </p>

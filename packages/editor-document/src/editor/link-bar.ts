@@ -171,7 +171,17 @@ function followLink(event: MouseEvent, view: EditorView): boolean {
         return false;
     }
     event.preventDefault();
-    view.dom.ownerDocument.defaultView?.open(link.href, "_blank", "noopener,noreferrer");
+    // Through an anchor rather than `window.open`, so the shell's link handling sees it like any
+    // other link — a wiki's address opens the page in Note, a `mailto:` a new message — and a link
+    // nothing claims goes where an anchor's click goes, as before.
+    const opener = view.dom.ownerDocument.createElement("a");
+    opener.href = link.href;
+    opener.target = "_blank";
+    opener.rel = "noopener noreferrer";
+    opener.hidden = true;
+    view.dom.appendChild(opener);
+    opener.click();
+    opener.remove();
     return true;
 }
 

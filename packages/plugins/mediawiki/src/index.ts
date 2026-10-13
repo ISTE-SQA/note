@@ -3,7 +3,8 @@ import PageView from "./views/PageView.vue";
 import SiteView from "./views/SiteView.vue";
 import { findInPage, isPlaceInPage, markPage, showInPage } from "./lib/finder";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
-import { readCategory, readPage } from "./lib/config";
+import { normaliseTitle, readCategory, readPage } from "./lib/config";
+import { wikiPrefix, wikiTarget } from "./lib/links";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";
@@ -29,6 +30,47 @@ async function markdownOf(ctx: ContainerContext, containerId: string): Promise<s
 
 const site: ContainerTypeImpl = {
     type: "mediawiki-site",
+    /**
+     * A link to this wiki, wherever it was drawn — a document, a chat message, a mail — opens the page
+     * here, mirrored on the way if it was not yet (ADR 0062's mirror-on-demand). A link that names no
+     * article, or one the wiki does not have, goes to the browser as before.
+     */
+    links: {
+        claims(container) {
+            const url = container.config?.url;
+            const prefix = typeof url === "string" ? wikiPrefix(url) : undefined;
+            return prefix ? [prefix] : [];
+        },
+        async open(url, ctx) {
+            const base = ctx.container.value.config?.url;
+            const target = typeof base === "string" ? wikiTarget(base, url) : undefined;
+            if (!target) {
+                return undefined;
+            }
+            if ("mainPage" in target) {
+                return ctx.containerId;
+            }
+            // A page already mirrored opens as it is — also for somebody who may only read this wiki,
+            // who cannot mirror anything.
+            const wanted = normaliseTitle(target.title);
+            const page = await ctx.containers
+                .children(ctx.containerId, { query: target.title, type: "mediawiki-page", limit: 50 })
+                .then((found) =>
+                    found.items.find((child) => normaliseTitle(readPage(child).wikiTitle || child.title) === wanted)
+                )
+                .catch(() => undefined);
+            if (page) {
+                return page.id;
+            }
+            try {
+                // By title: the id is only used to find a row that is already here, and 0 finds none,
+                // so the page is fetched by its name — redirects followed — and filed or found.
+                return await ctx.containers.mirror(ctx.containerId, { pageId: 0, title: target.title });
+            } catch {
+                return undefined;
+            }
+        }
+    },
     /** The wiki's main page, the way the wiki opens (`SiteView`). The pages are the row's children. */
     render(): Component {
         return SiteView;

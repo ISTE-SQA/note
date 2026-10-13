@@ -66,6 +66,7 @@ import type {
     ContainerTypeImpl,
     DocumentHandle,
     ExportApi,
+    LinkHandler,
     NotePlugin,
     PluginContext,
     PluginLogger,
@@ -2097,6 +2098,28 @@ export async function placeShare(containerId: string, content: SharedContent): P
     const { ctx, dispose } = await openContainerContext({ pluginId: entry.pluginId, containerId });
     try {
         return (await entry.impl.acceptShare(content, ctx)) ?? { open: containerId };
+    } finally {
+        dispose();
+    }
+}
+
+/** The loaded types that open links inside Note, with their handlers ({@link LinkHandler}). */
+export function linkHandlingTypes(): { type: string; handler: LinkHandler }[] {
+    return [...byContainerType.values()].flatMap((entry) =>
+        entry.impl.links ? [{ type: entry.type, handler: entry.impl.links }] : []
+    );
+}
+
+/** Opens `url` from a container, through its type's link handler, on a context nothing mounts. */
+export async function openLinkIn(containerId: string, url: string): Promise<string | undefined> {
+    const container = await ensureContainer(containerId);
+    const entry = containerTypeFor(container.type);
+    if (!entry?.impl.links) {
+        return undefined;
+    }
+    const { ctx, dispose } = await openContainerContext({ pluginId: entry.pluginId, containerId });
+    try {
+        return await entry.impl.links.open(url, ctx);
     } finally {
         dispose();
     }

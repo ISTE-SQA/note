@@ -105,9 +105,14 @@ export const manifest = {
              * none of them, for the reason the message trigger backfills silently: the first sync of
              * a room a year old would otherwise run somebody's workflow a thousand times.
              *
-             * There is no loop to worry about here, and it is worth saying why: this plugin cannot
-             * react. ADR 0042 lists `send` as the one deferrable action and calls a reaction a push,
-             * so nothing a workflow does can produce the event that started it.
+             * It fires for the account's **own** reactions too — unlike `rocketchat.message`, which
+             * holds back what you said yourself. The trigger only ever reaches the server owner's
+             * workflows, and the reaction that starts one is almost always the owner's own 📌.
+             *
+             * There is no loop to worry about here, and it is worth saying why: neither a workflow
+             * nor the agent can react. A reaction is a push, 🔴 in every mode
+             * (`docs/agent/operations.md`), so nothing a workflow does can produce the event that
+             * started it.
              */
             id: "rocketchat.reaction",
             name: "Reaction received",

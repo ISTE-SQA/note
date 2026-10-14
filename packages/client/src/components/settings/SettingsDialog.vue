@@ -98,6 +98,18 @@ function show(key: SettingsSection): void {
  * request to see that one.
  */
 const listing = ref(true);
+
+/**
+ * Escape — and the Android back button, which the shell turns into one (`state/back.ts`) — takes a
+ * phone from a section back to the list, as every phone's settings do. It closed the whole dialog,
+ * so a person who had opened Notifications to change one switch was thrown out of Settings with it.
+ */
+function backToList(event: KeyboardEvent): void {
+    if (compact.value && !listing.value) {
+        event.preventDefault();
+        listing.value = true;
+    }
+}
 watch(settingsOpen, (open) => {
     if (open) {
         listing.value = settingsSection.value === "general";
@@ -124,6 +136,7 @@ watch(settingsOpen, (open) => {
                 )
             "
             data-slot="settings-dialog"
+            @escape-key-down="backToList"
         >
             <DialogHeader v-if="!compact" class="border-b px-5 py-3">
                 <DialogTitle>Settings</DialogTitle>

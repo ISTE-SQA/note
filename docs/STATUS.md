@@ -250,6 +250,41 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-14 — cluster6 on `v1.0.38`. No app release, and the shell says so itself.**
+
+- **The deploy is ordinary.** Twelve images by digest, five `*-v1-0-38` jobs Complete, thirteen
+  Deployments rolled out, every pod 1/1 at 0 restarts, health `ok` (4 connections), `plugins-sync`
+  "all 13 installed plugins are in step with their origins", and **zero** `level: 50` lines in the
+  server or in any of the eight services. `v1.0.37` was never deployed — built, superseded, skipped.
+- **No installer and no APK, decided from the bridge rather than the file list.** Nothing under
+  `packages/desktop` or `packages/android` changed since 1.0.30 / 1.0.11 — the only commit touching
+  those paths in the range is the libsqlite pin bump the published APK already contains — and the
+  diff over `packages/client` and `packages/plugins` adds **no** `window.note` call at all. The
+  deployed shell's own `native-contract.json` says `contract: 3` against the apps' 5, so the twelve
+  client/server/rocketchat/mail commits reach every installed app on its next launch (ADR 0002).
+- **The images were verified before the apply without touching the cluster**, by pulling them: the
+  client's `native-contract.json` and main chunk read out of the image (`contract: 3`, build
+  `0001a0ef078abcf4`, `index-sbFW2UCo.js`) are byte-identical to what the live instance now serves,
+  and the server image resolves all seven critical modules and carries thirteen migrations with
+  `0012_blob_alias` newest. Worth keeping as the habit: the one question a release can answer on its
+  own — would this shell strand installed apps — needs a `docker pull` and nothing else.
+- **No schema change in this range**, so `Migrations applied.` meant nothing ran. The ledger was not
+  read back this time: the `psql` exec was refused by the permission classifier. That is only
+  tolerable because there is no new migration to miss — with one, the read-back is the whole check,
+  since the migrator records a hash and never compares one.
+- **The deploy was blocked on a sign-in only the user can do.** Both OIDC tokens in
+  `~/.kube/cache/oidc-login/` had expired on 2026-10-11 (id_token 17:07, refresh 17:32), so
+  `kubectl-oidc_login` fell back to the browser flow and timed out — and Terraform's Kubernetes
+  provider uses the same exec credential, so plan and apply were blocked with it, not just `kubectl`.
+  The signal is a three-minute hang rather than an error, and `--request-timeout` does not shorten
+  it, because the wait is in the credential plugin and not in the API call.
+- **`v1.0.36`'s images have been swept.** The registry keeps two tags per image, so the rollback
+  target is `v1.0.37` and there is nothing behind it. The live digest matching neither new tag is how
+  the running release was identified, the tag that built it having stopped resolving.
+- **Unchanged and still wrong:** `package-lock.json` records `packages/desktop` at **1.0.27**, three
+  releases behind. `npm ci` tolerates it, and fixing it needs npm on the workstation, which is
+  forbidden.
+
 **2026-10-11 — cluster6 on `v1.0.36`, desktop 1.0.30 and Android 1.0.11. The APK build broke on a swept Termux pin, which is the one failure in this that nothing in the release caused.**
 
 - Deploy clean: twelve images by digest, the five `*-v1-0-36` jobs Complete, every Deployment rolled

@@ -1965,6 +1965,8 @@ describe("fetching a whole room", () => {
             ["rocketchat.reaction", "chris", false],
             ["rocketchat.message", "ben", false]
         ]);
+        // The shortcode for a filter to match, the character for a notification to show.
+        expect(platform.triggers[0]!.payload).toMatchObject({ emoji: ":+1:", char: "👍", text: "Morning" });
     });
 
     it("neither stores nor announces an old message a rename touched, nor announces an edited one", async () => {
@@ -2044,6 +2046,7 @@ describe("fetching a whole room", () => {
                 from: "ben",
                 fromName: "Ben Falk",
                 text: "Just us two",
+                markdown: "Just us two",
                 direct: true,
                 sentAt: "2026-08-01T10:05:00.000Z"
             }

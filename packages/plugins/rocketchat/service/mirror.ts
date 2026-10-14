@@ -1,9 +1,12 @@
 import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { BlobSafety, Container } from "@note/protocol";
+import { findEmbeds } from "@note/editor-model";
 import type { RoomHints } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
+import { emojiFor } from "../src/lib/emoji.js";
+import { readableText } from "../src/lib/preview.js";
 import { embedQuotes, quoteBlock, quotedIds } from "../src/lib/quote.js";
 import {
     groupOf,
@@ -2161,8 +2164,12 @@ export class ChatMirror {
                 payload: {
                     channel: channel.name,
                     emoji: reaction.emoji,
+                    // The character, for a notification to show. `emoji` stays the shortcode, because
+                    // that is what a trigger's filter has always been told to match ("such as
+                    // :pushpin:"). A server's own uploaded emoji has no character, and is its name.
+                    char: emojiFor(reaction.emoji)?.char ?? reaction.emoji.replace(/^:|:$/g, ""),
                     from: reaction.username,
-                    text: message.markdown,
+                    ...(await this.readOut(container, message)),
                     author: message.username ?? "",
                     authorName: message.authorName ?? "",
                     direct: channel.kind === "d",
@@ -2363,7 +2370,7 @@ export class ChatMirror {
                     // Both names, because they are different strings and a graph cannot derive
                     // either from the other — see the manifest's `fromName`.
                     fromName: message.authorName ?? "",
-                    text: message.markdown,
+                    ...(await this.readOut(container, message)),
                     direct: channel.kind === "d",
                     sentAt: message.at
                 },
@@ -2372,6 +2379,31 @@ export class ChatMirror {
         } catch (error) {
             this.deps.logger.warn("could not report a new message to the platform", error);
         }
+    }
+
+    /**
+     * What a message says, twice over, for a trigger: `text` to be read — a notification shows it as it
+     * is — and `markdown` to be written somewhere that renders it.
+     *
+     * Both from what this mirror holds rather than from RocketChat's `msg`: a message sent from Note
+     * carries what was written (`written`, embeds and all), where RocketChat holds a translation with
+     * every embed turned into a picture. `text` names the embeds by their titles (`readableText`), and
+     * a message that is only a file says which.
+     */
+    private async readOut(container: Container, message: ChatMessage): Promise<{ text: string; markdown: string }> {
+        const markdown = textAt(container, "written") ?? fromRocketChat(message.markdown);
+        const titles = new Map<string, string>();
+        // A handful at most, and one that cannot be read is simply not named.
+        for (const embed of findEmbeds(markdown).slice(0, 8)) {
+            const id = embed.ref.containerId;
+            if (!titles.has(id)) {
+                const found = await this.deps.client.getContainer(id).catch(() => undefined);
+                titles.set(id, found && !found.deletedAt ? found.title : "");
+            }
+        }
+        const read = readableText(markdown, (id) => titles.get(id));
+        const text = read || (message.file ? `sent ${message.file.name}` : "");
+        return { text, markdown };
     }
 
     /**

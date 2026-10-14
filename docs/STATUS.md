@@ -2,6 +2,25 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-14 — a chat reply drawn under a later message; emoji and markup in chat notifications.**
+
+- **The misordered reply was a stuck sent draft**, not the tree. Found with
+  `/home/devbox/workspace/rc-order-probe.js` (console, read-only, writes only the last five rows'
+  ids, dates and positions). RocketChat had the message at once; the mirror, behind the 10/min
+  limiter, filed it 14 s after `adoptLater` gave up, and nothing tried again — so the draft sat under
+  every later message, hiding the message it named. Now the hand-over is serialised and re-entrant,
+  keeps `sending.sent` on the draft, retries ~8 min, and a window that sees the message in the room
+  with the draft still waiting finishes it (`handOverStalled`, 20 s grace). That also repairs drafts
+  already stuck, on the next open of the room. Plugin bundle and service: a server release.
+- **`rocketchat.message` / `rocketchat.reaction` `text` is now readable text, not RocketChat's
+  `msg`**: `:emoji:` as the character, emphasis as its words, quotes left out, embeds as `[title]`, a
+  file-only message as `sent <name>`, lines kept (`readableText`, beside `previewText`). The markup
+  moved to a new `markdown` field (Note's dialect; what was written, for a message sent from Note).
+  A reaction gained `char` (👍); `emoji` stays the shortcode because filters match it. A workflow
+  that copied `text` into a document should read `markdown` now.
+- **A Notify step's title and body are cut between graphemes** (`clip` in `runner.ts`), not through
+  an emoji.
+
 **2026-10-10 — "videos are not properly embedded in documents".**
 
 - **Reproduced first, in Chromium on the dev stack** (`.measure/video-inline/`): a pasted, safe H.264

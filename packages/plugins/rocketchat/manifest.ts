@@ -73,7 +73,16 @@ export const manifest = {
                      * `coalesce(fromName, from)`.
                      */
                     fromName: { type: "string", description: "Who sent it, as their display name." },
-                    text: { type: "string", description: "What it says." },
+                    /**
+                     * Read out rather than marked up, because a notification shows it as it is: an
+                     * `:emoji:` is the character, emphasis is its words, a quote is left out, an embed
+                     * is its title in brackets (`readableText`). Lines are kept.
+                     */
+                    text: { type: "string", description: "What it says, as plain text to read — for a notification." },
+                    markdown: {
+                        type: "string",
+                        description: "What it says, as markdown — for writing it into a document."
+                    },
                     /**
                      * Whether this is a one-to-one conversation (ADR 0057).
                      *
@@ -123,9 +132,14 @@ export const manifest = {
                 properties: {
                     container: { type: "string", description: "The message that was reacted to." },
                     channel: { type: "string", description: "The room's name." },
-                    emoji: { type: "string", description: "The reaction, as :shortcode:." },
+                    emoji: { type: "string", description: "The reaction, as :shortcode: — what a filter matches." },
+                    char: { type: "string", description: "The reaction as the emoji itself, such as 👍 — to show." },
                     from: { type: "string", description: "Who reacted, as their handle." },
-                    text: { type: "string", description: "What the message says." },
+                    text: {
+                        type: "string",
+                        description: "What the message says, as plain text to read — for a notification."
+                    },
+                    markdown: { type: "string", description: "What the message says, as markdown." },
                     author: { type: "string", description: "Who wrote the message, as their handle." },
                     /**
                      * The message's author as they are written on their profile. There is no such

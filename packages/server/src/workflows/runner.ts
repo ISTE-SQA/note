@@ -1128,15 +1128,15 @@ export class WorkflowRunner {
             userId: run.userId,
             workflowId: run.workflowId,
             kind: "workflow.notify",
-            title: title.slice(0, 200),
-            ...(body && { body: body.slice(0, 2000) }),
+            title: clip(title, 200),
+            ...(body && { body: clip(body, 2000) }),
             ...(icon && { icon }),
             ...(color && { color }),
             // Only with something to open: a notification about nothing has nothing to be read by.
             readWhenOpened: containerId !== null && node.node.config.readWhenOpened === true,
             containerId
         });
-        return { state: "done", summary: title.slice(0, 120), outputs: {}, risk: "write" };
+        return { state: "done", summary: clip(title, 120), outputs: {}, risk: "write" };
     }
 
     // --- parking and finishing -------------------------------------------------------------------
@@ -1356,4 +1356,25 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
         }
     }
     return undefined;
+}
+
+/**
+ * At most `max` UTF-16 units of `text`, cut **between characters as a person sees them**.
+ *
+ * A notification's title and body are bounded, and `slice` cut through whatever was there: an emoji is
+ * two units, a flag or a family is several joined, and half of one is drawn as "�" — at the end of a
+ * chat message that ended on one, which is where they usually are.
+ */
+export function clip(text: string, max: number): string {
+    if (text.length <= max) {
+        return text;
+    }
+    let kept = "";
+    for (const { segment } of new Intl.Segmenter().segment(text)) {
+        if (kept.length + segment.length > max) {
+            break;
+        }
+        kept += segment;
+    }
+    return kept;
 }

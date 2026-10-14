@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { previewFor, PREVIEW_LIMIT } from "../service/source.js";
-import { previewText } from "../src/lib/preview.js";
+import { previewText, readableText } from "../src/lib/preview.js";
+import { fromRocketChat } from "../src/lib/outbound.js";
 
 describe("the line under a room's name", () => {
     it("drops a quote, which is somebody else's words, and keeps the reply", () => {
@@ -102,5 +103,43 @@ describe("previewFor", () => {
                 quotes: [{ ...quote, text: "", files: [{ id: "f", name: "build.png", contentType: "image/png" }] }]
             }).lastText
         ).toBe("build.png");
+    });
+});
+
+describe("a message as a notification reads it", () => {
+    const ID = "01a13478-31b4-79db-a91f-5b03193486d6";
+    const none = () => undefined;
+    const fromRc = (msg: string) => readableText(fromRocketChat(msg), none);
+
+    it("shows emoji as themselves and emphasis as its words", () => {
+        expect(fromRc("Done :tada: *really* _done_ ~not~")).toBe("Done 🎉 really done not");
+        expect(fromRc("nerven 😁")).toBe("nerven 😁");
+    });
+
+    it("leaves a quote out, and the reply in", () => {
+        expect(fromRc("[ ](https://chat.example/direct/abc?msg=Xk3abc) Yes, Thursday works")).toBe(
+            "Yes, Thursday works"
+        );
+    });
+
+    it("keeps its lines, where the row under a room's name joins them", () => {
+        expect(fromRc("First line\n\nSecond line")).toBe("First line\nSecond line");
+        expect(readableText("- milk\n- eggs", none)).toBe("milk\neggs");
+    });
+
+    it("names an embed by its title, and leaves out one it cannot name", () => {
+        const written = `Here are the numbers\n\n!embed[${ID}]{mode=embed}`;
+        expect(readableText(written, (id) => (id === ID ? "Budget" : undefined))).toBe(
+            "Here are the numbers\n[Budget]"
+        );
+        expect(readableText(written, none)).toBe("Here are the numbers");
+        expect(readableText(`!embed[${ID}]{mode=embed}`, () => "Budget")).toBe("[Budget]");
+    });
+
+    it("keeps a link's words and drops a bare address unless it is all there is", () => {
+        expect(fromRc("See [the agenda](https://example.org/agenda) and https://example.org/x")).toBe(
+            "See the agenda and"
+        );
+        expect(fromRc("https://www.github.com/acme/widgets/pull/42")).toBe("github.com");
     });
 });

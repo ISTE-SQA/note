@@ -34,6 +34,8 @@ import {
     deliver,
     dropOutgoing,
     finished,
+    finishHandOver,
+    handOverStalled,
     isOutgoing,
     outgoingGone,
     outgoingIn,
@@ -1041,6 +1043,28 @@ const correctingId = ref<string>();
  * than that.
  */
 const now = ref(Date.now());
+
+/**
+ * Sent drafts whose message the room already holds but the service never turned the draft into — it
+ * stopped retrying, or restarted — finished from here (`handOverStalled`). Until then the draft is
+ * drawn under every later message at its own time, and the message it became is hidden behind it.
+ * Rechecked as the clock ticks, so a draft is left to the service for a grace period first.
+ */
+watch(
+    () => {
+        const mirrored = new Set(
+            messages.value
+                .filter((row) => typeof (row.container.config as Record<string, unknown> | null)?.written !== "string")
+                .map((row) => row.info.messageId)
+        );
+        return outgoing.value.filter((entry) => handOverStalled(entry, mirrored, now.value));
+    },
+    (stuck) => {
+        for (const entry of stuck) {
+            void finishHandOver(props.ctx, roomId.value, entry);
+        }
+    }
+);
 
 /**
  * How tall a message box may grow before it scrolls: **half this conversation**.

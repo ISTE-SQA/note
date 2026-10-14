@@ -52,6 +52,11 @@ export interface DraftSending {
      * listing afterwards — see `finished` in `outgoing.ts`.
      */
     adoptedAs?: string;
+    /**
+     * What RocketChat was sent, written by the service beside {@link messageIds}. Kept so a hand-over
+     * finished later knows it without the request that sent it (`finishHandOver` in `outgoing.ts`).
+     */
+    sent?: string;
 }
 
 export function readSending(container: Container): DraftSending | undefined {
@@ -68,6 +73,7 @@ export function readSending(container: Container): DraftSending | undefined {
         ...(typeof raw.error === "string" ? { error: raw.error } : {}),
         ...(raw.offline === true ? { offline: true } : {}),
         ...(typeof raw.adoptedAs === "string" && raw.adoptedAs ? { adoptedAs: raw.adoptedAs } : {}),
+        ...(typeof raw.sent === "string" ? { sent: raw.sent } : {}),
         messageIds: Array.isArray(raw.messageIds)
             ? raw.messageIds.filter((id): id is string => typeof id === "string")
             : []

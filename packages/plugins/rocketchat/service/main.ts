@@ -417,27 +417,39 @@ async function sendDraft(
         ? sending.messageIds.filter((id): id is string => typeof id === "string")
         : [];
     if (already.length > 0) {
-        // Posted before, and only the tidying is outstanding: a retry must not say it twice.
+        // Posted before, and only the tidying is outstanding: a retry must not say it twice. This is
+        // also how a window finishes a hand-over the service gave up on (`finishHandOver`).
         const channel = await service.client.getContainer(envelope.containerId);
-        const adopted = await adopt(channel, draft, already, payload);
+        const adopted = await handOver(channel, draft.id, already, payload);
         if (!adopted) {
-            void adoptLater(channel, draft, already, payload);
+            void adoptLater(channel, draft.id, already, payload);
         }
-        return { sent: true, already: true, ...(adopted ? { containerId: adopted } : {}) };
+        return { sent: true, already: true, ...(adopted?.containerId ? { containerId: adopted.containerId } : {}) };
     }
     const { channel, server, posted } = await post(envelope, payload);
     await service.client
-        .updateContainer(draft.id, { config: { ...configOf(draft), sending: { ...sending, messageIds: posted } } })
+        .updateContainer(draft.id, {
+            config: {
+                ...configOf(draft),
+                // What RocketChat was sent goes with the ids, so a hand-over finished later — by a
+                // window, long after this request is gone — needs nothing but the draft.
+                sending: {
+                    ...sending,
+                    messageIds: posted,
+                    ...(payload.markdown !== undefined ? { sent: payload.markdown } : {})
+                }
+            }
+        })
         .catch((error: unknown) => logger.warn("could not mark a draft as sent", error));
     await echo(server.id, channel);
 
-    const adopted = await adopt(channel, draft, posted, payload);
+    const adopted = await handOver(channel, draft.id, posted, payload);
     if (!adopted) {
         // The read-back has not got there yet. Tried again in the background: the send has happened,
         // and the person is not waiting on the tidying.
-        void adoptLater(channel, draft, posted, payload);
+        void adoptLater(channel, draft.id, posted, payload);
     }
-    return { sent: true, ...(adopted ? { containerId: adopted } : {}) };
+    return { sent: true, ...(adopted?.containerId ? { containerId: adopted.containerId } : {}) };
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -470,19 +482,56 @@ async function messageContainers(roomId: string, ids: string[]): Promise<Map<str
     return found;
 }
 
-/** Answers the message container the draft became, or undefined when the mirror does not have it yet. */
-async function adopt(
-    channel: Container,
-    draft: Container,
-    posted: string[],
-    payload: SendPayload
-): Promise<string | undefined> {
+/**
+ * A hand-over that has finished — `containerId` is the message the draft became, when that is known —
+ * or `undefined` while the mirror does not have the message yet.
+ */
+type HandedOver = { containerId?: string } | undefined;
+
+/** The hand-over running for each draft, so two never interleave. */
+const handingOver = new Map<string, Promise<HandedOver>>();
+
+/**
+ * {@link adopt}, one at a time per draft.
+ *
+ * Three things can start one: the send itself, its background retries ({@link adoptLater}), and a window
+ * that sees the message already in the room with the draft still waiting on it. The last exists because
+ * the retries end: on 2026-10-13 a direct message's mirror took two minutes behind the rate limiter, the
+ * retries gave up fourteen seconds before it arrived, and the draft stayed at the bottom of the room —
+ * under a message sent six hours later — with the message it had become hidden behind it.
+ */
+function handOver(channel: Container, draftId: string, posted: string[], payload: SendPayload): Promise<HandedOver> {
+    const before = handingOver.get(draftId) ?? Promise.resolve(undefined);
+    const run = before
+        .catch(() => undefined)
+        .then(() => adopt(channel, draftId, posted, payload))
+        .finally(() => {
+            if (handingOver.get(draftId) === run) {
+                handingOver.delete(draftId);
+            }
+        });
+    handingOver.set(draftId, run);
+    return run;
+}
+
+/** The message container the draft became, or undefined when the mirror does not have it yet. */
+async function adopt(channel: Container, draftId: string, posted: string[], payload: SendPayload): Promise<HandedOver> {
+    // Read again rather than trusted from whoever started this: an earlier hand-over may have finished.
+    const draft = await service.client.getContainer(draftId).catch(() => undefined);
+    if (!draft || draft.deletedAt) {
+        return {};
+    }
+    const sending = (configOf(draft).sending as Record<string, unknown> | undefined) ?? {};
+    if (typeof sending.adoptedAs === "string" && sending.adoptedAs) {
+        // Handed over, and kept only for what it still holds.
+        return { containerId: sending.adoptedAs };
+    }
     const written = payload.written;
     if (posted.length === 0 || written === undefined) {
         // Nothing to become: RocketChat named no message, or the caller did not say what was written.
         // The draft has been sent either way, and a draft left behind would be sent again.
         await service.client.deleteContainer(draft.id).catch(() => undefined);
-        return undefined;
+        return {};
     }
     const found = await messageContainers(channel.id, posted);
     const primary = found.get(posted[0]!);
@@ -513,7 +562,7 @@ async function adopt(
             hasText: saysSomething(written),
             written,
             // What RocketChat was sent for it, the text the first upstream message carries.
-            sent: payload.markdown ?? "",
+            sent: payload.markdown ?? (typeof sending.sent === "string" ? sending.sent : ""),
             ...(rest.length > 0 ? { alsoMessageIds: rest } : {})
         }
     });
@@ -534,33 +583,36 @@ async function adopt(
     // to hold what could not move. Whatever brings this draft back afterwards — a restore, a stale
     // copy — every window then reads it as that message and never as one still on its way, which
     // would draw the message again as the newest in the room (`finished` in `src/lib/outgoing.ts`).
-    const sending = (configOf(draft).sending as Record<string, unknown> | undefined) ?? {};
     await service.client
         .updateContainer(draft.id, {
             config: { ...configOf(draft), sending: { ...sending, messageIds: posted, adoptedAs: primary.id } }
         })
         .catch((error: unknown) => logger.warn("could not mark a draft as handed over", error));
     if (stranded > 0) {
-        return primary.id;
+        return { containerId: primary.id };
     }
     await service.client.deleteContainer(draft.id);
-    return primary.id;
+    return { containerId: primary.id };
 }
 
-/** {@link adopt}, retried for a while — a room busy with an import can take its time to mirror a message. */
-async function adoptLater(channel: Container, draft: Container, posted: string[], payload: SendPayload): Promise<void> {
-    for (const wait of [2_000, 5_000, 10_000, 30_000, 60_000]) {
+/**
+ * {@link adopt}, retried for a while — a room busy with an import, or a mirror waiting on the rate
+ * limiter, can take minutes to file a message. Not for ever: a window that finds the message in the
+ * room with the draft still waiting finishes it (`finishHandOver`), which also covers a restart.
+ */
+async function adoptLater(channel: Container, draftId: string, posted: string[], payload: SendPayload): Promise<void> {
+    for (const wait of [2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000]) {
         await new Promise((resolve) => setTimeout(resolve, wait).unref());
         try {
-            if (await adopt(channel, draft, posted, payload)) {
+            if (await handOver(channel, draftId, posted, payload)) {
                 return;
             }
         } catch (error) {
-            logger.warn(`could not turn draft ${draft.id} into the message it became`, error);
+            logger.warn(`could not turn draft ${draftId} into the message it became`, error);
             return;
         }
     }
-    logger.warn(`the message draft ${draft.id} became never arrived; the draft stays`);
+    logger.warn(`the message draft ${draftId} became never arrived; the draft stays`);
 }
 
 /** How many of a room's messages its projection carries. The last N, not the first N — see below. */

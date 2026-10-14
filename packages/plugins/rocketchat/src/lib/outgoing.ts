@@ -265,6 +265,66 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
     }
 }
 
+/** When this window last asked the service to finish each draft's hand-over. */
+const handOversAsked = new Map<string, number>();
+
+/** How long a draft whose message is in the room is left to the service before a window steps in. */
+const HAND_OVER_GRACE = 20_000;
+
+/** How long between two asks for the same draft, should the first not take. */
+const HAND_OVER_AGAIN = 60_000;
+
+/**
+ * Whether a sent draft's hand-over has stalled: RocketChat named its message, the mirror has filed
+ * that message (`mirrored`: upstream ids of the messages in sight that do **not** carry what was
+ * written), and the service has not turned the draft into it.
+ *
+ * The service tries for a while after the send and then stops, and a restart stops it at once. Until
+ * somebody finishes it the draft is drawn under every later message at its own time, with the message
+ * it became hidden behind it — a reply from the morning sitting under the evening's (2026-10-13).
+ * `HAND_OVER_GRACE` after the draft last changed leaves the ordinary case, where the service's own
+ * hand-over follows the mirror within seconds, entirely to the service.
+ */
+export function handOverStalled(entry: Outgoing, mirrored: ReadonlySet<string>, now: number): boolean {
+    const first = entry.sending.messageIds?.[0];
+    if (!first || entry.sending.adoptedAs !== undefined || !mirrored.has(first) || inFlight.has(entry.draft.id)) {
+        return false;
+    }
+    const changed = Date.parse(entry.draft.updatedAt) || Date.parse(entry.sending.at) || 0;
+    const asked = handOversAsked.get(entry.draft.id) ?? 0;
+    return now - changed >= HAND_OVER_GRACE && now - asked >= HAND_OVER_AGAIN;
+}
+
+/**
+ * Asks the service to finish turning a sent draft into its message.
+ *
+ * The same `send` action, which for a draft RocketChat already has is only the tidying and never a
+ * second post (`sendDraft`). What RocketChat was sent is on the draft (`DraftSending.sent`); what was
+ * written is the row's body.
+ */
+export async function finishHandOver(ctx: ContainerContext, roomId: string, entry: Outgoing): Promise<void> {
+    if (inFlight.has(entry.draft.id)) {
+        return;
+    }
+    inFlight.add(entry.draft.id);
+    handOversAsked.set(entry.draft.id, Date.now());
+    try {
+        await ctx.rpc({
+            containerId: roomId,
+            action: "send",
+            payload: {
+                ...(entry.threadId ? { threadId: entry.threadId } : {}),
+                draftId: entry.draft.id,
+                written: entry.body
+            }
+        });
+    } catch (error) {
+        ctx.log.debug("could not finish handing a sent draft over", { error: String(error) });
+    } finally {
+        inFlight.delete(entry.draft.id);
+    }
+}
+
 /**
  * The embedded **messages** in what is about to be sent, turned back into RocketChat quotes.
  *

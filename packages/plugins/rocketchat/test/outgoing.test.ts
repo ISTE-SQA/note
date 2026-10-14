@@ -3,6 +3,8 @@ import {
     deliver,
     dropOutgoing,
     finished,
+    finishHandOver,
+    handOverStalled,
     isOutgoing,
     outgoingGone,
     outgoingIn,
@@ -202,5 +204,57 @@ describe("a send made with no server", () => {
         await deliver(ctx, target, entry);
         expect(order).toEqual(["write sending", "send"]);
         expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d4")?.sending.state).toBe("queued");
+    });
+});
+
+describe("a sent draft the service stopped handing over", () => {
+    // The 2026-10-13 case: Send at 10:55:52, ids written at 10:56:15, the service's retries over by
+    // about 10:58:10, and the message filed at 10:58:21 — the draft then sat at the bottom of the room.
+    function stuck(id: string, updatedAt = sentAt): Outgoing {
+        return {
+            ...outgoing({ at: sentAt, state: "sending", messageIds: ["m1"], sent: "Numbers" }),
+            draft: { ...draft({}), id, updatedAt }
+        };
+    }
+
+    it("is left to the service while it may still be handing it over", () => {
+        expect(handOverStalled(stuck("h1"), new Set(["m1"]), later(19))).toBe(false);
+        expect(handOverStalled(stuck("h1"), new Set(["m1"]), later(20))).toBe(true);
+    });
+
+    it("is only stalled once the room has the message it became", () => {
+        expect(handOverStalled(stuck("h2"), new Set(), later(600))).toBe(false);
+        expect(handOverStalled(stuck("h2"), new Set(["m2"]), later(600))).toBe(false);
+    });
+
+    it("is never stalled once handed over, or before RocketChat named a message", () => {
+        const handed = { ...stuck("h3"), sending: { ...stuck("h3").sending, adoptedAs: "c1" } };
+        expect(handOverStalled(handed, new Set(["m1"]), later(600))).toBe(false);
+        const unnamed = { ...stuck("h3"), sending: { at: sentAt, state: "sending" as const, messageIds: [] } };
+        expect(handOverStalled(unnamed, new Set(["m1"]), later(600))).toBe(false);
+    });
+
+    it("asks the service to finish it, without posting, and not again straight away", async () => {
+        const asked: unknown[] = [];
+        const ctx = {
+            rpc: async (request: unknown) => {
+                asked.push(request);
+                return { sent: true, already: true };
+            },
+            log: { debug: () => undefined }
+        } as unknown as ContainerContext;
+        const entry = stuck("h4");
+        await finishHandOver(ctx, "room-stuck", entry);
+        expect(asked).toEqual([
+            { containerId: "room-stuck", action: "send", payload: { draftId: "h4", written: "Numbers" } }
+        ]);
+        // Asked just now: not stalled again until a minute has gone, whatever the clock in the test says.
+        expect(handOverStalled(entry, new Set(["m1"]), Date.now() + 30_000)).toBe(false);
+        expect(handOverStalled(entry, new Set(["m1"]), Date.now() + 61_000)).toBe(true);
+    });
+
+    it("keeps what RocketChat was sent when the draft is read back", () => {
+        const config = draftConfig({ threadId: "" }, { at: sentAt, state: "sending", messageIds: ["m1"], sent: "x" });
+        expect(readSending(draft(config))?.sent).toBe("x");
     });
 });

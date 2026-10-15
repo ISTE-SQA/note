@@ -4,6 +4,8 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { EmbedHost, MarkdownView, exportSources, type MentionRenderer } from "@note/editor-document";
 import InvitationCard from "./InvitationCard.vue";
+import MessageBlocks from "./MessageBlocks.vue";
+import type { UiBlock } from "../lib/uikit";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -30,6 +32,15 @@ const props = defineProps<{
     hasFile: boolean;
     /** The server's people by handle, so an `@anna` in the text is drawn as Anna and opens her card. */
     people?: ReadonlyMap<string, { containerId: string; name?: string }>;
+    /**
+     * What an app drew in the message (ADR 0230). When there are any, the body — which is the text
+     * and what the blocks say, for search — gives way to `lead` and the blocks themselves.
+     */
+    blocks?: UiBlock[];
+    /** The message's own text without what its blocks say. Read only when there are blocks. */
+    lead?: string;
+    /** Drawn where an app's buttons should not be pressed. */
+    still?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -164,7 +175,10 @@ function isInvitation(file: Attachment): boolean {
     return file.contentType.toLowerCase().startsWith("text/calendar") || file.filename.toLowerCase().endsWith(".ics");
 }
 
-const hasText = computed(() => props.body.trim().length > 0);
+const hasBlocks = computed(() => (props.blocks?.length ?? 0) > 0);
+/** The words drawn as markdown: the body, or for a message with blocks, the text that came before them. */
+const said = computed(() => (hasBlocks.value ? (props.lead ?? "") : props.body));
+const hasText = computed(() => said.value.trim().length > 0);
 
 /**
  * Is this embed a quote of a message from **this same conversation**?
@@ -445,7 +459,15 @@ onBeforeUnmount(() => {
         <!-- `embed` is what turns a link to a container in this instance into that container: an
              invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
              message that drew the URL instead would have forgotten what it sent. -->
-        <MarkdownView v-if="hasText" :source="body" :embed="embed" :mention="mention" />
+        <MarkdownView v-if="hasText" :source="said" :embed="embed" :mention="mention" />
+        <MessageBlocks
+            v-if="hasBlocks"
+            :ctx="ctx"
+            :container="container"
+            :blocks="blocks!"
+            :mention="mention"
+            :still="still"
+        />
         <!-- Everything sent from here that had to leave as a file: drawn as what it was made from.
              The picture is still under the message for anybody it was sent to; in here it would be a
              flat copy of a thing this instance holds. -->

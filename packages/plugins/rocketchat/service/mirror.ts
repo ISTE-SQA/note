@@ -8,12 +8,14 @@ import { fromRocketChat } from "../src/lib/outbound.js";
 import { emojiFor } from "../src/lib/emoji.js";
 import { readableText } from "../src/lib/preview.js";
 import { embedQuotes, quoteBlock, quotedIds } from "../src/lib/quote.js";
+import type { UiBlock } from "../src/lib/uikit.js";
 import {
     groupOf,
     missingCredential,
     previewFor,
     readSettings,
     trustsFiles,
+    wordsOf,
     type ChatAccountSettings,
     type ChatMessage,
     type ChatRoom,
@@ -80,6 +82,20 @@ export interface ChatMessageConfig {
      * its own in RocketChat (`RocketChatSource.upload`), and here they are all this one.
      */
     alsoMessageIds?: string[];
+    /**
+     * What an app drew in the message — buttons, menus, a poll's options — for the browser to draw
+     * and press (ADR 0230). Rewritten whenever the app rewrites the message, which for a poll is every
+     * vote; bounded by `BLOCKS_LIMIT`, so it is a value that is replaced and does not grow (ADR 0110).
+     */
+    blocks?: UiBlock[];
+    /**
+     * The message's own text, as this platform's markdown, for a message that has blocks as well.
+     *
+     * The body is the text **and** what the blocks say (`wordsOf`), because that is what search and
+     * the agent should read; a row drawing the blocks needs the text without them, or it would say
+     * the poll's question twice. Absent when the app left the text empty, which most do.
+     */
+    lead?: string;
 }
 
 /** How much of a room an import asks for (ADR 0069). */
@@ -168,7 +184,7 @@ export function titleOf(message: ChatMessage): string {
             .split("\n")
             .find((line) => line.trim().length > 0)
             ?.trim() ?? "";
-    const line = firstLine(message.markdown) || firstLine(message.quotes?.[0]?.text ?? "");
+    const line = firstLine(wordsOf(message)) || firstLine(message.quotes?.[0]?.text ?? "");
     const clipped = line.length > 80 ? `${line.slice(0, 79)}…` : line;
     const file = message.file ?? message.quotes?.[0]?.files[0];
     return clipped || (file ? file.name : NO_TEXT);
@@ -378,11 +394,13 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
         authorName: message.authorName,
         username: message.username,
         hasFile: message.file !== undefined,
-        hasText: saysSomething(message.markdown),
+        hasText: saysSomething(wordsOf(message)),
         ...(message.threadId ? { threadId: message.threadId } : {}),
         ...(message.replyCount > 0 ? { replyCount: message.replyCount } : {}),
         ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
-        ...(message.editedAt ? { editedAt: message.editedAt } : {})
+        ...(message.editedAt ? { editedAt: message.editedAt } : {}),
+        ...(message.blocks?.length ? { blocks: message.blocks } : {}),
+        ...(message.blocks?.length && saysSomething(message.markdown) ? { lead: fromRocketChat(message.markdown) } : {})
     };
 }
 
@@ -2108,7 +2126,10 @@ export class ChatMirror {
         // title moving is the sign, and the body and the file it carried are written as they would
         // be today.
         const reread = !keeps && Boolean(message.quotes?.length) && container.title !== titleOf(message);
-        if ((message.editedAt || reread) && !keeps) {
+        // An app rewriting its message — a poll counting a vote — changes what the body says through
+        // the blocks, and RocketChat does not always call that an edit (ADR 0230).
+        const redrawn = !same(held.blocks ?? null, config.blocks ?? null);
+        if ((message.editedAt || reread || redrawn) && !keeps) {
             // Only for an edit: rewriting the body of every message whose reactions moved would burn
             // a CRDT update per reaction, and produce a document history of edits nobody made. Before
             // the config, because the config change is what an open conversation hears, and it should
@@ -2198,7 +2219,7 @@ export class ChatMirror {
     private bodyOf(message: ChatMessage, stored: Map<string, Container>): string {
         let wrote = false;
         const body = embedQuotes(
-            fromRocketChat(message.markdown),
+            fromRocketChat(wordsOf(message)),
             (id) => stored.get(id)?.id,
             (id) => {
                 const quote = message.quotes?.find((each) => each.messageId === id);
@@ -2391,7 +2412,7 @@ export class ChatMirror {
      * a message that is only a file says which.
      */
     private async readOut(container: Container, message: ChatMessage): Promise<{ text: string; markdown: string }> {
-        const markdown = textAt(container, "written") ?? fromRocketChat(message.markdown);
+        const markdown = textAt(container, "written") ?? fromRocketChat(wordsOf(message));
         const titles = new Map<string, string>();
         // A handful at most, and one that cannot be read is simply not named.
         for (const embed of findEmbeds(markdown).slice(0, 8)) {

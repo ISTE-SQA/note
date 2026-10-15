@@ -20,6 +20,8 @@ function info(overrides: Partial<MessageInfo>): MessageInfo {
         reactions: [],
         editedAt: "",
         viaSearch: false,
+        blocks: [],
+        lead: "",
         ...overrides
     };
 }

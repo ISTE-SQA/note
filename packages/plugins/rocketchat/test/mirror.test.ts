@@ -4,6 +4,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatMirror, maxSearchRooms, roomsToSearch, type ImportProgress } from "../service/mirror.js";
 import type { ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
+import { readBlocks } from "../src/lib/uikit.js";
 
 /**
  * The chat mirror against a fake server, testing the same properties as mail's — what the *second*
@@ -288,6 +289,7 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         upload: async () => undefined,
         react: async () => undefined,
         edit: async () => undefined,
+        interact: async () => ({ kind: "done" as const }),
         serverSettings: async () => ({
             editing: { allowed: true, minutes: 5 },
             siteUrl: "http://chat.example",
@@ -799,6 +801,67 @@ describe("mirroring a chat server", () => {
             { emoji: ":rocket:", usernames: ["ben"] }
         ]);
         // Nothing was written to the document: only an edit does that.
+        expect([...platform.content.values()]).toEqual([]);
+    });
+
+    it("keeps an app's blocks, and reads what they say into the body and the title", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const blocks = readBlocks([
+            { type: "section", blockId: "q", appId: "poll", text: { type: "mrkdwn", text: "*Lunch on Friday?*" } },
+            {
+                type: "section",
+                blockId: "o0",
+                appId: "poll",
+                text: { type: "mrkdwn", text: "Pizza — 1 vote" },
+                accessory: { type: "button", actionId: "vote", value: "0", text: { type: "plain_text", text: "Vote" } }
+            }
+        ]);
+        const poll = message("m1", "2026-08-01T10:00:00.000Z", "", { blocks });
+        const { source } = fakeSource([poll]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const [stored] = ofType(platform, "rocketchat-message");
+        const config = stored!.config as Record<string, unknown>;
+        expect(config.blocks).toEqual(blocks);
+        expect(config.hasText).toBe(true);
+        // The app left `msg` empty, so there is no text of its own to draw above the blocks.
+        expect(config.lead).toBeUndefined();
+        expect(stored!.title).toBe("*Lunch on Friday?*");
+        expect(platform.content.get(stored!.id)).toBe("**Lunch on Friday?**\n\nPizza — 1 vote");
+    });
+
+    it("rewrites the body when an app redraws its message, edited or not, and only then", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const tally = (votes: number) =>
+            readBlocks([
+                { type: "section", blockId: "o0", appId: "poll", text: { type: "mrkdwn", text: `Pizza — ${votes}` } }
+            ]);
+        const poll = message("m1", "2026-08-01T10:00:00.000Z", "Lunch?", { blocks: tally(1) });
+        const { source } = fakeSource([poll]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const [stored] = ofType(platform, "rocketchat-message");
+        expect((stored!.config as Record<string, unknown>).lead).toBe("Lunch?");
+
+        // A vote: the app rewrote the blocks, and the server moved `_updatedAt` without an `editedAt`.
+        poll.blocks = tally(2);
+        poll.updatedAt = "2026-08-01T10:05:00.000Z";
+        platform.content.clear();
+        await mirror.syncServer(server.id);
+        expect(platform.content.get(stored!.id)).toBe("Lunch?\n\nPizza — 2");
+        expect((ofType(platform, "rocketchat-message")[0]!.config as Record<string, unknown>).blocks).toEqual(tally(2));
+
+        // A reaction on the same poll: the blocks did not move, so the body is not written again.
+        poll.reactions = [{ emoji: ":pizza:", usernames: ["ben"] }];
+        poll.updatedAt = "2026-08-01T10:06:00.000Z";
+        platform.content.clear();
+        await mirror.syncServer(server.id);
         expect([...platform.content.values()]).toEqual([]);
     });
 

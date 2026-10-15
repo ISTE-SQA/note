@@ -1,4 +1,5 @@
 import type { Container } from "@note/protocol";
+import { readBlocks, type UiBlock } from "./uikit.js";
 
 /** What the mirror writes on each container, read back in the browser. Missing is never an error. */
 
@@ -46,6 +47,10 @@ export interface MessageInfo {
      * from 2023 under today's.
      */
     viaSearch: boolean;
+    /** What an app drew in the message, read through the whitelist again (ADR 0230). Empty for nearly all. */
+    blocks: UiBlock[];
+    /** For a message with blocks: its own text without what the blocks say. Empty when the app left none. */
+    lead: string;
 }
 
 export interface RoomInfo {
@@ -113,7 +118,10 @@ export function readMessage(container: Container): MessageInfo {
         replyCount: count(raw, "replyCount"),
         reactions: reactions.filter((reaction) => typeof reaction?.emoji === "string"),
         editedAt: text(raw, "editedAt"),
-        viaSearch: raw.viaSearch === true
+        viaSearch: raw.viaSearch === true,
+        // Absent on every message nobody's app wrote, which is nearly all of them: nothing to read.
+        blocks: raw.blocks === undefined ? [] : readBlocks(raw.blocks),
+        lead: text(raw, "lead")
     };
 }
 

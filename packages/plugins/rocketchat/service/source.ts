@@ -1,4 +1,5 @@
 import { previewText } from "../src/lib/preview.js";
+import { blocksText, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
 
 /**
  * What the rest of the RocketChat plugin knows about a chat server.
@@ -40,7 +41,7 @@ export function previewOf(text: string): string {
  */
 export function previewFor(message: ChatMessage): { lastText: string; lastBy: string } {
     // The words, not the markup: a quote's URL or a pasted link used to take most of the 140.
-    const said = previewOf(previewText(message.markdown));
+    const said = previewOf(previewText(wordsOf(message)));
     if (message.system) {
         return { lastText: said || "Somebody joined or left", lastBy: "" };
     }
@@ -55,6 +56,19 @@ export function previewFor(message: ChatMessage): { lastText: string; lastBy: st
     }
     const file = message.file ?? message.quotes?.[0]?.files[0];
     return { lastText: file ? previewOf(file.name) : "", lastBy: by };
+}
+
+/**
+ * Everything a message says in words: its text, then what an app's blocks say (ADR 0230).
+ *
+ * A poll's question is in its blocks and its `msg` is usually empty, so a reader of `markdown` alone —
+ * a title, a preview, a search, the agent — found a message with nothing in it. Still RocketChat's
+ * dialect, as `markdown` is; whoever stores it translates both together.
+ */
+export function wordsOf(message: Pick<ChatMessage, "markdown" | "blocks">): string {
+    const blocks = message.blocks ? blocksText(message.blocks) : "";
+    // Untouched when there is nothing to add, so no ordinary message reads any differently.
+    return blocks ? [message.markdown.trim(), blocks].filter(Boolean).join("\n\n") : message.markdown;
 }
 
 export interface ChatRoom {
@@ -208,6 +222,23 @@ export interface ChatMessage {
     editedAt: string | undefined;
     /** The messages this one quotes or forwards, as the server attached them. Absent when none. */
     quotes?: ChatQuote[];
+    /**
+     * What an app drew in this message — a poll, a form — read through the whitelist in
+     * `../src/lib/uikit.ts` (ADR 0230). Absent for a message with none, and for one whose blocks are
+     * past `BLOCKS_LIMIT`, which keeps its words and loses its buttons.
+     */
+    blocks?: UiBlock[];
+}
+
+/** A press on an app's button or menu, as RocketChat is told about it (ADR 0230). */
+export interface ChatInteraction {
+    /** The app that drew the element — from the stored blocks, never from the browser. */
+    appId: string;
+    roomId: string;
+    messageId: string;
+    blockId: string;
+    actionId: string;
+    value: string | undefined;
 }
 
 /**
@@ -384,6 +415,13 @@ export interface ChatSource {
         file: ChatAttachment,
         options?: { markdown?: string; threadId?: string }
     ): Promise<string | undefined>;
+    /**
+     * Presses a button or picks from a menu that an app drew in a message (ADR 0230), as this account.
+     *
+     * The app decides what happens. Usually it rewrites the message — a vote counted — and that comes
+     * back as an edit like any other; sometimes it asks to open a dialog, which is answered as `view`.
+     */
+    interact(request: ChatInteraction): Promise<UiAnswer>;
     /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
     react(messageId: string, emoji: string, on: boolean): Promise<void>;
     /**

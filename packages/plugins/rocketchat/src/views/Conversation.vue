@@ -514,7 +514,9 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
         replyCount: 0,
         reactions: [],
         editedAt: "",
-        viaSearch: false
+        viaSearch: false,
+        blocks: [],
+        lead: ""
     };
 }
 

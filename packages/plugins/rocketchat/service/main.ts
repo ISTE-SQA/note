@@ -15,6 +15,7 @@ import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress 
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
+import { findAction, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
 
 /**
  * The RocketChat plugin's backend service (D9, §7.7).
@@ -939,6 +940,65 @@ const rpc = serveRpc({
                 await echo(server.id, room);
             }
             return { reacted: true };
+        },
+
+        /**
+         * Presses a button, or picks from a menu, that an app drew in the message it is called on — a
+         * vote in a poll (ADR 0230).
+         *
+         * Called on the **message**, so the platform checks this person may edit it, as for `react`.
+         * The press is then checked against the blocks this mirror **stored** (`findAction`): what is
+         * pressed is something that was shown, and the app RocketChat is told about is the one those
+         * blocks name, never one the browser supplied.
+         *
+         * Not deferrable, deliberately: a vote cast three days late, against a poll that may have
+         * closed, is not the act somebody performed. Offline, it fails and says so.
+         *
+         * Answers with what the app wanted: nothing more (`done`, and the message it rewrote is read
+         * back at once, as a send is), a dialog this client does not draw (`view`), or a refusal.
+         *
+         * **A refusal is an answer, not a throw.** The platform turns every error a service raises into
+         * "the service refused that action" (`registry.ts`), and "this poll is closed" or "that app is
+         * not installed" is the whole of what the person needs to hear. So the app's words — and
+         * RocketChat's, when the app is not there — come back as `refused`, for the browser to say.
+         */
+        interact: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { blockId?: unknown; actionId?: unknown; value?: unknown };
+            const message = await service.client.getContainer(envelope.containerId);
+            if (message.type !== "rocketchat-message") {
+                throw new Error("interact must be called on a message");
+            }
+            const messageId = textAt(message, "messageId");
+            const blockId = typeof payload.blockId === "string" ? payload.blockId : "";
+            const actionId = typeof payload.actionId === "string" ? payload.actionId : "";
+            const value = typeof payload.value === "string" ? payload.value : undefined;
+            const action = findAction(readBlocks(configOf(message).blocks), { blockId, actionId, value });
+            if (!messageId) {
+                throw new Error("That message has no upstream id");
+            }
+            if (!action) {
+                return { refused: "That is no longer in the message. It may have changed since it was drawn." };
+            }
+            const room = message.parentId ? await service.client.getContainer(message.parentId) : undefined;
+            const roomId = room ? textAt(room, "channelId") : "";
+            if (!room || !roomId) {
+                throw new Error("That message is not in a mirrored room");
+            }
+            const server = await serverOf(message.id);
+            const source = await connect(server);
+            let answer: UiAnswer;
+            try {
+                answer = await source.interact({ ...action, roomId, messageId });
+            } catch (error) {
+                return { refused: error instanceof Error ? error.message : "The app did not take that." };
+            } finally {
+                await source.close();
+            }
+            if (answer.kind === "error") {
+                return { refused: answer.message };
+            }
+            await echo(server.id, room);
+            return answer.kind === "view" ? { view: answer.surface } : { done: true };
         },
 
         /**

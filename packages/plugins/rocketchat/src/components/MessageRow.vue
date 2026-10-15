@@ -705,8 +705,10 @@ const GLYPH = "size-[15px]";
                 <span class="text-[0.75rem] text-muted-foreground tabular-nums" :data-tip="fullLabel(info.at)">{{
                     timeLabel(info.at)
                 }}</span>
+                <!-- Not for an app's message: a poll is rewritten by its app on every vote, and that is
+                     the poll working rather than somebody correcting what they said (ADR 0230). -->
                 <span
-                    v-if="info.editedAt"
+                    v-if="info.editedAt && info.blocks.length === 0"
                     class="select-none text-[0.75rem] text-muted-foreground italic"
                     data-tip="Edited on the server"
                     >edited</span
@@ -728,6 +730,8 @@ const GLYPH = "size-[15px]";
                 :body="body"
                 :has-file="info.hasFile"
                 :people="people"
+                :blocks="info.blocks"
+                :lead="info.lead"
                 :class="pending && (pending.state === 'sending' || pending.state === 'queued') && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"

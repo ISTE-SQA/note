@@ -133,19 +133,20 @@ Nothing outstanding.
 
 ### Mail, chat, calendar and mirrors
 
-| #                                                                               | Decision                                                                                                                        |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| [0014](0014-a-mirrored-wiki-page-is-a-document-fetched-when-read.md)            | A mirrored wiki page is a document, listed by the pass and fetched when somebody reads it                                       |
-| [0025](0025-an-unsent-message-is-a-container.md)                                | An unsent message is a container, and it leaves as what the far end can hold                                                    |
-| [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md)                   | A mail is a conversation from the first message, the conversation belongs to the account, and a folder lists each mail it holds |
-| [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md) | An invitation goes out by the channel that knows the person, and a series is one container with its exceptions under it         |
-| [0053](0053-a-notification-is-something-you-asked-for.md)                       | A notification is something you asked for, and it is one thing on every device                                                  |
-| [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md)        | The RocketChat mirror follows the socket, imports each room in order, and never makes a message wait for a pass                 |
-| [0153](0153-a-reminder-is-a-trigger-the-calendar-fires.md)                      | A reminder is a trigger the calendar fires                                                                                      |
-| [0155](0155-a-folder-nobody-wants-is-hidden-not-deleted.md)                     | A folder nobody wants is hidden, not deleted, and a burst of mail is taken oldest first                                         |
-| [0164](0164-drafts-and-deletion-reach-the-server.md)                            | Drafts and deletion reach the server, and only the account's owner deletes for good                                             |
-| [0179](0179-a-transcript-is-a-bounded-window-held-by-a-row.md)                  | A chat transcript is a bounded window around an anchor, held by a row, and shows a message once its height is known             |
-| [0197](0197-a-reply-carries-the-thread-and-folds-it.md)                         | A reply carries the thread, and the reading pane folds it                                                                       |
+| #                                                                                         | Decision                                                                                                                        |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [0014](0014-a-mirrored-wiki-page-is-a-document-fetched-when-read.md)                      | A mirrored wiki page is a document, listed by the pass and fetched when somebody reads it                                       |
+| [0025](0025-an-unsent-message-is-a-container.md)                                          | An unsent message is a container, and it leaves as what the far end can hold                                                    |
+| [0027](0027-a-mail-is-a-conversation-owned-by-the-account.md)                             | A mail is a conversation from the first message, the conversation belongs to the account, and a folder lists each mail it holds |
+| [0029](0029-an-invitation-goes-by-the-channel-and-a-series-is-one-container.md)           | An invitation goes out by the channel that knows the person, and a series is one container with its exceptions under it         |
+| [0053](0053-a-notification-is-something-you-asked-for.md)                                 | A notification is something you asked for, and it is one thing on every device                                                  |
+| [0069](0069-rocketchat-follows-the-socket-and-imports-rooms-in-order.md)                  | The RocketChat mirror follows the socket, imports each room in order, and never makes a message wait for a pass                 |
+| [0153](0153-a-reminder-is-a-trigger-the-calendar-fires.md)                                | A reminder is a trigger the calendar fires                                                                                      |
+| [0155](0155-a-folder-nobody-wants-is-hidden-not-deleted.md)                               | A folder nobody wants is hidden, not deleted, and a burst of mail is taken oldest first                                         |
+| [0164](0164-drafts-and-deletion-reach-the-server.md)                                      | Drafts and deletion reach the server, and only the account's owner deletes for good                                             |
+| [0179](0179-a-transcript-is-a-bounded-window-held-by-a-row.md)                            | A chat transcript is a bounded window around an anchor, held by a row, and shows a message once its height is known             |
+| [0197](0197-a-reply-carries-the-thread-and-folds-it.md)                                   | A reply carries the thread, and the reading pane folds it                                                                       |
+| [0230](0230-an-apps-message-is-drawn-from-a-whitelist-and-pressed-through-the-service.md) | A RocketChat app's message — a poll — is drawn from a whitelist of its UIKit blocks and pressed through the service             |
 
 ### Sharing, access and sign-in
 

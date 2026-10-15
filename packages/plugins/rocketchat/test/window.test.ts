@@ -23,6 +23,8 @@ function row(id: string, at: string, extra: Partial<Stored["info"]> = {}): Store
             reactions: [],
             editedAt: "",
             viaSearch: false,
+            blocks: [],
+            lead: "",
             ...extra
         }
     };

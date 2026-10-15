@@ -1,6 +1,7 @@
 import type {
     ChatAttachment,
     ChatHistory,
+    ChatInteraction,
     ChatMessage,
     ChatQuote,
     ChatReaction,
@@ -13,7 +14,8 @@ import type {
 } from "./source.js";
 import { missingCredential, previewFor } from "./source.js";
 import { assertAllowedHost } from "@note/plugin-sdk-server";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { blocksFit, readAnswer, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
 
 /**
  * `ROCKETCHAT_ALLOWED_HOSTS` — the chat servers this instance may reach, comma-separated, a leading
@@ -102,6 +104,8 @@ interface RawMessage {
     editedAt?: string;
     reactions?: Record<string, { usernames?: string[] }>;
     attachments?: RawAttachment[];
+    /** What an app drew: UIKit blocks, read through `readBlocks` and never trusted as they come. */
+    blocks?: unknown;
 }
 
 /**
@@ -179,6 +183,7 @@ function toMessage(raw: RawMessage): ChatMessage {
         usernames: value.usernames ?? []
     }));
     const quotes = quotesOf(raw);
+    const blocks = readBlocks(raw.blocks);
     return {
         id: raw._id,
         at: raw.ts,
@@ -201,7 +206,8 @@ function toMessage(raw: RawMessage): ChatMessage {
         replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
         reactions,
         editedAt: raw.editedAt,
-        ...(quotes.length > 0 ? { quotes } : {})
+        ...(quotes.length > 0 ? { quotes } : {}),
+        ...(blocks.length > 0 && blocksFit(blocks) ? { blocks } : {})
     };
 }
 
@@ -802,6 +808,39 @@ export class RocketChatSource implements ChatSource {
         // it afterwards. A body this cannot read is not a reason to call a successful upload failed.
         const body = (await confirmed.json().catch(() => undefined)) as { message?: { _id?: string } } | undefined;
         return body?.message?._id;
+    }
+
+    /**
+     * Tells an app that somebody pressed something it drew (ADR 0230): what RocketChat's own client
+     * sends when a button in a message is clicked, from `useMessageBlockContextValue` in 8.8.1.
+     *
+     * Not under `api/v1`: the Apps-Engine has its own router at `/api/apps/ui.interaction/:appId`,
+     * authenticated by the same two headers. `triggerId` is the client's own random id for the press —
+     * an app that answers by opening a dialog names it back — so a fresh one per press is the contract.
+     *
+     * A 500 is the app failing or not being there (an uninstalled app answers `Cannot read properties
+     * of undefined`), and its `error` is passed on as the reason rather than as a status code.
+     */
+    async interact(request: ChatInteraction): Promise<UiAnswer> {
+        const response = await this.request(`api/apps/ui.interaction/${encodeURIComponent(request.appId)}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                type: "blockAction",
+                actionId: request.actionId,
+                triggerId: randomUUID(),
+                payload: { blockId: request.blockId, value: request.value },
+                container: { type: "message", id: request.messageId },
+                rid: request.roomId,
+                mid: request.messageId
+            })
+        });
+        const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+        if (!response.ok) {
+            const said = typeof answer?.error === "string" ? answer.error : `RocketChat answered ${response.status}`;
+            throw new Error(`The app that posted this did not answer. RocketChat said: ${said}`);
+        }
+        return readAnswer(answer);
     }
 
     async react(messageId: string, emoji: string, on: boolean): Promise<void> {

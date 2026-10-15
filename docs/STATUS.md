@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-15 — RocketChat app messages (polls) are drawn and pressable** (ADR 0230).
+
+- **Stored and drawn:** a message's UIKit `blocks` go through `src/lib/uikit.ts` (a whitelist shared by
+  service and browser) into `config.blocks`; `MessageBlocks.vue` draws section, actions, context,
+  divider, image (alt text only), callout, with buttons, `…` menus and selects. The body, title,
+  preview and trigger text include what the blocks say (`wordsOf`).
+- **Pressed:** the `interact` RPC on the message, checked against the stored blocks, posts
+  `/api/apps/ui.interaction/:appId`. Refusals come back as `{ refused }` because the platform masks
+  thrown service errors.
+- **Not done:** modals, contextual bars and banners (a toast says to continue in RocketChat), legacy
+  `attachments[].actions`, and polls mirrored before today until RocketChat touches them again.
+- **Untested against a real app:** the dev RocketChat allows `privateApps: 0` and is air-gapped. The
+  probe channel `#app-blocks` holds one fake poll posted through `chat.sendMessage`;
+  `.measure/rc-blocks.mjs` opens it and presses Vote.
+
 **2026-10-15 — the built-in VPN is gone.**
 
 - **Removed, all of it** (ADR 0048, now superseded and kept): the Go helper and its build/test scripts

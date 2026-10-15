@@ -650,6 +650,13 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { selectionMode?.invalidate() }
         }
 
+        /** `note.saveFile`: text the shell built, into Downloads (`TextDownload`). The stored name, or null. */
+        @JavascriptInterface
+        fun saveFile(name: String, mime: String, text: String): String? =
+            runCatching { TextDownload.save(this@MainActivity, name, mime, text) }
+                .onFailure { android.util.Log.w("Note", "could not save $name", it) }
+                .getOrNull()
+
         @JavascriptInterface
         fun setTheme(dark: Boolean) {
             runOnUiThread {

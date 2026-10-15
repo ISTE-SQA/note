@@ -141,6 +141,10 @@
             formats.add(listener);
             return () => formats.delete(listener);
         },
+        // Text the shell built, into Downloads: a `blob:` link goes nowhere in a WebView. The stored
+        // name, or null when it could not be written (`TextDownload.kt`).
+        saveFile: (name, mime, text) =>
+            window.NoteAndroid?.saveFile?.(String(name), String(mime), String(text)) ?? null,
         // The status bar is drawn by the app and follows the shell's theme.
         setTheme: (dark) => window.NoteAndroid?.setTheme?.(Boolean(dark))
     };

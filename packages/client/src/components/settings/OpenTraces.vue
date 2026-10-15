@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { clearOpenTraces, openTraces, type OpenTrace } from "@/lib/open-trace";
+import { runningOnAndroid, saveFileNatively } from "@/lib/window-controls";
 import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
 
@@ -57,10 +58,24 @@ async function copy(): Promise<void> {
 }
 
 function download(): void {
+    const name = `note-notification-opens-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.json`;
+    if (runningOnAndroid()) {
+        // A `blob:` link does nothing in the app's WebView (reported 2026-10-15), so the app writes it.
+        const saved = saveFileNatively(name, "application/json", exported());
+        if (saved) {
+            toast.success("Saved to Downloads", { description: saved });
+        } else {
+            toast.error("Could not download", {
+                description:
+                    saved === null ? "The app could not write to Downloads." : "This app version cannot; use Copy."
+            });
+        }
+        return;
+    }
     const url = URL.createObjectURL(new Blob([exported()], { type: "application/json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `note-notification-opens-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.json`;
+    anchor.download = name;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

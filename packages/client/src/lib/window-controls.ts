@@ -73,6 +73,18 @@ interface NativeBridge {
     platform?: string;
     controlsRect?: () => Promise<{ side: "left" | "right"; width: number; height: number }>;
     setTheme?: (dark: boolean) => void;
+    saveFile?: (name: string, mime: string, text: string) => string | null;
+}
+
+/**
+ * Saves text the shell built into the phone's Downloads, since an `<a download>` on a `blob:` URL goes
+ * nowhere in the Android app's WebView. The name it was stored under, `null` when the app could not
+ * write it, and `undefined` when this is not an app that can — a browser, or an Android app older
+ * than the bridge method, where the caller must say so rather than seem to have saved something.
+ */
+export function saveFileNatively(name: string, mime: string, text: string): string | null | undefined {
+    const save = (globalThis as { note?: NativeBridge }).note?.saveFile;
+    return save ? save(name, mime, text) : undefined;
 }
 
 /**

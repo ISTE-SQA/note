@@ -18,6 +18,22 @@ import androidx.core.app.NotificationManagerCompat
 object Notifier {
     const val CHANNEL = "notifications"
     const val EXTRA_ID = "org.note.android.NOTIFICATION"
+    /**
+     * What the notification is about, when it is about something. Carried so that a tap can go there
+     * directly: without it the shell had to fetch the list to learn where a row it did not hold
+     * pointed, which after the app sat in the background was the slowest step of the open (4.4 s of
+     * 7.6 s in the first exported trace, 2026-10-15).
+     */
+    const val EXTRA_CONTAINER = "org.note.android.CONTAINER"
+
+    /** The `notification-activated` message for the Node, from a tap's intent; null when it is not one. */
+    fun activation(intent: Intent?): org.json.JSONObject? {
+        val id = intent?.getStringExtra(EXTRA_ID) ?: return null
+        return org.json.JSONObject()
+            .put("type", "notification-activated")
+            .put("id", id)
+            .apply { intent.getStringExtra(EXTRA_CONTAINER)?.let { put("containerId", it) } }
+    }
 
     fun createChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -29,7 +45,7 @@ object Notifier {
         manager.createNotificationChannel(channel)
     }
 
-    fun show(context: Context, id: String, title: String, body: String?) {
+    fun show(context: Context, id: String, title: String, body: String?, containerId: String? = null) {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
             return
@@ -37,6 +53,7 @@ object Notifier {
         val open = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(EXTRA_ID, id)
+            .apply { if (!containerId.isNullOrEmpty()) putExtra(EXTRA_CONTAINER, containerId) }
         val tap = PendingIntent.getActivity(
             context,
             id.hashCode(),

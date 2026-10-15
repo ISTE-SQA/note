@@ -33,8 +33,11 @@ interface Bridge {
         title: string;
         body?: string;
         silent?: boolean;
+        /** What it is about, handed back on a tap. The Android app only; Electron ignores it. */
+        containerId?: string;
     }) => Promise<NativeNotificationResult | undefined>;
-    onNotificationActivated?: (listener: (id: string) => void) => () => void;
+    /** `containerId` is given back by apps that carry it (Android, 2026-10-15); older ones give only the id. */
+    onNotificationActivated?: (listener: (id: string, containerId?: string) => void) => () => void;
     /** Takes toasts away by id, or every one for `null`. Newer apps only; feature-detected. */
     closeNotifications?: (ids: string[] | null) => Promise<void>;
 }
@@ -52,7 +55,7 @@ function inDesktopApp(): boolean {
  * Module scope rather than a parameter of {@link announceNotification} because both paths need it and
  * one of them — the fallback's `onclick` — fires long after the call that created the toast.
  */
-let activated: ((id: string) => void) | undefined;
+let activated: ((id: string, containerId?: string) => void) | undefined;
 
 /**
  * Says a notification out loud, if there is anywhere to say it and anything to gain by saying it.
@@ -64,7 +67,12 @@ export function announceNotification(notification: Notification, context: { cent
     if (!inDesktopApp() || !worthSaying(context)) {
         return;
     }
-    const said = { id: notification.id, title: notification.title, body: notification.body ?? undefined };
+    const said = {
+        id: notification.id,
+        title: notification.title,
+        body: notification.body ?? undefined,
+        containerId: notification.containerId ?? undefined
+    };
     const note = bridge();
     if (typeof note?.notify === "function") {
         void note
@@ -122,7 +130,7 @@ function worthSaying(context: { centreOpen: boolean }): boolean {
  * re-raised row replaces its own toast rather than adding a second one — the same property the
  * bridge's map gives the newer path.
  */
-function fallback(said: { id: string; title: string; body?: string }): void {
+function fallback(said: { id: string; title: string; body?: string; containerId?: string }): void {
     const Constructor = (globalThis as { Notification?: typeof Notification }).Notification;
     if (!Constructor || Constructor.permission !== "granted") {
         return;
@@ -133,7 +141,7 @@ function fallback(said: { id: string; title: string; body?: string }): void {
             // Best effort, and it is the reason contract 4 exists: this raises the window on some
             // platforms and is ignored on others.
             globalThis.focus?.();
-            activated?.(said.id);
+            activated?.(said.id, said.containerId);
         };
     } catch (error) {
         logger.warn("could not show a notification", error);
@@ -145,9 +153,9 @@ function fallback(said: { id: string; title: string; body?: string }): void {
  *
  * Safe to call in a browser, where it subscribes to nothing. The handler is given the id the shell
  * sent; the empty string is the app's collapsed "several arrived at once" toast, which is a request
- * to open the centre and nothing more.
+ * to open the centre and nothing more. `containerId` comes back from an app that carried it.
  */
-export function watchNativeNotifications(activate: (id: string) => void): () => void {
+export function watchNativeNotifications(activate: (id: string, containerId?: string) => void): () => void {
     if (!inDesktopApp()) {
         return () => {};
     }

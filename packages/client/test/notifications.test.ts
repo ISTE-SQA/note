@@ -635,6 +635,20 @@ describe("activating one by id", () => {
         expect(opened).toEqual([containerId]);
     });
 
+    /** The phone woke from the background holding a stale list: the app says where the row points. */
+    it("goes straight to the container the app names, without fetching the list", async () => {
+        api.pages = [page([], 0)];
+        await store.ensureLoaded();
+        store.centreOpen.value = true;
+
+        await store.activate(first, containerId);
+
+        expect(api.listCalls).toHaveLength(1);
+        expect(opened).toEqual([containerId]);
+        expect(api.readCalls).toEqual([{ ids: [first] }]);
+        expect(store.centreOpen.value).toBe(false);
+    });
+
     it("opens the centre when the row cannot be placed at all", async () => {
         api.pages = [page([], 0)];
         await store.ensureLoaded();

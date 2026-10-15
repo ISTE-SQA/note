@@ -74,7 +74,9 @@ onMounted(() => {
     // nothing — the socket can be perfectly alive while the rest of the machine reaches nothing.
     stopProbing = watchReachability();
     stopWatchingServer = watchDesktopServer();
-    stopWatchingNotifications = watchNativeNotifications((id) => void activateNotification(id));
+    stopWatchingNotifications = watchNativeNotifications(
+        (id, containerId) => void activateNotification(id, containerId)
+    );
     stopReadingWhenOpened = readWhenOpened();
     stopWatchingDownloads = watchDownloads();
     stopWatchingBack = watchBackButton();

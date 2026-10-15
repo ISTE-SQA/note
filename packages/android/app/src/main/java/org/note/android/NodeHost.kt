@@ -244,7 +244,8 @@ object NodeHost {
                     app,
                     notification.optString("id"),
                     notification.optString("title"),
-                    notification.optString("body").ifBlank { null }
+                    notification.optString("body").ifBlank { null },
+                    if (notification.isNull("containerId")) null else notification.optString("containerId")
                 )
             }
             // Read or dismissed, here or elsewhere (ADR 0210): the push says so too, when there is one.

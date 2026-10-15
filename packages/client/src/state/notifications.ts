@@ -119,7 +119,7 @@ export interface NotificationStore {
      * The same, by id, for something outside the shell that holds one — a click on the desktop app's
      * native notification (ADR 0053). An id this tab cannot place opens the centre instead.
      */
-    activate(id: string): Promise<void>;
+    activate(id: string, containerId?: string): Promise<void>;
     runAction(notification: Notification, action: NotificationAction): Promise<void>;
     ensureMutesLoaded(): Promise<void>;
     setMuted(source: string, kind: string, muted: boolean): Promise<void>;
@@ -412,8 +412,12 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             kind: notification.kind,
             containerId: notification.containerId
         });
+        await navigateTo(notification.containerId);
+    }
+
+    async function navigateTo(containerId: string): Promise<void> {
         try {
-            await options.open?.(notification.containerId);
+            await options.open?.(containerId);
             openMark("navigated");
         } catch (error) {
             finishOpenTrace("failed", String(error));
@@ -432,10 +436,21 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
      * three end in the centre being opened, which is the honest answer to "show me": the list is
      * right there and the row is in it.
      */
-    async function activate(id: string): Promise<void> {
-        startOpenTrace("system", "");
+    async function activate(id: string, containerId?: string): Promise<void> {
+        startOpenTrace("system", containerId ?? "");
         const find = (): Notification | undefined => items.value.find((item) => item.id === id);
         let held = find();
+        if (!held && id !== "" && containerId) {
+            // The app said where it points (Android, 2026-10-15), so there is nothing the list would
+            // add but a round trip — the first after the phone wakes, and the slowest step of the
+            // first slow open anybody exported (4.4 s of 7.6). Opened as the row would have been;
+            // the list catches up on its own.
+            void markRead([id]);
+            centreOpen.value = false;
+            openMark("notification", { containerId, held: false });
+            await navigateTo(containerId);
+            return;
+        }
         if (!held && id !== "" && enabled()) {
             // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
             // and the page they are asking about is the first one.
@@ -776,8 +791,8 @@ export function openNotification(notification: Notification): Promise<void> {
  * reload, or the app's collapsed "several arrived at once" toast, which carries none — opens the
  * centre instead.
  */
-export function activateNotification(id: string): Promise<void> {
-    return store.activate(id);
+export function activateNotification(id: string, containerId?: string): Promise<void> {
+    return store.activate(id, containerId);
 }
 
 export function runAction(notification: Notification, action: NotificationAction): Promise<void> {

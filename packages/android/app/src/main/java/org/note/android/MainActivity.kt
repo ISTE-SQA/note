@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     private var bridge: ScriptHandler? = null
     private var bridgeOrigin: String? = null
     private var loaded: String? = null
-    private var pendingActivation: String? = null
+    private var pendingActivation: JSONObject? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
     private var unlisten: (() -> Unit)? = null
     /** A video the page put in full screen ([Chrome.onShowCustomView]), and how to hand it back. */
@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        pendingActivation = intent?.getStringExtra(Notifier.EXTRA_ID)
+        pendingActivation = Notifier.activation(intent)
         intent?.let { receiveShare(it) }
         unlisten = NodeHost.listen(::fromNode)
         NodeHost.start(this)
@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifier.EXTRA_ID)?.let { activate(it) }
+        Notifier.activation(intent)?.let { activate(it) }
         receiveShare(intent)
     }
 
@@ -369,11 +369,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A tapped notification, handed to the shell once it is there to receive it. */
-    private fun activate(id: String) {
+    private fun activate(activation: JSONObject) {
         if (web.visibility == View.VISIBLE && web.progress >= 100) {
-            NodeHost.send(JSONObject().put("type", "notification-activated").put("id", id))
+            NodeHost.send(activation)
         } else {
-            pendingActivation = id
+            pendingActivation = activation
         }
     }
 
@@ -444,10 +444,10 @@ class MainActivity : ComponentActivity() {
             holdingSplash = false
             web.visibility = View.VISIBLE
             status.visibility = View.GONE
-            pendingActivation?.let { id ->
+            pendingActivation?.let { activation ->
                 pendingActivation = null
                 // The shell subscribes to the bridge while it boots, a moment after the page loads.
-                web.postDelayed({ NodeHost.send(JSONObject().put("type", "notification-activated").put("id", id)) }, 1500)
+                web.postDelayed({ NodeHost.send(activation) }, 1500)
             }
         }
 

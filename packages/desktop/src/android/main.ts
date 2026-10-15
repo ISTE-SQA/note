@@ -62,7 +62,7 @@ type Command =
     | { type: "push-token"; token: string }
     | { type: "foreground"; value: boolean }
     | { type: "pass"; id: string; budgetMs: number }
-    | { type: "notification-activated"; id: string }
+    | { type: "notification-activated"; id: string; containerId?: string }
     | { type: "share"; share: unknown }
     | { type: "answer"; id: string; value: unknown }
     | { type: "resume" }
@@ -204,7 +204,8 @@ async function main(): Promise<void> {
                     notification: {
                         id: typeof input.id === "string" ? input.id : "",
                         title: typeof input.title === "string" ? input.title : "",
-                        ...(typeof input.body === "string" && { body: input.body })
+                        ...(typeof input.body === "string" && { body: input.body }),
+                        ...(typeof input.containerId === "string" && { containerId: input.containerId })
                     }
                 });
                 return { shown: true };
@@ -380,7 +381,9 @@ async function main(): Promise<void> {
                     });
                 break;
             case "notification-activated":
-                broadcast("note:notification-activated", command.id);
+                // The container rides along so the shell can open it without first fetching the
+                // list to find a row it may not hold (`Notifier.EXTRA_CONTAINER`).
+                broadcast("note:notification-activated", command.id, command.containerId ?? null);
                 break;
             case "share":
                 if (receiveShare(command.share)) {

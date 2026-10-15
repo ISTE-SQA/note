@@ -110,7 +110,10 @@
         onOutboxChanged: (listener) => on("note:outbox-changed", () => listener()),
         notify: (notification) => invoke("notify", notification),
         closeNotifications: (ids) => invoke("notify-close", Array.isArray(ids) ? ids : null),
-        onNotificationActivated: (listener) => on("note:notification-activated", (id) => listener(String(id ?? ""))),
+        onNotificationActivated: (listener) =>
+            on("note:notification-activated", (id, containerId) =>
+                listener(String(id ?? ""), typeof containerId === "string" ? containerId : undefined)
+            ),
         info: () => invoke("info"),
         server: () => invoke("server"),
         onServerChanged: (listener) => on("note:server-changed", (online) => listener(Boolean(online))),

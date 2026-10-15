@@ -88,7 +88,9 @@ object Push {
                     context,
                     message.getString("id"),
                     message.optString("title"),
-                    message.optString("body").ifBlank { null }
+                    message.optString("body").ifBlank { null },
+                    // `optString` reads a JSON null as the word "null".
+                    if (message.isNull("containerId")) null else message.optString("containerId")
                 )
             }
             "read" -> {

@@ -138,7 +138,9 @@ describe("through the app", () => {
             {
                 id: "01912f00-0000-7000-8000-0000000000a1",
                 title: "Invoice is late",
-                body: "Three days, and nobody has replied"
+                body: "Three days, and nobody has replied",
+                // Handed back on a tap, so the shell can open it without looking the row up.
+                containerId: "01912f00-0000-7000-8000-000000000001"
             }
         ]);
         // Nothing was drawn by the page: the app is the one holding the toast.

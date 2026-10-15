@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import type { SetupDefaults } from "../src/setup-page.js";
-import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
+import { LocalOrigin, launchHeader, withTiming, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { offlineTokenPrefix } from "@note/protocol";
 import { ShellSource } from "../src/shell-source.js";
@@ -481,5 +481,13 @@ describe("the shell", () => {
         const response = await withSecret("/container/01a0-not-a-real-id");
         expect(response.status).toBe(200);
         expect(await response.text()).toContain("<!doctype html>");
+    });
+});
+
+describe("server timing on a forwarded answer", () => {
+    it("adds this machine's wait on the server beside the server's own", () => {
+        expect(withTiming("app;dur=12.0", "upstream", 431.27)).toBe("app;dur=12.0, upstream;dur=431.3");
+        expect(withTiming(undefined, "upstream", 5)).toBe("upstream;dur=5.0");
+        expect(withTiming(["a;dur=1", "b;dur=2"], "upstream", 3)).toBe("a;dur=1, b;dur=2, upstream;dur=3.0");
     });
 });

@@ -1056,6 +1056,7 @@ export class LocalOrigin {
         }
 
         let upstream: Response;
+        let upstreamMs = 0;
         /*
          * **A request that hangs is the third way to be offline, and the worst.**
          *
@@ -1100,6 +1101,7 @@ export class LocalOrigin {
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
         const waiting = setTimeout(() => giveUp.abort(), deadline);
+        const asked = performance.now();
         try {
             upstream = await fetch(target, {
                 method: request.method,
@@ -1112,6 +1114,7 @@ export class LocalOrigin {
                 signal: giveUp.signal
             });
             this.reached();
+            upstreamMs = performance.now() - asked;
         } catch (error) {
             // Noted before anything is answered, because everything below this line is a way of
             // coping with it and none of them is a place a caller would think to look. See
@@ -1200,6 +1203,10 @@ export class LocalOrigin {
             this.options.session.absorbCookies(setCookie);
         }
 
+        // How much of this request was the server's, beside the server's own `app` (`transport.ts`):
+        // the window's resource timing reads both, so an exported open can tell this machine's time
+        // from the network's from the server's (`open-trace.ts`, 2026-10-15).
+        out["server-timing"] = withTiming(out["server-timing"], "upstream", upstreamMs);
         response.writeHead(upstream.status, out);
         if (!upstream.body) {
             response.end();
@@ -3327,3 +3334,10 @@ const hopByHop = new Set([
     "content-length",
     "host"
 ]);
+
+/** `Server-Timing` with one more metric on it, keeping whatever the server already put there. */
+export function withTiming(existing: string | string[] | undefined, name: string, ms: number): string {
+    const metric = `${name};dur=${ms.toFixed(1)}`;
+    const before = Array.isArray(existing) ? existing.join(", ") : existing;
+    return before ? `${before}, ${metric}` : metric;
+}

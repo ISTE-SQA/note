@@ -35,6 +35,11 @@ export interface OpenTraceRequest {
     ms: number;
     /** Until the first byte of the answer, where the browser could tell. */
     waitMs?: number;
+    /**
+     * `Server-Timing`, by name: `app` is the server's handler, `upstream` the Android app's wait on
+     * the server. What is left of `ms` after `upstream` is the phone; between the two, the network.
+     */
+    timing?: Record<string, number>;
 }
 
 export interface OpenTrace {
@@ -97,7 +102,8 @@ export function startOpenTrace(via: string, containerId: string): void {
                         path: pathOf(entry.name),
                         at: Math.round(entry.startTime - started),
                         ms: Math.round(entry.duration),
-                        ...(entry.responseStart > 0 && { waitMs: Math.round(entry.responseStart - entry.startTime) })
+                        ...(entry.responseStart > 0 && { waitMs: Math.round(entry.responseStart - entry.startTime) }),
+                        ...timingOf(entry)
                     });
                 }
             });
@@ -215,4 +221,12 @@ function pathOf(name: string): string {
     } catch {
         return name;
     }
+}
+
+function timingOf(entry: PerformanceResourceTiming): { timing?: Record<string, number> } {
+    const timing: Record<string, number> = {};
+    for (const metric of entry.serverTiming ?? []) {
+        timing[metric.name] = Math.round(metric.duration);
+    }
+    return Object.keys(timing).length > 0 ? { timing } : {};
 }

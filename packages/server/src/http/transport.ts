@@ -200,6 +200,17 @@ function skip(request: FastifyRequest, reply: FastifyReply): boolean {
 export function registerTransport(app: FastifyInstance, options: { cacheBytes?: number } = {}): void {
     const cache = new CompressedCache(options.cacheBytes ?? 64 * 1024 * 1024);
 
+    /*
+     * How long the handler took, for the caller's resource timing (2026-10-15). An open exported from
+     * a phone showed one route at 530 ms where its neighbours took 30, and nothing on the phone can
+     * say whether that was this process or the way here. Same-origin, so no `Timing-Allow-Origin`;
+     * the Android app's local origin passes it on and adds its own `upstream` beside it.
+     */
+    app.addHook("onSend", async (_request, reply, payload) => {
+        reply.header("server-timing", `app;dur=${reply.elapsedTime.toFixed(1)}`);
+        return payload;
+    });
+
     app.addHook("onSend", async (request, reply, payload) => {
         if (payload === null || payload === undefined || skip(request, reply)) {
             return payload;

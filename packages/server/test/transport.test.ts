@@ -183,3 +183,14 @@ describe("what compressing costs the server", () => {
         expect(new Set(answers.map((answer) => answer.rawPayload.toString("base64"))).size).toBe(1);
     });
 });
+
+/** For an exported open: whether a slow request was this process or the way here (2026-10-15). */
+describe("server timing", () => {
+    it("says how long the handler took, compressed or not", async () => {
+        const server = await app();
+        for (const url of ["/small", "/json", "/png"]) {
+            const response = await server.inject({ url, headers: { "user-agent": browser, "accept-encoding": "br" } });
+            expect(response.headers["server-timing"]).toMatch(/^app;dur=\d+\.\d$/);
+        }
+    });
+});

@@ -264,6 +264,39 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-15 — cluster6 on `v1.0.39`, which is `v1.0.38` plus one commit of `docs/STATUS.md`.**
+
+- **A release can be a no-op, and the image says so before the cluster does.** Every image carries
+  `org.opencontainers.image.revision`: `080f1983` on `v1.0.38`, `8641bd4f` on `v1.0.39`, and
+  `git diff 080f1983..cbfa7099` is `M docs/STATUS.md` and nothing else. The v1.0.39 client is
+  byte-identical to the one already running — same build `0001a0ef078abcf4`, same chunk
+  `index-sbFW2UCo.js`, same `contract: 3` — and the server carries the same thirteen migrations.
+  Applied regardless, so the cluster names the newest tag and the base layers refresh; it changes no
+  behaviour, and the value of the cycle is being able to say that rather than hope it.
+- **That label is the way to read a release this checkout cannot see the source of.** The registry
+  token is registry-scoped, so the GitLab tree is a 403 and "which commits are in this tag" has been
+  guesswork. It is a `docker inspect` away. Here it also showed the tag was cut from a commit this
+  checkout has, which is what made the native answer provable instead of inferred.
+- **The deploy is ordinary.** `5 to add, 12 to change, 0 to destroy`; the planned digests matched the
+  manifests resolved independently from the registry (`server@90ffc697…`, `client@1b3b4f39…`); five
+  `*-v1-0-39` jobs Complete; thirteen Deployments rolled out; every pod 1/1 at 0 restarts; health
+  `ok` (5 connections); `plugins-sync` "all 13 installed plugins are in step with their origins";
+  and **zero** `level: 50` or `60` lines in the server, the render service, plugin-origin or any of
+  the eight plugin services.
+- **No installer and no APK.** `packages/desktop` is 1.0.30 and `packages/android` is `versionCode 12`
+  / 1.0.11, nothing has touched either path since, and the deployed shell asks for `contract: 3`
+  against the apps' 5.
+- **The instance answers on its public name, so most verification needs no cluster access at all.**
+  `https://note.example.org/api/health` and `/native-contract.json` are open, which is
+  how the live build hash was read while OIDC was expired. `/api/desktop/updates/<platform>/latest.yml`
+  is not open — 401, and the platform values are `win-x64|linux-x64|mac-x64|mac-arm64|android`.
+- **Expect the OIDC sign-in every session, not occasionally.** The tokens minted at 23:11 on
+  2026-10-14 expired at 23:30 (id) and 23:55 (refresh) — a refresh window under three quarters of an
+  hour — so a cycle that starts the next day always starts blocked, on both `kubectl` and Terraform's
+  Kubernetes provider. The fastest unblock is to ask for `! kubectl --context cluster6-context -n note get nodes`
+  at the top of the session and do the cluster-free half — registry tags, image labels, the native
+  question — while the browser flow runs.
+
 **2026-10-14 — cluster6 on `v1.0.38`. No app release, and the shell says so itself.**
 
 - **The deploy is ordinary.** Twelve images by digest, five `*-v1-0-38` jobs Complete, thirteen

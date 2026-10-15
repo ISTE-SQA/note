@@ -253,7 +253,7 @@ describe("the wire", () => {
         });
     });
 
-    it("says what the server said when the app is not there", async () => {
+    it("says plainly that the app is not there, rather than RocketChat's own TypeError", async () => {
         // What 8.8.1 answers for an app id nothing is installed under.
         const stub = server(
             () =>
@@ -272,8 +272,17 @@ describe("the wire", () => {
                 actionId: "a",
                 value: undefined
             })
-        ).rejects.toThrow(
-            "The app that posted this did not answer. RocketChat said: Cannot read properties of undefined (reading 'call')"
+        ).rejects.toThrow("The app that posted this is not installed or not enabled on the RocketChat server.");
+    });
+
+    it("passes on an app's own error as the app's", async () => {
+        vi.stubGlobal(
+            "fetch",
+            server(() => new Response(JSON.stringify({ error: "poll closed" }), { status: 500 })).fetch
+        );
+        const press = { appId: "a", roomId: "R", messageId: "M", blockId: "b", actionId: "x", value: undefined };
+        await expect(source("broken.test").interact(press)).rejects.toThrow(
+            "The app that posted this ran into an error: poll closed"
         );
     });
 });

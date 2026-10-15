@@ -818,8 +818,8 @@ export class RocketChatSource implements ChatSource {
      * authenticated by the same two headers. `triggerId` is the client's own random id for the press —
      * an app that answers by opening a dialog names it back — so a fresh one per press is the contract.
      *
-     * A 500 is the app failing or not being there (an uninstalled app answers `Cannot read properties
-     * of undefined`), and its `error` is passed on as the reason rather than as a status code.
+     * A 500 is the app failing or not being there. An app that is not installed answers `Cannot read
+     * properties of undefined`, which is said as what it means; anything else is the app's own error.
      */
     async interact(request: ChatInteraction): Promise<UiAnswer> {
         const response = await this.request(`api/apps/ui.interaction/${encodeURIComponent(request.appId)}`, {
@@ -837,8 +837,17 @@ export class RocketChatSource implements ChatSource {
         });
         const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
         if (!response.ok) {
-            const said = typeof answer?.error === "string" ? answer.error : `RocketChat answered ${response.status}`;
-            throw new Error(`The app that posted this did not answer. RocketChat said: ${said}`);
+            const said = typeof answer?.error === "string" ? answer.error : "";
+            // What 8.8.1 answers when no app by that id is installed and enabled: a TypeError from
+            // its own dispatcher, which reads as a fault in Note if it is shown as it comes.
+            if (/Cannot read properties of undefined/.test(said)) {
+                throw new Error("The app that posted this is not installed or not enabled on the RocketChat server.");
+            }
+            throw new Error(
+                said
+                    ? `The app that posted this ran into an error: ${said}`
+                    : `The app that posted this did not answer (RocketChat answered ${response.status}).`
+            );
         }
         return readAnswer(answer);
     }

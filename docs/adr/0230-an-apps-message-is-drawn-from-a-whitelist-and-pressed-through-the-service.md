@@ -51,7 +51,8 @@ message titled "(no text)" with nothing in it, in the transcript, in search and 
   person may follow.
 
 `interact` is not deferrable (ADR 0042): a vote cast days late against a poll that may have closed is
-not the act somebody performed. It is a push (ADR 0035) and the agent has no way to reach it.
+not the act somebody performed. It is a push (ADR 0035) and the agent has no way to reach it. Offline, the controls are disabled and one line under them says they need a connection, rather
+than offering a click whose only answer is the shell's offline refusal.
 
 ## Consequences
 
@@ -69,3 +70,4 @@ not the act somebody performed. It is a push (ADR 0035) and the agent has no way
 ## History
 
 - 2026-10-15 — written.
+- 2026-10-15 — controls disabled while offline.

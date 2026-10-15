@@ -3,7 +3,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView, type MentionRenderer } from "@note/editor-document";
 import { ImageOff } from "@lucide/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import BlockControl from "./BlockControl.vue";
 import { fromRocketChat } from "../lib/outbound";
 import { pressKey, type UiBlock, type UiElement, type UiText } from "../lib/uikit";
@@ -31,11 +31,26 @@ const props = defineProps<{
     still?: boolean;
 }>();
 
+/**
+ * Offline, nothing here can be pressed (ADR 0230): a press is not deferrable, so it would only be
+ * refused. Still and said, rather than a button whose answer is a toast after the click.
+ */
+const offline = computed(() => props.ctx.core.reachability.value === "offline");
+const inert = computed(() => props.still || offline.value);
+/** Whether there is anything to press at all, so the offline line is not drawn under a poll's text alone. */
+const hasControls = computed(() =>
+    props.blocks.some(
+        (block) =>
+            block.type === "actions" ||
+            (block.type === "section" && block.accessory !== undefined && block.accessory.type !== "image")
+    )
+);
+
 /** Which control is waiting on its app (`pressKey`). One at a time, as with reactions. */
 const pressing = ref("");
 
 async function press(element: UiElement, value: string | undefined): Promise<void> {
-    if (pressing.value || props.still || !("appId" in element)) {
+    if (pressing.value || inert.value || !("appId" in element)) {
         return;
     }
     pressing.value = pressKey(element, value);
@@ -96,7 +111,7 @@ function markdown(text: UiText): string {
                     class="shrink-0"
                     :element="block.accessory"
                     :pressing="pressing"
-                    :still="still"
+                    :still="inert"
                     align="end"
                     @press="press(block.accessory!, $event)"
                 />
@@ -112,7 +127,7 @@ function markdown(text: UiText): string {
                     :key="at"
                     :element="element"
                     :pressing="pressing"
-                    :still="still"
+                    :still="inert"
                     @press="press(element, $event)"
                 />
             </div>
@@ -180,5 +195,12 @@ function markdown(text: UiText): string {
                 {{ block.text ? `${block.text} — ` : "" }}part of this message can only be used in RocketChat
             </p>
         </template>
+        <p
+            v-if="offline && !still && hasControls"
+            class="m-0 text-[0.75rem] text-muted-foreground"
+            data-testid="chat-blocks-offline"
+        >
+            Offline — these buttons need a connection to RocketChat.
+        </p>
     </div>
 </template>

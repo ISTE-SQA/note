@@ -47,7 +47,9 @@ into what goes out:
   ([0006](0006-background-work-is-keyed-jobs-and-an-export-is-a-mime-type.md)) and attached — **or, where the composer carries HTML, written into the body** (§3).
   No link back to this instance is left beside it: to a recipient with no account, `https://note…/c/…`
   under a picture is noise, or an invitation to sign up.
-- **A reference leaves as the container's title in plain words.**
+- **A reference leaves as the container's title in plain words** — except a reference to a `file`,
+  which is the file being handed over: it is exported and attached exactly as an embedded file is, and
+  its name stays in the text only where it is a word in a sentence (`exportEmbeds`).
 - **Widths do not travel**: the outbound text is stripped of `{width=…}` (`stripWidths`,
   [0001](0001-a-document-is-markdown-source-in-one-dialect.md)).
 - **An embedded chat message leaves as RocketChat's quote link** (`asQuotes` in
@@ -171,3 +173,4 @@ both halves of the containment rule.
 - 2026-09-15 — A type may write itself into an HTML mail body (`toMessage`) (was ADR 0162).
 - 2026-09-16 — A sent chat message is its draft: instant send with state on the draft, and adoption of
   the mirrored message (was ADR 0190).
+- 2026-10-15 — A referenced `file` leaves as the file, not as its name.

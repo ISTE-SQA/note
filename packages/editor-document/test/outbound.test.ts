@@ -9,8 +9,9 @@ import { describe, expect, it } from "vitest";
  *
  * Three properties, and the third is the one that keeps being got wrong. An embed must not arrive in
  * somebody's inbox or transcript as the literal `!embed[019ff…]`; a **reference** must not become an
- * attachment, because it is a link already; and **nothing may carry a URL into this instance**, since
- * the reader is on a chat server or at a mail address and has no account here.
+ * attachment, because it is a link already — unless it is a reference to a **file**, which is the
+ * file being handed over; and **nothing may carry a URL into this instance**, since the reader is on
+ * a chat server or at a mail address and has no account here.
  *
  * jsdom because a `ContainerContext` is built against a window; nothing here draws anything.
  */
@@ -360,5 +361,124 @@ describe("what a mail writes into its body", () => {
         expect(asked).toEqual([]);
         expect(outbound).not.toHaveProperty("html");
         expect(calls.rendered.map((call) => call.containerId)).toEqual([TABLE]);
+    });
+});
+
+/**
+ * A reference to a `file` is the file being handed over (2026-10-15).
+ *
+ * Shift-dropping a PDF into a chat message, or `/reference`-ing it, used to send the word
+ * `contract.pdf` and no PDF — in RocketChat and in mail alike, because both go through here. The file
+ * now leaves as itself, negotiated and stored exactly as an embedded file is, and its name is kept
+ * only where it is a word in a sentence.
+ */
+describe("a referenced file", () => {
+    const FILE = "019ffb31-0000-7000-8000-00000000f11e";
+    const PDF_OFFERS: ExportOffer[] = [
+        { mimeType: "application/pdf", via: "type", extension: "pdf", label: "The original file" },
+        { mimeType: "image/png", via: "render", extension: "png", label: "Picture" }
+    ];
+
+    function withFile() {
+        const made = fakeCtx({ [FILE]: PDF_OFFERS });
+        const read: string[] = [];
+        made.ctx.containers.get = (async (id: string) => {
+            read.push(id);
+            return id === FILE ? { id, title: "contract.pdf", type: "file" } : { id, title: `Page ${id}` };
+        }) as never;
+        return { ...made, read };
+    }
+
+    it("is attached as the original file, and a line of its own leaves nothing in the text", async () => {
+        const { ctx, calls } = withFile();
+        const outbound = await exportEmbeds(ctx, `here it is\n\n!embed[${FILE}]{mode=link}`, {
+            storeIn: "room",
+            accepts: ["image/*", "application/pdf"],
+            rejects: ["image/svg+xml"]
+        });
+        expect(outbound.text).toBe("here it is");
+        expect(calls.rendered).toEqual([{ containerId: FILE, mimeType: "application/pdf" }]);
+        expect(outbound.attachments).toEqual([
+            { containerId: "room", blobId: "stored-1", filename: "contract.pdf", contentType: "application/pdf" }
+        ]);
+        // Stored against what is sending, never against the file's own place in the tree.
+        expect(calls.uploaded).toEqual(["room"]);
+    });
+
+    it("keeps its name where it is a word in a sentence, and is still attached", async () => {
+        const { ctx, calls } = withFile();
+        const outbound = await exportEmbeds(ctx, `see !embed[${FILE}]{mode=link} before Friday`, {
+            storeIn: "room",
+            accepts: ["*/*"]
+        });
+        expect(outbound.text).toBe("see contract.pdf before Friday");
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([FILE]);
+        expect(outbound.attachments).toHaveLength(1);
+    });
+
+    it("is sent once however often it is named", async () => {
+        const { ctx } = withFile();
+        const outbound = await exportEmbeds(
+            ctx,
+            `!embed[${FILE}]{mode=link} !embed[${FILE}]{mode=link}\n\nand again !embed[${FILE}]{mode=link}`,
+            { storeIn: "room", accepts: ["*/*"] }
+        );
+        expect(outbound.text).toBe("and again contract.pdf");
+        expect(outbound.attachments).toHaveLength(1);
+    });
+
+    it("goes to mail as a file container under the draft, and out of the HTML body when on its own", async () => {
+        const { ctx, calls } = withFile();
+        ctx.exports.messagePartFor = async () => undefined as never;
+        const outbound = await exportEmbeds(ctx, `the contract:\n\n!embed[${FILE}]{mode=link}`, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            asFiles: true,
+            inline: true
+        });
+        expect(outbound.html).toBe("<p>the contract:</p>\n");
+        expect(outbound.text).toBe("the contract:");
+        expect(calls.created).toEqual([{ type: "file", parentId: "draft" }]);
+        expect(outbound.attachments).toEqual([
+            {
+                containerId: "file-1",
+                fileId: "file-1",
+                blobId: "stored-1",
+                filename: "contract.pdf",
+                contentType: "application/pdf"
+            }
+        ]);
+    });
+
+    it("keeps its name in a mail's HTML where it is mid-sentence", async () => {
+        const { ctx } = withFile();
+        ctx.exports.messagePartFor = async () => undefined as never;
+        const outbound = await exportEmbeds(ctx, `see !embed[${FILE}]{mode=link} please`, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            asFiles: true,
+            inline: true
+        });
+        expect(outbound.html).toBe("<p>see contract.pdf please</p>");
+        expect(outbound.attachments).toHaveLength(1);
+    });
+
+    it("reads nothing of a file the sender may not read, and leaves it a name", async () => {
+        const { ctx, calls } = withFile();
+        ctx.containers.get = async () => {
+            throw new Error("forbidden");
+        };
+        const outbound = await exportEmbeds(ctx, `!embed[${FILE}]{mode=link}`, { storeIn: "room", accepts: ["*/*"] });
+        expect(outbound.text).toBe("A page in Note");
+        expect(outbound.attachments).toEqual([]);
+        expect(calls.rendered).toEqual([]);
+        expect(calls.uploaded).toEqual([]);
+    });
+
+    it("leaves a reference to anything that is not a file as its title", async () => {
+        const { ctx, calls } = withFile();
+        const outbound = await exportEmbeds(ctx, `!embed[${PAGE}]{mode=link}`, { storeIn: "room", accepts: ["*/*"] });
+        expect(outbound.text).toBe(`Page ${PAGE}`);
+        expect(calls.rendered).toEqual([]);
     });
 });

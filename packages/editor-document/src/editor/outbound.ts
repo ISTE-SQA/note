@@ -42,8 +42,17 @@ import { sanitiseMessageFragment } from "./message-html.js";
  * beside its attachment. The recipient is somebody on a chat server or at a mail address — they have
  * no account here, and a URL into a product they have never heard of is noise in their message at
  * best. So an embed leaves as its file and nothing else, and a *reference* — which is a link by
- * definition (ADR 0012), and never an attachment — leaves as the container's title in plain text, so
- * the sentence it was written into still reads.
+ * definition (ADR 0012) — leaves as the container's title in plain text, so the sentence it was
+ * written into still reads.
+ *
+ * **Except a reference to a file**, which leaves as that file (2026-10-15). A link to a page names
+ * something the recipient can be told about; a link to a `file` names bytes the sender is handing
+ * over, and "here is the contract" arriving as the word `contract.pdf` with no PDF is the message
+ * failing, not the message being careful. So a referenced file is attached exactly as an embedded one
+ * is — negotiated against what the far end accepts, read with the sender's own permission, stored
+ * against the sender — and its name stays in the text only where it is a word in a sentence: a
+ * reference on a line of its own leaves nothing behind, like an embed. A file the sender cannot read
+ * is never recognised as one (its type is not known here), so it stays a title and nothing is read.
  *
  * What the copy *inside* Note shows is a separate question with a better answer than a URL: the bytes
  * that came back are the same bytes, so they are the same blob, and the blob still knows which
@@ -60,6 +69,8 @@ import { sanitiseMessageFragment } from "./message-html.js";
 export interface ContainerLabel {
     title: string;
     url: string;
+    /** The container's type, when it could be read — absent for one that is gone or not the reader's. */
+    type?: string;
 }
 
 export interface OutboundAttachment {
@@ -83,7 +94,10 @@ export interface Outbound {
      * when the caller asked for {@link ExportOptions.inline}.
      */
     html?: string;
-    /** One per embed, in the order they appeared. Empty when the draft had only references. */
+    /**
+     * One per embed and per referenced file, in the order they appeared. Empty when the draft had
+     * only references to things that are not files.
+     */
     attachments: OutboundAttachment[];
 }
 
@@ -193,7 +207,7 @@ export async function labelEmbeds(ctx: ContainerContext, markdown: string): Prom
             const url = containerUrl(id);
             try {
                 const container = await ctx.containers.get(id);
-                return [id, { title: container.title || "Untitled", url }];
+                return [id, { title: container.title || "Untitled", url, type: container.type }];
             } catch {
                 return [id, { title: "A page in Note", url }];
             }
@@ -268,6 +282,38 @@ async function messageParts(ctx: ContainerContext, refs: readonly EmbedRef[]): P
     return found;
 }
 
+/** The container type whose reference is a file being handed over rather than a name. */
+const FILE_TYPE = "file";
+
+type FoundEmbed = ReturnType<typeof findEmbeds>[number];
+
+/**
+ * Whether this embed is the only thing on its line, once every other one on that line that also
+ * leaves nothing behind is taken away — so two referenced files on one line both go, and a file named
+ * mid-sentence keeps its name.
+ */
+function aloneOnLine(
+    markdown: string,
+    embed: FoundEmbed,
+    embeds: readonly FoundEmbed[],
+    leavesNothing: (ref: EmbedRef) => boolean
+): boolean {
+    const start = markdown.lastIndexOf("\n", embed.from - 1) + 1;
+    const newline = markdown.indexOf("\n", embed.to);
+    const end = newline === -1 ? markdown.length : newline;
+    let rest = "";
+    let at = start;
+    for (const other of embeds) {
+        if (other.from < start || other.to > end || !(other === embed || leavesNothing(other.ref))) {
+            continue;
+        }
+        rest += markdown.slice(at, other.from);
+        at = other.to;
+    }
+    rest += markdown.slice(at, end);
+    return rest.trim() === "";
+}
+
 function escapeHtml(text: string): string {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -326,6 +372,9 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // A format chosen on the card is a request for a file, so it is never written in.
     const inlined = (ref: EmbedRef): MessagePart | undefined =>
         ref.mode === "embed" && !ref.exportAs ? parts.get(ref.containerId) : undefined;
+    // A reference to a file is the file being handed over (see the top of this file).
+    const sendsFile = (ref: EmbedRef): boolean =>
+        ref.mode === "link" && labels.get(ref.containerId)?.type === FILE_TYPE;
 
     let text = markdown;
     // From the end, so each replacement leaves every earlier offset valid.
@@ -333,9 +382,15 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         const label = labels.get(embed.ref.containerId) ?? { title: "A page in Note", url: "" };
         // An embed goes out as its attachment and leaves nothing behind in the text: the picture is
         // directly below the words, and a filename repeated as a caption is a caption for a reader who
-        // can already see the file. A reference is a word in a sentence, so it stays a word. One that
-        // is written into the body leaves its plain-text form in the plain-text body.
-        const replacement = embed.ref.mode === "embed" ? (inlined(embed.ref)?.text ?? "") : label.title;
+        // can already see the file. A reference is a word in a sentence, so it stays a word — and a
+        // referenced file on a line of its own is not in a sentence, so it leaves nothing either. One
+        // that is written into the body leaves its plain-text form in the plain-text body.
+        const replacement =
+            embed.ref.mode === "embed"
+                ? (inlined(embed.ref)?.text ?? "")
+                : sendsFile(embed.ref) && aloneOnLine(markdown, embed, embeds, sendsFile)
+                  ? ""
+                  : label.title;
         text = `${text.slice(0, embed.from)}${replacement}${text.slice(embed.to)}`;
     }
     // A line that held nothing but an embed is now an empty line; two of them in a row are a gap in
@@ -352,6 +407,10 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         ? astToHtml(toAst(markdown), {
               embed: (ref, block) => {
                   if (ref.mode !== "embed") {
+                      // A referenced file standing as its own block is attached and nothing else.
+                      if (block && sendsFile(ref)) {
+                          return "";
+                      }
                       const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
                       return block ? `<p>${title}</p>` : title;
                   }
@@ -364,8 +423,15 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
 
     const attachments: OutboundAttachment[] = [];
     const sentCids = new Set<string>();
+    // A file referenced twice in one message is still one file handed over.
+    const sentFiles = new Set<string>();
     for (const embed of embeds) {
-        if (embed.ref.mode !== "embed") {
+        if (sendsFile(embed.ref)) {
+            if (sentFiles.has(embed.ref.containerId)) {
+                continue;
+            }
+            sentFiles.add(embed.ref.containerId);
+        } else if (embed.ref.mode !== "embed") {
             continue;
         }
         const containerId = embed.ref.containerId;

@@ -50,7 +50,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * subset of ours, and a container embedded in a message is not text at all. So on the way out:
  *
  * - the syntax is converted (`outbound.ts`), so `**bold**` arrives as bold and not as asterisks;
- * - a **reference** — which is what shift-dropping a container produces (ADR 0012) — is a link;
+ * - a **reference** — which is what shift-dropping a container produces (ADR 0012) — is its title,
+ *   except a reference to a **file**, which is that file, uploaded like an embed;
  * - an **embed** is rendered to a picture by the platform (D13) and attached to the message. That
  *   picture is what the recipient gets; the copy in here still shows the container it came from.
  *

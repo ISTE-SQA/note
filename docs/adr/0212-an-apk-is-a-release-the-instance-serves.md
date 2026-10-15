@@ -1,6 +1,7 @@
 # 0212 — An APK is a release the instance serves, and it is built in a container
 
 - **Status:** superseded by [0101](0101-installers-and-updates-come-from-the-instance.md), which absorbed it on 2026-09-26
+- **Note (2026-10-15):** the built-in VPN this record mentions was removed; see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md).
 - **Date:** 2026-09-22
 - **Extends:** [0101](0101-the-installer-comes-from-the-instance.md) (an instance serves its own
   installers), [0211](0211-the-phone-runs-the-desktops-core.md) (the Android app)

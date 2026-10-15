@@ -26,8 +26,6 @@
  * their account, and on this page there is no account yet and no server to ask.
  */
 
-import { defaultGateway } from "./vpn/settings.js";
-
 // `connect-src 'self'` is for the Android app, whose bridge is HTTP to this origin rather than IPC
 // (ADR 0211); the page itself fetches nothing.
 export const setupPolicy =
@@ -44,14 +42,6 @@ export interface SetupDefaults {
     /** The server this installer was built for. Prefilled, not forced — it is still a text field. */
     url?: string;
     /**
-     * Whether that server is only reachable from inside the university network.
-     *
-     * Opens the VPN section rather than filling anything in: the gateway is a default already and the
-     * credentials are the person's own. What it removes is the dead end — a fresh installation at
-     * home being told "could not reach a Note server at that address" with the reason folded away.
-     */
-    vpnRequired?: boolean;
-    /**
      * Why this page is showing on an app that already had a server, in the error line under the
      * button. Set only when the saved address is one this app no longer connects to (see
      * `Session.serverUrl`), so that the page is not a mystery to somebody who was using the app
@@ -67,7 +57,6 @@ function attr(value: string): string {
 
 export function setupHtml(defaults: SetupDefaults = {}): string {
     const url = defaults.url ? ` value="${attr(defaults.url)}"` : "";
-    const vpn = defaults.vpnRequired === true;
     const notice = defaults.notice ? attr(defaults.notice) : "";
     return `<!doctype html>
 <html lang="en">
@@ -124,10 +113,9 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
          font-family: var(--font-sans); font-size: 1rem; line-height: 1.5;
          -webkit-font-smoothing: antialiased; }
   /*
-    The form scrolls, and it has to: with the VPN section open — which an installer built for a
-    server inside the university opens by itself — the card is taller than the window this page is
-    first drawn in, and a body sized to the viewport simply clips it. The Connect button was below
-    the fold and there was no way to reach it.
+    The form scrolls, and it has to: on a short window, or with a notice under the button, the card
+    can be taller than the window this page is first drawn in, and a body sized to the viewport
+    simply clips it — the Connect button below the fold with no way to reach it.
 
     A native scroller rather than the product's \`ScrollArea\` because this page has no components in
     it at all; that rule is about the shell and the plugins, which have one.
@@ -181,11 +169,6 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
   .status { font-size: .875rem; min-height: 1.25rem; }
   .note { color: var(--muted-foreground); }
   .error { color: var(--destructive); }
-  details { border-top: 1px solid var(--border); padding-top: 1rem; }
-  summary { cursor: pointer; font-size: .875rem; color: var(--muted-foreground); }
-  details > *:not(summary) { margin-top: .75rem; }
-  details .field { gap: .5rem; }
-  details p { color: var(--muted-foreground); font-size: .8125rem; margin: 0; }
 </style>
 </head>
 <body>
@@ -229,31 +212,6 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
         <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
                placeholder="https://note.example.org" autofocus${url} />
       </div>
-      <!--
-        Folded away, because most people are on a network where none of this is needed. It is here at
-        all because a server inside a university cannot be reached to be checked without it, and being
-        told "could not reach a Note server at that address" on a fresh installation at home is a dead
-        end (ADR 0048). An installer built for a server that *is* inside the university opens it.
-      -->
-      <details id="vpn-details"${vpn ? " open" : ""}>
-        <summary>${
-            vpn ? "This server is inside the university network" : "The server is inside the university network"
-        }</summary>
-        <div class="field">
-          <label for="vpn-gateway">VPN gateway</label>
-          <input id="vpn-gateway" type="text" autocomplete="off" spellcheck="false" value="${attr(defaultGateway)}" />
-        </div>
-        <div class="field">
-          <label for="vpn-username">VPN username</label>
-          <input id="vpn-username" type="text" autocomplete="off" spellcheck="false"
-                 placeholder="ac000000@uni-stuttgart.de" />
-        </div>
-        <div class="field">
-          <label for="vpn-password">VPN password</label>
-          <input id="vpn-password" type="password" autocomplete="off" />
-        </div>
-        <p>Kept in this computer's keyring. Only this app's traffic to the server goes through the VPN.</p>
-      </details>
       <button id="go" type="button">Connect</button>
       <div class="status">
         <span class="note" id="note"></span>
@@ -275,9 +233,6 @@ const input = document.getElementById("url");
 const button = document.getElementById("go");
 const status = document.getElementById("note");
 const failure = document.getElementById("error");
-const gateway = document.getElementById("vpn-gateway");
-const username = document.getElementById("vpn-username");
-const secret = document.getElementById("vpn-password");
 
 function connect() {
     const value = input.value.trim();
@@ -286,13 +241,9 @@ function connect() {
         return;
     }
     failure.textContent = "";
-    // Only sent when there is something to send: an empty form must not switch the VPN on.
-    const vpn = username.value.trim() && secret.value
-        ? { mode: "auto", gateway: gateway.value.trim(), username: username.value.trim(), password: secret.value }
-        : undefined;
-    status.textContent = vpn ? "Connecting to the VPN\\u2026" : "Looking for a Note server there\\u2026";
+    status.textContent = "Looking for a Note server there\\u2026";
     button.disabled = true;
-    window.note.configure({ url: value, vpn }).then(
+    window.note.configure({ url: value }).then(
         (result) => {
             if (result.ok) {
                 status.textContent = "Found it. Opening\\u2026";

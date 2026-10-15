@@ -80,9 +80,9 @@ android {
     }
 
     packaging {
-        // The Node and the tunnel are executables named lib*.so, and an executable must be a real
-        // file on disk: Android runs nothing straight out of an APK. Legacy packaging extracts them
-        // into the app's native library directory, which is the one place it may exec from.
+        // The Node is an executable named lib*.so, and an executable must be a real file on disk:
+        // Android runs nothing straight out of an APK. Legacy packaging extracts it (and the libraries
+        // it needs) into the app's native library directory, which is the one place it may exec from.
         jniLibs.useLegacyPackaging = true
     }
 

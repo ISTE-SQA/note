@@ -25,4 +25,3 @@ packages/desktop/shell
 dist
 test-results
 playwright-report
-packages/desktop/tunnel/bin

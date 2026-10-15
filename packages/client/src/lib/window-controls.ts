@@ -57,7 +57,7 @@ export const isDesktop: Ref<boolean> = ref(false);
  */
 /**
  * Whether the native app around this shell is the Android one (ADR 0211). It says `desktop: true` —
- * it keeps a copy, has a VPN and draws notifications, which is what that flag gates — and names its
+ * it keeps a copy and draws notifications, which is what that flag gates — and names its
  * platform, so the few things that are about a *computer* (an updater, a quit button) can stand aside.
  */
 export function runningOnAndroid(): boolean {

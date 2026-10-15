@@ -30,7 +30,7 @@ playwright-report
 # Worktrees an agent session made, which are checkouts of this repo rather than part of it.
 /.claude/worktrees/
 
-# The Android app's generated half (ADR 0211): the Node, the tunnel and the payload that
+# The Android app's generated half (ADR 0211): the Node and the payload that
 # packages/android/scripts/prepare.mjs puts beside the Gradle project, and Gradle's own output.
 /packages/android/app/src/main/jniLibs/
 /packages/android/app/src/main/assets/payload.zip

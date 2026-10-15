@@ -15,9 +15,7 @@ import { dirname, join, resolve } from "node:path";
  * ### Which instance it is for
  *
  * `--server <url>` bakes an address into the installer, so the first-run page opens with it already
- * filled in; `--vpn` says that address is only reachable from inside the university network, which
- * opens the VPN section instead of leaving it folded away behind a summary. Both are optional and an
- * installer built without them asks, exactly as it always has.
+ * filled in. It is optional and an installer built without it asks, exactly as it always has.
  *
  * `--server` defaults to `PUBLIC_ORIGIN` — the address this checkout's own instance answers at, and
  * the one `desktop:publish` will be pointed at — because building for a server and publishing to a
@@ -32,7 +30,6 @@ function flag(name) {
     return at === -1 ? undefined : (args[at + 1] ?? "");
 }
 const server = (flag("--server") ?? process.env.PUBLIC_ORIGIN ?? "").trim();
-const vpn = args.includes("--vpn");
 if (server) {
     let parsed;
     try {
@@ -84,8 +81,6 @@ run("docker", [
     // installer built with no server is one that asks, rather than one carrying a stale address.
     "--build-arg",
     `NOTE_SERVER_URL=${server}`,
-    "--build-arg",
-    `NOTE_VPN_REQUIRED=${vpn ? "1" : ""}`,
     "--output",
     `type=local,dest=${out}`,
     "."
@@ -93,6 +88,6 @@ run("docker", [
 
 console.log(
     server
-        ? `\nInstallers are in ${join("dist", "desktop")}, built for ${server}${vpn ? " (behind the university VPN)" : ""}.`
+        ? `\nInstallers are in ${join("dist", "desktop")}, built for ${server}.`
         : `\nInstallers are in ${join("dist", "desktop")}. No server configured; the app will ask on first run.`
 );

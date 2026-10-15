@@ -2,6 +2,20 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-15 — the built-in VPN is gone.**
+
+- **Removed, all of it** (ADR 0048, now superseded and kept): the Go helper and its build/test scripts
+  (`tunnel:build`, `test:tunnel`), `packages/desktop/src/vpn/`, the origin's and gateway's `route`, the
+  launch's route decision and its ~4 s direct-reachability probe (also run on every return to the
+  Android app), the first-run page's VPN half and `vpnRequired` (`--vpn`, `NOTE_VPN_REQUIRED`),
+  Settings → VPN, the `vpn`/`onVpnChanged` bridge methods, the Go stages in `Dockerfile.desktop` and
+  `Dockerfile.android`, and on Android the tunnel in the APK, `VpnIdleWorker`, `NOTE_TUNNEL_DNS` and the
+  `downloading` message (it only held the tunnel up; `DownloadService.active` still keeps the Node alive
+  for the background job). `away.ts` is now just `socketHeld`.
+- **An old session file is scrubbed**: its `vpn` block, sealed password included, is deleted on first read.
+- **Both halves ship**: the shell drops a settings section, the main process and the APK drop the
+  rest — an installer and an APK release, not just a server release.
+
 **2026-10-14 — a chat reply drawn under a later message; emoji and markup in chat notifications.**
 
 - **The misordered reply was a stuck sent draft**, not the tree. Found with

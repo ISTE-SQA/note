@@ -5,7 +5,7 @@
  * `npm run android:package` does both and then Gradle, and `npm run android:build` does it in a
  * container (ADR 0101).
  *
- * Three things, all of them generated and none of them committed:
+ * Two things, both of them generated and neither of them committed:
  *
  * 1. **A Node**, per ABI, into `app/src/main/jniLibs/<abi>/`. Termux's build — the one maintained
  *    Node for Android that is recent enough to have `node:sqlite` — fetched by the pins in
@@ -14,8 +14,7 @@
  *    the executable becomes `libnode.so` and every library it needs is renamed `libnote_*.so`, with
  *    the names inside the ELF files rewritten to match. The rename is also what keeps our zlib from
  *    being confused with the system's.
- * 2. **The VPN helper**, the Linux build of `note-tunnel`, as `libnotetunnel.so` for the same reason.
- * 3. **The payload**, `app/src/main/assets/payload.zip`: the desktop package's compiled `dist`, the
+ * 2. **The payload**, `app/src/main/assets/payload.zip`: the desktop package's compiled `dist`, the
  *    runtime packages it imports, and the shell as `packages/client/dist` built it. The app unpacks it
  *    once per version, keyed by `payload.sha`.
  *
@@ -152,20 +151,10 @@ async function stageNode(abi) {
             run(patchelf, ["--set-soname", renamed, target]);
         }
     }
-    const tunnelTarget = abi === "arm64-v8a" ? "android-arm64" : "android-x64";
-    const tunnel = join(desktop, "tunnel", "bin", tunnelTarget, "note-tunnel");
-    if (existsSync(tunnel)) {
-        copyFileSync(tunnel, join(out, "libnotetunnel.so"));
-        chmodSync(join(out, "libnotetunnel.so"), 0o755);
-    } else {
-        console.warn(
-            `no ${tunnelTarget} tunnel; run node packages/desktop/scripts/tunnel.mjs ${tunnelTarget}. The VPN will be unavailable.`
-        );
-    }
     console.log(`${abi}: ${readdirSync(out).length} native files`);
 }
 
-// --- 3. the payload -----------------------------------------------------------------------------
+// --- 2. the payload -----------------------------------------------------------------------------
 
 /** The runtime packages the core imports, found the way Node would find them from the desktop package. */
 function closure() {

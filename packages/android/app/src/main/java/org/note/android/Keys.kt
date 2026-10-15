@@ -16,8 +16,8 @@ import javax.crypto.spec.SecretKeySpec
  * What the Android keystore holds for this app (ADR 0211), and the two keys it protects.
  *
  * The keystore key never leaves the keystore — on most phones it lives in secure hardware — so it is
- * used only to wrap: **the data key**, which the Node seals the session, the copy's key and the VPN
- * password with (what Electron's `safeStorage` does on a desktop), and **the account's push key**,
+ * used only to wrap: **the data key**, which the Node seals the session and the copy's key with
+ * (what Electron's `safeStorage` does on a desktop), and **the account's push key**,
  * which opens the notifications Google relays. Both are stored wrapped in the app's private
  * preferences, so a copied data directory is ciphertext without this phone.
  */

@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Logger } from "./logger.js";
 import { defaultPolicy, type OfflinePolicy } from "./store/store.js";
-import { emptyVpnSettings, type VpnMode, type VpnSettings } from "./vpn/settings.js";
 
 /**
  * What server this installation talks to, and what proves who we are (ADR 0002).
@@ -76,8 +75,6 @@ interface Persisted {
     originPort?: number;
     /** Where the window was, and how big. See {@link Session.windowBounds}. */
     window?: WindowBounds;
-    /** How to get to the server when it is inside a university network (ADR 0048). */
-    vpn?: VpnPersisted;
 }
 
 /** A window's place on the desktop, as Electron reports and accepts it. */
@@ -87,15 +84,6 @@ export interface WindowBounds {
     width: number;
     height: number;
     maximized?: boolean;
-}
-
-interface VpnPersisted {
-    mode?: VpnMode;
-    gateway?: string;
-    group?: string;
-    username?: string;
-    /** Base64 of the encrypted password. Never written in the clear; see {@link Session.setVpn}. */
-    password?: string;
 }
 
 export class Session {
@@ -152,11 +140,7 @@ export class Session {
             serverUrl: normalised,
             policy: this.state.policy,
             storeKey: this.state.storeKey,
-            clientId: this.state.clientId,
-            // The VPN describes the way to a network, not a relationship with a server. Pointing the
-            // app at a different address inside the same university should not make somebody type
-            // their university password again.
-            vpn: this.state.vpn
+            clientId: this.state.clientId
         };
         this.save();
         this.log.info({ server: normalised }, "server address set");
@@ -406,69 +390,6 @@ export class Session {
         this.save();
     }
 
-    // --- the VPN (ADR 0048) -----------------------------------------------------------------------
-
-    /** Everything about the VPN except the password, which has its own way in and no way out. */
-    vpn(): VpnSettings {
-        const stored = this.state.vpn ?? {};
-        return {
-            mode: stored.mode ?? emptyVpnSettings.mode,
-            gateway: stored.gateway ?? emptyVpnSettings.gateway,
-            group: stored.group ?? emptyVpnSettings.group,
-            username: stored.username ?? emptyVpnSettings.username
-        };
-    }
-
-    /**
-     * Changes the settings, and the password with them when one is given.
-     *
-     * The password is sealed by the operating system exactly as the refresh token is, and for the
-     * same reason: it is a credential that outlives the process. **If the operating system will not
-     * hold it, it is not written at all** and the VPN is left switched off — storing a university
-     * password in a plain file on the user's behalf, because their Linux session happens to have no
-     * keyring, is not a trade this app gets to make quietly.
-     *
-     * Passing `password: null` forgets it; passing nothing leaves it alone.
-     */
-    setVpn(settings: VpnSettings, password?: string | null): { ok: boolean; message?: string } {
-        const stored: VpnPersisted = { ...this.state.vpn, ...settings };
-        if (password === null) {
-            delete stored.password;
-        } else if (password !== undefined && password !== "") {
-            if (!this.box.isEncryptionAvailable()) {
-                return {
-                    ok: false,
-                    message: "This machine has no keyring for the password to be kept in, so it cannot be saved."
-                };
-            }
-            stored.password = this.box.encryptString(password).toString("base64");
-        }
-        this.state.vpn = stored;
-        this.save();
-        this.log.info({ mode: stored.mode, gateway: stored.gateway }, "VPN settings changed");
-        return { ok: true };
-    }
-
-    vpnPassword(): string | undefined {
-        const stored = this.state.vpn?.password;
-        if (!stored) {
-            return undefined;
-        }
-        try {
-            return this.box.decryptString(Buffer.from(stored, "base64"));
-        } catch (error) {
-            this.log.warn({ err: error }, "the stored VPN password could not be decrypted; forgetting it");
-            delete this.state.vpn?.password;
-            this.save();
-            return undefined;
-        }
-    }
-
-    /** Whether the operating system will hold a secret for us at all. */
-    canKeepSecrets(): boolean {
-        return this.box.isEncryptionAvailable();
-    }
-
     signOut(): void {
         // The policy and the store's key survive: neither is a credential, and a person who signs
         // back in should not have to say again how much of the instance they want on this machine.
@@ -477,8 +398,7 @@ export class Session {
             serverUrl: this.state.serverUrl,
             policy: this.state.policy,
             storeKey: this.state.storeKey,
-            clientId: this.state.clientId,
-            vpn: this.state.vpn
+            clientId: this.state.clientId
         };
         this.save();
     }
@@ -491,6 +411,14 @@ export class Session {
         } catch {
             // No file yet, or one this version cannot read. Either way this is a first run.
             this.state = {};
+            return;
+        }
+        // The built-in VPN is gone (ADR 0048). Its settings and the sealed password it kept are not
+        // left behind in a file nothing reads any more.
+        const legacy = this.state as Persisted & { vpn?: unknown };
+        if (legacy.vpn !== undefined) {
+            delete legacy.vpn;
+            this.save();
         }
     }
 

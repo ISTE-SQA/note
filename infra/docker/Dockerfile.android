@@ -11,21 +11,9 @@
 #
 # Like the other two, no BuildKit-only syntax: no `# syntax=` line and no `RUN --mount`.
 
-# Both base images before the first `FROM`, because an `ARG` after one belongs to that stage alone —
+# The base image before the first `FROM`, because an `ARG` after one belongs to that stage alone —
 # the mistake `Dockerfile.desktop` documents having shipped with.
-ARG GO_IMAGE=golang:1
 ARG BUILDER_IMAGE=node:24-bookworm
-
-# The VPN helper (ADR 0048). **The Android app runs the plain Linux build** — a static Go binary
-# needs nothing from bionic and Android's kernel is Linux — which is why there is no NDK in this
-# file at all. `scripts/tunnel.mjs` maps both Android targets onto `GOOS=linux` for the same reason.
-FROM ${GO_IMAGE} AS tunnel
-WORKDIR /tunnel
-COPY packages/desktop/tunnel/ ./
-ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
-RUN go test ./... \
- && GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o bin/android-arm64/note-tunnel . \
- && GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/android-x64/note-tunnel .
 
 FROM ${BUILDER_IMAGE} AS build
 
@@ -109,11 +97,6 @@ COPY . .
 # there; in a context that excludes every `dist` they are not, and the first build here failed with
 # `Cannot find module '@note/container-model'`.
 RUN npx tsc -b tsconfig.build.json && npx tsc -b packages/desktop && npm run -w @note/client build
-
-# Built above rather than here, and copied where `prepare.mjs` looks for it. Without these the APK
-# still builds and the VPN is simply unavailable in it — a warning, not a failure — so they are
-# copied rather than checked for.
-COPY --from=tunnel /tunnel/bin/ packages/desktop/tunnel/bin/
 
 # Gradle's own cache, inside the image rather than in a home directory that may not be writable.
 ENV GRADLE_USER_HOME=/opt/cache/gradle

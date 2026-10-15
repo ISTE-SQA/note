@@ -22,7 +22,7 @@ import org.json.JSONObject
  * The app's Node, and the one door to it (ADR 0211).
  *
  * The Node runs `packages/desktop/src/android/main.ts`: the desktop app's core — the loopback origin,
- * the local copy, the outbox, the peer, the VPN — with this class standing where Electron stood. It is
+ * the local copy, the outbox, the peer — with this class standing where Electron stood. It is
  * a child process, started from the native library directory (the one place Android lets an app
  * execute a file it shipped), talking one JSON object per line over its stdin and stdout.
  *
@@ -153,7 +153,6 @@ object NodeHost {
         }
         val native = File(app.applicationInfo.nativeLibraryDir)
         val node = File(native, "libnode.so")
-        val tunnel = File(native, "libnotetunnel.so")
         val builder = ProcessBuilder(
             node.absolutePath,
             "--disable-warning=ExperimentalWarning",
@@ -164,8 +163,6 @@ object NodeHost {
             put("HOME", app.filesDir.absolutePath)
             put("TMPDIR", app.cacheDir.absolutePath)
             put("NODE_ENV", "production")
-            // For the VPN helper, which cannot ask Android's resolver (tunnel/resolvers.go).
-            put("NOTE_TUNNEL_DNS", network.dns.joinToString(","))
         }
         val started = try {
             builder.start()
@@ -181,9 +178,6 @@ object NodeHost {
             .put("isPackaged", !BuildConfig.DEBUG)
             .put("version", BuildConfig.VERSION_NAME)
             .put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-        if (tunnel.exists()) {
-            launchLine.put("tunnelBinary", tunnel.absolutePath)
-        }
         // **The launch goes first, before anybody else can write.** The writer used to be published
         // and then the launch sent, and the keystore unwrap in between is slow enough for the
         // activity's `foreground` to get in first — which the Node read as its launch, and died on
@@ -243,7 +237,6 @@ object NodeHost {
                 network.metered?.let { send(JSONObject().put("type", "metered").put("value", it)) }
                 Push.token(app)?.let { send(JSONObject().put("type", "push-token").put("token", it)) }
                 send(JSONObject().put("type", "foreground").put("value", MainActivity.visible))
-                send(JSONObject().put("type", "downloading").put("value", DownloadService.active))
             }
             "notify" -> {
                 val notification = message.getJSONObject("notification")

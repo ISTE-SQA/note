@@ -36,4 +36,3 @@ infra/tofu/*.auto.tfvars
 # build that needs it, so the original never has to be in a context.
 infra/tofu/android-signing.*
 infra/tofu/fcm-service-account.json
-packages/desktop/tunnel/bin

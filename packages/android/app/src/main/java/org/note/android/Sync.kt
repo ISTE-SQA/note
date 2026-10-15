@@ -26,7 +26,6 @@ import kotlinx.coroutines.sync.withLock
 object Sync {
     private const val NAME = "note-sync"
     private const val AWAY = "note-sync-away"
-    private const val VPN_IDLE = "note-vpn-idle"
     private const val PREFS = "note-sync"
 
     private fun constraints(meteredAllowed: Boolean) = Constraints.Builder()
@@ -40,15 +39,12 @@ object Sync {
     /**
      * The app left the screen. From here the Node has no network of its own — Android cuts a cached
      * app off within seconds and freezes it within minutes — so what it still has to do is done by
-     * jobs, which are what Android lets use the network (ADR 0211):
+     * jobs, which are what Android lets use the network (ADR 0211): **one pass a minute later**, under
+     * the same network rule as the periodic one. On a metered connection it waits, and runs as soon as
+     * there is an unmetered one: the case of somebody walking back into their Wi-Fi with the app closed.
+     * What was written just before leaving goes with it.
      *
-     * - **One pass a minute later**, under the same network rule as the periodic one. On a metered
-     *   connection it waits, and runs as soon as there is an unmetered one: the case of somebody
-     *   walking back into their Wi-Fi with the app closed. What was written just before leaving goes
-     *   with it.
-     * - **The VPN's five minutes**, which the Node's own timer cannot keep through a freeze.
-     *
-     * Coming back cancels both; the window is online again and the VPN was never idle.
+     * Coming back cancels it; the window is online again.
      */
     fun left(context: Context) {
         val work = WorkManager.getInstance(context)
@@ -60,17 +56,10 @@ object Sync {
                 .setConstraints(constraints(meteredAllowed(context)))
                 .build()
         )
-        work.enqueueUniqueWork(
-            VPN_IDLE,
-            ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<VpnIdleWorker>().setInitialDelay(5, TimeUnit.MINUTES).build()
-        )
     }
 
     fun returned(context: Context) {
-        val work = WorkManager.getInstance(context)
-        work.cancelUniqueWork(AWAY)
-        work.cancelUniqueWork(VPN_IDLE)
+        WorkManager.getInstance(context).cancelUniqueWork(AWAY)
     }
 
     fun schedule(context: Context, meteredAllowed: Boolean) {
@@ -150,16 +139,5 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
             "done", "no-copy", "signed-out", "metered" -> Result.success()
             else -> Result.retry()
         }
-    }
-}
-
-/** The VPN's five minutes with the app closed (ADR 0211). A Node that is not running has no tunnel. */
-class VpnIdleWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result {
-        if (NodeHost.ready != null && !MainActivity.visible) {
-            Log.i("NoteSync", "five minutes away: the VPN goes down")
-            NodeHost.send(org.json.JSONObject().put("type", "vpn-idle"))
-        }
-        return Result.success()
     }
 }

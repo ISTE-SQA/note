@@ -1,6 +1,7 @@
 # 0215 — The local database has a thread, and the window waits for neither it nor the VPN
 
 - **Status:** superseded by [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), which absorbed it on 2026-09-26
+- **Note (2026-10-15):** the built-in VPN this record mentions was removed; see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md).
 - **Date:** 2026-09-23
 - **Carries out part of:** [0188](0188-the-copy-must-not-hold-the-main-process.md) (its step 1 moved the
   whole copy into a `utilityProcess`; this moves the one part that measured worst, and nothing else)

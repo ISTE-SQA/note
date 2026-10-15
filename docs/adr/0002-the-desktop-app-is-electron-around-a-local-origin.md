@@ -2,9 +2,9 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-19
-- **Revised:** 2026-09-16
+- **Revised:** 2026-10-15
 - **Absorbs:** 0039, 0174, 0175
-- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)
+- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)
 
 ## Context
 
@@ -80,9 +80,9 @@ always answered from the cache.
 
 - **The shell's bytes.** Whenever the cache is stamped, `sources()` answers from it — one coherent
   shell, possibly one deploy behind. With no stamp the server is asked first. `refresh()` is **not**
-  awaited before `openWindow()`: `refreshShellBehindTheWindow()` in `core.ts` runs it after the VPN
-  decision has settled (a university server answers nothing before the tunnel is up), and a changed
-  build, or one needing a newer installer, reloads every window not on the setup page.
+  awaited before `openWindow()`: `refreshShellBehindTheWindow()` in `core.ts` runs it behind the
+  window, and a changed build, or one needing a newer installer, reloads every window not on the setup
+  page.
 - **The launch reads** are answered once from the copy and kept level by pushes, as every other read
   is ([0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 - **A blob's bytes** (`GET /api/blobs/:id/content`) are answered from the store whenever it holds
@@ -132,3 +132,4 @@ always answered from the cache.
 - 2026-09-16 — The window is let in on the remembered session with a `note-offline.` token (was ADR 0175).
 - 2026-09-23 — The origin no longer waits for the VPN; only the shell check does (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).
 - 2026-09-26 — Launch reads answered once from the copy; the early session skips the refresh queue (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
+- 2026-10-15 — The built-in VPN was removed; the shell check no longer waits for a tunnel's decision (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).

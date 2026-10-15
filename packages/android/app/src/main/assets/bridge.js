@@ -108,8 +108,6 @@
         offline: (policy) => invoke("offline", policy),
         outbox: (command) => invoke("outbox", command),
         onOutboxChanged: (listener) => on("note:outbox-changed", () => listener()),
-        vpn: (settings) => invoke("vpn", settings),
-        onVpnChanged: (listener) => on("note:vpn-changed", () => listener()),
         notify: (notification) => invoke("notify", notification),
         closeNotifications: (ids) => invoke("notify-close", Array.isArray(ids) ? ids : null),
         onNotificationActivated: (listener) => on("note:notification-activated", (id) => listener(String(id ?? ""))),

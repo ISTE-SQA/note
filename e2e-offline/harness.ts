@@ -136,8 +136,6 @@ export const bridgeScript = `
         outbox: async () => ({ ok: true, items: [] }),
         onOutboxChanged: () => () => {},
         survival: async () => ({ ok: true }),
-        vpn: async () => ({ ok: true }),
-        onVpnChanged: () => () => {},
         info: async () => ({ contract: 4, version: window.__noteAppVersion ?? "9.9.9" }),
         // The operating system's notifications (ADR 0053). There is no main process here to draw
         // one, and "this machine cannot" is the answer the shell is built to accept — it logs a line

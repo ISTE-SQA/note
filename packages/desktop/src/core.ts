@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path";
 import { match, url } from "@note/protocol";
 import type { Logger } from "./logger.js";
-import { awayHolds } from "./away.js";
+import { socketHeld } from "./away.js";
 import { buildDefaults } from "./build-defaults.js";
 import type { SetupDefaults } from "./setup-page.js";
 import { LocalOrigin, type OriginOptions, type RunningOrigin } from "./origin.js";
@@ -31,13 +31,11 @@ import { LocalUploads } from "./store/uploads.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { forgetContainer as forgetOne, forgetUntracedSources } from "./store/forget.js";
-import { VpnRoute } from "./vpn/tunnel.js";
-import type { VpnMode, VpnSettings } from "./vpn/settings.js";
 
 /**
- * The half of the native app that is not about windows (ADR 0002, 0041, 0048, 0211).
+ * The half of the native app that is not about windows (ADR 0002, 0041, 0211).
  *
- * The session, the loopback origin, the local copy and everything that lives on it, the VPN, and the
+ * The session, the loopback origin, the local copy and everything that lives on it, and the
  * answers to the bridge's questions about them. It used to be the middle of `main.ts`, and it moved
  * here unchanged when a second host arrived: the desktop app runs it inside Electron's main process,
  * and the Android app runs the same file in a Node beside its WebView (`android/main.ts`). What differs
@@ -56,8 +54,6 @@ export interface Host {
     readonly isPackaged: boolean;
     /** The shell the installer carries, which is the floor under the cached one (ADR 0002). */
     readonly bundledShell: string;
-    /** The VPN helper, where this build has one (ADR 0048). */
-    readonly tunnelBinary: string | undefined;
     /** What the operating system offers to keep a secret: Electron's `safeStorage`, Android's keystore. */
     readonly box: SecretBox;
     readonly log: Logger;
@@ -126,17 +122,12 @@ function backgroundAllowed(): boolean {
  * window is still a window somebody expects to be current, while a phone's app off the screen is not.
  */
 let away = false;
-/** Set while a background pass runs, which is allowed the VPN it would otherwise not have. */
+/** Set while a background pass runs, which is allowed the socket it would otherwise not have. */
 let passing = false;
-/** Set while the Android app saves a file read through this origin ({@link setDownloading}). */
-let downloading = false;
-let vpnIdle: ReturnType<typeof setTimeout> | undefined;
-/** How long the VPN outlives the app leaving the screen. */
-const vpnIdleMs = 5 * 60_000;
 
 /**
  * Whether this process may use the network at all. With the app off the screen, a metered connection
- * is used for **nothing** — no socket, so no live updates, no refreshes, no outbox, no VPN — unless the
+ * is used for **nothing** — no socket, so no live updates, no refreshes, no outbox — unless the
  * person allowed background syncing on one. Pushed notifications still arrive: Google's connection
  * is the phone's, not this app's, which is what the push was designed for.
  */
@@ -145,7 +136,7 @@ export function networkAllowed(): boolean {
 }
 
 /**
- * Puts the socket and the tunnel where {@link networkAllowed}, {@link away} and a pass say.
+ * Puts the socket where {@link networkAllowed}, {@link away} and a pass say.
  *
  * **Away, the socket is down except during a pass.** Android takes a cached app's network within
  * seconds of it leaving the screen and freezes it within minutes (ADR 0211), so a socket kept for
@@ -153,64 +144,18 @@ export function networkAllowed(): boolean {
  * is the one time the network is really there. Notifications are the push's job, not the socket's.
  */
 function applyAway(): void {
-    const holds = awayHolds({
-        away,
-        allowed: networkAllowed(),
-        passing,
-        downloading,
-        // Idle once the five minutes are up: the timer is pending until then, and cleared on return.
-        idleDue: vpnIdle === undefined
-    });
-    gateway?.hold(holds.socket);
-    void vpn?.hold(holds.vpn);
+    gateway?.hold(socketHeld({ away, allowed: networkAllowed(), passing }));
 }
 
 /**
- * The Android app says whether it is saving a file out of this origin (`DownloadService.kt`), which
- * keeps the VPN up for as long as it does ({@link awayHolds}). Android keeps the process itself alive
- * and online for that long, because the download runs in a foreground service.
- */
-export function setDownloading(value: boolean): void {
-    if (value === downloading) {
-        return;
-    }
-    downloading = value;
-    log.info({ downloading: value }, "a download holds the network");
-    applyAway();
-}
-
-/**
- * The VPN's five minutes are up now, whatever this process's own timer says. Android's freezer stops
- * that timer with the rest of the process, so the Android host is told by a WorkManager job instead,
- * which thaws the process to deliver it (ADR 0211).
- */
-export function vpnIdleNow(): void {
-    if (!away) {
-        return;
-    }
-    clearTimeout(vpnIdle);
-    vpnIdle = undefined;
-    applyAway();
-}
-
-/**
- * The host says whether the app is on the screen. Leaving it starts the VPN's five minutes and, on a
- * metered connection, puts the socket down at once; coming back undoes both.
+ * The host says whether the app is on the screen. Leaving it puts the socket down until a pass needs
+ * it; coming back undoes that.
  */
 export function setAway(value: boolean): void {
     if (value === away) {
         return;
     }
     away = value;
-    clearTimeout(vpnIdle);
-    vpnIdle = undefined;
-    if (away) {
-        vpnIdle = setTimeout(() => {
-            vpnIdle = undefined;
-            applyAway();
-        }, vpnIdleMs);
-        vpnIdle.unref?.();
-    }
     applyAway();
     if (!away) {
         nudge();
@@ -254,9 +199,6 @@ export const core = {
     get shellSource(): ShellSource | undefined {
         return shellSource;
     },
-    get vpn(): VpnRoute | undefined {
-        return vpn;
-    },
     /** `null` when there is no gateway at all; see `note:server` in the preload. */
     get serverOnline(): boolean | null {
         return gateway ? gateway.online : null;
@@ -268,8 +210,8 @@ export const core = {
 };
 
 /**
- * Starts everything that is not a window, in the order `main.ts` describes: the session, the VPN's
- * decision, the shell source, the origin, and the copy for whoever is remembered as signed in.
+ * Starts everything that is not a window, in the order `main.ts` describes: the session, the shell
+ * source, the origin, and the copy for whoever is remembered as signed in.
  * Resolves once the origin is serving, which is when a window can be pointed at it.
  */
 export async function startCore(given: Host): Promise<RunningOrigin> {
@@ -284,26 +226,6 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         log.warn({ server: refusedServer }, "the saved server is plain http; not connecting to it");
     }
 
-    // Before anything reaches for the network. Where the server is inside a university network this
-    // is the only way to it, and `auto` will have decided within a few seconds whether it is needed
-    // (ADR 0048).
-    if (!host.tunnelBinary) {
-        log.info("no VPN helper in this build; the server has to be reachable directly");
-    }
-    vpn = new VpnRoute({
-        session,
-        ...(host.tunnelBinary && { binary: host.tunnelBinary }),
-        log,
-        onChange: () => {
-            host.broadcast("note:vpn-changed");
-            // A tunnel that just came up is a way to the server the socket's backoff knows nothing
-            // about — the common case being a background pass that lifted the VPN's hold.
-            if (vpn?.status().state === "up") {
-                nudge();
-            }
-        }
-    });
-
     shellSource = new ShellSource({
         bundled: host.bundledShell,
         cacheRoot: join(host.userData, "shell-cache"),
@@ -314,7 +236,6 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         session,
         shell: shellSource,
         log,
-        route: vpn,
         setup: setupDefaults(session),
         ...(host.native && { native: host.native })
     });
@@ -361,23 +282,6 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
     }, 60_000);
     enforcing.unref?.();
 
-    /*
-     * The tunnel, if the settings ask for one — **beside the origin, not ahead of it** (ADR 0041).
-     *
-     * It used to be awaited here so that the shell check would go through it, and the check has run
-     * behind the window since ADR 0002: {@link refreshShellBehindTheWindow} waits for this instead.
-     * Awaited here, it was the window waiting for the network. With no network at all, `auto` spent
-     * four seconds asking whether the server answers directly and then failed to find the gateway's
-     * name, and the origin started serving at 16.6 s — on the one launch where the copy was all there
-     * was to show. The socket dials when it dials; a tunnel that comes up afterwards nudges it.
-     */
-    routing = vpn
-        .refresh()
-        .then(() =>
-            log.info({ sinceLaunchMs: sinceLaunch(), vpn: vpn?.status().state }, "the route to the server is decided")
-        )
-        .catch((error: unknown) => log.warn({ err: error }, "could not decide the route to the server"));
-
     running = await origin.start();
     log.info({ sinceLaunchMs: sinceLaunch() }, "the local origin is serving");
     return running;
@@ -388,10 +292,7 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
  * shell that has really moved is a reload a moment later.
  */
 export function refreshShellBehindTheWindow(): void {
-    // Through the tunnel when there is to be one: asked before it is up, a server inside the
-    // university answers nothing, and the check would settle for the bundled floor.
-    void (routing ?? Promise.resolve())
-        .then(() => shellSource?.refresh())
+    void Promise.resolve(shellSource?.refresh())
         .then((checked) => {
             if (checked?.changed && running) {
                 host.reloadShell(running.url);
@@ -444,7 +345,7 @@ export async function backgroundPass(deadline: number): Promise<BackgroundPass> 
     if (!networkAllowed()) {
         return { outcome: "metered", copied: false, sent: 0 };
     }
-    // The VPN is the pass's for as long as it runs, even after the app's five minutes (ADR 0211).
+    // The socket is the pass's for as long as it runs, though the app is off the screen (ADR 0211).
     passing = true;
     try {
         applyAway();
@@ -491,9 +392,6 @@ async function passWithTheNetwork(deadline: number): Promise<BackgroundPass> {
  */
 export function stopCore(): Promise<void> | undefined {
     clearInterval(enforcing);
-    // The helper exits on its own when this process goes — it watches the pipe — but saying so is
-    // what makes the gateway free the session now rather than when it times out.
-    vpn?.stop();
     void origin?.stop();
     return closeCopy();
 }
@@ -525,9 +423,6 @@ let backfilling: ReturnType<typeof setInterval> | undefined;
 let pluginAssets: PluginAssets | undefined;
 let copyingPlugins: ReturnType<typeof setInterval> | undefined;
 let courier: Courier | undefined;
-let vpn: VpnRoute | undefined;
-/** The VPN's first decision at launch, which the shell check waits for. See `startCore`. */
-let routing: Promise<void> | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 /** The store's key, when the operating system will hold one. Absent means no local copy, ever. */
 let sealer: Sealer | undefined;
@@ -713,7 +608,6 @@ function openCopy(account: { id: string; email: string }): void {
         session: held,
         documents,
         log,
-        route: vpn,
         // The window's socket ends in this process, so it is open whether or not there is a
         // server and the shell cannot tell the difference from where it stands. This is the only
         // way it ever finds out.
@@ -1103,36 +997,6 @@ function closeCopy(): Promise<void> | undefined {
 }
 
 /**
- * Takes VPN settings from a page and stores them.
- *
- * Everything is optional and anything missing keeps its current value, so the settings pane can send
- * one field. The password is the exception in both directions: `""` leaves it alone, `null` forgets
- * it, and it is never sent back.
- */
-function saveVpn(input: Record<string, unknown>): { ok: boolean; message?: string } {
-    if (!session) {
-        return { ok: false, message: "The app is still starting." };
-    }
-    const current = session.vpn();
-    const mode = input.mode;
-    const settings: VpnSettings = {
-        mode: mode === "off" || mode === "auto" || mode === "always" ? (mode as VpnMode) : current.mode,
-        gateway: typeof input.gateway === "string" && input.gateway.trim() ? input.gateway.trim() : current.gateway,
-        group: typeof input.group === "string" ? input.group.trim() : current.group,
-        username: typeof input.username === "string" ? input.username.trim() : current.username
-    };
-    const password = input.password === null ? null : typeof input.password === "string" ? input.password : undefined;
-    // A gateway is not a setting like the others: it is the machine the password is handed to. Moving
-    // it without a new password to go with it would spend the one on file on a server it was never
-    // typed for, so the password does not follow the gateway — it is forgotten and asked for again.
-    // The page cannot read the password (`status()` only ever says whether one is held), but until
-    // this line it could choose where the tunnel offered it (security audit 2026-09-07, M6).
-    const moving = settings.gateway !== current.gateway;
-    const carried = moving && (password === undefined || password === "") ? null : password;
-    return session.setVpn(settings, carried);
-}
-
-/**
  * What the first-run page knows: the build's defaults, and — while the saved server is one this app
  * refuses — why the page is showing at all, with the same address over https already in the field.
  *
@@ -1167,12 +1031,8 @@ function setupDefaults(held: Session): () => SetupDefaults {
 }
 
 export async function configure(value: unknown, asking?: unknown): Promise<{ ok: boolean; message?: string }> {
-    // Two shapes, because the first-run page grew a second half: a bare address, or an address
-    // together with the VPN that is the only way to reach it (ADR 0048).
-    const request =
-        typeof value === "string"
-            ? { url: value }
-            : ((value ?? {}) as { url?: unknown; vpn?: Record<string, unknown> });
+    // A bare address, or `{url}`.
+    const request = typeof value === "string" ? { url: value } : ((value ?? {}) as { url?: unknown });
     const address = typeof request.url === "string" ? request.url.trim() : "";
     if (address === "") {
         return { ok: false, message: "Enter the address of your Note server." };
@@ -1205,13 +1065,6 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
         }
     }
 
-    if (request.vpn) {
-        const saved = saveVpn(request.vpn);
-        if (!saved.ok) {
-            return saved;
-        }
-    }
-
     // Asked before it is stored: a typo saved is a typo the next launch inherits, and "is there a
     // Note server here" is one request. The health probe is unauthenticated by design — it is
     // what the container orchestrator reads — so this works before anybody has signed in.
@@ -1231,20 +1084,7 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
         }
     };
 
-    let reached = await reach();
-    if (!reached.ok && session?.vpn().mode !== "off" && session?.vpnPassword()) {
-        // The server is very probably inside the university, which is what the VPN is for. This
-        // is the one moment the tunnel has to be opened for an address that is not saved yet.
-        await vpn?.up(url, true);
-        const status = vpn?.status();
-        if (status?.state !== "up") {
-            return {
-                ok: false,
-                message: status?.reason ?? "Could not connect to the VPN."
-            };
-        }
-        reached = await reach();
-    }
+    const reached = await reach();
     if (!reached.ok) {
         return reached;
     }
@@ -1273,9 +1113,6 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
         // instance's rows would be opened as this instance's copy.
         removeOtherCopies(host.userData);
     }
-    // The server may have moved to or from somewhere the VPN is needed for, and the tunnel's
-    // list of what it may dial is built from the address that was just saved.
-    await vpn?.refresh();
     await shellSource?.refresh();
     // The window is showing the setup page; the shell is a navigation away, on the same origin. So
     // is every other window still on it — one opened before the question was answered is asking
@@ -1284,25 +1121,6 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
         await host.showShell(running.url, asking);
     }
     return { ok: true };
-}
-
-/**
- * The VPN (ADR 0048).
- *
- * Called with nothing it reports the settings and what the tunnel is doing; called with settings
- * it saves them and applies them at once. The password only ever goes in: `status()` reports
- * whether one is held, never what it is, because the page it would be reported to is the page
- * plugin code runs in.
- */
-export async function vpnCommand(value: unknown): Promise<unknown> {
-    if (value && typeof value === "object") {
-        const saved = saveVpn(value as Record<string, unknown>);
-        if (!saved.ok) {
-            return { ...vpn?.status(), error: saved.message };
-        }
-        await vpn?.reconsider();
-    }
-    return vpn?.status();
 }
 
 /**

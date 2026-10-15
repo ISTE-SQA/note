@@ -4,7 +4,7 @@ import { ref, type Ref } from "vue";
 /**
  * The updater's state, mirrored from the main process (ADR 0101).
  *
- * Desktop-only, like the offline setting and the VPN, and for the same reason: it is about this
+ * Desktop-only, like the offline setting, and for the same reason: it is about this
  * machine's copy of the application, which a browser does not have. A reactive mirror of what the
  * main process reports rather than a second copy of anything — every call answers with the whole
  * state, so a panel that was closed for the middle of a download draws the end of it correctly.

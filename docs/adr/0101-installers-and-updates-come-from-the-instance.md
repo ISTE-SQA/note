@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-30
-- **Revised:** 2026-09-22
+- **Revised:** 2026-10-15
 - **Absorbs:** 0104, 0212
 - **Related:** [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0100](0100-a-token-is-not-a-session.md), [0005](0005-a-blob-is-content-addressed-and-goes-through-the-platform.md), [0130](0130-one-point-zero-is-the-floor.md), [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)
 
@@ -73,11 +73,11 @@ instance it is pointed at, silently, on quit.**
 
 ### 3. The Android build
 
-The APK is built in a container, `infra/docker/Dockerfile.android` (Go stage for the tunnel, a toolchain
-stage, a `scratch` export into `dist/android/`), because the Windows workstation cannot run `npm`
-(CLAUDE.md §5). `npm run android:build` builds in the container, `android:package` on a machine with
-the tools — mirroring `desktop:build` / `desktop:package`. No NDK: the tunnel is the plain Linux Go
-build. The Android app is versioned by `build.gradle.kts`, the desktop app by `package.json`,
+The APK is built in a container, `infra/docker/Dockerfile.android` (a toolchain stage and a `scratch`
+export into `dist/android/`), because the Windows workstation cannot run `npm` (CLAUDE.md §5).
+`npm run android:build` builds in the container, `android:package` on a machine with the tools —
+mirroring `desktop:build` / `desktop:package`. No NDK: nothing the app carries is compiled for bionic.
+The Android app is versioned by `build.gradle.kts`, the desktop app by `package.json`,
 independently.
 
 ## Consequences
@@ -108,3 +108,5 @@ independently.
 - 2026-08-30 — Updates download and install silently on quit; six-hour checks (was ADR 0104).
 - 2026-09-16 — Only the newest release per platform is kept (was ADR 0181, release part).
 - 2026-09-22 — `android` is a release platform; the APK is built in a container (was ADR 0212).
+- 2026-10-15 — The built-in VPN was removed ([0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)): no Go stage in either container build, no tunnel in an
+  installer or the APK, and no `--vpn` / `NOTE_VPN_REQUIRED` build flag.

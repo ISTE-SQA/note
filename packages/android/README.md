@@ -11,11 +11,11 @@ app/src/main/java/org/note/android/
   Push.kt            Firebase set up by hand; a push opened and drawn with no connection
   Sync.kt            the WorkManager job; unmetered unless allowed
   Notifier.kt        system notifications, tagged by the notification's id
-  NetworkWatcher.kt  metered or not, and the DNS servers for the VPN helper
+  NetworkWatcher.kt  metered or not, and whether Android has blocked the app's network
   LocalDownload.kt   a file from the app's own origin, copied into Downloads, never half-written
   DownloadService.kt the foreground service a download runs in, with its progress notification
 app/src/main/assets/bridge.js   window.note, over /__native/* on the origin
-scripts/prepare.mjs             the Node, the tunnel and the payload, beside the project
+scripts/prepare.mjs             the Node and the payload, beside the project
 scripts/node-runtime.json       which Termux build, by hash
 ```
 
@@ -34,8 +34,7 @@ leave the APK in `dist/android/`; the local one also copies it to **`note.apk` b
 
 The local build needs a JDK 17+, the Android SDK (`ANDROID_HOME`, default `~/android-sdk`, with
 platform 36 and build-tools 35), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb`
-or `ar`. It builds the desktop package and the client, builds the tunnel for Android if it is
-missing, runs `scripts/prepare.mjs`, then Gradle.
+or `ar`. It builds the desktop package and the client, runs `scripts/prepare.mjs`, then Gradle.
 
 **Publishing it.** `npm run desktop:publish -- --endpoint <url> --platform android` uploads what is
 in `dist/android/` to an instance, which then lists it in Settings → Downloads like an installer;
@@ -72,8 +71,7 @@ adb logcat -s NoteNode NoteSync NotePush AndroidRuntime
    then the first-run page. Enter the server — `http://localhost:4242` where the device's loopback is
    forwarded to the dev stack (plain `http` is refused anywhere but loopback) — and sign in.
 2. **The shell.** The phone layout (ADR 0210). Settings → Storage has the offline copy and "Sync over
-   metered connections"; Settings → Notifications says whether this phone is registered for pushes;
-   Settings → VPN is the university tunnel.
+   metered connections"; Settings → Notifications says whether this phone is registered for pushes.
 3. **Offline.** Open a few things, turn on airplane mode, force-stop the app, open it again: what was
    opened is still there and edits queue in the outbox.
 4. **Metered.** Mark the Wi-Fi as metered (or use mobile data): the Storage panel says copying waits;

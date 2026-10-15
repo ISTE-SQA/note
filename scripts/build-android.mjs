@@ -12,9 +12,8 @@
  * in a container (ADR 0101), which is what a workstation with only Docker runs — and what runs this
  * script, inside the image, once the workspace is built.
  *
- * Needs the Android SDK (`ANDROID_HOME`, or ~/android-sdk), a JDK 17+, patchelf, and the tunnel's
- * Android builds (`node packages/desktop/scripts/tunnel.mjs android-arm64 android-x64`, which this runs
- * when they are missing). See packages/android/README.md.
+ * Needs the Android SDK (`ANDROID_HOME`, or ~/android-sdk), a JDK 17+ and patchelf. See
+ * packages/android/README.md.
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -44,12 +43,6 @@ if (!process.argv.includes("--skip-build")) {
     // The desktop package's dist is the app's JavaScript, and the client's is its shell.
     run("npx", ["tsc", "-b", "packages/desktop"]);
     run("npm", ["run", "-w", "@note/client", "build"]);
-}
-const tunnels = ["android-arm64", "android-x64"].filter(
-    (target) => !existsSync(join(repo, "packages", "desktop", "tunnel", "bin", target, "note-tunnel"))
-);
-if (tunnels.length > 0) {
-    run("node", ["packages/desktop/scripts/tunnel.mjs", ...tunnels]);
 }
 run("node", ["packages/android/scripts/prepare.mjs"]);
 run(join(android, "gradlew"), [release ? "assembleRelease" : "assembleDebug", "--no-daemon", "-q"], {

@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 /** A copy of the module with `contents` (or nothing) written beside it, as `package.mjs` would. */
-async function defaultsFrom(contents: string | undefined): Promise<{ url?: string; vpnRequired?: boolean }> {
+async function defaultsFrom(contents: string | undefined): Promise<{ url?: string }> {
     const dir = mkdtempSync(join(tmpdir(), "note-build-defaults-"));
     dirs.push(dir);
     mkdirSync(join(dir, "dist"), { recursive: true });
@@ -39,16 +39,22 @@ async function defaultsFrom(contents: string | undefined): Promise<{ url?: strin
     // miss loudly enough to bury the test output.
     writeFileSync(copy, readFileSync(source, "utf8").replace(/\n\/\/# sourceMappingURL=.*$/, "\n"));
     const module = (await import(pathToFileURL(copy).href)) as {
-        buildDefaults(): { url?: string; vpnRequired?: boolean };
+        buildDefaults(): { url?: string };
     };
     return module.buildDefaults();
 }
 
 describe("what the build baked in", () => {
-    it("reads an address and the VPN flag", async () => {
+    it("reads an address", async () => {
+        expect(await defaultsFrom(JSON.stringify({ url: "https://note.example.org" }))).toEqual({
+            url: "https://note.example.org"
+        });
+    });
+
+    // Written by installers built while the app carried a VPN (ADR 0048); read past, not acted on.
+    it("ignores the retired VPN flag", async () => {
         expect(await defaultsFrom(JSON.stringify({ url: "https://note.example.org", vpnRequired: true }))).toEqual({
-            url: "https://note.example.org",
-            vpnRequired: true
+            url: "https://note.example.org"
         });
     });
 
@@ -69,8 +75,8 @@ describe("what the build baked in", () => {
      * field prefilled with an empty string — which would be a Connect button that refuses with
      * "Enter the address of your Note server" and no visible reason.
      */
-    it("ignores an empty address and a flag that is not true", async () => {
-        expect(await defaultsFrom(JSON.stringify({ url: "   ", vpnRequired: "yes" }))).toEqual({});
+    it("ignores an empty address", async () => {
+        expect(await defaultsFrom(JSON.stringify({ url: "   " }))).toEqual({});
         expect(await defaultsFrom("{}")).toEqual({});
     });
 });

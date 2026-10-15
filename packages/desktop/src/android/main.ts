@@ -14,12 +14,9 @@ import {
     outboxCommand,
     refreshShellBehindTheWindow,
     setAway,
-    setDownloading,
     setMetered,
-    vpnIdleNow,
     startCore,
-    stopCore,
-    vpnCommand
+    stopCore
 } from "../core.js";
 import { createLogger } from "../logger.js";
 import type { SecretBox } from "../session.js";
@@ -32,14 +29,14 @@ import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
  * The Android app's Node (ADR 0211).
  *
  * The app is a WebView and a Kotlin shell around it, and it needs everything the desktop app's main
- * process does — the loopback origin, the local copy, the outbox, the peer, the tunnel — so it runs
+ * process does — the loopback origin, the local copy, the outbox, the peer — so it runs
  * the same code: `core.ts`, in a Node the APK carries, started by the Kotlin side as a child process.
  * What Electron gave the desktop app, the Kotlin side gives this, over two pipes:
  *
  * - **stdin**, one JSON object per line. The first is the launch — where the files dir is, where the
- *   shell and the tunnel helper were unpacked, and the key the Android keystore unwrapped for this
- *   launch. After that, commands: the network changed, a push token arrived, run a background pass,
- *   the window came to the front or went away, a file is being saved, answer a question, stop.
+ *   shell was unpacked, and the key the Android keystore unwrapped for this launch. After that,
+ *   commands: the network changed, a push token arrived, run a background pass, the window came to
+ *   the front or went away, answer a question, stop.
  * - **stdout**, the same shape the other way: the origin is serving, load this URL, draw this
  *   notification, here is the account's push key, ask the person this. Nothing else may write to it,
  *   which is why the logger writes to a file only.
@@ -52,7 +49,6 @@ import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
 interface Launch {
     userData: string;
     bundledShell: string;
-    tunnelBinary?: string;
     /** 32 bytes, base64: the key this launch seals secrets with, held by the Android keystore. */
     key: string;
     isPackaged: boolean;
@@ -70,8 +66,6 @@ type Command =
     | { type: "share"; share: unknown }
     | { type: "answer"; id: string; value: unknown }
     | { type: "resume" }
-    | { type: "vpn-idle" }
-    | { type: "downloading"; value: boolean }
     | { type: "stop" };
 
 function send(message: Record<string, unknown>): void {
@@ -83,8 +77,8 @@ function send(message: Record<string, unknown>): void {
  *
  * The keystore holds an AES key that never leaves it; Kotlin uses it to unwrap a second key at every
  * launch and hands that to this process on stdin, never on a command line or in a file. Everything
- * that `safeStorage` sealed on the desktop — the refresh cookie, the store's own key, the VPN
- * password — is sealed with it here, so an extracted files dir is ciphertext without the phone.
+ * that `safeStorage` sealed on the desktop — the refresh cookie, the store's own key — is sealed
+ * with it here, so an extracted files dir is ciphertext without the phone.
  */
 function keyBox(key: Buffer): SecretBox {
     return {
@@ -191,8 +185,6 @@ async function main(): Promise<void> {
                 return offline(payload);
             case "outbox":
                 return outboxCommand(payload);
-            case "vpn":
-                return vpnCommand(payload);
             case "server":
                 return core.serverOnline;
             case "info":
@@ -288,7 +280,6 @@ async function main(): Promise<void> {
         userData: launch.userData,
         isPackaged: launch.isPackaged,
         bundledShell: launch.bundledShell,
-        tunnelBinary: launch.tunnelBinary,
         box: keyBox(Buffer.from(launch.key, "base64")),
         log,
         broadcast,
@@ -387,14 +378,6 @@ async function main(): Promise<void> {
                         passes -= 1;
                         considerHeadless();
                     });
-                break;
-            case "downloading":
-                // A file being saved out of this origin, by a foreground service (`DownloadService.kt`).
-                setDownloading(command.value === true);
-                break;
-            case "vpn-idle":
-                // The five minutes, from a WorkManager job: a frozen process runs no timer of its own.
-                vpnIdleNow();
                 break;
             case "notification-activated":
                 broadcast("note:notification-activated", command.id);

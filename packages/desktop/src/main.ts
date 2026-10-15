@@ -28,8 +28,7 @@ import {
     startCore,
     stopCore,
     stopCoreNow,
-    survival,
-    vpnCommand
+    survival
 } from "./core.js";
 import { Updater } from "./updater.js";
 import { activationId, appUserModelId, NativeNotifications, toastActivatorClsid } from "./notifications.js";
@@ -37,7 +36,6 @@ import { Downloads, extensionOf, type DownloadCommand } from "./downloads.js";
 import { createWindow, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
 import type { WindowBounds } from "./session.js";
-import { tunnelBinary } from "./vpn/binary.js";
 import { systemClock } from "./clock.js";
 import { watchNetworkCost } from "./network-cost.js";
 import { showSplash, type Splash } from "./splash.js";
@@ -90,7 +88,7 @@ try {
     log.warn({ err: error }, "could not read the system's certificate store; only the bundled CAs are trusted");
 }
 // And a chain BoringSSL cannot finish checking — an IP-constrained instance CA — is finished there
-// (tls/verify.ts). The tunnel swaps this dispatcher for its own, which judges the same way.
+// (tls/verify.ts).
 setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
 
 /**
@@ -137,7 +135,7 @@ let installing = false;
  * Milliseconds since this process started, for the launch's own log lines.
  *
  * "Starting takes more than fifteen seconds" has half a dozen candidates on this path — the keyring,
- * opening the copy, the VPN's decision, the window's first paint, the socket's welcome — and a log
+ * opening the copy, the window's first paint, the socket's welcome — and a log
  * with wall-clock timestamps alone makes whoever reads it do the subtraction per line. So the lines
  * that bracket each step carry the number.
  */
@@ -149,7 +147,7 @@ async function start(): Promise<void> {
     log.info({ sinceLaunchMs: sinceLaunch() }, "the app is ready; starting");
     // First, before anything that can take time: until the window paints, this is all there is.
     splash = showSplash();
-    // The session, the VPN's decision, the shell source, the origin and the copy (`core.ts`).
+    // The session, the shell source, the origin and the copy (`core.ts`).
     await startCore({
         userData: app.getPath("userData"),
         isPackaged: app.isPackaged,
@@ -158,7 +156,6 @@ async function start(): Promise<void> {
         bundledShell: app.isPackaged
             ? join(process.resourcesPath, "shell")
             : join(import.meta.dirname, "..", "..", "client", "dist"),
-        tunnelBinary: tunnelBinary(app.isPackaged, process.resourcesPath),
         box: safeStorage,
         log,
         broadcast,
@@ -589,12 +586,11 @@ function registerHandlers(): void {
         event.returnValue = systemClock();
     });
 
-    // The copy, the VPN and the first-run question are the core's (`core.ts`); the window that asked
+    // The copy and the first-run question are the core's (`core.ts`); the window that asked
     // is passed through so a dialog sits on the page it is about.
     ipcMain.handle("note:configure", (event, value: unknown) =>
         configure(value, BrowserWindow.fromWebContents(event.sender) ?? undefined)
     );
-    ipcMain.handle("note:vpn", (_event, value: unknown) => vpnCommand(value));
     ipcMain.handle("note:survival", (_event, command: unknown) => survival(command));
     ipcMain.handle("note:outbox", (_event, command: unknown) => outboxCommand(command));
     ipcMain.handle("note:offline", (_event, next: unknown) => offline(next));

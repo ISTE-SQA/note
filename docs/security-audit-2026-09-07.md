@@ -137,6 +137,8 @@ app. Document and chat links are safe (`editor-model/src/urls.ts:19-36` allowlis
 
 **Fixed 2026-09-07.** A gateway change forgets the stored password unless a new one comes with it.
 
+**Moot since 2026-10-15:** the built-in VPN was removed (ADR 0048); there is no stored password or gateway any more.
+
 `preload.cjs:75` (`vpn(settings)`), `main.ts:551-568` (`saveVpn` accepts `gateway`, keeps the stored
 password), `vpn/tunnel.ts:341-352`. The page never sees the password but chooses where it is sent;
 the attacker's gateway only needs a valid TLS certificate. Fix: drop the stored password when the

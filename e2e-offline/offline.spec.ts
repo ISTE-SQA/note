@@ -882,8 +882,8 @@ test("says nothing about the offline policy until this machine has said it", asy
 
     // The three choices are drawn — and none of them is claimed, because nothing has been said yet.
     await expect(page.getByTestId("offline-all")).toBeVisible();
-    // **These three, not everything on the page.** `data-selected` is not this panel's word: the VPN
-    // section marks its own mode with it, and so does anything else that grows one. A page-wide count
+    // **These three, not everything on the page.** `data-selected` is not this panel's word: any other
+    // section that grows a choice of its own can mark it the same way. A page-wide count
     // of zero was only ever true by luck about what else happened to be mounted.
     for (const option of ["offline-all", "offline-recent", "offline-nothing"]) {
         await expect(page.getByTestId(option)).not.toHaveAttribute("data-selected", "true");

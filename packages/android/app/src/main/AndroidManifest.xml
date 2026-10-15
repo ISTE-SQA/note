@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!--
-        extractNativeLibs: the Node and the tunnel are executables, and Android executes only files it
+        extractNativeLibs: the Node is an executable, and Android executes only files it
         extracted into the native library directory (ADR 0211).
         usesCleartextTraffic: the WebView talks to the app's own loopback origin, which is plain http
         on 127.0.0.1 — see res/xml/network_security.xml, which allows exactly that and nothing else.

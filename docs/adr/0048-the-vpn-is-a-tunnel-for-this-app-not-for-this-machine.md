@@ -1,9 +1,25 @@
 # 0048 — The VPN is a tunnel for this app, not for this machine
 
-- **Status:** accepted
+- **Status:** superseded on 2026-10-15 — the built-in VPN was removed, and nothing replaces it. Kept as
+  the record of what was built and why; nothing below describes the app as it is now.
 - **Date:** 2026-08-19
-- **Revised:** 2026-09-23
+- **Revised:** 2026-10-15
 - **Related:** [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md), [0101](0101-installers-and-updates-come-from-the-instance.md)
+
+## Removed (2026-10-15)
+
+The VPN was no longer used, so all of it went, as the last consequence below said it would: the Go
+helper (`packages/desktop/tunnel/`, `scripts/tunnel.mjs`, `npm run tunnel:build` / `test:tunnel`),
+`src/vpn/`, the `route` the origin's WebSocket forward and the sync gateway took, the start-up route
+decision and its ~4 s "does the server answer directly" probe on every launch and every return to the
+app, the first-run page's VPN half and the `vpnRequired` build default (`--vpn`, `NOTE_VPN_REQUIRED`),
+Settings → VPN and `client/src/lib/vpn.ts`, the `vpn` / `onVpnChanged` bridge methods, and on Android
+the tunnel in the APK, `VpnIdleWorker`, the DNS servers handed to it and the `downloading` message that
+only kept it up. The Go stages left both container builds. A session file that still holds the VPN's
+settings and sealed password has them dropped the first time it is read.
+
+A server that is only reachable from inside a network now needs the machine to be on it — a VPN of
+the machine's own, if that is how it gets there.
 
 ## Context
 
@@ -97,3 +113,4 @@ renderer → local origin → SOCKS5 → note-tunnel → CSTP over TLS → gatew
 - 2026-08-19 — A built-in AnyConnect tunnel with a userspace stack behind a locked loopback SOCKS5 proxy (was ADR 0048).
 - 2026-09-22 — The Android app carries the tunnel too, idled after five minutes off the screen (see [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md)).
 - 2026-09-23 — The origin no longer waits for the tunnel's first decision; the shell check does (was part of ADR 0215).
+- 2026-10-15 — Removed: the tunnel, its settings, its build steps and the phone's hold are gone; the record is kept, superseded.

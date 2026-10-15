@@ -19,7 +19,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * Saving a file, for as long as it takes, whether or not the app is on the screen.
@@ -36,10 +35,8 @@ import org.json.JSONObject
  *   only says it is busy, when it gave none) and a Cancel. The service's own notification is the
  *   oldest running one's, handed to the next when it finishes. When a copy ends its notification is
  *   replaced by [LocalDownload.finished]'s, which opens the file, or by a failure.
- * - **The Node is told** (`downloading`), because it has a rule of its own for an app off the
- *   screen: the VPN goes down after five minutes, or at once on mobile data, and a file the copy does
- *   not hold is read from the server through it (`away.ts`). The background job, which stops the Node
- *   when no window is open, leaves it alone while this runs ([active]).
+ * - **The background job**, which stops the Node when no window is open, leaves it alone while this
+ *   runs ([active]): a file the copy does not hold is read from the server through it.
  * - **Without the notifications permission** it runs all the same — a foreground service does not
  *   need it, Android just does not draw the notification — and the toasts say what they always said.
  *
@@ -64,7 +61,7 @@ class DownloadService : Service() {
          */
         private const val FIRST_ID = 0x4e_d000
 
-        /** Whether a copy is running, for the Node's `ready` and for the background job. */
+        /** Whether a copy is running, for the background job. */
         @Volatile
         var active = false
             private set
@@ -162,7 +159,7 @@ class DownloadService : Service() {
         if (download.id != foregroundId) {
             redraw(download)
         }
-        tellNode()
+        noteActive()
         val app = applicationContext
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
@@ -216,7 +213,7 @@ class DownloadService : Service() {
         } else {
             manager.cancel(download.id)
         }
-        tellNode()
+        noteActive()
     }
 
     private fun finishIfIdle() {
@@ -285,9 +282,8 @@ class DownloadService : Service() {
             .build()
     }
 
-    private fun tellNode() {
+    private fun noteActive() {
         active = downloads.isNotEmpty()
-        NodeHost.send(JSONObject().put("type", "downloading").put("value", active))
     }
 
     /**
@@ -314,7 +310,6 @@ class DownloadService : Service() {
         downloads.clear()
         scope.cancel()
         active = false
-        NodeHost.send(JSONObject().put("type", "downloading").put("value", false))
         super.onDestroy()
     }
 }

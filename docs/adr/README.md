@@ -163,7 +163,6 @@ Nothing outstanding.
 | [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md)    | The local copy holds only what the server answered, sealed at rest, and never holds the main process                        |
 | [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)          | The desktop app is a peer in the middle: an offline edit is written down, and a call that cannot be made waits in an outbox |
 | [0045](0045-a-copy-you-can-live-on-can-seed-a-new-server.md)                    | A copy you can live on can be written out and seed a new server, as what each container is                                  |
-| [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)           | The VPN is a tunnel for this app, not for this machine                                                                      |
 | [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md)       | A copy is filled once from what the reader may read, and every later change is pushed to it                                 |
 | [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md)            | The platform has a declared surface, two backends implement it, and a double may model the network but not the platform     |
 | [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md)        | A first copy is batched, pipelined, and says what it is doing and how far it has got                                        |
@@ -182,6 +181,14 @@ Nothing outstanding.
 | [0129](0129-the-images-come-from-the-projects-registry.md)                 | The images come from the project's registry, built by CI on a release tag                                  |
 | [0130](0130-one-point-zero-is-the-floor.md)                                | 1.0.0 is the floor: nothing older is carried, and the schema is migrated forward from it                   |
 | [0198](0198-the-instance-is-served-on-a-real-name.md)                      | The instance is served on a real name, with a certificate the world already trusts                         |
+
+## Removed records
+
+Decisions whose feature was taken out. Kept, marked superseded, so a citation still leads somewhere.
+
+| Was                                                                   | Why                                                   |
+| --------------------------------------------------------------------- | ----------------------------------------------------- |
+| [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md) | The built-in VPN was removed on 2026-10-15; not used. |
 
 ## Merged records
 

@@ -12,25 +12,12 @@
 # Like the other Dockerfile, no BuildKit-only syntax: no `# syntax=` line and no `RUN --mount`, so it
 # builds through the daemon's classic endpoint as well as through buildx.
 
-# The VPN helper (ADR 0048), built first and in its own stage. It is Go, which cross-compiles to
-# Windows from here with no toolchain to install and no C compiler involved — the same reason the app
-# uses `node:sqlite` rather than a compiled database driver. Keeping it out of the Wine image means
-# the builder image stays what it was.
-# **Both base images are declared here, before the first `FROM`, and that placement is the whole of a
+# **The base image is declared here, before the first `FROM`, and that placement is the whole of a
 # bug this file shipped with.** An `ARG` after a `FROM` belongs to that *stage*; only one declared
-# before any stage is in the global scope a later `FROM` can read. `BUILDER_IMAGE` used to sit beside
-# the stage that uses it, which reads better and left the second `FROM` with an empty base name —
+# before any stage is in the global scope a `FROM` can read. `BUILDER_IMAGE` used to sit beside the
+# stage that uses it, which reads better and left the `FROM` with an empty base name —
 # `failed to solve: base name (${BUILDER_IMAGE}) should not be blank`, on every run.
-ARG GO_IMAGE=golang:1
 ARG BUILDER_IMAGE=electronuserland/builder:wine
-
-FROM ${GO_IMAGE} AS tunnel
-WORKDIR /tunnel
-COPY packages/desktop/tunnel/ ./
-ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
-RUN go test ./... \
- && GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/win-x64/note-tunnel.exe . \
- && GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/linux-x64/note-tunnel .
 
 # Node and Wine, which is what electron-builder needs to make an NSIS installer away from Windows.
 FROM ${BUILDER_IMAGE} AS build
@@ -88,9 +75,6 @@ COPY . .
 # is a project-references build where nothing compiles alone.
 RUN npm run build && npm run -w @note/desktop build
 
-# Built above rather than here, and copied in where `electron-builder.yml` looks for it.
-COPY --from=tunnel /tunnel/bin/ packages/desktop/tunnel/bin/
-
 # Wine writes into `$HOME`, and a container that has run as root once leaves a prefix root-owned.
 ENV WINEDEBUG=-all
 # **Outside `/app`, and that is not tidiness.** electron-builder downloads helper programs into this
@@ -102,23 +86,16 @@ ENV WINEDEBUG=-all
 ENV ELECTRON_BUILDER_CACHE=/opt/cache/electron-builder
 ENV ELECTRON_CACHE=/opt/cache/electron
 
-# The helper is already built and copied in; building it again here would need Go in this image.
-ENV NOTE_SKIP_TUNNEL=1
-
 # Which instance this installer is for (ADR 0101).
 #
-# Declared here rather than globally on purpose: only this stage packages, and an `ARG` above the
-# first `FROM` would be in scope for the Go stage too, invalidating its cache whenever the address
-# changed. Empty is the default and means "ask on first run", which is what a build with no
+# Declared here rather than globally on purpose: only this stage packages. Empty is the default and means "ask on first run", which is what a build with no
 # `--server` produces — `scripts/package.mjs` writes `{}` and the app behaves as it always has.
 #
 # **After the `npm ci` and the workspace build, so changing the address does not rebuild either.**
 # Docker invalidates every layer below a changed `ARG`, and putting these at the top of the stage
 # would turn a one-line change of address into a seven-minute rebuild of the whole workspace.
 ARG NOTE_SERVER_URL=
-ARG NOTE_VPN_REQUIRED=
 ENV NOTE_SERVER_URL=${NOTE_SERVER_URL}
-ENV NOTE_VPN_REQUIRED=${NOTE_VPN_REQUIRED}
 
 RUN npm run -w @note/desktop package -- --win --publish never
 

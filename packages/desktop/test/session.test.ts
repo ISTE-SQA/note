@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -63,6 +63,26 @@ describe("a saved server this app would no longer accept", () => {
         expect(saved("http://localhost:4242").serverUrl()).toBe("http://localhost:4242");
         expect(saved("http://127.0.0.1:8080").serverUrl()).toBe("http://127.0.0.1:8080");
         expect(saved("https://note.example.org").refusedServerUrl()).toBeUndefined();
+    });
+});
+
+/** A session file written while the app carried a VPN (ADR 0048, removed 2026-10-15). */
+describe("a session file from before the VPN was removed", () => {
+    it("drops the VPN block, sealed password and all, and keeps everything else", () => {
+        const file = fresh();
+        writeFileSync(
+            file,
+            JSON.stringify({
+                serverUrl: "https://note.example.org",
+                clientId: "client-1",
+                vpn: { mode: "auto", gateway: "vpn.example.org", username: "someone", password: "c2VhbGVk" }
+            })
+        );
+        const session = new Session(file, box(), log);
+        expect(session.serverUrl()).toBe("https://note.example.org");
+        const written = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+        expect(written).not.toHaveProperty("vpn");
+        expect(written.clientId).toBe("client-1");
     });
 });
 

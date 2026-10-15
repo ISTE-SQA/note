@@ -4,7 +4,6 @@ import AdminSection from "@/components/settings/AdminSection.vue";
 import DownloadsSection from "@/components/settings/DownloadsSection.vue";
 import GeneralSection from "@/components/settings/GeneralSection.vue";
 import StorageSection from "@/components/settings/StorageSection.vue";
-import VpnSection from "@/components/settings/VpnSection.vue";
 import NotificationsSection from "@/components/settings/NotificationsSection.vue";
 import PluginsSection from "@/components/settings/PluginsSection.vue";
 import TokensSection from "@/components/settings/TokensSection.vue";
@@ -13,7 +12,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
 import { currentUser } from "@/state/auth";
-import { offlineSupported } from "@/lib/offline";
 import { compact } from "@/state/mobile";
 import { Button } from "@note/ui/button";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
@@ -24,7 +22,6 @@ import {
     HardDrive,
     KeyRound,
     MonitorDown,
-    Network,
     Puzzle,
     Settings,
     Shield,
@@ -53,8 +50,6 @@ interface SectionEntry {
     icon: Component;
     component: Component;
     adminOnly?: boolean;
-    /** Only in the desktop app: it is a question about this machine's disk, and a browser has none. */
-    desktopOnly?: boolean;
 }
 
 const allSections: SectionEntry[] = [
@@ -64,7 +59,6 @@ const allSections: SectionEntry[] = [
     // Everywhere, not only in the desktop app (ADR 0163): what an account stores on the server is a
     // question a browser can ask too. The offline copy's controls inside it are still desktop-only.
     { key: "storage", label: "Storage", icon: HardDrive, component: StorageSection },
-    { key: "vpn", label: "VPN", icon: Network, component: VpnSection, desktopOnly: true },
     { key: "downloads", label: "Desktop app", icon: MonitorDown, component: DownloadsSection },
     { key: "account", label: "Account", icon: User, component: AccountSection },
     { key: "tokens", label: "Access tokens", icon: KeyRound, component: TokensSection },
@@ -73,10 +67,7 @@ const allSections: SectionEntry[] = [
 ];
 
 const sections = computed(() =>
-    allSections.filter(
-        (section) =>
-            (!section.adminOnly || currentUser.value?.role === "admin") && (!section.desktopOnly || offlineSupported())
-    )
+    allSections.filter((section) => !section.adminOnly || currentUser.value?.role === "admin")
 );
 
 const active = computed(

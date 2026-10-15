@@ -277,7 +277,6 @@ describe("the first-run page", () => {
     it("asks, when the build knew nothing about an instance", async () => {
         const html = await (await withSecret("/__setup")).text();
         expect(html).not.toContain(' value="https://');
-        expect(html).toContain('<details id="vpn-details">');
     });
 });
 
@@ -285,10 +284,7 @@ describe("the first-run page", () => {
  * What an installer built for one instance starts out knowing (ADR 0101).
  *
  * The address is a fact the build had — the installer is published to that instance and downloaded
- * from it — so asking for it back is asking a question whose answer we know. The VPN half is the
- * same idea and costs more when it is missing: a server inside the university answers a *correct*
- * address typed at home with "could not reach a Note server at that address", and the reason was
- * folded away behind a summary nobody had a reason to open.
+ * from it — so asking for it back is asking a question whose answer we know.
  */
 describe("the first-run page, built for an instance", () => {
     async function pageFor(setup: SetupDefaults): Promise<string> {
@@ -306,12 +302,6 @@ describe("the first-run page, built for an instance", () => {
 
     it("opens with the address already in the field", async () => {
         expect(await pageFor({ url: "https://note.example.org" })).toContain('value="https://note.example.org"');
-    });
-
-    it("opens the VPN section when that server needs it", async () => {
-        const html = await pageFor({ url: "https://note.uni.example", vpnRequired: true });
-        expect(html).toContain('<details id="vpn-details" open>');
-        expect(html).toContain("This server is inside the university network");
     });
 
     /*

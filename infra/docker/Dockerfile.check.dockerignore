@@ -30,4 +30,3 @@ infra/tofu/terraform.tfvars
 infra/tofu/*.auto.tfvars
 infra/tofu/*.pem
 infra/tofu/pass.txt
-packages/desktop/tunnel/bin

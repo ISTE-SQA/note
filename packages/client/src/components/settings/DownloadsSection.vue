@@ -188,8 +188,8 @@ onUnmounted(() => stop?.());
         <div>
             <h2 class="text-lg font-medium">Desktop app</h2>
             <p class="mt-1 text-sm text-muted-foreground">
-                Note as an application, with an offline copy of what you use and a VPN to reach this server from outside
-                the network. It updates itself from this server; nothing has to be reinstalled.
+                Note as an application, with an offline copy of what you use. It updates itself from this server;
+                nothing has to be reinstalled.
             </p>
         </div>
 

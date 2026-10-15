@@ -152,14 +152,6 @@ export interface OriginOptions {
      * is answered here, and a call that needs the server to hold those bytes waits for them.
      */
     uploads?: LocalUploads;
-    /**
-     * How to reach the server (ADR 0048).
-     *
-     * Only the WebSocket forward needs this: it is the one place in the app that opens a socket by
-     * hand, and so the one place the VPN cannot be applied by swapping a dispatcher. Absent means
-     * straight out, which is what a machine that is already on the right network wants.
-     */
-    route?: { connect(host: string, port: number, secure: boolean): Promise<Socket> };
 }
 
 /**
@@ -3067,11 +3059,9 @@ export class LocalOrigin {
         const port = Number(target.port || (secure ? 443 : 80));
         let upstream: Socket;
         try {
-            upstream = this.options.route
-                ? await this.options.route.connect(target.hostname, port, secure)
-                : secure
-                  ? await connectVerified({ host: target.hostname, port, servername: target.hostname })
-                  : connectTcp({ host: target.hostname, port });
+            upstream = secure
+                ? await connectVerified({ host: target.hostname, port, servername: target.hostname })
+                : connectTcp({ host: target.hostname, port });
         } catch (error) {
             this.options.log.warn({ err: error }, "upstream socket failed");
             socket.destroy();
@@ -3084,10 +3074,10 @@ export class LocalOrigin {
         });
         socket.on("error", () => upstream.destroy());
 
-        // A secure socket, and any socket that came back from the route, has already connected — the
-        // TLS handshake and its certificate check (tls/verify.ts) finish before it is handed over — so
-        // there is no event left to wait for. Only a plain socket dialled here still has one.
-        if (!this.options.route && !secure) {
+        // A secure socket has already connected — the TLS handshake and its certificate check
+        // (tls/verify.ts) finish before it is handed over — so there is no event left to wait for.
+        // Only a plain socket still has one.
+        if (!secure) {
             await new Promise<void>((resolve) => upstream.once("connect", resolve));
         }
 

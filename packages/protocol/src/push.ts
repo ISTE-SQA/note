@@ -10,7 +10,7 @@ import { idSchema } from "./ids.js";
  * each device it registers over the ordinary authenticated API. A push is sealed with it
  * (AES-256-GCM), and the device opens and draws it itself — it needs no connection of its own to
  * learn what the notification said, which is the point: a phone woken from Doze has seconds, and a
- * round trip through a university VPN is not one of the things that fits in them.
+ * round trip to a server that may be slow or out of reach is not one of the things that fits in them.
  */
 
 /** The platforms a device can register from. One today; an enum so a second is a decision. */

@@ -3,9 +3,7 @@
  *
  * An installer is published *to* an instance and then downloaded *from* it, so by the time somebody
  * runs it the address is a fact the build already had — and asking them to type it back in is asking
- * a question we know the answer to. Worse for the university case: a server that is only reachable
- * over the VPN answers "could not reach a Note server at that address" to a correct address typed on
- * a home network, with the reason folded away behind a summary nobody has a reason to open.
+ * a question we know the answer to.
  *
  * ### Why a file rather than a compiled-in constant
  *
@@ -62,9 +60,6 @@ function read(): SetupDefaults {
         // kind of thing that gets edited by hand once.
         if (typeof parsed.url === "string" && parsed.url.trim()) {
             defaults.url = parsed.url.trim();
-        }
-        if (parsed.vpnRequired === true) {
-            defaults.vpnRequired = true;
         }
         return defaults;
     } catch {

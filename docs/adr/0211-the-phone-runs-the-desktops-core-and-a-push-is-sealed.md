@@ -2,21 +2,21 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-22
-- **Revised:** 2026-09-25
+- **Revised:** 2026-10-15
 - **Absorbs:** 0218
 - **Related:** [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md), [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md), [0053](0053-a-notification-is-something-you-asked-for.md), [0101](0101-installers-and-updates-come-from-the-instance.md), [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md)
 
 ## Context
 
 The phone shell ([0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md)) needed an app around it: an Android app that keeps the offline copy,
-reaches the server through the university VPN, delivers notifications while it is not running, and — on
+delivers notifications while it is not running, and — on
 every platform — does not do its background copying over a metered connection unless somebody allows
 it. Notifications go through Google's push service, encrypted under a key per user, so the phone can
 draw one without a connection of its own.
 
 The desktop app already does everything except the push, in about 21,000 lines of TypeScript in
 Electron's main process: the loopback origin, the sealed store, PGlite, the Loro peer, the outbox, the
-socket gateway, the backfill, the tunnel supervisor. Only six of its files import `electron`.
+socket gateway, the backfill. Only six of its files import `electron`.
 
 Asked for next: Note as a target in Android's share sheet, with a dialog that chooses where the shared
 thing goes and an API by which a container type says whether it can be one.
@@ -34,7 +34,7 @@ thing goes and an API by which a container type says whether it can be one.
 
 ### 1. One core, two hosts
 
-`packages/desktop/src/core.ts` holds the session, the VPN, the shell source, the origin, the copy and the
+`packages/desktop/src/core.ts` holds the session, the shell source, the origin, the copy and the
 bridge's answers behind a `Host`: where data lives, what seals a secret, how the person is asked a
 question, how windows are told something. `main.ts` is the Electron host; `android/main.ts` the Android
 one. One core per process, so it is module state, not a class.
@@ -61,8 +61,7 @@ file.
 The WebView loads the loopback origin behind the same launch secret. There is no preload, so **the
 bridge is HTTP to the origin**: `assets/bridge.js`, injected at document start for that origin only,
 defines `window.note` over `POST /__native/invoke` and `/__native/events` (server-sent events for what
-`ipcRenderer.on` was). It says `desktop: true` — this app keeps a copy, has a VPN and draws
-notifications — and `platform: "android"`, and leaves out `survival`, `downloads`, `update`, `quit` and
+`ipcRenderer.on` was). It says `desktop: true` — this app keeps a copy and draws notifications — and `platform: "android"`, and leaves out `survival`, `downloads`, `update`, `quit` and
 `controlsRect`, all of which the shell feature-detects.
 
 ### 4. No window, and still a socket
@@ -86,12 +85,9 @@ eight minutes pass. The job then stops the Node unless a window exists.
 network seconds after it leaves the screen and its freezer stops the process minutes later; only work
 Android schedules survives. The host tells the core `setAway`; away, the gateway's socket is held down
 (`SyncGateway.hold`) and the headless window exists only for the length of a pass. A second pass is
-queued a minute after the app leaves the screen (`Sync.left`). Inside a pass the job holds the process,
-which matters: the headless window's first act rotates the session, and a rotation the app never heard
-about revoked the whole session at the next launch.
-
-**The VPN is put down five minutes after the app leaves the screen** ([0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md); woken by
-`VpnIdleWorker`). A pass lifts the hold while it runs; coming back to the app cancels both jobs.
+queued a minute after the app leaves the screen (`Sync.left`), and coming back to the app cancels it.
+Inside a pass the job holds the process, which matters: the headless window's first act rotates the
+session, and a rotation the app never heard about revoked the whole session at the next launch.
 
 ### 6. Metered: off by default, on every native platform
 
@@ -102,7 +98,7 @@ back. The desktop asks the operating system every two minutes (`network-cost.ts`
 cost through PowerShell, NetworkManager's `Metered` on Linux; macOS cannot say, which counts as not
 metered). Android reports `NET_CAPABILITY_NOT_METERED` as it changes and schedules its jobs `UNMETERED`
 unless allowed, so on mobile data they wait for Wi-Fi; away from the screen a disallowed metered
-connection gets no network at all, not even for the VPN, the outbox or a push registration. The switch
+connection gets no network at all, not even for the outbox or a push registration. The switch
 is Settings → Storage → "Sync over metered connections", offered only by an app whose answer carries
 `metered`.
 
@@ -158,7 +154,7 @@ and a message is not undone.
   a change to both hosts, and `test/android-host.test.ts` drives the Android one as the app does. The
   local database's worker thread ([0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md)) was chosen over a `utilityProcess` partly so this Node
   runs it too.
-- **The APK is about 125 MB** with both ABIs (two Nodes, two ICU data files, two tunnels); arm64-only is
+- **The APK is about 125 MB** with both ABIs (two Nodes, two ICU data files); arm64-only is
   roughly half.
 - **Releasing the APK** — `android` as a release platform, the instance serving it under Settings →
   Downloads, the container build and the signing keystore — is in the release record ([0101](0101-installers-and-updates-come-from-the-instance.md)).
@@ -186,3 +182,5 @@ and a message is not undone.
   entries by tag ([0053](0053-a-notification-is-something-you-asked-for.md)).
 - 2026-09-25 — Android share sheet: types declare `share` and implement `acceptShare`; nothing is sent
   (was ADR 0218).
+- 2026-10-15 — The built-in VPN was removed ([0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)): no tunnel in the APK, no `VpnIdleWorker`, and the
+  Node is no longer told about downloads, which only kept the tunnel up.

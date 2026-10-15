@@ -264,6 +264,61 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-15, later — cluster6 on `v1.0.40`, desktop 1.0.31 and Android 1.0.12 published. The built-in VPN is gone, and a redeploy inside the same hour made a plan say `5 to destroy` for the first time.**
+
+- **Both native halves were needed, and the commit messages say why better than a file list could.**
+  `note.saveFile` is a **new bridge method** — Download under Settings → Notifications made a `blob:`
+  link and the WebView's download listener drops anything but http(s), so it did nothing; the shell
+  now hands the text to the bridge and an app without it says to use Copy. The container now rides
+  the notification intent through the Node and the bridge, where before a tap arrived as a bare id
+  and the shell fetched the folder list first — 4.4 s of a 7.6 s open. And `desktop: remove the
+built-in VPN` deletes four TS modules, the whole Go `tunnel/` tree, `VpnSection.vue`, `lib/vpn.ts`,
+  the Go stage in both Dockerfiles and `vpn`/`onVpnChanged` from the preload. The first two only
+  exist in an APK; the third only leaves a machine that installs an installer.
+- **`nativeContract` stays 5, correctly.** Both additions are feature-detected on the shell side
+  (`saveFile?:` in `window-controls.ts`, `note?.saveFile` at the call), and a _removal_ cannot strand
+  an app that still provides the thing. `session.ts` migrates the stale persisted `vpn` state away,
+  so the removal is complete rather than half-done. **The version bumps were not in the release
+  commit** and were made here — a release tag does not carry them, and nothing else will.
+- **`5 to add, 12 to change, 5 to destroy` is not the canonical shape, and the reason is the clock.**
+  The five Jobs carry `ttlSecondsAfterFinished: 3600`. Every previous cycle was more than an hour
+  apart, so Kubernetes had already reaped the previous tag's Jobs and the refresh found nothing to
+  remove — `0 to destroy`. This deploy followed v1.0.39's by twenty-five minutes, so the
+  `*-v1-0-39` Jobs were still there and had to go. Enumerating the plan's actions rather than reading
+  its summary line is what settled it: five `kubernetes_job_v1 ... must be replaced` and twelve
+  `kubernetes_deployment ... will be updated in-place`, and nothing else in the plan at all.
+- **The shell's build hash changed, which is the point of recording it.** `0001a0ef078abcf4` →
+  `16e16435b3132968`. The cycle before this one had the same hash twice over and that proved the
+  release was a no-op; here the same check proves the opposite.
+- Otherwise ordinary: five `*-v1-0-40` Jobs Complete, thirteen Deployments rolled out, every pod 1/1
+  at 0 restarts, health `ok`, `plugins-sync` "all 13 installed plugins are in step with their
+  origins", **zero** `level: 50` or `60` lines anywhere, and no migration in the range. `v1.0.40` was
+  built from `47743244`, which is `origin/main` as it stood before the version-bump commit.
+- **Both artefacts got smaller, and that is the VPN leaving.** The installer is 129.47 MB against
+  131.86 (−2.66), and the APK 95.73 MB against 102.37 (−6.64, two ABIs of the Go binary). A size that
+  moves the right way is worth a glance: it is the cheapest evidence that a removal actually removed.
+- **The APK's signing certificate was compared against 1.0.11 before publishing**, not after:
+  `3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`, identical. This is the one
+  check in the cycle whose failure cannot be taken back — Android upgrades in place only on the same
+  key — and the scratchpad's `apk-signer.mjs` reads the v2 block directly, so it needs no SDK.
+- **Both publishes were verified against bytes rather than exit codes.** For each: the sha512 the
+  instance stores, the sha512 of the local file, and the sha512 of a **full download over the public
+  address** all three agree — `SkoYAV4p…MINQw==` at 129467095 bytes for Windows, `jqWRo+lg…/UXDvA==`
+  at 95733273 for Android.
+- **Two things about the release API worth not rediscovering.** `/api/desktop/updates/android/latest.yml`
+  is a 404 **by design** — Android is not an electron-updater channel, so there is no channel file;
+  the release row and the artefact path are the whole of it. And the updates routes reject a
+  `releases:write` PAT with `Invalid or expired access token`, so read them with a session token from
+  `POST /api/auth/login` instead of assuming the publish token was wrong.
+- **`publish-desktop-release.mjs` narrows by version first, and that is what makes a nine-APK
+  directory safe.** Its warning naming the _other_ family's version — "Nothing in dist/desktop names
+  1.0.12" — is the android family being evaluated against the desktop directory and finding no
+  `.apk`. Harmless, and it has been printed on every cycle.
+- Token hygiene: 29 rows on the seed admin, **all 29 revoked, 0 live**. `GET /api/tokens` lists
+  revoked rows too, so "29 tokens" is not "29 credentials"; `revokedAt` is the field to read.
+- The registry now holds `v1.0.39` and `v1.0.40`; `v1.0.38` has been swept, so the rollback target is
+  `v1.0.39` — the docs-only tag, which is functionally `v1.0.38`.
+
 **2026-10-15 — cluster6 on `v1.0.39`, which is `v1.0.38` plus one commit of `docs/STATUS.md`.**
 
 - **A release can be a no-op, and the image says so before the cluster does.** Every image carries

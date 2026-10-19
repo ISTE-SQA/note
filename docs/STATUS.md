@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-19 — the second notification-open export, read; four fixes and better timing.**
+
+- **Read** (`note-notification-opens-2026-10-19T093651.json`, APK 1.0.12 on v1.0.40): the tap now
+  carries its container (e6f0204a03 works). What was left: every open after >15 min asleep paid a
+  401 → refresh → retry (0.2–1.5 s); the worst open (9.4 s, 66 min asleep) was the phone's own core —
+  copy-answered `batch`/`children` 1.3–3.2 s, `/favicon.svg` 1.8 s; a cold start once waited 928 ms on
+  the server's `contents`; an RC message older than the newest page costs a 1.7 s `loadAround`.
+- **Fixed, client (reaches the phone on the next release, no APK):** back on Android keeps Settings
+  open from a section again (the synthetic Escape was not `cancelable`, so 5233b8308e never took);
+  an expired token is refreshed before the request, and on becoming visible; a mail reveal still
+  paging from an earlier open no longer ends the next open as "row not found" (it counted forty
+  unread pages in 246 ms); marks made in the 30 s after an open ends are kept as `after`.
+- **Timing, needs an APK:** every answer of the local origin now carries `Server-Timing: local` (time
+  in the app) and `stalled` (event loop held, `loop-stalls.ts`). The next export says whether a slow
+  copy answer was the lookup or the core being busy.
+- **Still open:** why the mail row was not found even after listing the folder again (the new marks
+  carry the missing id and row counts); the busy core itself, until an export with `stalled` exists.
+
 **2026-10-15 — RocketChat app messages (polls) are drawn and pressable** (ADR 0230).
 
 - **Stored and drawn:** a message's UIKit `blocks` go through `src/lib/uikit.ts` (a whitelist shared by

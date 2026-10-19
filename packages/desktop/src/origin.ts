@@ -33,6 +33,7 @@ import type { ContainerModel } from "./store/model.js";
 import { contentPath, rowPath, UploadRefused, type LocalUploads } from "./store/uploads.js";
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 import { answerRange } from "./byte-range.js";
+import { watchLoopStalls, type LoopStalls } from "./loop-stalls.js";
 
 /**
  * The desktop app's own origin (ADR 0002).
@@ -438,6 +439,8 @@ function opensWithoutSecret(request: IncomingMessage, url: URL): boolean {
 
 export class LocalOrigin {
     private server: Server | undefined;
+    /** For `Server-Timing: stalled` — see {@link LocalOrigin.timeRequest}. */
+    private stalls: LoopStalls | undefined;
     private readonly secret = randomBytes(24).toString("base64url");
 
     constructor(private readonly options: OriginOptions) {}
@@ -463,6 +466,7 @@ export class LocalOrigin {
     }
 
     async start(): Promise<RunningOrigin> {
+        this.stalls ??= watchLoopStalls();
         const server = createServer((request, response) => {
             this.timeRequest(request, response);
             void this.handle(request, response).catch((error: unknown) => {
@@ -536,6 +540,8 @@ export class LocalOrigin {
     }
 
     async stop(): Promise<void> {
+        this.stalls?.stop();
+        this.stalls = undefined;
         const server = this.server;
         this.server = undefined;
         if (server) {
@@ -557,6 +563,12 @@ export class LocalOrigin {
      * Two thresholds: during the first two minutes, anything slower than a quarter of a second is a
      * candidate for a slow launch; after that only what a person would notice. Path only — the query
      * of the first navigation carries the launch secret.
+     *
+     * **And every answer says, in `Server-Timing`, how long it was here** (2026-10-19): `local` from
+     * the request arriving to the head going out, and `stalled` for how much of that the event loop
+     * was held by something else. Beside `upstream` (the server's share, set in {@link forward}) an
+     * exported open can then split a slow read into the network, this machine's own work and this
+     * machine being busy — which an answer out of the copy, with no `upstream`, could not say at all.
      */
     private timeRequest(request: IncomingMessage, response: ServerResponse): void {
         const started = performance.now();
@@ -565,8 +577,12 @@ export class LocalOrigin {
         let marked: string | undefined;
         const writeHead = response.writeHead.bind(response) as (...args: unknown[]) => ServerResponse;
         response.writeHead = ((...args: unknown[]) => {
+            let headers: Record<string, unknown> | undefined;
+            // Raw header pairs are passed through untouched: Node refuses them beside `setHeader`.
+            const raw = args.some((arg) => Array.isArray(arg));
             for (const arg of args) {
                 if (arg && typeof arg === "object" && !Array.isArray(arg)) {
+                    headers = arg as Record<string, unknown>;
                     const names = Object.keys(arg).map((name) => name.toLowerCase());
                     marked = names.includes(offlineHeader)
                         ? "copy, offline"
@@ -574,6 +590,13 @@ export class LocalOrigin {
                           ? "copy"
                           : marked;
                 }
+            }
+            try {
+                if (!raw) {
+                    this.markTiming(response, headers, started);
+                }
+            } catch {
+                // A timing is never worth an answer.
             }
             return writeHead(...args);
         }) as typeof response.writeHead;
@@ -606,6 +629,22 @@ export class LocalOrigin {
                 "a slow answer to the window"
             );
         });
+    }
+
+    /** `local` and `stalled`, onto whichever of the two places this answer's headers are. */
+    private markTiming(response: ServerResponse, headers: Record<string, unknown> | undefined, started: number): void {
+        const local = performance.now() - started;
+        const stalled = this.stalls?.since(started) ?? 0;
+        const add = (existing: unknown): string =>
+            withTiming(withTiming(existing as string | string[] | undefined, "local", local), "stalled", stalled);
+        const named = headers && Object.keys(headers).find((name) => name.toLowerCase() === "server-timing");
+        if (headers && named) {
+            headers[named] = add(headers[named]);
+        } else if (headers) {
+            headers["server-timing"] = add(response.getHeader("server-timing"));
+        } else {
+            response.setHeader("server-timing", add(response.getHeader("server-timing")));
+        }
     }
 
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {

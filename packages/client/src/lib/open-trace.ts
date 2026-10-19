@@ -38,6 +38,9 @@ export interface OpenTraceRequest {
     /**
      * `Server-Timing`, by name: `app` is the server's handler, `upstream` the Android app's wait on
      * the server. What is left of `ms` after `upstream` is the phone; between the two, the network.
+     * From the Android/desktop app (2026-10-19) also `local`, from the request reaching it to the
+     * answer starting — `local` − `upstream` is the app's own work — and `stalled`, how much of
+     * `local` its event loop was held by something else. No `upstream` means the copy answered.
      */
     timing?: Record<string, number>;
 }

@@ -490,4 +490,19 @@ describe("server timing on a forwarded answer", () => {
         expect(withTiming(undefined, "upstream", 5)).toBe("upstream;dur=5.0");
         expect(withTiming(["a;dur=1", "b;dur=2"], "upstream", 3)).toBe("a;dur=1, b;dur=2, upstream;dur=3.0");
     });
+
+    /**
+     * An answer out of the copy carried no timing at all, so a slow one in an exported open could not
+     * say whether the copy was slow or this machine was busy (2026-10-19).
+     */
+    it("says how long every answer was here, and how much of that the loop was held", async () => {
+        const forwarded = await withSecret("/api/containers/roots");
+        const timing = forwarded.headers.get("server-timing") ?? "";
+        expect(timing).toMatch(/upstream;dur=[\d.]+/);
+        expect(timing).toMatch(/local;dur=[\d.]+/);
+        expect(timing).toMatch(/stalled;dur=[\d.]+/);
+
+        const shell = await withSecret("/");
+        expect(shell.headers.get("server-timing")).toMatch(/^local;dur=[\d.]+, stalled;dur=[\d.]+$/);
+    });
 });

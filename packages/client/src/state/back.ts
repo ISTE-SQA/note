@@ -95,10 +95,16 @@ function openLayer(root: Document | ShadowRoot = document): boolean {
     return false;
 }
 
+/**
+ * Cancelable like a real key's, because a layer that wants back for itself says so by cancelling it:
+ * reka closes a layer on Escape unless `defaultPrevented`, and Settings on a phone cancels it to go
+ * from a section to the list. On an event made without `cancelable`, `preventDefault()` does nothing,
+ * so back closed the whole of Settings from a section (reported again 2026-10-19).
+ */
 function pressEscape(): void {
     const target = (document.activeElement as HTMLElement | null) ?? document.body;
     target.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, composed: true })
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true, composed: true })
     );
 }
 

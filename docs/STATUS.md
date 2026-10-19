@@ -297,6 +297,46 @@ real editor: Shift, Shift+W types a W; a deliberate double tap after a pause ope
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
 
+**2026-10-19 — cluster6 on `v1.0.41`, and the Termux pin that stopped downloading.** The tag is built
+from `ed364173`, which is the nine commits ending in the second exported-open round: the local copy
+now says in `Server-Timing` how long every answer was here (`local`) and how much of that the event
+loop was held by something else (`stalled`), so a slow read out of the copy can finally be split from
+the process being busy. Deploy was the canonical `5 to add, 12 to change, 0 to destroy`; five
+`*-v1-0-41` jobs Complete, every pod 1/1 at 0 restarts, health `ok`, no error-level line in server,
+render or plugin-origin, and the shell moved to `157b3153f23e905f` at contract 3.
+
+**Both native halves needed a build this time, not just the phone.** The change is
+`packages/desktop/src/origin.ts` and the new `loop-stalls.ts` — main-process code, so it reaches
+nobody until an installer and an APK are built — and `Dockerfile.android:99` does
+`tsc -b packages/desktop`, so the phone carries the same file. `nativeContract` stays 5: a response
+header is not a bridge method, and nothing in `preload.cjs` changed.
+
+**The Android build failed first, on nothing we wrote**: `libsqlite 3.54.0: 404. Termux keeps only
+current versions, so bump the pin in node-runtime.json.` Termux had rotated to 3.54.1. The whole
+index was re-read rather than just that one line, and libsqlite was the only pin that had moved —
+`nodejs-lts`, `zlib`, `libicu`, `libc++`, `c-ares` and `openssl` all still matched their recorded
+hash exactly, both ABIs. So the fix is three fields per ABI, with the hashes taken from the live
+`Packages` file. Expect this again: the comment at the top of `node-runtime.json` says it is
+deliberate, and a build that has not run in a few weeks is the thing that finds it.
+
+**Published and verified**: `Note Setup 1.0.32.exe`, 129,471,512 bytes,
+`rakyt4TOWNutdM6K0plRp1ktppt5pvGEIu+MLJSEA29R+ZGphArsAiBsj5UVVI6fGUw1R3pWzChb9oPVSlKSrA==`, and
+`note-1.0.13-release.apk`, 95,737,917 bytes,
+`5iJI2j5hWwHCIflaOvFA13YBATuDswqkydcNmoVv0i/+k5x28E4M2KMLI44LWtPlKuHdwaD8R950W3WaMgEDrw==`. Each
+matched three ways — the local file, the digest in the stored channel file, and a full download over
+the public address. The APK's signing certificate is `3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`,
+the same as 1.0.12's, checked before the upload because that is the one step there is no undoing.
+
+**Two things about verifying a publish, both of which cost a round trip here.** The `releases:write`
+token is for `POST /api/releases` and is **refused** by the update endpoints — reading back
+`latest.yml` or downloading the artefact wants a session token from `POST /api/auth/login`, and the
+PAT comes back `unauthorized`, which reads like a bad token rather than the wrong kind of one. And
+the channel file is **not** `latest.yml` on every platform: `releaseChannelFile` in
+`packages/protocol/src/releases.ts` maps win-x64 to `latest.yml` and android to
+`latest-android.yml`, so asking for the former on android is a truthful `No such release file`.
+`GET /api/desktop/releases` wants a session token too, and is the quickest confirmation that both
+platforms moved.
+
 **2026-10-15, later — cluster6 on `v1.0.40`, desktop 1.0.31 and Android 1.0.12 published. The built-in VPN is gone, and a redeploy inside the same hour made a plan say `5 to destroy` for the first time.**
 
 - **Both native halves were needed, and the commit messages say why better than a file list could.**

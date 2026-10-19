@@ -919,11 +919,43 @@ function onScroll(): void {
 /** The mail inside {@link revealed} that was asked for, when the asker knew — see {@link showRevealed}. */
 let revealedMessage: string | undefined;
 
+/**
+ * Which reveal is the current one. **A newer one ends an older one**, quietly (2026-10-19): a reveal
+ * that has not found its row keeps paging after the reader has shown the mail — the open it was
+ * traced under already over — and one still going when the next notification was opened paged on
+ * under *that* open's trace and ended it as "row not found". It also restarted nothing: the new
+ * reveal's listing left the old one's pages coming back to nobody, so it counted forty pages it had
+ * never read.
+ */
+let revealing = 0;
+
+/** Until a page being taken has landed — or ten seconds, since a listing can end without saying so. */
+function pageInFlight(): Promise<void> {
+    if (!filling.value) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        const done = (): void => {
+            clearTimeout(timer);
+            stop();
+            resolve();
+        };
+        const timer = setTimeout(done, 10_000);
+        const stop = watch(filling, (now) => {
+            if (!now) {
+                done();
+            }
+        });
+    });
+}
+
 async function showRevealed(): Promise<void> {
     const id = revealed.value;
     if (!id) {
         return;
     }
+    const turn = ++revealing;
+    const superseded = (): boolean => turn !== revealing;
     revealed.value = undefined;
     selected.value = id;
     selectedRow.value = undefined;
@@ -934,6 +966,9 @@ async function showRevealed(): Promise<void> {
     if (filter.value.trim()) {
         filter.value = "";
         await load();
+        if (superseded()) {
+            return;
+        }
     }
     // A hit is as likely to be the oldest mail in the folder as the newest, and the folder is paged:
     // the row may be in a page nobody has asked for yet.
@@ -949,7 +984,7 @@ async function showRevealed(): Promise<void> {
             : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
     };
     let at = find();
-    traceOpen("mail: list searched", at >= 0 ? "found" : "missing");
+    traceOpen("mail: list searched", at >= 0 ? "found" : { missing: id, message, rows: shown.value.length });
     if (at < 0) {
         /**
          * **Listed again from the top before paging down**, because the row is most often *newer*
@@ -960,20 +995,43 @@ async function showRevealed(): Promise<void> {
          * to forty pages of two hundred, one after the other, and then gave up (2026-10-13).
          */
         await load({ quiet: true });
+        if (superseded()) {
+            return;
+        }
         at = find();
-        traceOpen("mail: list read again", at >= 0 ? "found" : "missing");
+        traceOpen("mail: list read again", at >= 0 ? "found" : { missing: true, rows: shown.value.length });
     }
     let pages = 0;
+    let stalled = false;
     for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
+        // A page the window is already taking is the next page: waited for, not asked for twice.
+        await pageInFlight();
+        if (superseded()) {
+            return;
+        }
+        at = find();
+        if (at >= 0 || !after) {
+            break;
+        }
+        const cursor = after;
         await loadMore();
+        if (superseded()) {
+            return;
+        }
+        if (after === cursor) {
+            // Nothing was read: a page already in flight, a listing started underneath, a failure.
+            // Counting it as a page searched is how forty pages went by in a quarter of a second.
+            stalled = true;
+            break;
+        }
         pages += 1;
         at = find();
     }
-    if (pages > 0) {
-        traceOpen("mail: paged down", pages);
+    if (pages > 0 || stalled) {
+        traceOpen("mail: paged down", { pages, rows: shown.value.length, ...(stalled && { stalled }) });
     }
     if (at < 0) {
-        traceOpen("mail: row not found", undefined, "failed");
+        traceOpen("mail: row not found", { ended: !after }, "failed");
         return;
     }
     selectedSubject.value = shown.value[at]!.subject;

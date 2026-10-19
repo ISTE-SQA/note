@@ -55,6 +55,12 @@ export interface OpenTrace {
     requests: OpenTraceRequest[];
     outcome?: "shown" | "failed" | "quiet" | "limit" | "superseded";
     totalMs?: number;
+    /**
+     * Marks made in the {@link AFTER_MS} after the open ended, timed from its start like the others
+     * (2026-10-19). A mail is shown before its row is found in the list, and that search went on
+     * unrecorded — or was recorded under the *next* open, which it then ended as a failure.
+     */
+    after?: OpenTraceMark[];
 }
 
 const STORAGE_KEY = "note:open-traces";
@@ -64,6 +70,9 @@ const QUIET_MS = 15_000;
 const LIMIT_MS = 90_000;
 /** The slowest requests kept per trace — the long tail of fast ones says nothing. */
 const REQUESTS_KEPT = 25;
+/** How long an ended open still takes marks, as {@link OpenTrace.after}. */
+const AFTER_MS = 30_000;
+const AFTER_KEPT = 40;
 
 interface Active {
     trace: OpenTrace;
@@ -76,12 +85,16 @@ interface Active {
 
 let active: Active | undefined;
 
+/** The open that ended last, while it still takes marks — see {@link OpenTrace.after}. */
+let ended: { trace: OpenTrace; started: number; until: number } | undefined;
+
 /** Starts tracing an open, ending any still running (which is said to have been superseded). */
 export function startOpenTrace(via: string, containerId: string): void {
     try {
         if (active) {
             finishOpenTrace("superseded");
         }
+        ended = undefined;
         const started = performance.now();
         const trace: OpenTrace = {
             via,
@@ -129,6 +142,7 @@ export function startOpenTrace(via: string, containerId: string): void {
 export function openMark(name: string, detail?: unknown): void {
     const current = active;
     if (!current) {
+        markAfter(name, detail);
         return;
     }
     current.trace.marks.push({
@@ -179,6 +193,31 @@ export function finishOpenTrace(outcome: NonNullable<OpenTrace["outcome"]>, deta
     } catch {
         // Private mode or a full store: the trace is still in the log line above.
     }
+    ended = { trace, started: current.started, until: performance.now() + AFTER_MS };
+}
+
+/** A mark made after its open ended: added to that open's {@link OpenTrace.after}, and kept again. */
+function markAfter(name: string, detail: unknown): void {
+    const last = ended;
+    const now = performance.now();
+    if (!last || now > last.until || (last.trace.after?.length ?? 0) >= AFTER_KEPT) {
+        return;
+    }
+    try {
+        (last.trace.after ??= []).push({
+            name,
+            ms: Math.round(now - last.started),
+            ...(detail !== undefined && { detail })
+        });
+        const kept = openTraces();
+        const at = kept.findIndex((trace) => trace.startedAt === last.trace.startedAt);
+        if (at >= 0) {
+            kept[at] = last.trace;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
+        }
+    } catch {
+        // The open itself was kept when it ended; this is only what followed it.
+    }
 }
 
 /** The traces kept, newest first. */
@@ -193,6 +232,7 @@ export function openTraces(): OpenTrace[] {
 }
 
 export function clearOpenTraces(): void {
+    ended = undefined;
     try {
         localStorage.removeItem(STORAGE_KEY);
     } catch {

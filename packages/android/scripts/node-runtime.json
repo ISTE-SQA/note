@@ -17,9 +17,9 @@
             },
             {
                 "package": "libsqlite",
-                "version": "3.54.0",
-                "file": "pool/main/libs/libsqlite/libsqlite_3.54.0_aarch64.deb",
-                "sha256": "9adf91e118fcf4d449f0fb9668485d895916c4f76c2407da17ba114406f43a58"
+                "version": "3.54.1",
+                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1_aarch64.deb",
+                "sha256": "0856cac8cc87f6e112f2eef4fcac6ad5cb08209ecb7cc260f997874fc186a3c0"
             },
             {
                 "package": "libicu",
@@ -61,9 +61,9 @@
             },
             {
                 "package": "libsqlite",
-                "version": "3.54.0",
-                "file": "pool/main/libs/libsqlite/libsqlite_3.54.0_x86_64.deb",
-                "sha256": "8c15e92cef3cb7dc387644c438aa35abab408e3211fcc9c0da6f35cfa0213202"
+                "version": "3.54.1",
+                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1_x86_64.deb",
+                "sha256": "b064739a8f4f1a67c55b3edc444688f9973a6c9ba5a1d2d4cc277e5eed08e375"
             },
             {
                 "package": "libicu",

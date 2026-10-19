@@ -51,6 +51,18 @@ export const api = new ApiClient({
     }
 });
 
+/*
+ * A window looked at again — on a phone, the app brought back by a notification — refreshes a token
+ * that expired while it was hidden before its first request needs it (`ApiClient.refreshIfDue`).
+ */
+if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+            void api.refreshIfDue();
+        }
+    });
+}
+
 export const authStatus = readonly(status);
 export const currentUser = readonly(user);
 

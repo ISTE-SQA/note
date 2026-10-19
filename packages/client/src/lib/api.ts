@@ -230,6 +230,13 @@ interface RequestOptions {
 const readFirstByteMs = 30_000;
 
 /**
+ * How long a request holding an expired token waits for the refresh before going anyway. See
+ * `ApiClient.refreshIfDue`. A POST has no first-byte deadline, and a silent network must not hold
+ * every read behind one.
+ */
+const refreshAheadMs = 5_000;
+
+/**
  * Either signal, as one. `AbortSignal.any` where the engine has it (Chrome 116, Safari 17.4), and by
  * hand where it does not — an Android WebView that has not been updated is exactly the device on a
  * slow connection this deadline is for.
@@ -263,7 +270,10 @@ export const answeringOffline: Ref<boolean> = ref(false);
 
 export class ApiClient {
     private accessToken: string | undefined;
+    /** When to refresh: a little before {@link ApiClient.validUntil}. */
     private expiresAt = 0;
+    /** When the token itself stops being accepted, by the server and by the desktop app's copy. */
+    private validUntil = 0;
     /** Told when {@link ApiClient.setSession} adopts a different token. See `onTokenChanged`. */
     private readonly tokenListeners = new Set<(token: string) => void>();
     /** Whether the session in hand came from an offline answer. See {@link ApiClient.sessionIsOffline}. */
@@ -326,6 +336,7 @@ export class ApiClient {
         this.offlineSession = answeringOffline.value;
         // Refresh a little early, so a request never races the expiry it was checked against.
         this.expiresAt = Date.now() + result.expiresIn * 1000 * 0.8;
+        this.validUntil = Date.now() + result.expiresIn * 1000;
         if (!changed) {
             return;
         }
@@ -341,6 +352,42 @@ export class ApiClient {
     clearSession(): void {
         this.accessToken = undefined;
         this.expiresAt = 0;
+        this.validUntil = 0;
+    }
+
+    /**
+     * **Refreshes ahead of a refusal**, rather than after one (2026-10-19).
+     *
+     * An access token lives fifteen minutes, so a phone that slept longer than that woke holding a
+     * dead one, and the first request of every notification it opened was refused, refreshed and
+     * sent again — 0.2–1.5 s of a tap, in exported opens. The desktop app's copy is no way round it:
+     * it answers only a token that has not expired (`carriesThisSession`), so the reads it could have
+     * answered went to the server too, and were refused there.
+     *
+     * Close to expiry the refresh starts and the request goes on with the token it has, which is still
+     * good. Past expiry the request waits for it — but only for {@link refreshAheadMs}: a network that
+     * says nothing would otherwise hold every read behind a POST that has no deadline. Either way a
+     * request refused meanwhile joins the same refresh (`refreshInFlight`) instead of starting one.
+     *
+     * Not for a session the desktop app invented offline: its token is not refused by the app, and
+     * replacing it is `state/probe.ts`'s business.
+     */
+    async refreshIfDue(): Promise<void> {
+        if (!this.accessToken || this.offlineSession || Date.now() < this.expiresAt) {
+            return;
+        }
+        const refreshing = this.refresh().catch(() => undefined);
+        if (Date.now() < this.validUntil) {
+            return;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            refreshing,
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, refreshAheadMs);
+            })
+        ]);
+        clearTimeout(timer);
     }
 
     /**
@@ -356,6 +403,9 @@ export class ApiClient {
     }
 
     async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+        if (!options.skipAuth) {
+            await this.refreshIfDue();
+        }
         let response = await this.send(path, options);
         // An early answer out of the copy says nothing about whether the server is there.
         const ahead = response.headers.get("x-note-from-copy") === "1";

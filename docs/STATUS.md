@@ -17,10 +17,17 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 - **Changed:** the `llm_base_url` default in `infra/tofu/variables.tf`, which is where the deployed
   value comes from — `terraform.tfvars` never set it. `terraform.tfvars.example` says the same.
   `terraform validate` and `fmt -check` are clean.
-- **Not applied.** cluster6 is still pointed at `:4000` until somebody runs
-  `terraform apply` in `infra/tofu`; the plan is an env change on the twelve Deployments. Both OIDC
-  tokens in `~/.kube/cache/oidc-login` expired 2026-10-19T13:53Z, so the apply needs a browser
-  sign-in and could not be done from this session.
+- **Applied to cluster6** the same day, once somebody signed in (both OIDC tokens had expired on
+  2026-10-19T13:53Z). `Plan: 5 to add, 1 to change, 0 to destroy` — the five bootstrap Jobs as ever,
+  and **one** Deployment rather than twelve, because `LLM_BASE_URL` only reaches `note-server`. The
+  single diff was that env value; `note-server` rolled in 58 s at 0 restarts and nothing else moved.
+- **Proved by a real turn, because the obvious check is worthless here.**
+  `GET /api/agent/models` answered `200` with `provider: litellm` in 29 ms **without calling the
+  gateway at all** — `LLM_MODELS` is set, and `models()` returns the configured list when it is, and
+  swallows a failure to return the default when it is not. So a 200 there is equally consistent with
+  a gateway that is unreachable. What settles it is `agentSend` over the `agent` WS channel: one turn
+  on the deployed instance answered `pong` with `status: "done"`, no tool steps, and no error-level
+  log lines in ten minutes. The two chats the probe made were deleted (204).
 - **The key, the model list and the measured facts are in `infra/tofu/litellm-access.md`**, written
   to be handed to another session and **gitignored** — it quotes `llm_api_key` in full, so it belongs
   beside the tfvars rather than in the repository.

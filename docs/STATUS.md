@@ -2,6 +2,40 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-20 — the LLM gateway moved to 443, which is what was wrong with the agent.**
+
+- **Nothing in this repository was broken.** The institute moved the LiteLLM proxy off
+  `http://llm.example.org:4000`, which now **refuses connections** (curl exit 7), to
+  ordinary HTTPS on 443 at `https://llm.example.org` — valid certificate, 16 ms
+  connect, no port in the URL. Every agent turn on the deployed instance was failing at the
+  transport, which is a failure with no repository-side cause to find.
+- **Verified from the workstation**, in this order: `/health/liveliness` answers `"I'm alive!"`
+  unauthenticated; `/v1/models` without a key is a truthful 401; with the deployment's virtual key it
+  is 200 and **29 model groups**; and `qwen-38-27B` — the model this deployment runs — completed a
+  one-tool chat with `finish_reason: "tool_calls"` and the right arguments in 10.5 s. So the key, the
+  address and tool calling are all good, not merely reachable.
+- **Changed:** the `llm_base_url` default in `infra/tofu/variables.tf`, which is where the deployed
+  value comes from — `terraform.tfvars` never set it. `terraform.tfvars.example` says the same.
+  `terraform validate` and `fmt -check` are clean.
+- **Not applied.** cluster6 is still pointed at `:4000` until somebody runs
+  `terraform apply` in `infra/tofu`; the plan is an env change on the twelve Deployments. Both OIDC
+  tokens in `~/.kube/cache/oidc-login` expired 2026-10-19T13:53Z, so the apply needs a browser
+  sign-in and could not be done from this session.
+- **The key, the model list and the measured facts are in `infra/tofu/litellm-access.md`**, written
+  to be handed to another session and **gitignored** — it quotes `llm_api_key` in full, so it belongs
+  beside the tfvars rather than in the repository.
+- **Three stale claims corrected while in those files.** `ollama_chat/gpt-oss:20b`, named in both as
+  one of two measured tool-callers, **is no longer on the gateway** (the only ollama entries left are
+  `ollama/llama2` and `ollama_chat/llama2`; `gpt-oss-20b` and `gpt-oss-120b` exist as native groups).
+  `litellm-dgx-findings.md`, cited by both, **does not exist anywhere in the repository** and never
+  did — the citation dangled. And the `llm_model` default is now `qwen-38-27B`, the one actually in
+  use and actually measured, rather than a model whose tool-calling claim came from that missing file.
+- **The `:4000` elsewhere is a different gateway and is correct.** `.env.example`, the server's own
+  `LLM_BASE_URL` default and `infra/docker-compose.yaml` all mean the LiteLLM the dev stack runs
+  locally, with a `mock` model and no GPU. Leave them.
+- **One gotcha worth keeping:** omit the `Bearer ` prefix and the gateway answers
+  `Malformed API Key passed in`, which reads like a bad key rather than a bad header.
+
 **2026-10-19 — the second notification-open export, read; four fixes and better timing.**
 
 - **Read** (`note-notification-opens-2026-10-19T093651.json`, APK 1.0.12 on v1.0.40): the tap now

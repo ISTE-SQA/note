@@ -520,9 +520,21 @@ variable "llm_provider" {
 }
 
 variable "llm_base_url" {
-  description = "The LiteLLM proxy the agent talks to. Reachable from the cluster; nothing in this configuration runs it."
+  description = <<-EOT
+    The LiteLLM proxy the agent talks to. Reachable from the cluster; nothing in this configuration
+    runs it.
+
+    **HTTPS on 443, and no longer `:4000`** (2026-10-20). The institute moved the gateway and the
+    old port stopped accepting connections outright, so every agent turn on the deployed instance
+    failed at the transport with nothing in the repository to blame. The new address answers
+    `/health/liveliness` and serves the same 29 model groups to the same virtual key.
+
+    The `:4000` in `.env.example`, in the server's own default and in `docker-compose.yaml` is a
+    different gateway — the one the dev stack runs locally, with a `mock` model and no GPU. Leave
+    those alone.
+  EOT
   type        = string
-  default     = "http://llm.example.org:4000"
+  default     = "https://llm.example.org"
 }
 
 variable "llm_api_key" {
@@ -559,9 +571,15 @@ variable "fcm_service_account" {
 }
 
 variable "llm_model" {
-  description = "Default model. `qwen-35-122B` and `ollama_chat/gpt-oss:20b` are the two that were measured to do multi-round tool calling (litellm-dgx-findings.md)."
+  description = <<-EOT
+    Default model. It has to be one that calls tools — everything the agent does is a tool call, and
+    a group that ignores the `tools` array gives a chat that talks and does nothing.
+
+    `qwen-38-27B` is what this deployment runs and what was last measured doing it (2026-10-20).
+    `ollama_chat/gpt-oss:20b`, named here until then, is no longer on the gateway at all.
+  EOT
   type        = string
-  default     = "qwen-35-122B"
+  default     = "qwen-38-27B"
 }
 
 variable "llm_models" {

@@ -139,13 +139,17 @@ image_tag = "v1.0.2"
 # The LLM gateway — external, not deployed here
 # ---------------------------------------------------------------------------------------------
 
-# llm_base_url = "http://llm.example.org:4000"
+# HTTPS on 443 since 2026-10-20, when the institute moved the gateway off `:4000` — the old port
+# refuses connections, so an instance left pointing at it fails every agent turn at the transport.
+# llm_base_url = "https://llm.example.org"
 llm_api_key = ""
 
-# `qwen-35-122B` and `ollama_chat/gpt-oss:20b` are the two measured to do multi-round tool calling
-# (see ../../litellm-dgx-findings.md). Several of the named groups answer nothing at all.
-# llm_model  = "qwen-35-122B"
-# llm_models = "qwen-35-122B,ollama_chat/gpt-oss:20b"
+# A model that cannot call tools is useless here: everything the agent does is a tool call, and a
+# group that ignores the `tools` array produces a chat that talks and does nothing. `qwen-38-27B` is
+# what this deployment runs and was measured doing it (2026-10-20, 262k context both ways); the
+# other 28 groups the key is scoped to are untested, and several answer nothing at all.
+# llm_model  = "qwen-38-27B"
+# llm_models = "qwen-38-27B"
 
 # `litellm` is the default here. `mock` answers from the canned model with no gateway at all, which
 # is the server's own default and was, until this variable existed, what a deployment silently got.

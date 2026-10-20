@@ -31,3 +31,8 @@ fcm-service-account.json
 # copy of the app can ever be upgraded again; this directory is the one that is backed up.
 android-signing.jks
 android-signing.properties
+
+# The LLM gateway's address, virtual key and measured model facts, written to be handed to another
+# session (2026-10-20). It quotes `llm_api_key` in full, so it belongs with the tfvars and not in
+# the repository — a document is easier to paste somewhere than a variables file is.
+litellm-access.md

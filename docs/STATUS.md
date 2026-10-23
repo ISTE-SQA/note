@@ -48,6 +48,26 @@ one-day `releases:write` token is revoked (204) and no token on the instance is 
 The registry's live pair is now `v1.0.41` and `v1.0.42`, so the rollback target is `v1.0.41` and
 nothing further back.
 
+**Open, found while checking the rollout: the RocketChat service OOM'd once, and it is not
+explained.** `note-svc-rocketchat` restarted at `RESTARTS 1` about seven minutes after the v1.0.42
+rollout — `FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory`, the
+last GC reporting 382.7 MB. That is **V8's own ceiling, not the container's**: the limit is 768Mi and
+nothing was OOMKilled by the kubelet. It has run 24 minutes since at 107Mi and has not repeated, so
+the instance is healthy and this is a spike rather than a leak that is still growing.
+
+What makes it worth writing down rather than shrugging at: the 406 seconds before it died are the
+first full mirror pass after a deploy, and the first full pass **with this release's new work in it**
+— `emoji-custom.list` over the whole server, plus a server-side fetch of every remote picture a
+message shows. Each picture is read whole into a buffer, capped at `PICTURE_MAX_BYTES` (8 MB), and
+`attachPictures` is sequential within a message but nothing bounds how many messages are in flight.
+That is a hypothesis and not a diagnosis — nobody has measured it.
+
+Note that **a fix cannot be deployed from this box**: it is plugin code, so it needs an image, so it
+needs a tag pushed to GitLab. The one lever that is reachable from here is the heap ceiling
+(`NODE_OPTIONS=--max-old-space-size=…` in the service's env, where there is 768Mi and V8 is using
+half), and that is deliberately **not** done: it converts a clean V8 abort into a kubelet OOMKill at
+a higher number and buys nothing if the cause is unbounded buffering.
+
 **2026-10-23 — RocketChat draws GIFs from URLs and the server's custom emoji.** A picture a message
 shows from a URL (an attachment's `image_url` such as Giphy's, a link that is a picture, an app's image
 block) was dropped: the reader kept only uploads and quotes, and the browser may not load other hosts

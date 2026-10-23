@@ -37,6 +37,11 @@ import { dirname, join, resolve } from "node:path";
  *     keyPassword=…
  *
  * **Keep that keystore.** Losing it means no installed copy of the app can ever be upgraded again.
+ *
+ * Check the key the artefact actually carries before uploading it, which `keytool` cannot do for a
+ * v2-only signature:
+ *
+ *     node scripts/apk-signing-cert.mjs dist/android/note-<version>-release.apk --expect <sha256>
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const out = resolve(root, "dist", "android");

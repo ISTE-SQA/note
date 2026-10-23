@@ -29,9 +29,14 @@ on coming to the front. **Fix:** `database-worker.ts` runs one call at a time fr
 statement made while a request waits (`request-cost.ts`, AsyncLocalStorage) goes first. A thread test
 shows the read was 201st of 201 before and is now first. **Tracing:** `Server-Timing` gains `prior`
 (stalls in the 2 s before arrival), `busy` (event-loop active time), and `db`/`db-run` (the request's
-statements, total and running). Open traces gain `sentMs`, time queued in the WebView. Unexplained: 25
-`/containers/batch` at once, each about 1 s in the WebView yet 2 ms in the core (12:07:45), and duplicate
-concurrent `/children` of one container. Both need an export taken on a new APK.
+statements, total and running). Open traces gain `sentMs`, time queued in the WebView. Follow-up the same day: the 25
+`/containers/batch` at once (12:07:45, each about 1 s in the WebView yet 2 ms in the core) were single-id
+lookups (`findContainer`, `containerAvailable` from embeds). They are now gathered per macrotask into one
+batch, with one lookup per id in flight (`gatheredLookUp`, mark "containers looked up"). Duplicate
+concurrent `/children` of one container are still unexplained. `sharedRead` already merges identical
+questions, so they are differently asked or a push let the first go. Traces now say which: each request
+has `ask` (`ids=N`, `limit`/`sort`/`dir`/`type`, `query`/`after` named without values), and `forgetReads`
+marks "read in flight let go" with the question.
 
 **2026-10-23 — the container picker's rows are the tree's rows on a phone.** `ContainerQuickPick`
 (share sheet, keyboard embed panel, `pickContainer`, the search filter) reads `compact` and the tree's

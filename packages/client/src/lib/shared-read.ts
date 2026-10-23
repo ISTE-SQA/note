@@ -1,3 +1,5 @@
+import { openMark } from "@/lib/open-trace";
+
 /**
  * Reads in flight, by the exact question, so that two asking at once are one request (ADR 0135).
  *
@@ -40,6 +42,9 @@ export function forgetReads(prefix: string): void {
     for (const question of [...inFlight.keys()]) {
         if (question.startsWith(prefix)) {
             inFlight.delete(question);
+            // The next caller asks anew, beside the read already out. An open the phone exported
+            // showed the same level listed twice at once, and this is one of the ways that happens.
+            openMark("read in flight let go", question);
         }
     }
 }

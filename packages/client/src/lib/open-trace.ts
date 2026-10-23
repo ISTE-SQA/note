@@ -30,6 +30,13 @@ export interface OpenTraceMark {
 
 export interface OpenTraceRequest {
     path: string;
+    /**
+     * What was asked, in outline (2026-10-23): a batch's number of ids, and a listing's `limit`, `sort`,
+     * `dir` and `type`, with only whether it had a `query` or an `after`. That is enough to tell two
+     * listings of one level asked differently from the same one asked twice. No values that could be
+     * a token or the user's text.
+     */
+    ask?: string;
     /** When it started, in milliseconds since the trace started. */
     at: number;
     ms: number;
@@ -126,6 +133,7 @@ export function startOpenTrace(via: string, containerId: string): void {
                 for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
                     requests.push({
                         path: pathOf(entry.name),
+                        ...askOf(entry.name),
                         at: Math.round(entry.startTime - started),
                         ms: Math.round(entry.duration),
                         ...(entry.responseStart > 0 && { waitMs: Math.round(entry.responseStart - entry.startTime) }),
@@ -274,6 +282,28 @@ function pathOf(name: string): string {
         return new URL(name).pathname;
     } catch {
         return name;
+    }
+}
+
+/** Query parameters whose values say nothing private, kept as they are. */
+const PLAIN_PARAMETERS = new Set(["limit", "sort", "dir", "type", "includeDeleted"]);
+
+/** See {@link OpenTraceRequest.ask}. */
+function askOf(name: string): { ask?: string } {
+    try {
+        const parts: string[] = [];
+        for (const [key, value] of new URL(name).searchParams) {
+            if (key === "ids") {
+                parts.push(`ids=${value.split(",").filter(Boolean).length}`);
+            } else if (PLAIN_PARAMETERS.has(key)) {
+                parts.push(`${key}=${value.slice(0, 40)}`);
+            } else {
+                parts.push(key);
+            }
+        }
+        return parts.length > 0 ? { ask: parts.join("&") } : {};
+    } catch {
+        return {};
     }
 }
 

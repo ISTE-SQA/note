@@ -5,6 +5,7 @@ import { connection } from "@/lib/connection";
 import { forgetReads, sharedRead } from "@/lib/shared-read";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
+import { openMark } from "@/lib/open-trace";
 import { shellEvents } from "@/lib/shell-events";
 import { asOneGesture, record, type Reversible } from "@/state/undo";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
@@ -629,8 +630,7 @@ export async function findContainer(id: string): Promise<Container | undefined> 
 async function lookUp(id: string): Promise<{ row?: Container; trashed: boolean }> {
     let found: Container | undefined;
     try {
-        const answer = await api.getContainers([id]);
-        found = answer.get(id);
+        found = await gatheredLookUp(id);
     } catch {
         // The desktop copy keys stored answers by URL, and a batch URL naming this id beside others is
         // one it has never seen; the single-container route is what a copied container answers to.
@@ -653,6 +653,49 @@ async function lookUp(id: string): Promise<{ row?: Container; trashed: boolean }
     return { row: found, trashed: false };
 }
 
+/**
+ * **One batch for every lookup asked in the same moment** (2026-10-23), and one lookup per id in flight.
+ *
+ * {@link findContainer} and {@link containerAvailable} each asked the batch route about one id, so a
+ * screen of embeds was a request per embed. An export from the phone showed 25 of them leave together
+ * as the app came back to the front: each took 2–3 ms in the app's core and a second in the WebView,
+ * which has six connections to an origin and queued the rest. The ids asked for before the next
+ * macrotask now go as one request, in chunks of the route's limit (`getContainers`).
+ *
+ * A failed request fails every lookup in it. Each caller then falls back to the single-container
+ * route on its own, as before. A desktop or phone copy answers a batch only when it holds every id in
+ * it (ADR 0135), so one id it lacks sends the whole batch to the server. That is still one request,
+ * where it used to be one per id.
+ */
+const lookingUp = new Map<string, Promise<Container | undefined>>();
+let gathering: { ids: Set<string>; answer: Promise<Map<string, Container>> } | undefined;
+
+function gatheredLookUp(id: string): Promise<Container | undefined> {
+    const running = lookingUp.get(id);
+    if (running) {
+        return running;
+    }
+    if (!gathering) {
+        const ids = new Set<string>();
+        const answer = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+            gathering = undefined;
+            openMark("containers looked up", { ids: ids.size });
+            return api.getContainers([...ids]);
+        });
+        gathering = { ids, answer };
+    }
+    gathering.ids.add(id);
+    const lookup = gathering.answer
+        .then((answer) => answer.get(id))
+        .finally(() => {
+            if (lookingUp.get(id) === lookup) {
+                lookingUp.delete(id);
+            }
+        });
+    lookingUp.set(id, lookup);
+    return lookup;
+}
+
 /** Whether an error is the platform refusing a container, as opposed to failing to answer. */
 function isRefusal(error: unknown): boolean {
     return error instanceof ApiRequestError
@@ -673,8 +716,7 @@ export async function containerAvailable(id: string): Promise<boolean> {
     }
     let found: Container | undefined;
     try {
-        const answer = await api.getContainers([id]);
-        found = answer.get(id);
+        found = await gatheredLookUp(id);
     } catch {
         try {
             found = await ensureContainer(id);

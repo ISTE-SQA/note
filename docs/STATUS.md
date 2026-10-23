@@ -42,6 +42,46 @@ marks "read in flight let go" with the question.
 (share sheet, keyboard embed panel, `pickContainer`, the search filter) reads `compact` and the tree's
 `rowBody`/`ROW_GAP` (`flatten.ts`): 44px rows, a 44px "go in" chevron, larger path chips. Desktop is
 unchanged. The highlight now follows a mouse only, not a finger.
+**2026-10-20 — the LLM gateway moved to 443, which is what was wrong with the agent.**
+
+- **Nothing in this repository was broken.** The institute moved the LiteLLM proxy off
+  `http://llm.example.org:4000`, which now **refuses connections** (curl exit 7), to
+  ordinary HTTPS on 443 at `https://llm.example.org` — valid certificate, 16 ms
+  connect, no port in the URL. Every agent turn on the deployed instance was failing at the
+  transport, which is a failure with no repository-side cause to find.
+- **Verified from the workstation**, in this order: `/health/liveliness` answers `"I'm alive!"`
+  unauthenticated; `/v1/models` without a key is a truthful 401; with the deployment's virtual key it
+  is 200 and **29 model groups**; and `qwen-38-27B` — the model this deployment runs — completed a
+  one-tool chat with `finish_reason: "tool_calls"` and the right arguments in 10.5 s. So the key, the
+  address and tool calling are all good, not merely reachable.
+- **Changed:** the `llm_base_url` default in `infra/tofu/variables.tf`, which is where the deployed
+  value comes from — `terraform.tfvars` never set it. `terraform.tfvars.example` says the same.
+  `terraform validate` and `fmt -check` are clean.
+- **Applied to cluster6** the same day, once somebody signed in (both OIDC tokens had expired on
+  2026-10-19T13:53Z). `Plan: 5 to add, 1 to change, 0 to destroy` — the five bootstrap Jobs as ever,
+  and **one** Deployment rather than twelve, because `LLM_BASE_URL` only reaches `note-server`. The
+  single diff was that env value; `note-server` rolled in 58 s at 0 restarts and nothing else moved.
+- **Proved by a real turn, because the obvious check is worthless here.**
+  `GET /api/agent/models` answered `200` with `provider: litellm` in 29 ms **without calling the
+  gateway at all** — `LLM_MODELS` is set, and `models()` returns the configured list when it is, and
+  swallows a failure to return the default when it is not. So a 200 there is equally consistent with
+  a gateway that is unreachable. What settles it is `agentSend` over the `agent` WS channel: one turn
+  on the deployed instance answered `pong` with `status: "done"`, no tool steps, and no error-level
+  log lines in ten minutes. The two chats the probe made were deleted (204).
+- **The key, the model list and the measured facts are in `infra/tofu/litellm-access.md`**, written
+  to be handed to another session and **gitignored** — it quotes `llm_api_key` in full, so it belongs
+  beside the tfvars rather than in the repository.
+- **Three stale claims corrected while in those files.** `ollama_chat/gpt-oss:20b`, named in both as
+  one of two measured tool-callers, **is no longer on the gateway** (the only ollama entries left are
+  `ollama/llama2` and `ollama_chat/llama2`; `gpt-oss-20b` and `gpt-oss-120b` exist as native groups).
+  `litellm-dgx-findings.md`, cited by both, **does not exist anywhere in the repository** and never
+  did — the citation dangled. And the `llm_model` default is now `qwen-38-27B`, the one actually in
+  use and actually measured, rather than a model whose tool-calling claim came from that missing file.
+- **The `:4000` elsewhere is a different gateway and is correct.** `.env.example`, the server's own
+  `LLM_BASE_URL` default and `infra/docker-compose.yaml` all mean the LiteLLM the dev stack runs
+  locally, with a `mock` model and no GPU. Leave them.
+- **One gotcha worth keeping:** omit the `Bearer ` prefix and the gateway answers
+  `Malformed API Key passed in`, which reads like a bad key rather than a bad header.
 
 **2026-10-19 — the second notification-open export, read; four fixes and better timing.**
 
@@ -337,6 +377,46 @@ This closes the item left open on 2026-09-06 ("deferring it to the second releas
 real editor: Shift, Shift+W types a W; a deliberate double tap after a pause opens the palette; one
 straight after a letter does not. `Mod+K` is unchanged. A setting to turn the tap off was offered and
 declined.
+
+**2026-10-19 — cluster6 on `v1.0.41`, and the Termux pin that stopped downloading.** The tag is built
+from `ed364173`, which is the nine commits ending in the second exported-open round: the local copy
+now says in `Server-Timing` how long every answer was here (`local`) and how much of that the event
+loop was held by something else (`stalled`), so a slow read out of the copy can finally be split from
+the process being busy. Deploy was the canonical `5 to add, 12 to change, 0 to destroy`; five
+`*-v1-0-41` jobs Complete, every pod 1/1 at 0 restarts, health `ok`, no error-level line in server,
+render or plugin-origin, and the shell moved to `157b3153f23e905f` at contract 3.
+
+**Both native halves needed a build this time, not just the phone.** The change is
+`packages/desktop/src/origin.ts` and the new `loop-stalls.ts` — main-process code, so it reaches
+nobody until an installer and an APK are built — and `Dockerfile.android:99` does
+`tsc -b packages/desktop`, so the phone carries the same file. `nativeContract` stays 5: a response
+header is not a bridge method, and nothing in `preload.cjs` changed.
+
+**The Android build failed first, on nothing we wrote**: `libsqlite 3.54.0: 404. Termux keeps only
+current versions, so bump the pin in node-runtime.json.` Termux had rotated to 3.54.1. The whole
+index was re-read rather than just that one line, and libsqlite was the only pin that had moved —
+`nodejs-lts`, `zlib`, `libicu`, `libc++`, `c-ares` and `openssl` all still matched their recorded
+hash exactly, both ABIs. So the fix is three fields per ABI, with the hashes taken from the live
+`Packages` file. Expect this again: the comment at the top of `node-runtime.json` says it is
+deliberate, and a build that has not run in a few weeks is the thing that finds it.
+
+**Published and verified**: `Note Setup 1.0.32.exe`, 129,471,512 bytes,
+`rakyt4TOWNutdM6K0plRp1ktppt5pvGEIu+MLJSEA29R+ZGphArsAiBsj5UVVI6fGUw1R3pWzChb9oPVSlKSrA==`, and
+`note-1.0.13-release.apk`, 95,737,917 bytes,
+`5iJI2j5hWwHCIflaOvFA13YBATuDswqkydcNmoVv0i/+k5x28E4M2KMLI44LWtPlKuHdwaD8R950W3WaMgEDrw==`. Each
+matched three ways — the local file, the digest in the stored channel file, and a full download over
+the public address. The APK's signing certificate is `3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`,
+the same as 1.0.12's, checked before the upload because that is the one step there is no undoing.
+
+**Two things about verifying a publish, both of which cost a round trip here.** The `releases:write`
+token is for `POST /api/releases` and is **refused** by the update endpoints — reading back
+`latest.yml` or downloading the artefact wants a session token from `POST /api/auth/login`, and the
+PAT comes back `unauthorized`, which reads like a bad token rather than the wrong kind of one. And
+the channel file is **not** `latest.yml` on every platform: `releaseChannelFile` in
+`packages/protocol/src/releases.ts` maps win-x64 to `latest.yml` and android to
+`latest-android.yml`, so asking for the former on android is a truthful `No such release file`.
+`GET /api/desktop/releases` wants a session token too, and is the quickest confirmation that both
+platforms moved.
 
 **2026-10-15, later — cluster6 on `v1.0.40`, desktop 1.0.31 and Android 1.0.12 published. The built-in VPN is gone, and a redeploy inside the same hour made a plan say `5 to destroy` for the first time.**
 

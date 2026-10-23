@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { DatabaseEngine } from "./database-engine.js";
 import { fromWire, type Call, type Reply, type ThreadData } from "./database-wire.js";
+import { costed, requestCost, type RequestCost } from "../request-cost.js";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
@@ -60,25 +61,36 @@ export class LocalDatabase {
         return this.thread.call({ method: "open" }) as Promise<{ loaded: boolean }>;
     }
 
+    /*
+     * The three statements are **costed** to the request to the local origin that is waiting on them,
+     * if one is (`request-cost.ts`), and on the thread they go ahead of everything no request is
+     * waiting on (`database-worker.ts`).
+     */
     async query<T>(text: string, params: unknown[] = []): Promise<T[]> {
-        if (this.inline) {
-            return this.inline.query<T>(text, params);
-        }
-        return (await this.opened().call({ method: "query", text, params })) as T[];
+        return costed(async () => {
+            if (this.inline) {
+                return this.inline.query<T>(text, params);
+            }
+            return (await this.opened().call({ method: "query", text, params, urgent: urgent() })) as T[];
+        });
     }
 
     async write(text: string, params: unknown[] = []): Promise<void> {
-        if (this.inline) {
-            return this.inline.write(text, params);
-        }
-        await this.opened().call({ method: "write", text, params });
+        return costed(async () => {
+            if (this.inline) {
+                return this.inline.write(text, params);
+            }
+            await this.opened().call({ method: "write", text, params, urgent: urgent() });
+        });
     }
 
     async exec(text: string): Promise<void> {
-        if (this.inline) {
-            return this.inline.exec(text);
-        }
-        await this.opened().call({ method: "exec", text });
+        return costed(async () => {
+            if (this.inline) {
+                return this.inline.exec(text);
+            }
+            await this.opened().call({ method: "exec", text, urgent: urgent() });
+        });
     }
 
     async clear(): Promise<void> {
@@ -132,12 +144,21 @@ export class LocalDatabase {
     }
 }
 
+/** Whether a request to the local origin is waiting on this statement — see `RequestCost.done`. */
+function urgent(): boolean {
+    const cost = requestCost.getStore();
+    return cost !== undefined && !cost.done;
+}
+
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** The worker, and the requests in flight to it. */
 class DatabaseThread {
     private readonly worker: Worker;
-    private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+    private readonly pending = new Map<
+        number,
+        { resolve(value: unknown): void; reject(error: Error): void; cost: RequestCost | undefined }
+    >();
     private next = 1;
     private readonly closed = new SharedArrayBuffer(4);
     /** Why the thread is gone, once it is — every call after that is refused with it. */
@@ -185,7 +206,8 @@ class DatabaseThread {
             if (this.pending.size === 0) {
                 this.worker.ref();
             }
-            this.pending.set(id, { resolve, reject });
+            // Taken now: the answer comes back on the thread's message, outside the request's context.
+            this.pending.set(id, { resolve, reject, cost: requestCost.getStore() });
             this.worker.postMessage({ ...body, id } as Call);
         });
     }
@@ -222,6 +244,9 @@ class DatabaseThread {
             this.worker.unref();
         }
         if (reply.ok) {
+            if (waiting.cost && reply.ranMs !== undefined) {
+                waiting.cost.dbRun += reply.ranMs;
+            }
             waiting.resolve(reply.value);
         } else {
             waiting.reject(fromWire(reply.error) as Error);

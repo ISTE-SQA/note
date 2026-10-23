@@ -36,11 +36,21 @@ export interface OpenTraceRequest {
     /** Until the first byte of the answer, where the browser could tell. */
     waitMs?: number;
     /**
+     * Until the request was sent (2026-10-23): time spent queued in the browser for a connection.
+     * The WebView keeps six connections to an origin, and a burst of reads waits its turn here.
+     * Small `sentMs` with a long wait and a short `local` means the app's core took the request late.
+     */
+    sentMs?: number;
+    /**
      * `Server-Timing`, by name: `app` is the server's handler, `upstream` the Android app's wait on
      * the server. What is left of `ms` after `upstream` is the phone; between the two, the network.
      * From the Android/desktop app (2026-10-19) also `local`, from the request reaching it to the
      * answer starting — `local` − `upstream` is the app's own work — and `stalled`, how much of
      * `local` its event loop was held by something else. No `upstream` means the copy answered.
+     * From 2026-10-23 also `prior`, the stalls in the two seconds before the request arrived; `busy`,
+     * how much of `local` the loop ran anything at all; and `db` and `db-run`, the request's own
+     * statements to the copy's database: total time, and the part spent running. `db` − `db-run` is
+     * the time spent queued.
      */
     timing?: Record<string, number>;
 }
@@ -119,6 +129,7 @@ export function startOpenTrace(via: string, containerId: string): void {
                         at: Math.round(entry.startTime - started),
                         ms: Math.round(entry.duration),
                         ...(entry.responseStart > 0 && { waitMs: Math.round(entry.responseStart - entry.startTime) }),
+                        ...(entry.requestStart > 0 && { sentMs: Math.round(entry.requestStart - entry.startTime) }),
                         ...timingOf(entry)
                     });
                 }

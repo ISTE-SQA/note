@@ -503,6 +503,8 @@ describe("server timing on a forwarded answer", () => {
         expect(timing).toMatch(/stalled;dur=[\d.]+/);
 
         const shell = await withSecret("/");
-        expect(shell.headers.get("server-timing")).toMatch(/^local;dur=[\d.]+, stalled;dur=[\d.]+$/);
+        expect(shell.headers.get("server-timing")).toMatch(
+            /^local;dur=[\d.]+, stalled;dur=[\d.]+, prior;dur=[\d.]+, busy;dur=[\d.]+, db;dur=[\d.]+, db-run;dur=[\d.]+$/
+        );
     });
 });

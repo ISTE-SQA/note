@@ -26,6 +26,13 @@ const KEPT_MS = 120_000;
 export interface LoopStalls {
     /** Milliseconds the loop was held since `since` (a `performance.now()`), as far as can be told. */
     since(since: number): number;
+    /**
+     * Milliseconds the loop was held between `from` and `to`. Read late enough, this also finds a
+     * stall that was still going on at `to` (2026-10-23). A request that arrived during a stall was
+     * held by it before it arrived, and {@link since} cannot see that time. The export showed 25 reads
+     * answered in 2–3 ms here that took a second each in the WebView.
+     */
+    within(from: number, to: number): number;
     stop(): void;
 }
 
@@ -45,19 +52,21 @@ export function watchLoopStalls(now: () => number = () => performance.now()): Lo
         }
     }, TICK_MS);
     timer.unref?.();
-    return {
-        since(since) {
-            let total = 0;
-            for (let index = stalls.length - 1; index >= 0; index -= 1) {
-                const [ended, late] = stalls[index]!;
-                if (ended <= since) {
-                    break;
-                }
-                // Only the part of a stall after `since` was this window's to wait through.
-                total += Math.min(late, ended - since);
+    const within = (from: number, to: number): number => {
+        let total = 0;
+        for (let index = stalls.length - 1; index >= 0; index -= 1) {
+            const [ended, late] = stalls[index]!;
+            if (ended <= from) {
+                break;
             }
-            return total;
-        },
+            // Only the part of a stall inside the window was this window's to wait through.
+            total += Math.max(0, Math.min(ended, to) - Math.max(ended - late, from));
+        }
+        return total;
+    };
+    return {
+        since: (since) => within(since, Infinity),
+        within,
         stop() {
             clearInterval(timer);
         }

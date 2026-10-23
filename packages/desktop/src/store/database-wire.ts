@@ -2,14 +2,27 @@ import type { Level } from "../logger.js";
 
 /** What crosses between `database.ts` and `database-worker.ts`. */
 
-export type Call = { id: number } & (
+export type Call = {
+    id: number;
+    /**
+     * Asked for while a request to the local origin waits on it: run before anything not asked for
+     * that way (`database-worker.ts`). Absent is the walk, the push and the projection's timer.
+     */
+    urgent?: boolean;
+} & (
     | { method: "open" | "clear" | "forgetSetAside" | "close" }
     | { method: "query" | "write"; text: string; params: unknown[] }
     | { method: "exec"; text: string }
 );
 
 export type Reply =
-    | { id: number; ok: true; value: unknown }
+    | {
+          id: number;
+          ok: true;
+          value: unknown;
+          /** How long the engine took with it, from its turn coming to its answer — not the wait. */
+          ranMs?: number;
+      }
     | { id: number; ok: false; error: unknown }
     | { log: Level; fields: unknown; message?: string };
 

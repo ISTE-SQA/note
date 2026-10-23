@@ -8,6 +8,7 @@ import { LocalDatabase } from "../src/store/database.js";
 import { rangesOf } from "../src/store/warm.js";
 import { sealedHeaderBytes, sealedSlotBytes } from "../src/store/sealed-fs.js";
 import { tempDir } from "./harness/tmp.js";
+import { newRequestCost, requestCost } from "../src/request-cost.js";
 
 /**
  * The local database on its own thread (`database.ts`).
@@ -70,6 +71,57 @@ describe("the local database on a thread", () => {
         expect(up?.fields.loaded).toBe(false);
         await database.close();
         await expect(database.query("select 1")).rejects.toThrow("never opened");
+    });
+
+    /*
+     * A read the window waits on used to queue behind every statement the walk and the catch-up had
+     * already sent: 0.6–2.4 s for a level of a chat on the phone, with the main loop free (2026-10-23).
+     */
+    it("runs a waiting request's statement ahead of the background's, and says what it cost", async () => {
+        const dir = tempDir("note-db-thread-");
+        const database = new LocalDatabase(dir, new Sealer(randomBytes(32)), recording().log, { thread: true });
+        await database.open();
+        await database.write("create table busy (n int)");
+
+        const order: string[] = [];
+        const background = Array.from({ length: 200 }, (_, n) =>
+            database.write("insert into busy (n) values ($1)", [n]).then(() => order.push(`write ${n}`))
+        );
+        const cost = newRequestCost();
+        const read = requestCost.run(cost, () =>
+            database.query<{ count: number }>("select count(*)::int as count from busy").then((rows) => {
+                order.push("read");
+                return rows;
+            })
+        );
+        const [rows] = await read;
+        await Promise.all(background);
+
+        expect(order.indexOf("read")).toBeLessThan(10);
+        expect(rows!.count).toBeLessThan(10);
+        expect(cost.statements).toBe(1);
+        expect(cost.db).toBeGreaterThan(0);
+        expect(cost.dbRun).toBeGreaterThan(0);
+        expect(cost.dbRun).toBeLessThanOrEqual(cost.db);
+        await database.close();
+    });
+
+    it("lets work a request left running wait its turn like any other", async () => {
+        const dir = tempDir("note-db-thread-");
+        const database = new LocalDatabase(dir, new Sealer(randomBytes(32)), recording().log, { thread: true });
+        await database.open();
+        await database.write("create table busy (n int)");
+
+        const order: string[] = [];
+        const background = Array.from({ length: 50 }, (_, n) =>
+            database.write("insert into busy (n) values ($1)", [n]).then(() => order.push(`write ${n}`))
+        );
+        const cost = { ...newRequestCost(), done: true };
+        await requestCost.run(cost, () => database.query("select 1").then(() => order.push("read")));
+        await Promise.all(background);
+
+        expect(order.indexOf("read")).toBe(50);
+        await database.close();
     });
 
     it("opens what it closed, clean, and warms what that open read", async () => {

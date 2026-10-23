@@ -47,18 +47,55 @@ async function answer(call: Call): Promise<unknown> {
     }
 }
 
-function reply(call: Call, value: unknown): void {
+function reply(call: Call, value: unknown, ranMs: number): void {
     try {
-        port.postMessage({ id: call.id, ok: true, value } satisfies Reply);
+        port.postMessage({ id: call.id, ok: true, value, ranMs } satisfies Reply);
     } catch (error) {
         // A row with something in it a message cannot carry. Refused, rather than never answered.
         port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
     }
 }
 
+/*
+ * **One call at a time, a request's before the rest** (2026-10-23).
+ *
+ * Every call used to be started as it arrived, and they still went one at a time, but through
+ * PGlite's own queue in the order they arrived. So a read the window was waiting on queued behind
+ * every statement the walk, the push's catch-up and the projection had already sent. The phone's
+ * export showed it: a level of a chat's tree, answered from the copy, took 0.6–2.4 s in the core
+ * with its event loop free all along, right after the app came back to the front, which is when
+ * the catch-up runs. That is the wait a room shows its spinner through.
+ *
+ * Postgres here is one connection, so running the calls one at a time costs nothing. Taking them
+ * from two queues is the change: an `urgent` call (`database.ts`) goes ahead of every queued call
+ * that is not urgent. Each queue keeps its own order. No caller depends on the order between the
+ * two: nothing here spans calls in a transaction, and a request that must see a write that is still
+ * queued flushes it inside the request (`LocalOrigin.answerFromModel`), so that write is urgent too.
+ */
+const urgent: Call[] = [];
+const rest: Call[] = [];
+let running = false;
+
+async function work(): Promise<void> {
+    running = true;
+    try {
+        for (let call = urgent.shift() ?? rest.shift(); call; call = urgent.shift() ?? rest.shift()) {
+            const started = performance.now();
+            try {
+                const value = await answer(call);
+                reply(call, value, performance.now() - started);
+            } catch (error) {
+                port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
+            }
+        }
+    } finally {
+        running = false;
+    }
+}
+
 port.on("message", (call: Call) => {
-    answer(call).then(
-        (value) => reply(call, value),
-        (error: unknown) => port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply)
-    );
+    (call.urgent ? urgent : rest).push(call);
+    if (!running) {
+        void work();
+    }
 });

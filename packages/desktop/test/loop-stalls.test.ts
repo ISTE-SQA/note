@@ -45,6 +45,20 @@ describe("watchLoopStalls", () => {
         clock.stalls.stop();
     });
 
+    it("finds the part of a stall from before the request arrived, which held it at the door", () => {
+        vi.useFakeTimers();
+        const clock = clocked();
+        clock.tick(0);
+        const stallBegan = clock.at();
+        clock.tick(1000);
+        // The request was accepted only once the loop was free, 1050 ms after the stall began.
+        const arrived = clock.at();
+        expect(clock.stalls.since(arrived)).toBe(0);
+        expect(clock.stalls.within(arrived - 2000, arrived)).toBe(arrived - stallBegan - 50);
+        expect(clock.stalls.within(arrived - 300, arrived)).toBe(300);
+        clock.stalls.stop();
+    });
+
     it("does not credit a suspended process's sleep to the first request after it", () => {
         vi.useFakeTimers();
         const clock = clocked();

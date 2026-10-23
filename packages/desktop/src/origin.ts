@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { performance as perf, type EventLoopUtilization } from "node:perf_hooks";
 import { connect as connectTcp, type Socket } from "node:net";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
@@ -34,6 +35,7 @@ import { contentPath, rowPath, UploadRefused, type LocalUploads } from "./store/
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 import { answerRange } from "./byte-range.js";
 import { watchLoopStalls, type LoopStalls } from "./loop-stalls.js";
+import { newRequestCost, requestCost, type RequestCost } from "./request-cost.js";
 
 /**
  * The desktop app's own origin (ADR 0002).
@@ -164,6 +166,9 @@ export interface OriginOptions {
  * have watched once.
  */
 const storableBytes = 64 * 1024 * 1024;
+
+/** How far back before a request's arrival `Server-Timing: prior` looks. See `LocalOrigin.markTiming`. */
+const PRIOR_MS = 2_000;
 
 /** Answers that say so, rather than pretending the server said them. */
 export const offlineHeader = "x-note-offline";
@@ -468,14 +473,17 @@ export class LocalOrigin {
     async start(): Promise<RunningOrigin> {
         this.stalls ??= watchLoopStalls();
         const server = createServer((request, response) => {
-            this.timeRequest(request, response);
-            void this.handle(request, response).catch((error: unknown) => {
-                this.options.log.error({ err: error, url: request.url }, "request failed");
-                if (!response.headersSent) {
-                    response.writeHead(502, { "content-type": "text/plain" });
-                }
-                response.end("The desktop app could not answer that request.");
-            });
+            const cost = newRequestCost();
+            this.timeRequest(request, response, cost);
+            void requestCost
+                .run(cost, () => this.handle(request, response))
+                .catch((error: unknown) => {
+                    this.options.log.error({ err: error, url: request.url }, "request failed");
+                    if (!response.headersSent) {
+                        response.writeHead(502, { "content-type": "text/plain" });
+                    }
+                    response.end("The desktop app could not answer that request.");
+                });
         });
         server.on("upgrade", (request, socket, head) => {
             this.upgrade(request, socket as Socket, head).catch((error: unknown) => {
@@ -570,8 +578,9 @@ export class LocalOrigin {
      * exported open can then split a slow read into the network, this machine's own work and this
      * machine being busy — which an answer out of the copy, with no `upstream`, could not say at all.
      */
-    private timeRequest(request: IncomingMessage, response: ServerResponse): void {
+    private timeRequest(request: IncomingMessage, response: ServerResponse, cost: RequestCost): void {
         const started = performance.now();
+        const loop = perf.eventLoopUtilization();
         // Heard as the head goes out, because `writeHead(status, { … })` — which is how the copy's
         // answers are marked — does not always leave its headers where `getHeader` can read them.
         let marked: string | undefined;
@@ -593,7 +602,7 @@ export class LocalOrigin {
             }
             try {
                 if (!raw) {
-                    this.markTiming(response, headers, started);
+                    this.markTiming(response, headers, started, loop, cost);
                 }
             } catch {
                 // A timing is never worth an answer.
@@ -631,12 +640,41 @@ export class LocalOrigin {
         });
     }
 
-    /** `local` and `stalled`, onto whichever of the two places this answer's headers are. */
-    private markTiming(response: ServerResponse, headers: Record<string, unknown> | undefined, started: number): void {
+    /**
+     * The local origin's timings, onto whichever of the two places this answer's headers are:
+     *
+     * - `local`: from the request reaching this process to its answer starting.
+     * - `stalled`: how much of `local` the event loop was held by something else.
+     * - `prior` (2026-10-23): how long the loop was held in the {@link PRIOR_MS} before the request
+     *   arrived. A request that came in during a stall had already waited that long, outside `local`.
+     * - `busy`: how much of `local` the loop spent running anything, this request included. Low
+     *   `stalled` with high `busy` is a loop busy with many short pieces of work, none long enough to
+     *   count as a stall.
+     * - `db` and `db-run`: the request's own database statements, from being asked for to being
+     *   answered, and the part of that the database spent running them. The rest is the queue.
+     */
+    private markTiming(
+        response: ServerResponse,
+        headers: Record<string, unknown> | undefined,
+        started: number,
+        loop: EventLoopUtilization,
+        cost: RequestCost
+    ): void {
+        cost.done = true;
         const local = performance.now() - started;
-        const stalled = this.stalls?.since(started) ?? 0;
+        const metrics: [string, number][] = [
+            ["local", local],
+            ["stalled", this.stalls?.since(started) ?? 0],
+            ["prior", this.stalls?.within(started - PRIOR_MS, started) ?? 0],
+            ["busy", perf.eventLoopUtilization(loop).active],
+            ["db", cost.db],
+            ["db-run", cost.dbRun]
+        ];
         const add = (existing: unknown): string =>
-            withTiming(withTiming(existing as string | string[] | undefined, "local", local), "stalled", stalled);
+            metrics.reduce(
+                (header, [name, ms]) => withTiming(header, name, ms),
+                existing as string | string[] | undefined
+            ) as string;
         const named = headers && Object.keys(headers).find((name) => name.toLowerCase() === "server-timing");
         if (headers && named) {
             headers[named] = add(headers[named]);

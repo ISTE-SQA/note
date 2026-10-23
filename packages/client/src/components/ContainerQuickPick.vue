@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ROW_GAP, rowBody } from "@/components/sidebar/flatten";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
@@ -15,6 +16,7 @@ import {
     topLevel,
     topLevelPending
 } from "@/state/containers";
+import { compact } from "@/state/compact";
 import { isHiddenInTree } from "@/state/container-types";
 import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
 import { shownUpdatedAt, type Container } from "@note/protocol";
@@ -530,6 +532,28 @@ function segmentsOf(row: Row): { text: string; hit: boolean }[] {
     return parts;
 }
 
+/**
+ * **On a phone a row is the tree's row** (2026-10-23). The picker is the tree asked a question — the
+ * same containers, in the same order, with the same glyphs — and on the phone it was still drawn at
+ * the desktop's 32px while the Browse tab beside it had grown to 44 (`flatten.ts`, `rowBody`). The
+ * share sheet and the keyboard's embed panel are both things a thumb aims at, so the picker reads the
+ * tree's geometry rather than restating it: one `compact`, one `rowBody`, one `ROW_GAP`. The desktop
+ * keeps its denser list, which is a quick-open box driven by the keyboard.
+ */
+const rowStyle = computed(() => (compact.value ? { minHeight: `${rowBody.value}px` } : undefined));
+const listStyle = computed(() => (compact.value ? { rowGap: `${ROW_GAP}px` } : undefined));
+
+/**
+ * The highlight follows a **mouse**, not a finger. A touch fires `pointerenter` too, so on the phone
+ * the last row a finger crossed stayed lit as "what Enter picks" after the finger had gone — a stale
+ * selection on a screen that has no hover to explain it.
+ */
+function hover(event: PointerEvent, key: string): void {
+    if (event.pointerType === "mouse") {
+        active.value = key;
+    }
+}
+
 const root = useTemplateRef<HTMLElement>("root");
 const box = useTemplateRef<HTMLInputElement>("box");
 
@@ -562,8 +586,13 @@ defineExpose({ focus: (): void => box.value?.focus() });
                     <button
                         v-else
                         type="button"
-                        class="max-w-32 shrink-0 truncate rounded px-1 py-0.5 hover:bg-accent hover:text-accent-foreground"
-                        :class="index === crumbs.length - 1 && 'font-medium text-foreground'"
+                        :class="
+                            cn(
+                                'max-w-32 shrink-0 truncate rounded px-1 py-0.5 hover:bg-accent hover:text-accent-foreground',
+                                compact && 'px-1.5 py-1 text-sm',
+                                index === crumbs.length - 1 && 'font-medium text-foreground'
+                            )
+                        "
                         @click.stop="goTo(crumb.id)"
                     >
                         {{ crumb.title }}
@@ -610,7 +639,13 @@ defineExpose({ focus: (): void => box.value?.focus() });
                 )
             "
         >
-            <ul id="quick-pick-list" role="listbox" class="flex flex-col p-1.5" data-testid="picker-list">
+            <ul
+                id="quick-pick-list"
+                role="listbox"
+                class="flex flex-col p-1.5"
+                :style="listStyle"
+                data-testid="picker-list"
+            >
                 <!--
                     The folder itself, as the first answer. It is what the picker is standing in, so it
                     is what Enter means before anything has been highlighted — and it replaces the
@@ -631,8 +666,9 @@ defineExpose({ focus: (): void => box.value?.focus() });
                                 chosen === 'use' ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'
                             )
                         "
+                        :style="rowStyle"
                         data-testid="picker-confirm"
-                        @pointerenter="active = 'use'"
+                        @pointerenter="hover($event, 'use')"
                         @click="confirm"
                     >
                         <Folder class="size-4 shrink-0 text-brand" />
@@ -666,7 +702,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
                                     chosen === row.key && 'bg-accent text-accent-foreground'
                                 )
                             "
-                            @pointerenter="active = row.key"
+                            @pointerenter="hover($event, row.key)"
                         >
                             <button
                                 type="button"
@@ -677,6 +713,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
                                     )
                                 "
                                 :disabled="!row.selectable && !row.openable"
+                                :style="rowStyle"
                                 data-slot="picker-option"
                                 data-testid="picker-option"
                                 :data-container-id="row.id"
@@ -705,7 +742,13 @@ defineExpose({ focus: (): void => box.value?.focus() });
                             <button
                                 v-if="row.openable"
                                 type="button"
-                                class="mr-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                                :class="
+                                    cn(
+                                        'flex shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                                        // A thumb's square on the phone, as the tree's chevron reaches the row's height.
+                                        compact ? 'size-11 rounded-md' : 'mr-1 size-6'
+                                    )
+                                "
                                 :aria-label="`Open ${row.title}`"
                                 data-testid="picker-enter"
                                 @click.stop="enter(row.id)"

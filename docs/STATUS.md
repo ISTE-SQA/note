@@ -2,6 +2,11 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-23 — the container picker's rows are the tree's rows on a phone.** `ContainerQuickPick`
+(share sheet, keyboard embed panel, `pickContainer`, the search filter) reads `compact` and the tree's
+`rowBody`/`ROW_GAP` (`flatten.ts`): 44px rows, a 44px "go in" chevron, larger path chips. Desktop is
+unchanged. The highlight now follows a mouse only, not a finger.
+
 **2026-10-19 — the second notification-open export, read; four fixes and better timing.**
 
 - **Read** (`note-notification-opens-2026-10-19T093651.json`, APK 1.0.12 on v1.0.40): the tap now

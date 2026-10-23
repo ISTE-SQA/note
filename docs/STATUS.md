@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-24 — cluster6 on `v1.0.42`, desktop 1.0.33 and Android 1.0.14 published.** The tag was
+already on the registry when this session started — it is built from `310dc585`, which is this
+checkout's HEAD, read from the image's `org.opencontainers.image.revision` label rather than from a
+tree this box cannot fetch. Deploy was the canonical `5 to add, 12 to change, 0 to destroy`; five
+`*-v1-0-42` Jobs Complete, every pod 1/1 at 0 restarts, health `ok`, and the shell moved to
+`85fe78fd502e90a4` at contract 3 against the 5 the apps provide. One `level: 50` line in the rollout
+window — the server calling `dev.note.rocketchat` before that pod had bound 4312 — and none in the
+ninety seconds after, with the service logging `realtime: connected to RocketChat`.
+
+**Both native halves again, and the one commit that decides it is `23d59dac`.** The two queues in
+`desktop/src/store/database-worker.ts` and the `prior`/`busy`/`db` timings in `origin.ts` are
+main-process code: Electron runs those modules and `Dockerfile.android` compiles the same
+`packages/desktop` into the APK, so neither half has them without a build. `nativeContract` stays 5 —
+`preload.cjs` did not change, and a `Server-Timing` header is not a bridge method.
+
+**The Android build failed first, on Termux again — and this time on two pins, not one.**
+`nodejs-lts 24.18.0-1: 404`. The whole index was re-read for both ABIs rather than just the line that
+failed, which is what caught the second: `c-ares` had moved 1.34.8 → 1.34.9 and would have 404'd on
+the next build instead. `nodejs-lts` is now 24.22.1; `zlib`, `libsqlite`, `libicu`, `libc++` and
+`openssl` all still match their recorded hash exactly on both ABIs. Expect this every few weeks: it
+is the cost of pinning by hash against a repository that keeps only current versions.
+
+**`keytool` cannot read the signing certificate of these APKs**, which matters because checking it
+against the installed one is the step there is no undoing. The release build has v1 jar signatures
+off, so `keytool -printcert -jarfile` answers `Not a signed jar file` and says nothing about the v2
+block that is actually there. `scripts/apk-signing-cert.mjs` reads the APK Signing Block instead — and the
+first version of it silently hashed the _signatures_ rather than the certificate, which varies per
+build, so it reported two different fingerprints for two APKs signed with one key. The tell was that
+the known-good 1.0.13 did not reproduce its recorded `3fd7b2b1…`. **Validate such a reader against an
+artefact whose answer is already on record**; a fingerprint that merely looks like a fingerprint is
+worth nothing. Fixed (the scheme's value is a length-prefixed sequence of signers, one level deeper
+than it reads), 1.0.12 and 1.0.13 both reproduce `3fd7b2b1…`, and 1.0.14 matches them. It is
+committed with an `--expect` flag that makes the comparison the exit code, and
+`scripts/build-android-docker.mjs` names it beside the keystore warning.
+
+**Published and verified**: `Note Setup 1.0.33.exe`, 129,478,160 bytes,
+`LYzcqbI1UV5SXyioZcA5jf2XOxGbvEfMuawMZULFTYv+cdrSoyRw+kvyyO+0b3hnrXcD4XsdocWm6qi5MlqK4w==`, and
+`note-1.0.14-release.apk`, 96,356,029 bytes,
+`RPgfhMYpYlbhAepDkDNjVX+jKoWBZDjKIvhXaHXbpumtSkJa/agclMB1rsU4l44+yt6NgoZHU24j5ezBAzfvKA==`. Each
+matched three ways — the file on disk, the digest in `latest.yml` / `latest-android.yml`, and a full
+download back through the public address, byte-identical rather than merely equal in hash. The
+one-day `releases:write` token is revoked (204) and no token on the instance is live.
+
+The registry's live pair is now `v1.0.41` and `v1.0.42`, so the rollback target is `v1.0.41` and
+nothing further back.
+
 **2026-10-23 — RocketChat draws GIFs from URLs and the server's custom emoji.** A picture a message
 shows from a URL (an attachment's `image_url` such as Giphy's, a link that is a picture, an app's image
 block) was dropped: the reader kept only uploads and quotes, and the browser may not load other hosts

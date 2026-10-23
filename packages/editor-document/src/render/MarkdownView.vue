@@ -17,12 +17,15 @@ const props = defineProps<{
     embedLabel?: (containerId: string) => string | undefined;
     /** Who an `@handle` is. See `RenderOptions.mention`. */
     mention?: MentionRenderer;
+    /** A picture for a custom emoji's name. See `RenderOptions.customEmoji`. */
+    customEmoji?: (name: string) => string | undefined;
 }>();
 
 const options = computed<RenderOptions>(() => ({
     ...(props.embed ? { embed: props.embed } : {}),
     ...(props.embedLabel ? { embedLabel: props.embedLabel } : {}),
-    ...(props.mention ? { mention: props.mention } : {})
+    ...(props.mention ? { mention: props.mention } : {}),
+    ...(props.customEmoji ? { customEmoji: props.customEmoji } : {})
 }));
 
 const Rendered = () =>

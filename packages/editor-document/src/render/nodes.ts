@@ -33,6 +33,12 @@ export interface RenderOptions {
      * for a page, where `@` means nothing, and wrong in a chat, where it is a person.
      */
     mention?: MentionRenderer;
+    /**
+     * A picture for a `:shortcode:` the dialect's table does not know — a chat server's custom emoji
+     * (`partyparrot` → its image URL). Asked only about text between two colons that the parser left
+     * as text, so a standard emoji, code and URLs never reach it; undefined keeps the words.
+     */
+    customEmoji?: (name: string) => string | undefined;
 }
 
 /**
@@ -56,7 +62,55 @@ const MENTION = /(^|[\s([{"'*_~])@([\p{L}\p{N}._-]*[\p{L}\p{N}_])/gu;
 /** Addressing a room rather than a person: drawn as a pill, with nobody to open. */
 const EVERYBODY = new Set(["all", "here"]);
 
+/** `:name:` as a chat server writes a custom emoji: no spaces and no colon inside. */
+const SHORTCODE = /:([^\s:]{1,64}):/g;
+
+/**
+ * Text, with any custom emoji in it drawn as its picture and the rest handed on for mentions.
+ *
+ * An image at the height of the line around it (`style.css`), with the shortcode as its alternative
+ * text so that copying the message, a screen reader and a picture that fails to load all say what was
+ * written.
+ */
 function renderText(value: string, options: RenderContext, key: number): VNode | string {
+    const custom = options.customEmoji;
+    if (!custom || !value.includes(":")) {
+        return renderMentions(value, options, key);
+    }
+    const out: (VNode | string)[] = [];
+    let last = 0;
+    for (const match of value.matchAll(SHORTCODE)) {
+        const name = match[1]!;
+        const src = custom(name);
+        if (!src) {
+            continue;
+        }
+        if (match.index > last) {
+            out.push(renderMentions(value.slice(last, match.index), options, out.length));
+        }
+        out.push(
+            h("img", {
+                key: out.length,
+                src,
+                alt: `:${name}:`,
+                class: "note-custom-emoji",
+                "data-tip": `:${name}:`,
+                draggable: "false",
+                decoding: "async"
+            })
+        );
+        last = match.index + match[0].length;
+    }
+    if (out.length === 0) {
+        return renderMentions(value, options, key);
+    }
+    if (last < value.length) {
+        out.push(renderMentions(value.slice(last), options, out.length));
+    }
+    return h(Fragment, { key }, out);
+}
+
+function renderMentions(value: string, options: RenderContext, key: number): VNode | string {
     const mention = options.mention;
     if (!mention || !value.includes("@")) {
         return value;

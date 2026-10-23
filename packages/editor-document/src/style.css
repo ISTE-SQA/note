@@ -656,6 +656,21 @@
     font-weight: normal;
 }
 
+/*
+ * A chat server's custom emoji (`RenderOptions.customEmoji`): a picture the height of a capital and a
+ * little more, as RocketChat draws one, sitting on the line rather than pushing it apart. The width
+ * follows the picture, because a custom emoji is not always square.
+ */
+.note-custom-emoji {
+    display: inline-block;
+    block-size: 1.375em;
+    inline-size: auto;
+    max-inline-size: 4em;
+    margin: -0.2em 0.05em;
+    vertical-align: middle;
+    object-fit: contain;
+}
+
 /* `<t:…>` — a pill, as RocketChat draws one (a fuselage `Tag`), so a moment reads as a value rather
    than as words somebody typed. The tooltip is the exact local time. */
 .note-timestamp {

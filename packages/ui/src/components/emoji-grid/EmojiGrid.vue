@@ -151,7 +151,7 @@ const BUTTON =
                             :class="
                                 cn(
                                     BUTTON,
-                                    emoji.named
+                                    emoji.named && !emoji.src
                                         ? 'truncate px-0.5 text-[0.625rem] text-muted-foreground'
                                         : size === 'touch'
                                           ? 'text-[1.6rem]'
@@ -165,7 +165,16 @@ const BUTTON =
                             @mousedown.prevent
                             @click="emit('pick', emoji.key)"
                         >
-                            {{ emoji.named ? emoji.label : emoji.char }}
+                            <img
+                                v-if="emoji.src"
+                                :src="emoji.src"
+                                alt=""
+                                draggable="false"
+                                decoding="async"
+                                :class="size === 'touch' ? 'size-8' : 'size-6'"
+                                class="pointer-events-none object-contain"
+                            />
+                            <template v-else>{{ emoji.named ? emoji.label : emoji.char }}</template>
                         </button>
                     </div>
                 </template>

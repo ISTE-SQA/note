@@ -9,6 +9,11 @@ export interface GridEmoji {
     label: string;
     /** This machine has no glyph for it: the name is drawn instead (RocketChat's `canDrawEmoji`). */
     named?: boolean;
+    /**
+     * A picture to draw instead of the character — a chat server's custom emoji, which has no
+     * character at all. Same-origin, like every image a plugin may show.
+     */
+    src?: string;
 }
 
 export interface GridSection {

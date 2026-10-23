@@ -17,6 +17,12 @@ describe("drawsUnvouched", () => {
         expect(drawsUnvouched("image", "embed")).toBe(false);
     });
 
+    it("draws a text file only in its own pane", () => {
+        expect(drawsUnvouched("text", "full")).toBe(true);
+        expect(drawsUnvouched("text", "embed")).toBe(false);
+        expect(drawsUnvouched("text", "sidebar")).toBe(false);
+    });
+
     it("keeps a document format behind the gate everywhere", () => {
         for (const kind of ["pdf", "office", "other"] as const) {
             expect(drawsUnvouched(kind, "full")).toBe(false);

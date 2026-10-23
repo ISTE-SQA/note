@@ -2,6 +2,14 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-23 — text files are drawn in the file viewer.** Opened in its own pane, a `.md` is rendered
+with `MarkdownView`, source and config files are a fenced block highlighted by `CodeBlock` (CodeMirror
+grammars from `language-data`, loaded per language; colours are the shell's `--cm-note-*` tokens, so
+light and dark both work), and `.txt`/logs are wrapped preformatted text. Detection is by name, then
+MIME type (`file/src/lib/text.ts`). Bytes are read through `ctx.blobs.bytes`, like a PDF. Past 256 kB it
+shows the start and offers the download; past 8 MB it does not fetch. Text in its own pane is drawn
+without the safety gate, like a picture. Embeds and cards still show the download card.
+
 **2026-10-23 — the third notification-open export: reads queued in the copy's database.** 23 RC
 opens (APK 1.0.13). The room's spinner sits between "room selected" and "newest page read", and in that
 gap a `/children` read from the copy takes 0.6–2.4 s with `stalled` 0. The database runs on its own

@@ -6,6 +6,7 @@ import FileDropZone from "../components/FileDropZone.vue";
 import { formatSize, isImage, isPdf, isVideo, officeFormat, readFileConfig, type FileConfig } from "../lib/config";
 import { drawsUnvouched, videoPreload, type FileKind } from "../lib/gate";
 import { objectUrlForBlob } from "../lib/image";
+import { decodeText, TEXT_FETCH_BYTES, textFormat, type DecodedText } from "../lib/text";
 import { attachFile } from "../lib/upload";
 import { offlineFailure, type ContainerContext, type OfflineFailure } from "@note/plugin-api";
 import type { Blob as BlobRecord } from "@note/protocol";
@@ -19,6 +20,8 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch
 const PdfViewer = defineAsyncComponent(() => import("../components/PdfViewer.vue"));
 /** The same, for the Office viewer's frame and the three bundles behind it (ADR 0225). */
 const OfficeViewer = defineAsyncComponent(() => import("../components/OfficeViewer.vue"));
+/** And for text, whose viewer carries the markdown parser and, behind it, the grammars. */
+const TextViewer = defineAsyncComponent(() => import("../components/TextViewer.vue"));
 
 /**
  * The file container in all three render modes (§5, §7.2).
@@ -66,6 +69,10 @@ const kind = computed<FileKind>(() => {
     if (isImage(type)) {
         return "image";
     }
+    // Before video: a browser types a `.ts` file as `video/mp2t`.
+    if (text.value) {
+        return "text";
+    }
     if (isVideo(type, config.value?.filename)) {
         return "video";
     }
@@ -84,6 +91,21 @@ const office = computed(() =>
         ? officeFormat(config.value.contentType, config.value.filename)
         : undefined
 );
+
+/**
+ * How a text file is drawn, when it is one and this is a view that draws it — in a pane of its own
+ * only, like an Office file: a file of source has no size an embed in a page could sensibly give it,
+ * and a card on a message is not the place to read a log. Those keep the card with the download.
+ */
+const text = computed(() =>
+    props.ctx.mode === "full" && config.value ? textFormat(config.value.contentType, config.value.filename) : undefined
+);
+/**
+ * The text itself, cut to what is shown. `undefined` while it is on its way, and `null` once it
+ * turned out not to be text after all (a NUL in it) or too large to fetch — both of which are the
+ * card with the download.
+ */
+const decoded = shallowRef<DecodedText | null>();
 
 /**
  * Three answers, not two, and that is the whole of what this component got wrong.
@@ -304,6 +326,7 @@ watch(
     async (blobId) => {
         blob.value = undefined;
         bytes.value = undefined;
+        decoded.value = undefined;
         revealed.value = false;
         failure.value = undefined;
         offline.value = undefined;
@@ -394,6 +417,38 @@ watch(
             failure.value =
                 offline.value?.message ??
                 (error instanceof Error ? error.message : "This PDF could not be downloaded.");
+        }
+    },
+    { immediate: true }
+);
+
+/**
+ * A text file is read through the same door as a PDF — `ctx.blobs.bytes`, which the desktop and
+ * Android apps answer from their copy offline — and decoded here, cut to what is shown.
+ *
+ * Not at all past `TEXT_FETCH_BYTES`: the read is whole, so a log of hundreds of megabytes would be
+ * that much in this tab for a preview of its first lines. That one is the card, with its download.
+ */
+watch(
+    [previewable, kind, () => config.value?.blobId],
+    async ([allowed, currentKind, blobId]) => {
+        if (!allowed || currentKind !== "text" || !blobId || decoded.value !== undefined) {
+            return;
+        }
+        if ((config.value?.size ?? 0) > TEXT_FETCH_BYTES) {
+            decoded.value = null;
+            return;
+        }
+        try {
+            const buffer = await props.ctx.blobs.bytes(blobId, props.ctx.containerId);
+            if (config.value?.blobId === blobId) {
+                decoded.value = decodeText(buffer) ?? null;
+            }
+        } catch (error) {
+            offline.value = offlineFailure(error);
+            failure.value =
+                offline.value?.message ??
+                (error instanceof Error ? error.message : "This file could not be downloaded.");
         }
     },
     { immediate: true }
@@ -769,8 +824,17 @@ const action =
                     :filename="config.filename"
                     @failed="failure = $event"
                 />
+                <TextViewer
+                    v-else-if="kind === 'text' && text && decoded"
+                    :text="decoded.text"
+                    :format="text"
+                    :truncated="decoded.truncated"
+                    :size="config.size"
+                    :download-url="downloadUrl"
+                    :filename="config.filename"
+                />
                 <p
-                    v-else-if="kind === 'pdf' || kind === 'office'"
+                    v-else-if="kind === 'pdf' || kind === 'office' || (kind === 'text' && decoded === undefined)"
                     class="text-[0.875rem] text-muted-foreground select-none"
                 >
                     Loading…

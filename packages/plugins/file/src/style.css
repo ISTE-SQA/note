@@ -85,3 +85,38 @@
     background: color-mix(in srgb, AccentColor, transparent 50%);
     color: transparent;
 }
+
+/*
+ * A text file shown as source (`TextViewer`): one fenced block that *is* the page, rather than a
+ * block inside one. The rules it gets from `@note/editor-document`'s sheet are for a snippet in
+ * prose — as wide as its longest line up to the measure, scrolling sideways on its own — and here
+ * that put the sideways bar under the last line of the file. So the block is as wide as its longest
+ * line, the pane's `ScrollArea` scrolls both ways, and the toolbar above carries the copy button.
+ * A tree this plugin did not render, so the rules are this sheet's rather than a scoped block.
+ */
+.note-file-text[data-format="code"] .note-markdown {
+    max-width: none;
+    margin: 0;
+}
+
+.note-file-text[data-format="code"] .note-code,
+.note-file-text[data-format="code"] .note-markdown pre {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+    overflow: visible;
+}
+
+.note-file-text[data-format="code"] .note-markdown pre {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+}
+
+.note-file-text[data-format="code"] .note-code-copy {
+    display: none;
+}
+
+.note-file-text[data-format="markdown"] .note-markdown {
+    padding-inline: 0.75rem;
+}

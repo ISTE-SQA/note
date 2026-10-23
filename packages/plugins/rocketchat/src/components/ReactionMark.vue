@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { canDrawEmoji, emojiFor } from "../lib/emoji";
+import { useCustomEmoji } from "../lib/custom-emoji";
 import { computed } from "vue";
 
 /**
@@ -54,6 +55,9 @@ const glyph = computed(() => {
     return char && canDrawEmoji(char) ? char : "";
 });
 const mark = computed(() => MARKS[props.emoji] ?? "");
+/** A custom emoji the server's administrator uploaded, drawn from its mirrored picture. */
+const custom = useCustomEmoji();
+const picture = computed(() => (glyph.value ? undefined : custom.value.url(props.emoji)));
 /** `:ok_hand:` → `ok hand`: the name, which is what the person pressing it saw. */
 const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " "));
 </script>
@@ -63,10 +67,20 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
          is the one the shell shows while the pointer is over it — which is most of the chip — so the
          emoji's name hid the list of people. The name stays for a screen reader. -->
     <span class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary">
-        <span v-if="glyph || mark" class="sr-only">{{ name }}</span>
+        <span v-if="glyph || mark || picture" class="sr-only">{{ name }}</span>
         <!-- Sized like the icons it sits beside rather than like the text around it, and with a line
              height that stops the taller characters pushing the pill out of shape. -->
         <span v-if="glyph" class="text-[0.95rem] leading-none" aria-hidden="true">{{ glyph }}</span>
+        <img
+            v-else-if="picture"
+            :src="picture"
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+            decoding="async"
+            class="h-[1.05rem] w-auto max-w-[2.5rem] object-contain"
+            data-slot="custom-emoji"
+        />
         <svg v-else-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
             <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="mark === 'up' || mark === 'down'">

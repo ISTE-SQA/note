@@ -1,5 +1,6 @@
 import type {
     ChatAttachment,
+    ChatCustomEmoji,
     ChatHistory,
     ChatInteraction,
     ChatMessage,
@@ -13,9 +14,20 @@ import type {
     NewDiscussion
 } from "./source.js";
 import { missingCredential, previewFor } from "./source.js";
-import { assertAllowedHost } from "@note/plugin-sdk-server";
+import { assertAllowedHost, safePublicFetch } from "@note/plugin-sdk-server";
 import { createHash, randomUUID } from "node:crypto";
-import { blocksFit, readAnswer, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
+import { blocksFit, readAnswer, readBlocks, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
+import {
+    PICTURE_MAX_BYTES,
+    PICTURES_LIMIT,
+    looksLikePicture,
+    picture,
+    pictureName,
+    pictureUrl,
+    smallerRendition,
+    sniffImage,
+    type ChatPicture
+} from "../src/lib/pictures.js";
 
 /**
  * `ROCKETCHAT_ALLOWED_HOSTS` — the chat servers this instance may reach, comma-separated, a leading
@@ -106,6 +118,11 @@ interface RawMessage {
     attachments?: RawAttachment[];
     /** What an app drew: UIKit blocks, read through `readBlocks` and never trusted as they come. */
     blocks?: unknown;
+    /**
+     * The links in the text, as the server's link preview read them. `headers.contentType` is there
+     * once RocketChat has fetched the URL itself, which it does a moment after the message is saved.
+     */
+    urls?: { url?: unknown; headers?: { contentType?: unknown }; ignoreParse?: unknown }[];
 }
 
 /**
@@ -120,6 +137,9 @@ interface RawAttachment {
     type?: string;
     fileId?: string;
     title?: string;
+    /** A picture shown with the attachment: a Giphy GIF, or an upload's own preview (`type: "file"`). */
+    image_url?: string;
+    image_dimensions?: { width?: unknown; height?: unknown };
     image_type?: string;
     audio_type?: string;
     video_type?: string;
@@ -152,9 +172,134 @@ function quotesOf(raw: RawMessage): ChatQuote[] {
     return quotes;
 }
 
+/**
+ * The pictures a message shows from a URL (`../src/lib/pictures.ts`): an attachment's `image_url` —
+ * what Giphy and most integrations post — a link in the text that is a picture, and an app's image
+ * blocks. Deduplicated by address and capped at {@link PICTURES_LIMIT}.
+ *
+ * Not an upload's attachment (`type: "file"`, whose picture is the file the mirror already fetches),
+ * and not a quote's (`message_link`), whose pictures are the quoted message's.
+ */
+export function picturesOf(
+    raw: Pick<RawMessage, "attachments" | "urls">,
+    blocks: readonly UiBlock[] = []
+): ChatPicture[] {
+    const found: ChatPicture[] = [];
+    const seen = new Set<string>();
+    const add = (entry: ChatPicture | undefined): void => {
+        if (entry && !seen.has(entry.url) && found.length < PICTURES_LIMIT) {
+            seen.add(entry.url);
+            found.push(entry);
+        }
+    };
+    for (const attachment of raw.attachments ?? []) {
+        if (attachment.message_link || attachment.type === "file" || attachment.fileId) {
+            continue;
+        }
+        const url = pictureUrl(attachment.image_url);
+        if (url) {
+            add(
+                picture(url, attachment.title, attachment.image_dimensions?.width, attachment.image_dimensions?.height)
+            );
+        }
+    }
+    for (const link of raw.urls ?? []) {
+        const url = pictureUrl(link.url);
+        if (!url || link.ignoreParse === true) {
+            continue;
+        }
+        const type = typeof link.headers?.contentType === "string" ? link.headers.contentType : "";
+        // The server's own answer when it has one; the address's extension while it has not — and
+        // for a server whose link previews are switched off, which never will.
+        if (type ? type.startsWith("image/") : looksLikePicture(url)) {
+            add(picture(url, undefined, undefined, undefined));
+        }
+    }
+    for (const block of blocks) {
+        if (block.type === "image" && block.imageUrl) {
+            const url = pictureUrl(block.imageUrl);
+            if (url) {
+                add(picture(url, block.title?.text || block.altText, undefined, undefined));
+            }
+        }
+    }
+    return found;
+}
+
 function messageIdIn(link: string): string | undefined {
     const query = link.indexOf("?");
     return query < 0 ? undefined : (new URLSearchParams(link.slice(query + 1)).get("msg") ?? undefined);
+}
+
+interface RawCustomEmoji {
+    _id?: unknown;
+    name?: unknown;
+    /** An array on current servers, a comma-separated string on old ones. */
+    aliases?: unknown;
+    extension?: unknown;
+    _updatedAt?: unknown;
+}
+
+/** A custom emoji is a few kilobytes; one past this is not something to draw at the size of a letter. */
+const CUSTOM_EMOJI_MAX_BYTES = 2 * 1024 * 1024;
+
+/** One entry of `emoji-custom.list`, or undefined for one missing what makes it addressable. */
+export function readCustomEmoji(raw: RawCustomEmoji): ChatCustomEmoji | undefined {
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    const extension = typeof raw.extension === "string" ? raw.extension.trim() : "";
+    if (!name || !extension || typeof raw._id !== "string") {
+        return undefined;
+    }
+    const aliases = (
+        Array.isArray(raw.aliases) ? raw.aliases : typeof raw.aliases === "string" ? raw.aliases.split(",") : []
+    )
+        .filter((alias): alias is string => typeof alias === "string")
+        .map((alias) => alias.trim())
+        .filter((alias) => alias.length > 0 && alias !== name);
+    return {
+        id: raw._id,
+        name,
+        aliases,
+        extension,
+        updatedAt: typeof raw._updatedAt === "string" ? raw._updatedAt : ""
+    };
+}
+
+/**
+ * A response's body, or `"too-big"` once it passes `max` — read as a stream and abandoned there, so a
+ * "picture" that is a video does not land in memory first.
+ */
+async function readCapped(response: Response, max: number): Promise<Uint8Array | "too-big"> {
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > max) {
+        await response.body?.cancel().catch(() => undefined);
+        return "too-big";
+    }
+    if (!response.body) {
+        return new Uint8Array(await response.arrayBuffer());
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        total += value.byteLength;
+        if (total > max) {
+            await reader.cancel().catch(() => undefined);
+            return "too-big";
+        }
+        chunks.push(value);
+    }
+    const content = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) {
+        content.set(chunk, at);
+        at += chunk.byteLength;
+    }
+    return content;
 }
 
 interface RawUser {
@@ -184,6 +329,7 @@ function toMessage(raw: RawMessage): ChatMessage {
     }));
     const quotes = quotesOf(raw);
     const blocks = readBlocks(raw.blocks);
+    const pictures = picturesOf(raw, blocks);
     return {
         id: raw._id,
         at: raw.ts,
@@ -207,7 +353,8 @@ function toMessage(raw: RawMessage): ChatMessage {
         reactions,
         editedAt: raw.editedAt,
         ...(quotes.length > 0 ? { quotes } : {}),
-        ...(blocks.length > 0 && blocksFit(blocks) ? { blocks } : {})
+        ...(blocks.length > 0 && blocksFit(blocks) ? { blocks } : {}),
+        ...(pictures.length > 0 ? { pictures } : {})
     };
 }
 
@@ -605,6 +752,111 @@ export class RocketChatSource implements ChatSource {
             contentType,
             content: new Uint8Array(await response.arrayBuffer())
         };
+    }
+
+    /**
+     * A picture a message shows from a URL (`ChatSource.fetchPicture`).
+     *
+     * Two doors, by where the address points (ADR 0034). A path on the chat server — an app's public
+     * asset — is this server's own answer and goes with the session, like an upload. Anything else came
+     * from content, so it is `safePublicFetch`: public addresses only, re-checked on every redirect,
+     * with no cookie, no referrer and no user agent of the reader's — the picture's host learns that
+     * this instance fetched it once, and nothing about who reads the room.
+     *
+     * Bounded at {@link PICTURE_MAX_BYTES}; a Giphy original over it is fetched again as Giphy's
+     * smaller rendition. The type is read from the bytes (`sniffImage`), so an error page answered
+     * with `200` is not stored as a picture.
+     */
+    async fetchPicture(url: string): Promise<ChatAttachment | undefined> {
+        const first = await this.fetchPictureOnce(url);
+        if (first !== "too-big") {
+            return first;
+        }
+        const smaller = smallerRendition(url);
+        const second = smaller ? await this.fetchPictureOnce(smaller) : undefined;
+        return second === "too-big" ? undefined : second;
+    }
+
+    private async fetchPictureOnce(url: string): Promise<ChatAttachment | "too-big" | undefined> {
+        const server = new URL(this.settings.url);
+        const target = new URL(url, `${this.settings.url}/`);
+        let response: Response;
+        if (target.origin === server.origin) {
+            const prefix = server.pathname.replace(/\/+$/, "");
+            const path = target.pathname.startsWith(`${prefix}/`) ? target.pathname.slice(prefix.length + 1) : "";
+            if (!path) {
+                return undefined;
+            }
+            response = await this.request(`${path}${target.search}`, { headers: { accept: "image/*" } }, 30_000);
+        } else {
+            if (!/^https?:$/.test(target.protocol)) {
+                return undefined;
+            }
+            response = await safePublicFetch(target.toString(), {
+                headers: { accept: "image/*" },
+                referrer: "",
+                credentials: "omit",
+                signal: AbortSignal.timeout(30_000)
+            });
+        }
+        if (!response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            return undefined;
+        }
+        const content = await readCapped(response, PICTURE_MAX_BYTES);
+        if (content === "too-big") {
+            return content;
+        }
+        const sniffed = sniffImage(content);
+        if (!sniffed) {
+            return undefined;
+        }
+        return {
+            filename: pictureName(target.pathname, sniffed.contentType),
+            contentType: sniffed.contentType,
+            content
+        };
+    }
+
+    /**
+     * The server's custom emoji (`emoji-custom.list`). With `since`, only what changed after it, and
+     * the ids of the ones deleted — RocketChat answers that from its trash, which is the only way to
+     * hear about a deletion without reading the whole list again.
+     */
+    async listCustomEmoji(since?: string): Promise<{ update: ChatCustomEmoji[]; remove: string[] }> {
+        const query = since ? `?${new URLSearchParams({ updatedSince: since })}` : "";
+        const answer = await this.call<{
+            emojis?: { update?: RawCustomEmoji[]; remove?: { _id?: unknown }[] };
+        }>(`emoji-custom.list${query}`);
+        return {
+            update: (answer.emojis?.update ?? []).flatMap((raw) => {
+                const emoji = readCustomEmoji(raw);
+                return emoji ? [emoji] : [];
+            }),
+            remove: (answer.emojis?.remove ?? []).flatMap((raw) => (typeof raw._id === "string" ? [raw._id] : []))
+        };
+    }
+
+    /**
+     * One custom emoji's picture, from the address RocketChat's own client draws it from. That route
+     * needs no session, but it is the configured server, so it goes through the same door as
+     * everything else asked of it. Typed from the bytes: RocketChat labels every one `image/jpeg`.
+     */
+    async fetchCustomEmoji(emoji: ChatCustomEmoji): Promise<ChatAttachment | undefined> {
+        const response = await this.request(
+            `emoji-custom/${encodeURIComponent(emoji.name)}.${encodeURIComponent(emoji.extension)}`,
+            {},
+            30_000
+        );
+        if (!response.ok) {
+            return undefined;
+        }
+        const content = await readCapped(response, CUSTOM_EMOJI_MAX_BYTES);
+        const sniffed = content === "too-big" ? undefined : sniffImage(content);
+        if (content === "too-big" || !sniffed) {
+            return undefined;
+        }
+        return { filename: `${emoji.name}.${emoji.extension}`, contentType: sniffed.contentType, content };
     }
 
     /**

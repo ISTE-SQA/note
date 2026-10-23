@@ -9,6 +9,7 @@ import {
     NoteEditor,
     appendEmbed,
     blockSource,
+    completionSources,
     containerCommands,
     containerDrop,
     editOnUp,
@@ -20,6 +21,8 @@ import {
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
+import { useCustomEmoji } from "../lib/custom-emoji";
+import { customEmojiCompletions } from "../lib/custom-emoji-complete";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
@@ -220,6 +223,7 @@ const embed = (containerId: string, element: HTMLElement, options?: { mode?: Ren
  * are read (`NoteEditor.vue` takes them at mount).
  */
 const here = computed(() => ({ containerId: draft.value?.id ?? props.roomId }));
+const customEmoji = useCustomEmoji();
 const commands = computed(() => [tableCommand(props.ctx, here.value), ...containerCommands(props.ctx, here.value)]);
 const extensions = computed(() => [
     containerDrop(props.ctx, here.value),
@@ -230,7 +234,9 @@ const extensions = computed(() => [
     tableImport(props.ctx, here.value),
     sendOnEnter((typed) => void send(typed)),
     editOnUp(() => correct()),
-    mentions(() => props.mentionable?.() ?? [])
+    mentions(() => props.mentionable?.() ?? []),
+    // The server's own emoji after a colon, read each time so a list that arrives later is offered.
+    completionSources.of(customEmojiCompletions(() => customEmoji.value.list))
 ]);
 
 /**

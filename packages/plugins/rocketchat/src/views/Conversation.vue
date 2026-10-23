@@ -4,6 +4,7 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
 import { knownParts, knownPeople, readPeople, rememberParts, samePeople } from "../lib/people";
 import MessageRow from "../components/MessageRow.vue";
+import { provideCustomEmoji } from "../lib/custom-emoji";
 import DiscussionList from "../components/DiscussionList.vue";
 import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
 import PersonCard from "../components/PersonCard.vue";
@@ -135,6 +136,9 @@ const NEAR_TOP = 240;
 
 const room = shallowRef<Container>();
 const server = shallowRef<Container>();
+// The server's custom emoji (`custom-emoji.ts`), for every message, reaction, picker and the composer
+// below this view: they come with the server container this view already holds.
+provideCustomEmoji(props.ctx, server);
 const messages = shallowRef<Stored[]>([]);
 /**
  * `containerId → markdown`, kept rather than re-read on every reload — a mirrored message is not a
@@ -516,6 +520,7 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
         editedAt: "",
         viaSearch: false,
         blocks: [],
+        pictures: [],
         lead: ""
     };
 }

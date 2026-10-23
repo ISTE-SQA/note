@@ -732,6 +732,7 @@ const GLYPH = "size-[15px]";
                 :people="people"
                 :blocks="info.blocks"
                 :lead="info.lead"
+                :pictures="info.pictures"
                 :class="pending && (pending.state === 'sending' || pending.state === 'queued') && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"

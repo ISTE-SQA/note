@@ -6,6 +6,7 @@ import { ImageOff } from "@lucide/vue";
 import { computed, ref } from "vue";
 import BlockControl from "./BlockControl.vue";
 import { fromRocketChat } from "../lib/outbound";
+import type { BlockPicture } from "../lib/pictures";
 import { pressKey, type UiBlock, type UiElement, type UiText } from "../lib/uikit";
 
 /**
@@ -29,6 +30,18 @@ const props = defineProps<{
     mention?: MentionRenderer;
     /** Drawn somewhere nothing should be pressed. The controls are shown, and still. */
     still?: boolean;
+    /**
+     * The image blocks' pictures the mirror fetched (`pictures.ts`), by the block's address. One that
+     * is here is drawn; one that is not stays the card with a link, which is what it was before.
+     */
+    pictures?: ReadonlyMap<string, BlockPicture>;
+}>();
+
+const emit = defineEmits<{
+    /** A fetched picture was clicked: the message opens the viewer on the room's pictures. */
+    preview: [event: MouseEvent, containerId: string];
+    /** A fetched picture has loaded, and the message is its final height. */
+    shown: [];
 }>();
 
 /**
@@ -45,6 +58,11 @@ const hasControls = computed(() =>
             (block.type === "section" && block.accessory !== undefined && block.accessory.type !== "image")
     )
 );
+
+/** A fetched picture's shape for the stylesheet's sizing rule (`.chat-picture` in `style.css`). */
+function shapeOf(picture: BlockPicture): Record<string, string> {
+    return picture.width && picture.height ? { "--w": String(picture.width), "--h": String(picture.height) } : {};
+}
 
 /** Which control is waiting on its app (`pressKey`). One at a time, as with reactions. */
 const pressing = ref("");
@@ -152,6 +170,28 @@ function markdown(text: UiText): string {
 
             <hr v-else-if="block.type === 'divider'" class="my-[0.1rem] border-0 border-t border-border" />
 
+            <!-- Fetched by the mirror and served from this origin (`pictures.ts`), so it is drawn like
+                 any picture in a message: the shape reserved before it loads, the viewer on a click. -->
+            <button
+                v-else-if="block.type === 'image' && pictures?.get(block.imageUrl)"
+                type="button"
+                class="chat-picture block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0"
+                :style="shapeOf(pictures.get(block.imageUrl)!)"
+                :aria-label="`Show ${block.title?.text || block.altText || 'the picture'}`"
+                data-block="image"
+                @click="emit('preview', $event, pictures.get(block.imageUrl)!.containerId)"
+            >
+                <img
+                    :src="pictures.get(block.imageUrl)!.src"
+                    :alt="block.title?.text || block.altText"
+                    :width="pictures.get(block.imageUrl)!.width"
+                    :height="pictures.get(block.imageUrl)!.height"
+                    data-slot="chat-image"
+                    :data-container-id="pictures.get(block.imageUrl)!.containerId"
+                    @load="emit('shown')"
+                    @error="emit('shown')"
+                />
+            </button>
             <!-- Not loaded: plugin code may fetch pictures from this origin only (D4). The link is a
                  person choosing to go there, which is a different thing from the page doing it. -->
             <div

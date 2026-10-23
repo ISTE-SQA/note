@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MessageBody from "../components/MessageBody.vue";
+import { provideCustomEmoji } from "../lib/custom-emoji";
 import PersonCard from "../components/PersonCard.vue";
 import { readPeople, type Person } from "../lib/people";
 import { avatarColours, initialsOf } from "../lib/avatar";
@@ -56,6 +57,8 @@ function readIn(): string | undefined {
 const readHere = ref<string>();
 const roomShown = computed(() => (room.value && room.value.id !== readHere.value ? room.value : undefined));
 const server = shallowRef<Container>();
+// The server's custom emoji, for the text, the reactions and the picker under this view.
+provideCustomEmoji(props.ctx, server);
 const body = ref("");
 /** The server's people, so a mention in this message is a name that opens a card, as in the room. */
 const people = shallowRef<Map<string, Person>>();
@@ -263,6 +266,7 @@ onMounted(async () => {
                 :people="people"
                 :blocks="info.blocks"
                 :lead="info.lead"
+                :pictures="info.pictures"
                 @jump="ctx.ui.open($event)"
                 @person="card = $event"
             />

@@ -1,5 +1,6 @@
 import { previewText } from "../src/lib/preview.js";
 import { blocksText, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
+import { pictureLabel, type ChatPicture } from "../src/lib/pictures.js";
 
 /**
  * What the rest of the RocketChat plugin knows about a chat server.
@@ -55,7 +56,8 @@ export function previewFor(message: ChatMessage): { lastText: string; lastBy: st
         return { lastText: quoted, lastBy: by };
     }
     const file = message.file ?? message.quotes?.[0]?.files[0];
-    return { lastText: file ? previewOf(file.name) : "", lastBy: by };
+    const picture = message.pictures?.[0];
+    return { lastText: file ? previewOf(file.name) : picture ? previewOf(pictureLabel(picture)) : "", lastBy: by };
 }
 
 /**
@@ -228,6 +230,24 @@ export interface ChatMessage {
      * past `BLOCKS_LIMIT`, which keeps its words and loses its buttons.
      */
     blocks?: UiBlock[];
+    /**
+     * Pictures the message shows from a URL rather than as an upload — a Giphy GIF in an attachment,
+     * a link to a picture, an app's image block (`../src/lib/pictures.ts`). Absent when none.
+     */
+    pictures?: ChatPicture[];
+}
+
+/** One custom emoji an administrator uploaded to the chat server (`emoji-custom.list`). */
+export interface ChatCustomEmoji {
+    /** RocketChat's id, which is what a deletion is reported by. */
+    id: string;
+    /** `partyparrot` — what goes between the colons. */
+    name: string;
+    aliases: string[];
+    /** The picture's file extension, which is half of its address: `/emoji-custom/<name>.<ext>`. */
+    extension: string;
+    /** ISO 8601: when it last changed, so an unchanged one is not downloaded again. */
+    updatedAt: string;
 }
 
 /** A press on an app's button or menu, as RocketChat is told about it (ADR 0230). */
@@ -361,6 +381,21 @@ export interface ChatSource {
      * request it is able to make. Mirrored to a blob, it is same-origin like every other image.
      */
     fetchAvatar(username: string): Promise<ChatAttachment | undefined>;
+    /**
+     * A picture a message shows from a URL (`ChatMessage.pictures`), fetched by the service because
+     * the browser may not (`img-src 'self'`). A path on the chat server goes with this account's
+     * session; anything else is fetched as content (`safePublicFetch`, ADR 0034) with nothing that
+     * identifies the reader. Undefined for anything that is not a picture or is too heavy to keep.
+     * Optional so that a source which cannot fetch pictures simply has none.
+     */
+    fetchPicture?(url: string): Promise<ChatAttachment | undefined>;
+    /**
+     * The server's custom emoji: everything when `since` is absent, otherwise what changed after it
+     * and the ids of what was deleted. Optional, like {@link fetchPicture}.
+     */
+    listCustomEmoji?(since?: string): Promise<{ update: ChatCustomEmoji[]; remove: string[] }>;
+    /** One custom emoji's picture. */
+    fetchCustomEmoji?(emoji: ChatCustomEmoji): Promise<ChatAttachment | undefined>;
     /**
      * The people behind a list of handles.
      *

@@ -24,6 +24,7 @@ function row(id: string, at: string, extra: Partial<Stored["info"]> = {}): Store
             editedAt: "",
             viaSearch: false,
             blocks: [],
+            pictures: [],
             lead: "",
             ...extra
         }

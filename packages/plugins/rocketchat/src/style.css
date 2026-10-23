@@ -107,6 +107,25 @@
 }
 
 /*
+ * A picture in a message — an upload, a GIF, an app's image — framed at exactly its own shape.
+ *
+ * Capped at 28rem wide and 20rem tall, never wider than the message, and never drawn larger than it is
+ * (`--w` px): a 100px GIF stays 100px rather than turning into a blur. `--w` and `--h` are the
+ * picture's size, known before it loads when the mirror recorded it, so the box is reserved and the
+ * transcript does not jump when a two-megabyte GIF arrives; `width`/`height` on the `<img>` hold the
+ * same ratio for the image itself. Until a size is known the cap assumes 4:3.
+ */
+.chat-picture {
+    inline-size: min(28rem, 100%, calc(20rem * var(--w, 4) / var(--h, 3)), calc(var(--w, 448) * 1px));
+}
+
+.chat-picture img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+}
+
+/*
  * The picker's own scroller has no rule here, and the reason has changed twice.
  *
  * It once had one and that was the bug: declaring `scrollbar-width` beside the pseudo-elements is the

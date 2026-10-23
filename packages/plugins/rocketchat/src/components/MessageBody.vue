@@ -6,6 +6,9 @@ import { EmbedHost, MarkdownView, exportSources, type MentionRenderer } from "@n
 import InvitationCard from "./InvitationCard.vue";
 import MessageBlocks from "./MessageBlocks.vue";
 import type { UiBlock } from "../lib/uikit";
+import { useCustomEmoji } from "../lib/custom-emoji";
+import { pictureLabel, type BlockPicture, type ChatPicture } from "../lib/pictures";
+import { ImageOff } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -41,6 +44,12 @@ const props = defineProps<{
     lead?: string;
     /** Drawn where an app's buttons should not be pressed. */
     still?: boolean;
+    /**
+     * Pictures the message shows from a URL — a Giphy GIF, a linked picture (`pictures.ts`). The
+     * mirror files each one under the message; this is what says which files those are, what they
+     * are called and how big, and what to link to when one could not be kept.
+     */
+    pictures?: ChatPicture[];
 }>();
 
 const emit = defineEmits<{
@@ -94,7 +103,22 @@ interface Attachment {
     contentType: string;
     /** The platform's URL for the bytes, for an `<img>`. Empty for anything that is not a picture. */
     imageUrl: string;
+    /** The address a picture was fetched from (`pictures.ts`); empty for an upload. */
+    remoteUrl: string;
+    /** The picture's size as the mirror read it from the bytes, when it did. */
+    width?: number;
+    height?: number;
 }
+
+/**
+ * The server's custom emoji, drawn where their shortcodes are (`custom-emoji.ts`). Undefined for a
+ * server with none, so the renderer does not look for colons in every message of every room.
+ */
+const customEmoji = useCustomEmoji();
+const emojiPicture = computed(() => {
+    const set = customEmoji.value;
+    return set.list.length > 0 ? (name: string) => set.url(name) : undefined;
+});
 
 const files = shallowRef<Attachment[]>([]);
 const ready = ref(false);
@@ -178,7 +202,80 @@ function isInvitation(file: Attachment): boolean {
 const hasBlocks = computed(() => (props.blocks?.length ?? 0) > 0);
 /** The words drawn as markdown: the body, or for a message with blocks, the text that came before them. */
 const said = computed(() => (hasBlocks.value ? (props.lead ?? "") : props.body));
-const hasText = computed(() => said.value.trim().length > 0);
+
+/** The image blocks' addresses: those pictures are drawn inside the blocks, not under them. */
+const blockImages = computed(
+    () =>
+        new Set(
+            (props.blocks ?? []).flatMap((block) => (block.type === "image" && block.imageUrl ? [block.imageUrl] : []))
+        )
+);
+/** Each fetched picture by the address it came from. */
+const fetched = computed(
+    () => new Map(files.value.filter((file) => file.remoteUrl && file.imageUrl).map((file) => [file.remoteUrl, file]))
+);
+/**
+ * The files drawn under the message: all of them but the pictures an image block draws in its place.
+ * Left out rather than hidden, so the room's gallery (`preview`) does not hold the same picture twice.
+ */
+const listedFiles = computed(() =>
+    files.value.filter((file) => !(file.remoteUrl && blockImages.value.has(file.remoteUrl)))
+);
+/** What the blocks draw in place of their image cards. */
+const blockPictures = computed(() => {
+    const found = new Map<string, BlockPicture>();
+    for (const url of blockImages.value) {
+        const file = fetched.value.get(url);
+        if (file) {
+            const shape = shapeFor(file);
+            found.set(url, {
+                src: file.imageUrl,
+                containerId: file.container.id,
+                ...(shape ? { width: shape.w, height: shape.h } : {})
+            });
+        }
+    }
+    return found;
+});
+/**
+ * A message that is nothing but the address of the picture drawn under it — a GIF pasted as a link —
+ * says it once: the picture, not the URL above it. Anything else around the link keeps the words.
+ */
+const onlyThePicture = computed(() => {
+    const words = said.value.trim().replace(/^<(.*)>$/, "$1");
+    return words.length > 0 && fetched.value.has(words);
+});
+const hasText = computed(() => said.value.trim().length > 0 && !onlyThePicture.value);
+/**
+ * The pictures that could not be kept — gone, too heavy, not a picture after all — once the files are
+ * read, and only those the words do not already link to: a link to where it is, so the message still
+ * says what it carried.
+ */
+const missingPictures = computed(() =>
+    ready.value && !loadingFiles.value
+        ? (props.pictures ?? []).filter(
+              (picture) =>
+                  !fetched.value.has(picture.url) &&
+                  !blockImages.value.has(picture.url) &&
+                  !said.value.includes(picture.url)
+          )
+        : []
+);
+/**
+ * Whether the mirror may still be fetching this message's pictures: it files the message first and
+ * its pictures a moment after. Until then a missing one is a box of its own shape rather than the
+ * could-not-keep card, which would flash up and be replaced.
+ */
+const fetching = computed(() => Date.now() - Date.parse(props.container.createdAt) < 60_000);
+
+/** Where a missing picture's link goes: the address itself, made absolute only when it already is. */
+function linkOf(picture: ChatPicture): string | undefined {
+    return /^https?:\/\//i.test(picture.url) ? picture.url : undefined;
+}
+/** A fetched picture's title, from the message — Giphy's `/giphy cats` — when it had one. */
+function titleOf(file: Attachment): string {
+    return (props.pictures ?? []).find((picture) => picture.url === file.remoteUrl)?.title ?? "";
+}
 
 /**
  * Is this embed a quote of a message from **this same conversation**?
@@ -328,9 +425,26 @@ function preview(event: MouseEvent, containerId: string): void {
  */
 const shapes = ref<Record<string, { w: number; h: number }>>({});
 
+/**
+ * A picture's shape: what it measured once loaded, else what the mirror read from its bytes, else what
+ * the message claimed for it (Giphy says). Known before the bytes arrive is what keeps the transcript
+ * from jumping when a GIF loads.
+ */
+function shapeFor(file: Attachment): { w: number; h: number } | undefined {
+    const measured = shapes.value[file.container.id];
+    if (measured) {
+        return measured;
+    }
+    if (file.width && file.height) {
+        return { w: file.width, h: file.height };
+    }
+    const claimed = file.remoteUrl ? props.pictures?.find((picture) => picture.url === file.remoteUrl) : undefined;
+    return claimed?.width && claimed.height ? { w: claimed.width, h: claimed.height } : undefined;
+}
+
 /** The picture's shape as custom properties, or nothing at all until it has one. */
-function shapeOf(id: string): Record<string, string> {
-    const shape = shapes.value[id];
+function shapeOf(file: Attachment): Record<string, string> {
+    const shape = shapeFor(file);
     return shape ? { "--w": String(shape.w), "--h": String(shape.h) } : {};
 }
 
@@ -346,7 +460,12 @@ function describe(container: Container): Attachment {
     const config = (container.config as Record<string, unknown> | null) ?? {};
     const blobId = typeof config.blobId === "string" ? config.blobId : "";
     const contentType = typeof config.contentType === "string" ? config.contentType : "";
+    const size = (value: unknown): number | undefined =>
+        typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
     return {
+        remoteUrl: typeof config.remoteUrl === "string" ? config.remoteUrl : "",
+        width: size(config.width),
+        height: size(config.height),
         container,
         blobId,
         filename: typeof config.filename === "string" ? config.filename : container.title,
@@ -459,7 +578,7 @@ onBeforeUnmount(() => {
         <!-- `embed` is what turns a link to a container in this instance into that container: an
              invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
              message that drew the URL instead would have forgotten what it sent. -->
-        <MarkdownView v-if="hasText" :source="said" :embed="embed" :mention="mention" />
+        <MarkdownView v-if="hasText" :source="said" :embed="embed" :mention="mention" :custom-emoji="emojiPicture" />
         <MessageBlocks
             v-if="hasBlocks"
             :ctx="ctx"
@@ -467,6 +586,9 @@ onBeforeUnmount(() => {
             :blocks="blocks!"
             :mention="mention"
             :still="still"
+            :pictures="blockPictures"
+            @preview="preview"
+            @shown="emit('shown')"
         />
         <!-- Everything sent from here that had to leave as a file: drawn as what it was made from.
              The picture is still under the message for anybody it was sent to; in here it would be a
@@ -486,12 +608,12 @@ onBeforeUnmount(() => {
             :ics="invitation.ics"
             @resolved="drawnAsEvent[invitation.container.id] = $event"
         />
-        <ul v-if="files.length > 0" class="mt-[0.35rem] flex list-none flex-wrap gap-[0.4rem] p-0">
+        <ul v-if="listedFiles.length > 0" class="mt-[0.35rem] flex list-none flex-wrap gap-[0.4rem] p-0">
             <!-- The `.ics` is the *export* of the event above it (ADR 0025). Once the event itself is
                  drawn there is nothing for a second row to add: it is the same appointment, named
                  after the file format it left the building in. -->
             <li
-                v-for="file in files"
+                v-for="file in listedFiles"
                 v-show="
                     !drawnAsEvent[file.container.id] &&
                     !sources.has(file.container.id) &&
@@ -500,22 +622,32 @@ onBeforeUnmount(() => {
                 :key="file.container.id"
                 :data-testid="isInvitation(file) ? 'chat-invitation-file' : undefined"
             >
+                <!-- A picture from elsewhere says what it was called — Giphy's search — as RocketChat
+                     draws it, above the picture. An upload's file name is not worth a line. -->
+                <p v-if="file.imageUrl && titleOf(file)" class="m-0 mb-[0.2rem] text-[0.8125rem] text-muted-foreground">
+                    {{ titleOf(file) }}
+                </p>
                 <button
                     v-if="file.imageUrl"
-                    class="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0 [inline-size:min(28rem,100%,calc(20rem*var(--w,4)/var(--h,3)),calc(var(--w,448)*1px))] [&_img]:block [&_img]:h-auto [&_img]:w-full"
+                    class="chat-picture block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0"
                     type="button"
-                    :style="shapeOf(file.container.id)"
-                    :aria-label="`Show ${file.filename}`"
+                    :style="shapeOf(file)"
+                    :aria-label="`Show ${titleOf(file) || file.filename}`"
+                    :data-remote="file.remoteUrl ? '' : undefined"
                     @click="preview($event, file.container.id)"
                 >
                     <!-- `data-slot` so the whole room's pictures can be collected by one query, and
-                         `data-container-id` so the one that was clicked can be found among them. -->
+                         `data-container-id` so the one that was clicked can be found among them.
+                         `width`/`height` reserve the box before a GIF's bytes arrive. -->
                     <img
                         :src="file.imageUrl"
-                        :alt="file.filename"
+                        :alt="titleOf(file) || file.filename"
+                        :width="shapeFor(file)?.w"
+                        :height="shapeFor(file)?.h"
                         data-slot="chat-image"
                         :data-container-id="file.container.id"
                         @load="measure(file.container.id, $event)"
+                        @error="emit('shown')"
                     />
                 </button>
                 <button
@@ -538,5 +670,36 @@ onBeforeUnmount(() => {
                 </button>
             </li>
         </ul>
+        <!-- A picture still on its way: its own shape, reserved, so it lands without moving anything. -->
+        <div
+            v-for="picture in fetching ? missingPictures : []"
+            :key="`wait-${picture.url}`"
+            class="chat-picture mt-[0.35rem] animate-pulse rounded-lg bg-muted"
+            :style="{
+                ...(picture.width && picture.height
+                    ? { '--w': String(picture.width), '--h': String(picture.height) }
+                    : {}),
+                aspectRatio: picture.width && picture.height ? `${picture.width} / ${picture.height}` : '4 / 3'
+            }"
+            data-testid="chat-picture-waiting"
+        />
+        <!-- A picture the mirror could not keep: where it was, for a person to choose to go there. -->
+        <div
+            v-for="picture in fetching ? [] : missingPictures"
+            :key="picture.url"
+            class="mt-[0.35rem] flex max-w-[28rem] items-center gap-2 rounded-md border border-dashed border-border px-3 py-2 text-[0.8125rem] text-muted-foreground"
+            data-testid="chat-picture-missing"
+        >
+            <ImageOff class="size-4 shrink-0" aria-hidden="true" />
+            <span class="min-w-0 flex-1 truncate">{{ pictureLabel(picture) }}</span>
+            <a
+                v-if="linkOf(picture)"
+                class="shrink-0 text-primary hover:underline"
+                :href="linkOf(picture)"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Open</a
+            >
+        </div>
     </div>
 </template>

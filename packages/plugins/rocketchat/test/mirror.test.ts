@@ -3,7 +3,7 @@ import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatMirror, maxSearchRooms, roomsToSearch, type ImportProgress } from "../service/mirror.js";
-import type { ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
+import type { ChatCustomEmoji, ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 import { readBlocks } from "../src/lib/uikit.js";
 
 /**
@@ -2471,5 +2471,149 @@ describe("what an incoming message waits behind", () => {
         history.open();
         await importing;
         expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
+    });
+});
+
+/** A GIF's first ten bytes: the signature, then its width and height, little-endian. */
+function gif(width: number, height: number): Uint8Array {
+    return new Uint8Array([
+        0x47,
+        0x49,
+        0x46,
+        0x38,
+        0x39,
+        0x61,
+        width & 0xff,
+        width >> 8,
+        height & 0xff,
+        height >> 8,
+        0
+    ]);
+}
+
+describe("pictures a message shows from a URL", () => {
+    const GIPHY = "https://media.giphy.com/media/abc/giphy.gif";
+
+    it("keeps a Giphy GIF as a file under its message, with its size and where it came from", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const fake = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "", {
+                pictures: [{ url: GIPHY, title: "/giphy cats", width: 480, height: 270 }]
+            })
+        ]);
+        const fetched: string[] = [];
+        fake.source.fetchPicture = async (url) => {
+            fetched.push(url);
+            return { filename: "giphy.gif", contentType: "image/gif", content: gif(480, 270) };
+        };
+        const mirror = mirrorFor(platform, fake.source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect(fetched).toEqual([GIPHY]);
+        const [file] = ofType(platform, "file");
+        expect(file?.title).toBe("/giphy cats");
+        expect(file?.config).toMatchObject({ contentType: "image/gif", width: 480, height: 270, remoteUrl: GIPHY });
+        const [stored] = ofType(platform, "rocketchat-message");
+        expect(stored?.title).toBe("/giphy cats");
+        expect(stored?.config).toMatchObject({ hasFile: true, pictures: [{ url: GIPHY, title: "/giphy cats" }] });
+
+        // Read again, nothing is fetched again.
+        await mirror.syncServer(server.id);
+        expect(fetched).toEqual([GIPHY]);
+    });
+
+    it("fetches a linked picture once RocketChat has read the link, and only once", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", GIPHY)];
+        const fake = fakeSource(messages);
+        const fetched: string[] = [];
+        fake.source.fetchPicture = async (url) => {
+            fetched.push(url);
+            return { filename: "giphy.gif", contentType: "image/gif", content: gif(10, 10) };
+        };
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        expect(fetched).toEqual([]);
+
+        // The link preview lands as an update of the same message.
+        messages[0] = { ...messages[0]!, updatedAt: "2026-08-01T10:00:05.000Z", pictures: [{ url: GIPHY }] };
+        await mirror.syncServer(server.id);
+        await mirror.syncServer(server.id);
+
+        expect(fetched).toEqual([GIPHY]);
+        expect(ofType(platform, "file")).toHaveLength(1);
+        expect(ofType(platform, "rocketchat-message")[0]?.config).toMatchObject({ hasFile: true });
+    });
+
+    it("keeps the message when its picture cannot be fetched", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const fake = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "look", { pictures: [{ url: GIPHY }] })]);
+        fake.source.fetchPicture = async () => undefined;
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect(ofType(platform, "file")).toEqual([]);
+        expect(ofType(platform, "rocketchat-message")[0]?.config).toMatchObject({ pictures: [{ url: GIPHY }] });
+    });
+});
+
+describe("a server's custom emoji", () => {
+    function withEmoji(fake: ReturnType<typeof fakeSource>) {
+        const asked: (string | undefined)[] = [];
+        const downloaded: string[] = [];
+        let listing: { update: ChatCustomEmoji[]; remove: string[] } = {
+            update: [
+                {
+                    id: "e1",
+                    name: "partyparrot",
+                    aliases: ["parrot"],
+                    extension: "gif",
+                    updatedAt: "2026-08-01T09:00:00.000Z"
+                }
+            ],
+            remove: []
+        };
+        fake.source.listCustomEmoji = async (since) => {
+            asked.push(since);
+            const answer = listing;
+            listing = { update: [], remove: [] };
+            return answer;
+        };
+        fake.source.fetchCustomEmoji = async (emoji) => {
+            downloaded.push(emoji.name);
+            return { filename: `${emoji.name}.gif`, contentType: "image/gif", content: gif(32, 32) };
+        };
+        return { asked, downloaded, next: (value: typeof listing) => (listing = value) };
+    }
+
+    it("keeps each one's picture on the server and lists it by name, then asks only for changes", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const fake = fakeSource([]);
+        const emoji = withEmoji(fake);
+        const mirror = mirrorFor(platform, fake.source);
+
+        await mirror.syncServer(server.id);
+        const config = platform.containers.get(server.id)!.config as Record<string, unknown>;
+        expect(config.customEmoji).toMatchObject({ partyparrot: { id: "e1", aliases: ["parrot"] } });
+        expect(config.customEmojiSince).toBe("2026-08-01T09:00:00.000Z");
+        expect(platform.uploads.some((upload) => upload.role === "emoji:partyparrot")).toBe(true);
+
+        platform.written.length = 0;
+        await mirror.syncServer(server.id);
+        expect(emoji.asked).toEqual([undefined, "2026-08-01T09:00:00.000Z"]);
+        expect(emoji.downloaded).toEqual(["partyparrot"]);
+        expect(platform.written).not.toContain(server.id);
+
+        emoji.next({ update: [], remove: ["e1"] });
+        await mirror.syncServer(server.id);
+        expect((platform.containers.get(server.id)!.config as Record<string, unknown>).customEmoji).toEqual({});
     });
 });

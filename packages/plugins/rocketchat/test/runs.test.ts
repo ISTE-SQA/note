@@ -21,6 +21,7 @@ function info(overrides: Partial<MessageInfo>): MessageInfo {
         editedAt: "",
         viaSearch: false,
         blocks: [],
+        pictures: [],
         lead: "",
         ...overrides
     };

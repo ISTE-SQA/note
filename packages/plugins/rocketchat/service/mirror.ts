@@ -9,6 +9,7 @@ import { emojiFor } from "../src/lib/emoji.js";
 import { readableText } from "../src/lib/preview.js";
 import { embedQuotes, quoteBlock, quotedIds } from "../src/lib/quote.js";
 import type { UiBlock } from "../src/lib/uikit.js";
+import { pictureLabel, sniffImage, type ChatPicture } from "../src/lib/pictures.js";
 import {
     groupOf,
     missingCredential,
@@ -96,6 +97,13 @@ export interface ChatMessageConfig {
      * the poll's question twice. Absent when the app left the text empty, which most do.
      */
     lead?: string;
+    /**
+     * Pictures the message shows from a URL — a Giphy GIF, a link to a picture, an app's image block
+     * (`../src/lib/pictures.ts`). Each is fetched once and filed under the message as a file whose
+     * `remoteUrl` is this `url`; one that could not be fetched is drawn as a link to it instead.
+     * `hasFile` is true whenever this is non-empty, so the transcript looks under the message.
+     */
+    pictures?: ChatPicture[];
 }
 
 /** How much of a room an import asks for (ADR 0069). */
@@ -187,7 +195,8 @@ export function titleOf(message: ChatMessage): string {
     const line = firstLine(wordsOf(message)) || firstLine(message.quotes?.[0]?.text ?? "");
     const clipped = line.length > 80 ? `${line.slice(0, 79)}…` : line;
     const file = message.file ?? message.quotes?.[0]?.files[0];
-    return clipped || (file ? file.name : NO_TEXT);
+    const picture = message.pictures?.[0];
+    return clipped || (file ? file.name : picture ? pictureLabel(picture) : NO_TEXT);
 }
 
 /**
@@ -393,15 +402,28 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
         authorId: message.authorId,
         authorName: message.authorName,
         username: message.username,
-        hasFile: message.file !== undefined,
+        hasFile: message.file !== undefined || (message.pictures?.length ?? 0) > 0,
         hasText: saysSomething(wordsOf(message)),
         ...(message.threadId ? { threadId: message.threadId } : {}),
         ...(message.replyCount > 0 ? { replyCount: message.replyCount } : {}),
         ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
         ...(message.editedAt ? { editedAt: message.editedAt } : {}),
         ...(message.blocks?.length ? { blocks: message.blocks } : {}),
-        ...(message.blocks?.length && saysSomething(message.markdown) ? { lead: fromRocketChat(message.markdown) } : {})
+        ...(message.blocks?.length && saysSomething(message.markdown)
+            ? { lead: fromRocketChat(message.markdown) }
+            : {}),
+        ...(message.pictures?.length ? { pictures: message.pictures } : {})
     };
+}
+
+/**
+ * A message written in Note keeps what was written (ADR 0025), and that is not RocketChat's rendering
+ * of it: the pictures RocketChat found in its links are not drawn over what the person wrote.
+ */
+function writtenConfig(config: ChatMessageConfig): ChatMessageConfig {
+    const rest = { ...config };
+    delete rest.pictures;
+    return rest;
 }
 
 /**
@@ -419,6 +441,35 @@ function datesMoved(container: Container, dates: { sourceCreatedAt?: string; sou
         differs(container.sourceCreatedAt, dates.sourceCreatedAt) ||
         differs(container.sourceUpdatedAt, dates.sourceUpdatedAt)
     );
+}
+
+/** One custom emoji as the server container holds it (`ChatMirror.syncCustomEmoji`). */
+interface CustomEmojiEntry {
+    id: string;
+    blobId: string;
+    aliases?: string[];
+    updatedAt: string;
+}
+
+function readCustomEmojiConfig(value: unknown): Record<string, CustomEmojiEntry> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {};
+    }
+    const out: Record<string, CustomEmojiEntry> = {};
+    for (const [name, raw] of Object.entries(value as Record<string, unknown>)) {
+        const entry = (raw ?? {}) as Partial<CustomEmojiEntry>;
+        if (typeof entry.id === "string" && typeof entry.blobId === "string") {
+            out[name] = {
+                id: entry.id,
+                blobId: entry.blobId,
+                ...(Array.isArray(entry.aliases)
+                    ? { aliases: entry.aliases.filter((a) => typeof a === "string") }
+                    : {}),
+                updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : ""
+            };
+        }
+    }
+    return out;
 }
 
 /**
@@ -873,6 +924,7 @@ export class ChatMirror {
                 await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
                 if (options.settings) {
                     await this.syncSettings(source, serverId, asked, askedId);
+                    await this.syncCustomEmoji(source, serverId);
                 }
             } finally {
                 await source.close();
@@ -2110,7 +2162,7 @@ export class ChatMirror {
         const keeps = typeof held.written === "string" && (!editedNow || ours);
         const config: ChatMessageConfig = keeps
             ? {
-                  ...messageConfig(message),
+                  ...writtenConfig(messageConfig(message)),
                   hasFile: false,
                   hasText: saysSomething(held.written ?? ""),
                   written: held.written,
@@ -2152,6 +2204,11 @@ export class ChatMirror {
         }
         if (reread && message.file && held.hasFile !== true) {
             await this.attachFile(source, container, message, fileSafety(server));
+        }
+        // RocketChat reads a link a moment after the message is saved, so a GIF pasted as a URL first
+        // arrives as words and then, on the update, as a picture. Only what is not filed yet is fetched.
+        if (!keeps && config.pictures?.length && !same(held.pictures ?? null, config.pictures)) {
+            await this.attachPictures(source, container, message, fileSafety(server), true);
         }
         for (const reaction of arrived) {
             // Your own reaction is no more news than your own message.
@@ -2288,7 +2345,7 @@ export class ChatMirror {
         message = withQuotedFile(message, stored);
         const config: ChatMessageConfig = written
             ? {
-                  ...messageConfig(message),
+                  ...writtenConfig(messageConfig(message)),
                   hasFile: false,
                   hasText: saysSomething(written.text),
                   written: written.text,
@@ -2316,11 +2373,83 @@ export class ChatMirror {
         stored.set(message.id, container);
 
         // A written message's attachments were the pictures of its embeds, which it holds itself.
-        if (!message.file || written) {
+        if (written) {
             return container;
         }
-        await this.attachFile(source, container, message, safety);
+        if (message.file) {
+            await this.attachFile(source, container, message, safety);
+        }
+        await this.attachPictures(source, container, message, safety, false);
         return container;
+    }
+
+    /**
+     * The pictures a message shows from a URL, fetched once and filed under it like an upload
+     * (`../src/lib/pictures.ts` says why the browser does not fetch them itself).
+     *
+     * `remoteUrl` on the file is what makes this safe to run again: a picture already filed is not
+     * asked for a second time, which `existing` checks for a message that may have some. One that
+     * cannot be fetched — gone, too heavy, not a picture — is left out and logged; the message keeps
+     * its address, which the transcript draws as a link.
+     */
+    private async attachPictures(
+        source: ChatSource,
+        container: Container,
+        message: ChatMessage,
+        safety: BlobSafety,
+        existing: boolean
+    ): Promise<void> {
+        const pictures = message.pictures ?? [];
+        if (pictures.length === 0 || !source.fetchPicture) {
+            return;
+        }
+        const filed = new Set<string>();
+        if (existing) {
+            for await (const child of this.deps.client.iterateChildren(container.id)) {
+                const remote = textAt(child, "remoteUrl");
+                if (child.type === "file" && remote) {
+                    filed.add(remote);
+                }
+            }
+        }
+        for (const picture of pictures) {
+            if (filed.has(picture.url)) {
+                continue;
+            }
+            try {
+                const fetched = await source.fetchPicture(picture.url);
+                if (!fetched) {
+                    this.deps.logger.warn(`a picture in message ${message.id} could not be kept (${picture.url})`);
+                    continue;
+                }
+                const size = sniffImage(fetched.content);
+                const file = await this.deps.client.createContainer({
+                    type: "file",
+                    parentId: container.id,
+                    title: picture.title || fetched.filename,
+                    ...sourceDates(message)
+                });
+                const blob = await this.deps.client.uploadBlob(file.id, fetched.content, {
+                    contentType: fetched.contentType,
+                    safety
+                });
+                await this.deps.client.updateContainer(file.id, {
+                    config: {
+                        blobId: blob.id,
+                        filename: fetched.filename,
+                        contentType: fetched.contentType,
+                        size: fetched.content.byteLength,
+                        ...(size?.width && size.height ? { width: size.width, height: size.height } : {}),
+                        remoteUrl: picture.url
+                    }
+                });
+                filed.add(picture.url);
+            } catch (error) {
+                // One picture that will not load is one picture; the message and the rest of the room
+                // are worth more than it, and a dead GIF link from last year is the ordinary case.
+                this.deps.logger.warn(`could not fetch a picture for message ${message.id}`, error);
+            }
+        }
     }
 
     /** The file a message carried, fetched and filed under it. */
@@ -2423,7 +2552,9 @@ export class ChatMirror {
             }
         }
         const read = readableText(markdown, (id) => titles.get(id));
-        const text = read || (message.file ? `sent ${message.file.name}` : "");
+        const picture = message.pictures?.[0];
+        const text =
+            read || (message.file ? `sent ${message.file.name}` : picture ? `sent ${pictureLabel(picture)}` : "");
         return { text, markdown };
     }
 
@@ -2477,6 +2608,101 @@ export class ChatMirror {
             await this.deps.client.updateContainer(server.id, { config: { ...config, avatars } });
         }
         return avatars;
+    }
+
+    /**
+     * The server's custom emoji, mirrored to blobs on the server container like the faces are
+     * (`syncAvatars`), and listed in `config.customEmoji` as `name → { id, blobId, aliases, updatedAt }`.
+     *
+     * RocketChat draws `:partyparrot:` from `/emoji-custom/partyparrot.gif` on its own host, which the
+     * browser here may not ask for (`img-src 'self'`); stored as blobs they are same-origin, cached by
+     * the desktop and phone copies with the server container they belong to, and drawn offline.
+     *
+     * Asked once per full pass, and after the first time only for what changed since the newest one
+     * held (`updatedSince`), so a server whose emoji did not move costs one small request every fifteen
+     * minutes and no write. A picture is downloaded only when its emoji is new or changed.
+     */
+    private async syncCustomEmoji(source: ChatSource, serverId: string): Promise<void> {
+        if (!source.listCustomEmoji || !source.fetchCustomEmoji) {
+            return;
+        }
+        try {
+            const server = await this.deps.client.getContainer(serverId);
+            const config = configOf(server);
+            const known = readCustomEmojiConfig(config.customEmoji);
+            const since = typeof config.customEmojiSince === "string" ? config.customEmojiSince : undefined;
+            const listed = await source.listCustomEmoji(since);
+            const next: Record<string, CustomEmojiEntry> = since ? { ...known } : {};
+            const removed = new Set(listed.remove);
+            for (const [name, entry] of Object.entries(next)) {
+                if (removed.has(entry.id)) {
+                    delete next[name];
+                }
+            }
+            let newest = since ?? "";
+            // One that could not be fetched is asked about again next pass: the mark does not pass it.
+            let failed = false;
+            for (const emoji of listed.update) {
+                if (emoji.updatedAt > newest) {
+                    newest = emoji.updatedAt;
+                }
+                // Renamed: the old name is the same id, and must not stay drawable.
+                for (const [name, entry] of Object.entries(next)) {
+                    if (entry.id === emoji.id && name !== emoji.name) {
+                        delete next[name];
+                    }
+                }
+                const held = known[emoji.name];
+                if (held && held.id === emoji.id && held.updatedAt === emoji.updatedAt) {
+                    next[emoji.name] = {
+                        id: held.id,
+                        blobId: held.blobId,
+                        ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
+                        updatedAt: held.updatedAt
+                    };
+                    continue;
+                }
+                try {
+                    const picture = await source.fetchCustomEmoji(emoji);
+                    if (!picture) {
+                        failed = true;
+                        continue;
+                    }
+                    const blob = await this.deps.client.uploadBlob(server.id, picture.content, {
+                        contentType: picture.contentType,
+                        role: `emoji:${emoji.name}`,
+                        safety: fileSafety(server)
+                    });
+                    next[emoji.name] = {
+                        id: emoji.id,
+                        blobId: blob.id,
+                        ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
+                        updatedAt: emoji.updatedAt
+                    };
+                } catch (error) {
+                    failed = true;
+                    this.deps.logger.warn(`could not mirror the custom emoji :${emoji.name}:`, error);
+                }
+            }
+            if (failed) {
+                newest = since ?? "";
+            }
+            if (same(next, known) && (newest || undefined) === since) {
+                return;
+            }
+            // Read again: the faces are written onto this same container a moment earlier in the pass.
+            const fresh = await this.deps.client.getContainer(serverId);
+            await this.deps.client.updateContainer(serverId, {
+                config: {
+                    ...configOf(fresh),
+                    customEmoji: next,
+                    ...(newest ? { customEmojiSince: newest } : { customEmojiSince: undefined })
+                }
+            });
+        } catch (error) {
+            // A server without the endpoint, or one that refuses it, has no custom emoji to draw.
+            this.deps.logger.warn("could not read the server's custom emoji", error);
+        }
     }
 
     /**

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { canDrawEmoji, searchEmoji } from "../lib/emoji";
+import { canDrawEmoji, searchEmoji, type EmojiSection } from "../lib/emoji";
+import { searchCustomEmoji, useCustomEmoji } from "../lib/custom-emoji";
 import { frequentReactions } from "../lib/frequent";
 import { EmojiGrid, type GridSection } from "@note/ui/emoji-grid";
 import { computed, ref, useTemplateRef } from "vue";
@@ -51,12 +52,34 @@ defineExpose({ focus: (): void => field.value?.focus() });
  * that reshuffled itself under the pointer between a person deciding and pressing would be worse than
  * one that is a moment out of date.
  */
-const frequent = frequentReactions();
+const custom = useCustomEmoji();
+const frequent = frequentReactions(undefined, (shortcode) => {
+    const name = custom.value.canonical(shortcode);
+    return name ? { shortcode: name, char: "" } : undefined;
+});
+/**
+ * The server's own emoji (`custom-emoji.ts`), found by name and by alias, in a section of their own
+ * just under the frequently used ones: they are what this server has and no other client offers, and
+ * at the bottom of two hundred standard faces nobody would scroll to them.
+ */
+const customSection = computed<EmojiSection | undefined>(() => {
+    const found = searchCustomEmoji(custom.value.list, query.value);
+    return found.length > 0
+        ? {
+              title: "Custom",
+              emoji: found.map((emoji) => ({
+                  shortcode: `:${emoji.name}:`,
+                  char: "",
+                  keywords: emoji.aliases.join(" ")
+              }))
+          }
+        : undefined;
+});
 const sections = computed(() => {
     const found = searchEmoji(query.value);
-    return query.value.trim() || frequent.length === 0
-        ? found
-        : [{ title: "Frequently used", emoji: frequent }, ...found];
+    const own = customSection.value;
+    const all = own ? [own, ...found] : found;
+    return query.value.trim() || frequent.length === 0 ? all : [{ title: "Frequently used", emoji: frequent }, ...all];
 });
 /**
  * The sections as the shared grid draws them (`EmojiGrid`). Where this machine has no glyph for an
@@ -67,12 +90,16 @@ const sections = computed(() => {
 const gridSections = computed<GridSection[]>(() =>
     sections.value.map((section) => ({
         title: section.title,
-        emoji: section.emoji.map((emoji) => ({
-            key: emoji.shortcode,
-            char: emoji.char,
-            label: emoji.shortcode.replace(/^:|:$/g, "").replace(/_/g, " "),
-            named: !canDrawEmoji(emoji.char)
-        }))
+        emoji: section.emoji.map((emoji) => {
+            const src = emoji.char ? undefined : custom.value.url(emoji.shortcode);
+            return {
+                key: emoji.shortcode,
+                char: emoji.char,
+                label: emoji.shortcode.replace(/^:|:$/g, "").replace(/_/g, " "),
+                named: !src && !canDrawEmoji(emoji.char),
+                ...(src ? { src } : {})
+            };
+        })
     }))
 );
 

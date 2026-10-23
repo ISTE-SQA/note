@@ -1,5 +1,6 @@
 import type { Container } from "@note/protocol";
 import { readBlocks, type UiBlock } from "./uikit.js";
+import { readPictures, type ChatPicture } from "./pictures.js";
 
 /** What the mirror writes on each container, read back in the browser. Missing is never an error. */
 
@@ -51,6 +52,8 @@ export interface MessageInfo {
     blocks: UiBlock[];
     /** For a message with blocks: its own text without what the blocks say. Empty when the app left none. */
     lead: string;
+    /** Pictures it shows from a URL — a GIF, a linked picture (`pictures.ts`). Empty for nearly all. */
+    pictures: ChatPicture[];
 }
 
 export interface RoomInfo {
@@ -121,6 +124,7 @@ export function readMessage(container: Container): MessageInfo {
         viaSearch: raw.viaSearch === true,
         // Absent on every message nobody's app wrote, which is nearly all of them: nothing to read.
         blocks: raw.blocks === undefined ? [] : readBlocks(raw.blocks),
+        pictures: raw.pictures === undefined ? [] : readPictures(raw.pictures),
         lead: text(raw, "lead")
     };
 }

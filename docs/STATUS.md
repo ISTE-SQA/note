@@ -2,6 +2,17 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-23 — RocketChat draws GIFs from URLs and the server's custom emoji.** A picture a message
+shows from a URL (an attachment's `image_url` such as Giphy's, a link that is a picture, an app's image
+block) was dropped: the reader kept only uploads and quotes, and the browser may not load other hosts
+(`img-src 'self'`). The mirror now fetches each one once, server-side (`safePublicFetch`, no reader
+headers, 8 MB cap, Giphy's downsized rendition above it), and files it under the message like an
+upload (`remoteUrl`, size from the bytes). The transcript reserves its shape before it loads and links
+to one that could not be kept. Custom emoji: `emoji-custom.list` (then `updatedSince`) on every full
+pass, pictures as blobs on the server container (`config.customEmoji`), drawn inline, in reactions, in
+the picker's "Custom" section and in `:` completion. Not offered by the phone's keyboard emoji panel.
+Only the dev RC confirmed these shapes; a real Giphy app's message is unconfirmed.
+
 **2026-10-23 — text files are drawn in the file viewer.** Opened in its own pane, a `.md` is rendered
 with `MarkdownView`, source and config files are a fenced block highlighted by `CodeBlock` (CodeMirror
 grammars from `language-data`, loaded per language; colours are the shell's `--cm-note-*` tokens, so

@@ -110,15 +110,19 @@ export function rememberReaction(shortcode: string): void {
 }
 
 /**
- * The ones to offer, most used first — and only ones this build still knows.
+ * The ones to offer, most used first — and only ones this build (or this server) still knows.
  *
  * An emoji dropped from `emoji.ts` between two releases is a shortcode with no character to draw and
  * no name to fall back to, so it is left out here rather than drawn as an empty square in the row
  * somebody looks at first.
  */
-export function frequentReactions(limit: number = SHOWN): Emoji[] {
+export function frequentReactions(
+    limit: number = SHOWN,
+    /** A server's custom emoji, which this build's table cannot know (`custom-emoji.ts`). */
+    custom?: (shortcode: string) => Emoji | undefined
+): Emoji[] {
     return ranked(read())
-        .map((shortcode) => emojiFor(shortcode))
+        .map((shortcode) => emojiFor(shortcode) ?? custom?.(shortcode))
         .filter((emoji): emoji is Emoji => emoji !== undefined)
         .slice(0, limit);
 }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Emoji } from "@note/editor-document/emoji";
+import type { PictureEmoji } from "@note/editor-document/keyboard";
+import { keyboardTarget } from "@/state/keyboard";
 import { EmojiGrid, type GridEmoji, type GridSection } from "@note/ui/emoji-grid";
 import { Loader2, Search } from "@lucide/vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -12,6 +14,10 @@ import { computed, onMounted, ref, shallowRef } from "vue";
  * threes. The table is the editor model's, loaded the first time the panel opens rather than with the
  * shell, because it is several hundred kilobytes that most sessions never ask for, and drawn a screen
  * at a time by the grid every emoji picker shares (`EmojiGrid`), the chat's reactions included.
+ *
+ * An editor whose host has emoji of its own — a chat server's custom ones — hands them over with
+ * itself (`KeyboardTarget.pictureEmoji`): a section of their own above the rest, and first in a search,
+ * as the reaction picker has them.
  */
 
 const emit = defineEmits<{ pick: [name: string] }>();
@@ -48,8 +54,22 @@ function remember(name: string): void {
     }
 }
 
+/** The host's own emoji, all of them: none in a document, the server's in a chat composer. */
+const custom = computed<PictureEmoji[]>(() => keyboardTarget.value?.pictureEmoji?.("") ?? []);
+const customByName = computed(() => new Map(custom.value.map((emoji) => [emoji.name, emoji])));
+
+// A custom one used in a chat is left out here in a document, where nothing draws it.
 const recentEmoji = computed(() =>
-    table.value ? recent.value.flatMap((name) => table.value?.emojiNamed(name) ?? []) : []
+    table.value
+        ? recent.value.flatMap((name) => {
+              const standard = table.value?.emojiNamed(name);
+              if (standard) {
+                  return [cell(standard)];
+              }
+              const own = customByName.value.get(name);
+              return own ? [pictureCell(own)] : [];
+          })
+        : []
 );
 
 const shown = computed(() => {
@@ -60,32 +80,44 @@ const shown = computed(() => {
     return all.value;
 });
 
-function pick(emoji: Emoji): void {
-    remember(emoji.name);
-    emit("pick", emoji.name);
+const shownCustom = computed<PictureEmoji[]>(() => {
+    const term = query.value.trim();
+    return term ? (keyboardTarget.value?.pictureEmoji?.(term) ?? []) : custom.value;
+});
+
+/** The editor model's emoji as the grid draws it; the key is the name, which is what `pick` wants. */
+function cell(emoji: Emoji): GridEmoji {
+    return { key: emoji.name, char: emoji.char, label: emoji.name.replace(/_/g, " ") };
 }
 
-/** The editor model's emoji as the grid draws them; the key is the name, which is what `pick` wants. */
-function cells(emoji: Emoji[]): GridEmoji[] {
-    return emoji.map((one) => ({ key: one.name, char: one.char, label: one.name.replace(/_/g, " ") }));
+function pictureCell(emoji: PictureEmoji): GridEmoji {
+    return { key: emoji.name, char: "", label: emoji.name.replace(/_/g, " "), src: emoji.src };
 }
 
 const sections = computed<GridSection[]>(() => {
-    if (query.value.trim() !== "" || recentEmoji.value.length === 0) {
-        return [{ emoji: cells(shown.value) }];
+    const own = shownCustom.value.map(pictureCell);
+    const standard = shown.value.map(cell);
+    if (query.value.trim() !== "") {
+        return [{ emoji: [...own, ...standard] }];
     }
-    return [
-        { title: "Recent", emoji: cells(recentEmoji.value) },
-        { title: "All", emoji: cells(shown.value) }
+    const before: GridSection[] = [
+        ...(recentEmoji.value.length > 0 ? [{ title: "Recent", emoji: recentEmoji.value }] : []),
+        ...(own.length > 0 ? [{ title: "Custom", emoji: own }] : [])
     ];
+    return before.length === 0 ? [{ emoji: standard }] : [...before, { title: "All", emoji: standard }];
 });
 
 const byName = computed(() => new Map(all.value.map((emoji) => [emoji.name, emoji])));
 
 function picked(name: string): void {
-    const emoji = byName.value.get(name) ?? table.value?.emojiNamed(name);
-    if (emoji) {
-        pick(emoji);
+    const known =
+        byName.value.has(name) ||
+        table.value?.emojiNamed(name) !== undefined ||
+        customByName.value.has(name) ||
+        shownCustom.value.some((emoji) => emoji.name === name);
+    if (known) {
+        remember(name);
+        emit("pick", name);
     }
 }
 </script>

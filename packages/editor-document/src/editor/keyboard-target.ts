@@ -23,6 +23,14 @@ export interface KeyboardFormats {
     block: LineBlock | undefined;
 }
 
+/** An emoji drawn from a picture rather than a character — a chat server's custom emoji. */
+export interface PictureEmoji {
+    /** The shortcode name, without colons, as {@link KeyboardTarget.emoji} takes it. */
+    name: string;
+    /** Same-origin, like every image a plugin may show. */
+    src: string;
+}
+
 export interface KeyboardTarget {
     readonly tools: readonly KeyboardTool[];
     /** The editor's element: a press inside it is a press on the text, not somewhere else. */
@@ -50,6 +58,11 @@ export interface KeyboardTarget {
     outdent(): void;
     /** By shortcode name, without colons — the shortcode is the document's source (`emoji.ts`). */
     emoji(name: string): void;
+    /**
+     * The host's own emoji matching `query`, best first; all of them for an empty one. Optional: an
+     * editor bundled before it has none, and a host without any returns nothing.
+     */
+    pictureEmoji?(query: string): PictureEmoji[];
     /** Who can be mentioned here, best first for what has been typed of them (`matchMentions`). */
     people(query: string): { username: string; name: string }[];
     /** Writes `@username `, as picking from the completion menu does. */

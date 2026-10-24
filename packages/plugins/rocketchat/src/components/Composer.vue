@@ -13,6 +13,7 @@ import {
     containerCommands,
     containerDrop,
     editOnUp,
+    keyboardEmoji,
     mentions,
     sendOnEnter,
     tableCommand,
@@ -21,7 +22,7 @@ import {
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { useCustomEmoji } from "../lib/custom-emoji";
+import { searchCustomEmoji, useCustomEmoji } from "../lib/custom-emoji";
 import { customEmojiCompletions } from "../lib/custom-emoji-complete";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
@@ -236,7 +237,14 @@ const extensions = computed(() => [
     editOnUp(() => correct()),
     mentions(() => props.mentionable?.() ?? []),
     // The server's own emoji after a colon, read each time so a list that arrives later is offered.
-    completionSources.of(customEmojiCompletions(() => customEmoji.value.list))
+    completionSources.of(customEmojiCompletions(() => customEmoji.value.list)),
+    // And in the phone's emoji panel, which the shell draws and so cannot look them up itself.
+    keyboardEmoji.of((query) =>
+        searchCustomEmoji(customEmoji.value.list, query).flatMap((emoji) => {
+            const src = customEmoji.value.url(emoji.name);
+            return src ? [{ name: emoji.name, src }] : [];
+        })
+    )
 ]);
 
 /**

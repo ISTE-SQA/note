@@ -12,6 +12,7 @@ import {
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
+import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
@@ -34,6 +35,9 @@ const logger: Logger = {
     warn: (message, meta) => !quiet && console.warn(`[chat] ${message}`, meta ?? ""),
     error: (message, meta) => !quiet && console.error(`[chat] ${message}`, meta ?? "")
 };
+
+// The one record a heap that fills leaves of what filled it (`heap-watch.ts`).
+watchHeap(logger);
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
 /** Per-service rather than shared; see the same line in the mail service for why. */

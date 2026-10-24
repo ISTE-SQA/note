@@ -3,6 +3,7 @@ import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-s
 import type { BlobSafety, Container } from "@note/protocol";
 import { findEmbeds } from "@note/editor-model";
 import type { RoomHints } from "./realtime.js";
+import { doing } from "./heap-watch.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
 import { emojiFor } from "../src/lib/emoji.js";
@@ -478,6 +479,15 @@ function readCustomEmojiConfig(value: unknown): Record<string, CustomEmojiEntry>
  * `sameConfig` and not `JSON.stringify`, because the left side has been through Postgres `jsonb` and
  * come back with its keys in a different order — see the note on `sameConfig` itself.
  */
+/** A picture's host, for a log line: the rest of its address can be somebody's token. */
+function hostOf(url: string): string {
+    try {
+        return new URL(url).host || "the chat server";
+    } catch {
+        return "an address that does not parse";
+    }
+}
+
 function same(left: unknown, right: unknown): boolean {
     return sameConfig(left, right);
 }
@@ -724,6 +734,7 @@ export class ChatMirror {
      * held back on a timer to get there.
      */
     applyMessages(serverId: string, roomId: string, messages: ChatMessage[]): Promise<void> {
+        doing(`realtime: ${messages.length} message(s) for room ${roomId}`);
         const key = `${serverId} ${roomId}`;
         const waiting = this.arriving.get(key);
         if (waiting) {
@@ -920,10 +931,12 @@ export class ChatMirror {
                 const asked = await source.whoami().catch(() => undefined);
                 const askedId = await source.whoamiId?.().catch(() => undefined);
                 const self = asked ?? (textAt(server, "selfUsername") || settings.username);
+                doing(`faces and people for ${speakers.size} speaker(s)`);
                 const avatars = await this.syncAvatars(source, server, speakers);
                 await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
                 if (options.settings) {
                     await this.syncSettings(source, serverId, asked, askedId);
+                    doing("the server's settings and custom emoji");
                     await this.syncCustomEmoji(source, serverId);
                 }
             } finally {
@@ -1083,6 +1096,7 @@ export class ChatMirror {
      * every room this account has opened, at ten `chat.syncMessages` a minute.
      */
     private async readServer(serverId: string): Promise<void> {
+        doing(`listing server ${serverId}`);
         const listing = await this.serialize(serverId, () => this.listServer(serverId), "later");
         if (!listing) {
             return;
@@ -1099,6 +1113,7 @@ export class ChatMirror {
                             return;
                         }
                         try {
+                            doing(`reading new messages in ${room.name}`);
                             await this.syncRoom(source, room, container, settings.recent, speakers, server);
                         } catch (error) {
                             // One room refusing — a 429 that outlasted its retries, a room this account
@@ -1159,6 +1174,7 @@ export class ChatMirror {
      * turning it off only takes the stamp away.
      */
     private async trustFiles(roomId: string, trusted: boolean): Promise<void> {
+        doing(`marking the files in ${roomId} ${trusted ? "safe" : "unsafe"}`);
         if (trusted) {
             for await (const message of this.deps.client.iterateChildren(roomId)) {
                 if (message.type !== messageType || configOf(message).hasFile !== true) {
@@ -1191,6 +1207,7 @@ export class ChatMirror {
      * to its server container with a whole pass. Every write here is idempotent.
      */
     private async recordFacts(roomId: string): Promise<void> {
+        doing(`recording what the messages in ${roomId} carry`);
         for await (const message of this.deps.client.iterateChildren(roomId)) {
             const config = configOf(message) as Partial<ChatMessageConfig>;
             if (message.type !== messageType || typeof config.hasText === "boolean") {
@@ -1221,6 +1238,7 @@ export class ChatMirror {
      * found by that title and written the way they would be today — body, title and file.
      */
     private async rereadQuotes(serverId: string, roomId: string): Promise<void> {
+        doing(`reading the forwarded messages in ${roomId} again`);
         const broken: Container[] = [];
         for await (const message of this.deps.client.iterateChildren(roomId)) {
             const config = configOf(message) as Partial<ChatMessageConfig>;
@@ -1824,6 +1842,7 @@ export class ChatMirror {
         options: ImportOptions,
         how: { lane: Lane; unopenedOnly?: boolean }
     ): Promise<ImportReport> {
+        doing(`importing room ${roomContainerId} (${options.depth})`);
         const skipped = { added: 0, reachedStart: false, cancelled: false };
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
@@ -2417,6 +2436,7 @@ export class ChatMirror {
                 continue;
             }
             try {
+                doing(`fetching a picture for message ${message.id} from ${hostOf(picture.url)}`);
                 const fetched = await source.fetchPicture(picture.url);
                 if (!fetched) {
                     this.deps.logger.warn(`a picture in message ${message.id} could not be kept (${picture.url})`);
@@ -2632,6 +2652,7 @@ export class ChatMirror {
             const known = readCustomEmojiConfig(config.customEmoji);
             const since = typeof config.customEmojiSince === "string" ? config.customEmojiSince : undefined;
             const listed = await source.listCustomEmoji(since);
+            doing(`custom emoji: ${listed.update.length} listed${since ? " as changed" : ""}`);
             const next: Record<string, CustomEmojiEntry> = since ? { ...known } : {};
             const removed = new Set(listed.remove);
             for (const [name, entry] of Object.entries(next)) {

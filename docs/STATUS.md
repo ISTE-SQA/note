@@ -68,6 +68,38 @@ needs a tag pushed to GitLab. The one lever that is reachable from here is the h
 half), and that is deliberately **not** done: it converts a clean V8 abort into a kubelet OOMKill at
 a higher number and buys nothing if the cause is unbounded buffering.
 
+**Follow-up, 2026-10-24: the buffering hypothesis is ruled out, and the next death will say what it
+was doing.** Three things, from reading the code and measuring rather than from the cluster, which
+this box cannot reach:
+
+- **A picture cannot fill that heap.** Its bytes are a `Uint8Array`, whose `ArrayBuffer` lives
+  outside the V8 heap that `Reached heap limit` is about: `node --max-old-space-size=64` holds sixty
+  8 MB pictures (480 MB, `heapUsed` 3 MB) without complaint. Buffered pictures would have grown RSS
+  until the **kubelet** killed the pod at 768Mi, which is the death that did _not_ happen. What
+  fills the V8 heap is JavaScript objects and strings: parsed JSON, containers held in maps.
+- **Nothing in the release runs unbounded either.** Messages are written one after another in
+  `writeRoom`, the pictures of one message one after another, the custom emoji one after another,
+  and every turn of a server goes through its one queue (`serialize`). The release's service change
+  is the one commit, `bd229edc83`.
+- **V8's own report would not have named it.** `--report-on-fatalerror --report-filename=stderr`
+  does print to the log, but its JavaScript stack at a heap abort is `"Unavailable."`, tried here.
+  So the env-only lever does not help either.
+
+So `service/heap-watch.ts` now logs one `[chat] heap at N% of its … MB limit` line as the heap crosses
+50, 70 and 85 % of the limit, naming the last twelve steps the mirror took: which room it was
+reading, the people or emoji sync, an import, a picture's host, a realtime batch. That ships with the
+**next tag**. Until then the evidence is the crashed container's own log:
+`kubectl -n note logs deploy/note-svc-rocketchat --previous`. It survives only until the next
+restart, so read it before anything else restarts the pod. The lines just before `FATAL ERROR` name
+the room or phase being read.
+
+The dev stack's own first pass peaks at 27 MB of heap (sampled over the inspector), so it reproduces
+nothing: whatever reached 382 MB scales with the real server's rooms or people. The suspects for
+that are the pre-existing whole-room reads (`storedMessages` with no bound, `recordFacts`,
+`rereadQuotes`, `trustFiles`), not anything this release added. Fixed on the way, as a hygiene item
+and not the cause: a redirect's body in `safePublicFetch` and a refused custom emoji's body were
+never drained.
+
 **2026-10-23 — RocketChat draws GIFs from URLs and the server's custom emoji.** A picture a message
 shows from a URL (an attachment's `image_url` such as Giphy's, a link that is a picture, an app's image
 block) was dropped: the reader kept only uploads and quotes, and the browser may not load other hosts

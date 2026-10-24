@@ -849,6 +849,7 @@ export class RocketChatSource implements ChatSource {
             30_000
         );
         if (!response.ok) {
+            await response.body?.cancel().catch(() => undefined);
             return undefined;
         }
         const content = await readCapped(response, CUSTOM_EMOJI_MAX_BYTES);

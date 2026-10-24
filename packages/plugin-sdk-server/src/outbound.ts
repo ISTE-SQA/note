@@ -142,6 +142,9 @@ export async function safePublicFetch(url: string, options: SafeFetchOptions = {
         const response = await fetchImpl(current, { ...init, redirect: "manual" });
         const location = response.headers.get("location");
         if (response.status >= 300 && response.status < 400 && location) {
+            // Not followed by undici, so not read by it either: left alone, the body keeps its
+            // socket until a collection happens to finalise it.
+            await response.body?.cancel().catch(() => undefined);
             current = new URL(location, current).toString();
             continue;
         }

@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-25 — Android 1.0.14 could not reach any server; 1.0.15 fixes it (built and tested, not
+published).** The Termux pin bump to Node 24.22.1 (`3681526d`) changed where a handshake looks for
+roots: it checks OpenSSL's store only, `/data/data/com.termux/files/usr/etc/tls/certs`, which does not
+exist in this app. Every connection from the core failed `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`.
+Windows was unaffected (Electron's Node). On an AVD (Android 16, x86_64), the old 24.18.0 and new
+24.22.1 runtimes were run side by side on a probe: the old one verified and the new one failed.
+`--use-bundled-ca` and an explicit `setDefaultCACertificates(getCACertificates("bundled"))` both fixed
+it. **`getCACertificates("default")` reported 118 even in the failing run**, so it says nothing about
+what the handshake uses.
+
+Fix: `android/main.ts` sets the bundled roots before the first connection. Android 1.0.15
+(versionCode 16); desktop needs no build, because Electron never loads `android/main.ts`. The debug APK
+on the AVD fetched the shell over HTTPS and reached cluster6's sign-in screen with no certificate
+errors, and its `libnode`/`libnote_ssl`/`libnote_crypto` are byte-identical to the failing runtime.
+**The release APK is the user's to build and publish.**
+
+Why nothing caught it: every pin is checked for hash and linkage, but nothing runs the Termux Node
+before an APK ships. The unit suites use the host's Node. Lesson: **a runtime bump needs a run on an
+emulator**, if only of a fetch to a public HTTPS host.
+
 **2026-10-24, later — cluster6 on `v1.0.43`: the RocketChat fix is deployed and has held.** Built
 from `3609d9e6`, the canonical `5 to add, 12 to change, 0 to destroy`, five `*-v1-0-43` Jobs
 Complete, 20 pods 1/1, health `ok`. **No native build**: the diff is `packages/plugins/rocketchat`

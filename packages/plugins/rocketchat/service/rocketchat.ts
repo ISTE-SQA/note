@@ -105,6 +105,8 @@ interface RawMessage {
     _id: string;
     ts: string;
     _updatedAt?: string;
+    /** Only on an entry of `chat.syncMessages`'s `deleted`. */
+    _deletedAt?: string;
     msg?: string;
     /** Present on join/leave/topic messages: `uj`, `ul`, `room_changed_topic`, and friends. */
     t?: string;
@@ -239,6 +241,20 @@ interface RawCustomEmoji {
     extension?: unknown;
     _updatedAt?: unknown;
 }
+
+/**
+ * The most of one `chat.syncMessages` answer that is read (see `fetchSincePaged`). A normal pass's
+ * answer is a few kilobytes; eight megabytes is thousands of messages, and decoded and parsed it is a
+ * small part of the heap.
+ */
+const SYNC_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Rooms being caught up a page at a time, by server address and room, until a page comes back short.
+ * Kept across sources (one is made per pass), so a room found too far behind is not asked for its
+ * whole answer again on every pass in between.
+ */
+const pagingRooms = new Set<string>();
 
 /** A custom emoji is a few kilobytes; one past this is not something to draw at the size of a letter. */
 const CUSTOM_EMOJI_MAX_BYTES = 2 * 1024 * 1024;
@@ -553,6 +569,17 @@ export class RocketChatSource implements ChatSource {
         return response;
     }
 
+    /** {@link call}, with the answer read only up to `max` bytes and not turned into a string past it. */
+    private async callCapped<T>(path: string, max: number): Promise<T | "too-big"> {
+        const response = await this.request(`api/v1/${path}`);
+        if (!response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
+        }
+        const bytes = await readCapped(response, max);
+        return bytes === "too-big" ? bytes : (JSON.parse(new TextDecoder().decode(bytes)) as T);
+    }
+
     private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
         const response = await this.request(`api/v1/${path}`, {
             ...init,
@@ -637,11 +664,88 @@ export class RocketChatSource implements ChatSource {
         if (!since) {
             return this.fetchWindow(room, limit, undefined);
         }
-        const query = new URLSearchParams({ roomId: room.id, lastUpdate: since });
-        const result = await this.call<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
-            `chat.syncMessages?${query}`
-        );
-        return this.toHistory(result.result?.updated ?? [], result.result?.deleted ?? [], since);
+        const paging = `${this.settings.url}|${room.id}`;
+        if (!pagingRooms.has(paging)) {
+            const query = new URLSearchParams({ roomId: room.id, lastUpdate: since });
+            const result = await this.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
+                `chat.syncMessages?${query}`,
+                SYNC_MAX_BYTES
+            );
+            if (result !== "too-big") {
+                return this.toHistory(result.result?.updated ?? [], result.result?.deleted ?? [], since);
+            }
+            pagingRooms.add(paging);
+            this.log?.(
+                `${room.name} is too far behind to be told in one answer; catching up ${limit} changes at a time`
+            );
+        }
+        const history = await this.fetchSincePaged(room, limit, since);
+        if (!history.more) {
+            pagingRooms.delete(paging);
+        }
+        return history;
+    }
+
+    /**
+     * **A room too far behind to be told in one answer** (2026-10-24), a page at a time.
+     *
+     * `chat.syncMessages?lastUpdate=` has no count: it answers every message whose `_updatedAt` moved
+     * since the mark, each with RocketChat's parsed-markdown tree and link previews. A room whose mark
+     * is old, or one somebody in it was renamed in (RocketChat then rewrites every message they ever
+     * sent), is one answer of hundreds of megabytes. On cluster6 that answer killed the service: V8
+     * gave up turning it into a string (`DecodeUTF8`, `Reached heap limit` at 382 MB).
+     *
+     * The cursor form (RocketChat 6.x and later) walks `_updatedAt` upwards, `limit` at a time, with
+     * deletions as a separate walk of `_deletedAt`. The mark comes back as far as **both** walks got, so
+     * nothing between the old mark and the new one is skipped, and `more` says to ask again.
+     *
+     * One trap in it: the next page starts **after** a millisecond (`$gt`), so messages sharing the
+     * last one's `_updatedAt` that did not fit would be passed over, and a rename stamps many messages
+     * with one millisecond. So the mark is put a millisecond before the last one, and that group is asked
+     * for again (writing a message twice changes nothing). Only a page that is *all* one millisecond
+     * cannot be got past that way. Then the rest of that group is skipped, and a warning says so.
+     */
+    private async fetchSincePaged(room: ChatRoom, limit: number, since: string): Promise<ChatHistory> {
+        const from = Date.parse(since);
+        const page = async (type: "UPDATED" | "DELETED"): Promise<RawMessage[]> => {
+            const query = new URLSearchParams({ roomId: room.id, type, next: String(from), count: String(limit) });
+            const answer = await this.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
+                `chat.syncMessages?${query}`,
+                SYNC_MAX_BYTES
+            );
+            if (answer === "too-big") {
+                throw new Error(`a page of ${limit} changes in ${room.name} is over ${SYNC_MAX_BYTES} bytes`);
+            }
+            return (type === "UPDATED" ? answer.result?.updated : answer.result?.deleted) ?? [];
+        };
+        const updated = await page("UPDATED");
+        const deleted = await page("DELETED");
+        const history = this.toHistory(updated, deleted, since);
+        const stamps = (raws: RawMessage[], key: "_updatedAt" | "_deletedAt"): number[] =>
+            raws.map((raw) => Date.parse(String(raw[key] ?? ""))).filter((ms) => Number.isFinite(ms));
+        // Where each walk would have to go on from, if it is not done.
+        let until = Infinity;
+        for (const [raws, key] of [
+            [updated, "_updatedAt"],
+            [deleted, "_deletedAt"]
+        ] as const) {
+            const times = stamps(raws, key);
+            if (raws.length < limit || times.length === 0) {
+                continue;
+            }
+            const first = Math.min(...times);
+            const last = Math.max(...times);
+            if (first === last) {
+                this.log?.(`${raws.length}+ changes in ${room.name} share one millisecond; any past those are skipped`);
+                until = Math.min(until, last);
+            } else {
+                until = Math.min(until, last - 1);
+            }
+        }
+        if (until === Infinity) {
+            return history;
+        }
+        return { ...history, mark: new Date(Math.max(until, from)).toISOString(), more: true };
     }
 
     /**

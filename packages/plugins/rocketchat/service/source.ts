@@ -292,6 +292,11 @@ export interface ChatHistory {
     deletedIds: string[];
     /** The new mark: the newest `updatedAt` seen, or the old one when nothing moved. */
     mark: string;
+    /**
+     * More changes wait past `mark`: the room was too far behind to be told in one answer, and this is
+     * one page of it (`RocketChatSource.fetchSincePaged`). Asking again from `mark` gets the next.
+     */
+    more?: boolean;
 }
 
 /**

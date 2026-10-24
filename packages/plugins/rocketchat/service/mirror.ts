@@ -479,6 +479,9 @@ function readCustomEmojiConfig(value: unknown): Record<string, CustomEmojiEntry>
  * `sameConfig` and not `JSON.stringify`, because the left side has been through Postgres `jsonb` and
  * come back with its keys in a different order — see the note on `sameConfig` itself.
  */
+/** Pages of a room's backlog written per turn of a pass (`syncRoom`). */
+const CATCH_UP_PAGES = 5;
+
 /** A picture's host, for a log line: the rest of its address can be somebody's token. */
 function hostOf(url: string): string {
     try {
@@ -642,6 +645,17 @@ export class ChatMirror {
     }
 
     /** Runs `work` alone among this server's turns, after the `now` turns queued before it. */
+    /** A connection to the chat server, saying what it skips through this mirror's logger. */
+    private connect(settings: ChatAccountSettings): ChatSource {
+        const injected = this.deps.connect?.(settings);
+        if (injected) {
+            return injected;
+        }
+        const source = new RocketChatSource(settings);
+        source.log = (message, error) => this.deps.logger.warn(message, error);
+        return source;
+    }
+
     private serialize<T>(serverId: string, work: () => Promise<T>, lane: Lane = "now"): Promise<T> {
         const queue = this.queues.get(serverId) ?? { busy: false, now: [], later: [], drained: [] };
         this.queues.set(serverId, queue);
@@ -810,7 +824,7 @@ export class ChatMirror {
             // What the event said is written; what was said in the room came with the message frames.
             return undefined;
         }
-        const source = this.deps.connect?.(opened.settings) ?? new RocketChatSource(opened.settings);
+        const source = this.connect(opened.settings);
         try {
             const speakers = new Set<string>();
             await this.syncRoom(
@@ -858,7 +872,7 @@ export class ChatMirror {
         this.arrivals.set(opened.container.id, (this.arrivals.get(opened.container.id) ?? 0) + 1);
         // No request is made through this unless a message brings a file, or the account's own handle
         // is not known yet — the session is shared, so `whoami` is usually free.
-        const source = this.deps.connect?.(opened.settings) ?? new RocketChatSource(opened.settings);
+        const source = this.connect(opened.settings);
         try {
             const speakers = new Set<string>();
             const mark = textAt(opened.container, "lastSync") ?? "";
@@ -920,7 +934,7 @@ export class ChatMirror {
             const server = await this.deps.client.getContainer(serverId);
             const secrets = await this.deps.client.getSecrets(serverId);
             const settings = readSettings(configOf(server), secrets);
-            const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+            const source = this.connect(settings);
             try {
                 // Asked of the session rather than read off the config: a token account has no username
                 // stored anywhere (ADR 0010), and this is what tells it which messages are its own.
@@ -1004,7 +1018,7 @@ export class ChatMirror {
     async markRead(server: Container, roomContainerId: string, channelId: string): Promise<void> {
         const secrets = await this.deps.client.getSecrets(server.id);
         const settings = readSettings(configOf(server), secrets);
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const source = this.connect(settings);
         try {
             await source.markRead(channelId);
         } finally {
@@ -1249,7 +1263,7 @@ export class ChatMirror {
         if (broken.length > 0) {
             const server = await this.deps.client.getContainer(serverId);
             const settings = readSettings(configOf(server), await this.deps.client.getSecrets(serverId));
-            const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+            const source = this.connect(settings);
             try {
                 for (const container of broken.slice(0, QUOTES_PER_TURN)) {
                     const messageId = textAt(container, "messageId");
@@ -1311,7 +1325,7 @@ export class ChatMirror {
         }
         this.unconfigured.clear(serverId);
 
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const source = this.connect(settings);
         try {
             const rooms = await source.listRooms();
             const sections = new Map<RoomGroup, Container>();
@@ -1562,17 +1576,28 @@ export class ChatMirror {
         if (!mark) {
             return;
         }
-        const history = await source.fetchSince(room, recent, mark);
-        if (!(await this.writeRoom(source, room, container, history, mark, speakers, server))) {
-            return;
+        // A room too far behind for one answer comes a page at a time (`ChatHistory.more`), each written
+        // and marked before the next is asked for. A few per turn, so that one room's backlog does not
+        // hold every other room's news; the rest is the next pass's.
+        let at = mark;
+        let held = container;
+        for (let page = 0; page < CATCH_UP_PAGES; page += 1) {
+            const history = await source.fetchSince(room, recent, at);
+            if (!(await this.writeRoom(source, room, held, history, at, speakers, server))) {
+                return;
+            }
+            if (history.mark && history.mark !== at) {
+                held = await this.deps.client.updateContainer(held.id, {
+                    config: { ...configOf(held), lastSync: history.mark }
+                });
+                at = history.mark;
+            }
+            if (!history.more) {
+                // Only a room that has caught up counts as read: one still behind is read next pass.
+                this.lastRead.set(container.id, { lastAt: room.lastAt, at: Date.now() });
+                return;
+            }
         }
-
-        if (history.mark && history.mark !== mark) {
-            await this.deps.client.updateContainer(container.id, {
-                config: { ...configOf(container), lastSync: history.mark }
-            });
-        }
-        this.lastRead.set(container.id, { lastAt: room.lastAt, at: Date.now() });
     }
 
     /**
@@ -1859,7 +1884,7 @@ export class ChatMirror {
             throw new Error("That room has no upstream id");
         }
 
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const source = this.connect(settings);
         const speakers = new Set<string>();
         // Taken before the pages are, for the same reason as the mark below: what the socket writes
         // into the room while they are fetched is not in them.
@@ -2084,7 +2109,7 @@ export class ChatMirror {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const source = this.connect(settings);
         try {
             const { room, sections } = await this.findRoom(serverId, roomId);
             let container = room;

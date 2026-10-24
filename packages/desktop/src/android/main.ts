@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { url as routeUrl } from "@note/protocol";
 import { Agent, setGlobalDispatcher } from "undici";
 import {
@@ -139,6 +140,13 @@ async function main(): Promise<void> {
     }
     process.on("uncaughtException", (error) => log.error({ err: error }, "uncaught"));
     process.on("unhandledRejection", (error) => log.error({ err: error }, "unhandled rejection"));
+    // **Node's own roots, said explicitly** (2026-10-24). Termux's Node 24.22.1 checks a handshake
+    // against OpenSSL's store only — `$PREFIX/etc/tls/certs`, a Termux path that does not exist in
+    // this app — so APK 1.0.14 refused every server with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, while
+    // 24.18.0 used the bundled list. `getCACertificates("default")` still answered 118 in the failing
+    // run, so it is no evidence either way; only setting the list makes the handshake use it. Before
+    // the first connection: a context already made keeps the list it was made with.
+    setDefaultCACertificates(getCACertificates("bundled"));
     setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
 
     // --- the questions the core puts to the person, answered by the app -------------------------

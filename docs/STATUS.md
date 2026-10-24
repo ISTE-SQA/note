@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-24, later — cluster6 on `v1.0.43`: the RocketChat fix is deployed and has held.** Built
+from `3609d9e6`, the canonical `5 to add, 12 to change, 0 to destroy`, five `*-v1-0-43` Jobs
+Complete, 20 pods 1/1, health `ok`. **No native build**: the diff is `packages/plugins/rocketchat`
+and `plugin-sdk-server` only, nothing under `packages/desktop` or `packages/android`, so the shell
+hash stays `85fe78fd502e90a4` at contract 3 and no installer or APK was cut.
+
+**Watched for fifteen minutes, because the crash it fixes came at seven.** A sample a minute: zero
+restarts throughout, RSS 137Mi in the first two minutes and then flat between 92 and 100Mi for the
+remaining thirteen. Zero error-level lines in server, render and plugin-origin over the same window,
+and nothing at `warn` in the service itself.
+
+**What the run does _not_ prove**, and it is the half worth naming: `service/heap-watch.ts` logged
+nothing, which means the heap never reached even its 50 % threshold — and no room exceeded the 8 MB
+cap, so the new cursor paging never ran here. That is the expected shape rather than a gap in the
+fix: the enormous `chat.syncMessages?lastUpdate=` answer came from a room whose mark was far behind,
+and that mark is now current. The paging path's evidence is the commit's own check against
+RocketChat 8.8, not this deploy. It will be exercised the next time a mark falls far behind.
+
 **2026-10-24 — cluster6 on `v1.0.42`, desktop 1.0.33 and Android 1.0.14 published.** The tag was
 already on the registry when this session started — it is built from `310dc585`, which is this
 checkout's HEAD, read from the image's `org.opencontainers.image.revision` label rather than from a

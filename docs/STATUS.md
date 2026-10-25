@@ -2,6 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-25 — cluster6 on `v1.0.44`, and Android 1.0.15 is published, so the broken APK is
+replaced.** The tag is built from `039cda4e`, this checkout's HEAD. Canonical
+`5 to add, 12 to change, 0 to destroy`, five `*-v1-0-44` Jobs Complete, 20 pods 1/1 at 0 restarts,
+health `ok`, shell `dbef8e0489db27e4` at contract 3 against the 5 the apps provide.
+
+**Android only, and that was decidable from the diff.** The one main-process change since 1.0.14 is
+`packages/desktop/src/android/main.ts` — the Android host, which Electron never loads — so desktop
+stays 1.0.33 and no installer was built. `preload.cjs` and `native-contract.ts` are untouched, so
+`nativeContract` stays 5. `039cda4e` on top is client-only and reaches every app on its next launch.
+
+**Published and verified**: `note-1.0.15-release.apk`, 96,360,373 bytes,
+`DBEbVEfWu2T1aYIJ+uNaFMXHc9FiHQjf/rtSBXu5xhIx/zQIz7bS0kWfvFsn/ygp5ByxcRadKQSQ99gwhP2yTQ==`, matched
+on disk, in `latest-android.yml`, and as a full download back through the public address
+(byte-identical, not merely equal in hash). Signing certificate `3fd7b2b1…`, unchanged, checked
+before the upload. win-x64 still reads 1.0.33 with its original `releaseDate`, so publishing one
+platform left the other alone. Token revoked; zero live tokens.
+
+**The artefact was checked for the fix, not just built from a tree that had it.** `assets/payload.zip`
+inside the APK carries `app/dist/android/main.js` with `setDefaultCACertificates(getCACertificates("bundled"))`
+ahead of `setGlobalDispatcher` and of any connection, and both ABIs' eleven `lib*.so` are present.
+This is cheap and it is the check that was missing when 1.0.14 shipped: a pin verified by hash and
+linkage is not a runtime that works, and **nothing in the repository runs the Termux Node before an
+APK goes out** — the lesson `4437f467` already records. Worth being honest about the shape of that
+failure: the pin bump in `3681526d` was forced (the old `nodejs-lts` 404'd), the hashes and the
+re-resolution were checked, a second rotated pin was caught by checking all of them — and the APK was
+still completely broken, because none of those checks touch behaviour.
+
+**Whoever is on 1.0.14 has to install this by hand.** The core cannot complete a handshake, so that
+app cannot fetch the release listing it would learn about 1.0.15 from. Reasoned from the failure, not
+tested on a device.
+
 **2026-10-25 — Android 1.0.14 could not reach any server; 1.0.15 fixes it (built and tested, not
 published).** The Termux pin bump to Node 24.22.1 (`3681526d`) changed where a handshake looks for
 roots: it checks OpenSSL's store only, `/data/data/com.termux/files/usr/etc/tls/certs`, which does not

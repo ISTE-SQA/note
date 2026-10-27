@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { shortTimeAgo } from "./messages.js";
-import { useTimeAgo } from "@vueuse/core";
+import { useIntervalFn, useTimeAgo } from "@vueuse/core";
 import { computed, toRef } from "vue";
 
 /**
@@ -48,7 +48,7 @@ const parsed = computed(() => {
 
 const ago = useTimeAgo(
     toRef(() => parsed.value ?? new Date()),
-    { updateInterval: 60_000, messages: shortTimeAgo }
+    { scheduler: (tick) => useIntervalFn(tick, 60_000), messages: shortTimeAgo }
 );
 
 const label = computed(() => (parsed.value ? ago.value : ""));

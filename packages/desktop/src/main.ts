@@ -88,8 +88,10 @@ try {
     log.warn({ err: error }, "could not read the system's certificate store; only the bundled CAs are trusted");
 }
 // And a chain BoringSSL cannot finish checking — an IP-constrained instance CA — is finished there
-// (tls/verify.ts).
-setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
+// (tls/verify.ts). HTTP/1.1 as before undici 8, which offers h2 by default: what the instance's
+// ingress does with an h2 connection from this process has not been tried, and the shell's own
+// requests through the local origin are HTTP/1.1 either way.
+setGlobalDispatcher(new Agent({ allowH2: false, connect: verifiedConnector() }));
 
 /**
  * Every application window, in the order they were opened.

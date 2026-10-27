@@ -147,7 +147,8 @@ async function main(): Promise<void> {
     // run, so it is no evidence either way; only setting the list makes the handshake use it. Before
     // the first connection: a context already made keeps the list it was made with.
     setDefaultCACertificates(getCACertificates("bundled"));
-    setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
+    // HTTP/1.1, as on the desktop (`src/main.ts` says why).
+    setGlobalDispatcher(new Agent({ allowH2: false, connect: verifiedConnector() }));
 
     // --- the questions the core puts to the person, answered by the app -------------------------
     const asked = new Map<string, (value: unknown) => void>();

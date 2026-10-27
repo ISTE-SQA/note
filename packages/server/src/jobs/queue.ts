@@ -146,8 +146,8 @@ export class BullJobs implements Jobs {
 
     static async connect(config: Config, log: Logger): Promise<Jobs> {
         // Reachability is probed with our own client and the queues then get connection *options*
-        // rather than that client: BullMQ bundles its own copy of ioredis, and handing a foreign
-        // instance across that boundary is a type error at best and two protocol dialects at worst.
+        // rather than that client: the probe has to give up after one try, and a worker blocking on
+        // Redis must never give up at all (`maxRetriesPerRequest: null` below).
         const probe = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
         // ioredis emits `error` as well as rejecting `connect()`, and an unhandled `error` on an
         // EventEmitter is a process-level crash in Node. Falling back to in-process jobs is a

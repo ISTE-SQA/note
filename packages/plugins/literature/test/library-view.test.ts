@@ -71,6 +71,8 @@ beforeAll(() => {
         toJSON: () => ({})
     } as DOMRect);
     HTMLElement.prototype.scrollIntoView = vi.fn();
+    // Opening the import box scrolls the shelf back to it, and jsdom has no `scrollTo` on an element.
+    HTMLElement.prototype.scrollTo = vi.fn();
 });
 
 afterEach(() => {

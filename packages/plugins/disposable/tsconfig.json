@@ -3,7 +3,8 @@
     "include": ["src/**/*", "manifest.ts", "vite.config.ts"],
     "compilerOptions": {
         "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
-        "types": ["node"],
+        // `vite/client` declares the stylesheets imported for their side effect, which TypeScript 6 checks.
+        "types": ["node", "vite/client"],
         // `vite.config.ts` imports the shared build plugin, which is plain ESM with JSDoc types.
         "allowJs": true
     }

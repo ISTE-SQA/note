@@ -437,7 +437,7 @@ export class Connection {
      * version vector on reconnect anyway, so anything held here would be re-sent a second time.
      * Dropping it is the cheaper half of the same outcome.
      */
-    sendBinary(frame: Uint8Array): void {
+    sendBinary(frame: Uint8Array<ArrayBuffer>): void {
         if (this.ready && this.socket?.readyState === WebSocket.OPEN) {
             this.socket.send(frame);
         }

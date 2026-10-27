@@ -125,7 +125,7 @@ export interface BinaryFrame {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeBinaryFrame(header: BinaryHeaderInput, payload: Uint8Array): Uint8Array {
+export function encodeBinaryFrame(header: BinaryHeaderInput, payload: Uint8Array): Uint8Array<ArrayBuffer> {
     const headerBytes = encoder.encode(JSON.stringify(header));
     if (headerBytes.length > 0xffff) {
         // Only reachable if a container id stops being a UUID; worth failing loudly rather than

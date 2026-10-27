@@ -94,7 +94,7 @@ export interface DocumentTransport {
     on(listener: (message: ServerMessage) => void): () => void;
     onBinary(listener: (frame: BinaryFrame) => void): () => void;
     send(message: ClientMessage): void;
-    sendBinary(frame: Uint8Array): void;
+    sendBinary(frame: Uint8Array<ArrayBuffer>): void;
 }
 
 interface Entry {

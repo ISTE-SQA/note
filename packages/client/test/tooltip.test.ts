@@ -47,7 +47,8 @@ function press(key: string): void {
  */
 function focus(target: HTMLElement): void {
     const matches = target.matches.bind(target);
-    target.matches = (selector: string): boolean => (selector === ":focus-visible" ? true : matches(selector));
+    target.matches = ((selector: string): boolean =>
+        selector === ":focus-visible" ? true : matches(selector)) as typeof target.matches;
     target.focus();
     target.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
 }

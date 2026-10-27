@@ -50,11 +50,11 @@ const table = { id: "01991a1e-0000-7000-8000-00000000000a", title: "Numbers", ty
 const containers = {
     get: async (id: string) =>
         (
-            ({
+            {
                 "01991a1e-0000-7000-8000-00000000000c": { type: "document.section", config: { path: [0] } },
                 "01991a1e-0000-7000-8000-00000000000d": { type: "document.section", config: { path: [0, 0] } },
                 "01991a1e-0000-7000-8000-00000000000e": { type: "document.code", config: { index: 0 } }
-            }) as Record<string, { type: string; config: unknown }>
+            } as Record<string, { type: string; config: unknown }>
         )[id]
 };
 

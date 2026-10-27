@@ -451,6 +451,8 @@ export class SearchService {
                 rootId: containers.rootId,
                 createdAt: containers.createdAt,
                 updatedAt: containers.updatedAt,
+                // The same instant at the column's own precision; see `updatedAt` in the row below.
+                updatedAtExact: sql<string>`${containers.updatedAt}::text`,
                 sourceCreatedAt: containers.sourceCreatedAt,
                 sourceUpdatedAt: containers.sourceUpdatedAt,
                 deletedAt: containers.deletedAt
@@ -509,7 +511,13 @@ export class SearchService {
             body,
             // The container's own timestamp, not `now()`: it is what makes a row detectably stale
             // after a rename (see {@link sweep}), and that is now the whole of its job.
-            updatedAt: row.updatedAt,
+            //
+            // **Copied in SQL, not through a `Date`** (2026-10-27). The column holds microseconds and
+            // a `Date` holds milliseconds, so a container whose `updated_at` came from `now()` — every
+            // insert that takes the default, every trash and restore — was written back up to 999µs
+            // early and `sd.updated_at < c.updated_at` stayed true for ever. The sweep reindexed the
+            // twenty newest of them on every index job, and never reached anything stale behind them.
+            updatedAt: sql`${row.updatedAtExact}::timestamptz`,
             // What every date filter and the wordless ranking compare against: the source's dates
             // where this container is mirrored from one, ours otherwise (ADR 0184). Resolved here so
             // that the two databases that answer a search — Postgres and the copy's PGlite — compare

@@ -363,6 +363,27 @@ describe("indexing", () => {
         const after = await search(owner.token, `q=${nonce}+marmoset`);
         expect(idsOf(after.hits)).not.toContain(containerId);
     });
+
+    /**
+     * The sweep calls a row stale while `sd.updated_at < c.updated_at`, so the row has to carry the
+     * container's instant exactly. Through a `Date` it lost the microseconds a `now()` leaves, and
+     * every such container was stale again the moment it was indexed — for ever.
+     */
+    it("stamps the row with the container's updated_at to the microsecond", async () => {
+        const containerId = await newContainer("document", "Precise");
+        await writeDocument(containerId, 403, `${nonce} quokka`);
+        await db.execute(
+            sql`update container set updated_at = '2026-10-27 12:00:00.123456+00' where id = ${containerId}::uuid`
+        );
+        await app.server.searchService.index(containerId);
+
+        const [row] = await db.execute<{ stale: boolean }>(sql`
+            select sd.updated_at < c.updated_at as stale
+            from search_document sd join container c on c.id = sd.container_id
+            where c.id = ${containerId}::uuid
+        `);
+        expect(row?.stale).toBe(false);
+    });
 });
 
 describe("querying", () => {

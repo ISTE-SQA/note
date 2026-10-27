@@ -34,8 +34,22 @@ touched.
 same morning, `49633970`) refuses op ids it has seen, where 1.16 dropped them silently — and two
 `projection.integration` tests edited one page from two `LoroDoc`s under one peer id, so one failed
 and the other had passed without its second edit ever landing (`c04794e8`). No source sets a peer id.
-`memory.integration.test.ts` fails three cases since 2026-10-02 (`45f9d1a3`, chat titles): it reads
-the system message of the provider's _last_ call, which is now the titling request. Not fixed.
+`memory.integration.test.ts` failed three cases since 2026-10-02 (`45f9d1a3`, chat titles): it read
+the system message of the provider's _last_ call, which is now the titling request. Its provider now
+ignores that request, as `turns.integration`'s already did (`4d985d81`).
+
+**The search sweep never got past twenty containers** (`aba387b5`), found because the two compaction
+cases above still timed out — at 42 s and 109 s — once they asserted the right thing. `index()` wrote
+`search_document.updated_at` from a `Date`, so a container whose `updated_at` came from `now()` (every
+insert taking the default, every trash and restore) got a row up to 999 µs older than itself and was
+stale for ever. Every index job reindexed the twenty newest of those again, plugin calls included, and
+nothing stale behind them was ever reached: on the dev database 2,796 of 3,624 containers were stale,
+1,686 of them bumped by one bulk update on 2026-09-25 and never reindexed. The row now copies the
+instant in SQL. The dev backlog was drained once by hand (`index()` on each, 2.5 minutes with the
+stack up) and stays at zero; a deployed instance drains its own at twenty per index job. With the
+backlog gone the compaction cases take 5 s. **One thing it leaves:** a row `index()` cannot derive (a
+plugin that is disabled or whose service is down) still keeps its old stamp on purpose, so it is
+retried at the head of every sweep — twenty of those starve the sweep the same way, until they index.
 
 **Verified:** `npm run typecheck`, `lint:check`, `format:check`, `deps:audit`, `npm run build`; unit
 suites outside desktop (3995 passed; the failures are the above and the known-flaky heading test);

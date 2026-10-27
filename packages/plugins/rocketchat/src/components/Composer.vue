@@ -18,6 +18,7 @@ import {
     sendOnEnter,
     tableCommand,
     tableImport,
+    type AppendEmbedOptions,
     type Mentionable
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
@@ -429,7 +430,7 @@ async function correctFromRest(): Promise<void> {
  * The draft is made here if there is none, which is the same thing clicking the box does: a drop is
  * somebody starting a message.
  */
-async function accept(containerId: string, mode: "embed" | "link"): Promise<void> {
+async function accept(containerId: string, mode: "embed" | "link", options?: AppendEmbedOptions): Promise<void> {
     if (props.ctx.permission.value === "view") {
         return;
     }
@@ -440,7 +441,7 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
     if (!opened || !draft.value) {
         return;
     }
-    await appendEmbed(props.ctx, opened, draft.value.id, containerId, mode);
+    await appendEmbed(props.ctx, opened, draft.value.id, containerId, mode, options);
     revision.value += 1;
     // **Rebuilt from the document**, for the reason `editorKey` exists: a splice made by this peer is
     // one the editor's binding takes for its own and does not apply back, so the embed landed in the

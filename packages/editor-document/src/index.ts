@@ -45,6 +45,7 @@ export {
     containerFromDrag,
     isContainerDrag,
     tableCommand,
+    type AppendEmbedOptions,
     type ContainerCommandOptions,
     type ContainerDropOptions
 } from "./editor/containers.js";

@@ -1343,6 +1343,20 @@ export function isContainerDrag(event: DragEvent): boolean {
     return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
 }
 
+export interface AppendEmbedOptions {
+    /**
+     * The caller knows this embed cannot close a ring, so the platform is not asked.
+     *
+     * The question is a round trip, and the gesture waits on it before anything appears. For a chat
+     * message quoted into the draft below it that wait bought nothing — a ring would need the quoted
+     * message to reach a draft nobody has embedded anywhere — and through the apps' local copy it was
+     * up to ten seconds on a slow network, after which the copy's 503 read as a refusal and the quote
+     * arrived as a reference "because it would put the page inside itself". The mount-time guard in
+     * the shell still stands behind this.
+     */
+    cannotCloseRing?: boolean;
+}
+
 /**
  * Puts an embed at the end of a document nobody has an editor open on.
  *
@@ -1355,9 +1369,10 @@ export async function appendEmbed(
     handle: DocumentHandle,
     into: string,
     containerId: string,
-    requested: EmbedMode
+    requested: EmbedMode,
+    options: AppendEmbedOptions = {}
 ): Promise<void> {
-    const mode = await resolveMode(ctx, into, containerId, requested);
+    const mode = options.cannotCloseRing ? requested : await resolveMode(ctx, into, containerId, requested);
     const content = handle.doc.getText(CONTENT);
     const current = content.toString();
     // An embed is a block and needs a line of its own; a reference is a word and can follow a

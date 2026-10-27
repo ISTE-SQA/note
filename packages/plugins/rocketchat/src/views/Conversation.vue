@@ -59,7 +59,14 @@ import {
 import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
-import { containerFromDrag, isContainerDrag, openMenu, type Mentionable, type MenuItem } from "@note/editor-document";
+import {
+    containerFromDrag,
+    isContainerDrag,
+    openMenu,
+    type AppendEmbedOptions,
+    type Mentionable,
+    type MenuItem
+} from "@note/editor-document";
 import { everyChild, maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -1132,7 +1139,9 @@ const uploads = computed(() => readUploadPolicy(server.value));
  */
 async function quote(container: Container, where: "room" | "thread"): Promise<void> {
     const box = where === "thread" ? threadComposer.value : composer.value;
-    await box?.accept(container.id, "embed");
+    // Not asked whether it closes a ring: a message cannot reach the unsent draft it is quoted into,
+    // and asking made the quote wait on the network (`AppendEmbedOptions.cannotCloseRing`).
+    await box?.accept(container.id, "embed", { cannotCloseRing: true });
 }
 
 /** The message a jump has just landed on, lit for a moment so the eye can find it. */
@@ -2832,7 +2841,7 @@ async function copyText(container: Container): Promise<void> {
  * is exactly what the pointer says.
  */
 interface ComposerBox {
-    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    accept(containerId: string, mode: "embed" | "link", options?: AppendEmbedOptions): Promise<void>;
     startCorrection(containerId: string): Promise<void>;
     focus(): Promise<void>;
     take(draftId: string): Promise<void>;

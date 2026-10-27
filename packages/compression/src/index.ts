@@ -49,7 +49,7 @@ import {
  * server — one event loop carrying every request and socket — uses {@link encodeAsync}, which runs the
  * same compression on libuv's threadpool. The streaming forms below are off-thread already.
  *
- * Both runtimes have it: the server is Node ≥ 24 (`engines`), and Electron 44 embeds Node 24.20.
+ * Both runtimes have it: the server is Node ≥ 24 (`engines`), and Electron 45 embeds Node 24.22.
  */
 
 /** How the bytes of a stored object are encoded. `identity` is the file itself, unchanged. */

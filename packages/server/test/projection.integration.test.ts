@@ -463,9 +463,12 @@ describe("collecting the parts of a page", () => {
         const page = await newContainer("document", "Holder");
         const quoting = await newContainer("document", "Quoting");
         const picture = await newFile(page, "image/png");
-        await edit(page, documentPeer(4103), `!embed[${picture}]{mode=embed}\n`);
+        // One editor per page, and the same one both times: a second `LoroDoc` under the same peer
+        // id restarts its counter, and Loro drops (1.16) or refuses (1.17) ops it has already seen.
+        const peer = documentPeer(4103);
+        await edit(page, peer, `!embed[${picture}]{mode=embed}\n`);
         await edit(quoting, documentPeer(4104), `Look:\n\n!embed[${picture}]{mode=embed}\n`);
-        await edit(page, documentPeer(4103), "gone from here\n");
+        await edit(page, peer, "gone from here\n");
 
         expect(await stateOf(picture)).toEqual({ deleted: false, subject: null });
     });
@@ -1036,10 +1039,11 @@ describe("a page's structure is in the tree document too", () => {
         // bus every few seconds. A page with no headings, no fenced blocks and nothing of its own
         // has nothing to say, and most pages are that.
         const doc = await newContainer("document", "Doc");
-        await edit(doc, documentPeer(533), "# Title\n\njust words\n");
+        const peer = documentPeer(533);
+        await edit(doc, peer, "# Title\n\njust words\n");
         const before = await app.server.crdtService.logPosition(rootId, "tree");
 
-        await edit(doc, documentPeer(533), "# Title\n\njust more words\n");
+        await edit(doc, peer, "# Title\n\njust more words\n");
 
         expect(await app.server.crdtService.logPosition(rootId, "tree")).toBe(before);
     });

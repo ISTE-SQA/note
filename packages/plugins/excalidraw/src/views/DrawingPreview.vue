@@ -6,6 +6,7 @@ import { loadFiles } from "../lib/files.js";
 import { EXPORT_PADDING, readBackground, readElements, sceneBounds, TRANSPARENT } from "../lib/scene.js";
 import type { ContainerContext } from "@note/plugin-api";
 import { embedInlineSize } from "@note/ui/lib/embed-scale";
+import type { ExportSceneData } from "@excalidraw/excalidraw";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
@@ -74,7 +75,7 @@ async function draw(): Promise<void> {
         shape.value = sceneBounds(elements);
 
         const files = await loadFiles(ctx, handle.doc);
-        const { exportToSvg, Fonts } = await import("@excalidraw/excalidraw");
+        const { exportScene, Fonts } = await import("@excalidraw/excalidraw");
         /*
          * **The page's fonts, not copies inlined into the picture.** By default the export embeds every
          * font the drawing uses, cut down to the glyphs it needs — and the cutting is Emscripten code
@@ -90,22 +91,21 @@ async function draw(): Promise<void> {
         // "transparent" is what a drawing that never chose a colour stores, and painting it would put
         // a white rectangle in the middle of a dark page.
         const painted = background !== undefined && background !== TRANSPARENT;
-        const svg = await exportToSvg({
-            elements: elements as unknown as OrderedExcalidrawElement[],
-            appState: {
-                exportBackground: painted,
-                ...(painted ? { viewBackgroundColor: background } : {}),
+        const svg = await exportScene({
+            type: "svg",
+            data: { elements: elements as unknown as ExportSceneData["elements"], files },
+            config: {
+                canvasBackgroundColor: painted ? background : false,
                 // The same inversion the editor uses for a dark theme, so a drawing made in the light
                 // one does not glare out of a dark page.
-                exportWithDarkMode: ctx.platform.theme.value === "dark",
-                exportEmbedScene: false
-            },
-            files,
-            exportPadding: EXPORT_PADDING,
-            skipInliningFonts: true
+                theme: ctx.platform.theme.value === "dark" ? "dark" : "light",
+                embedScene: false,
+                padding: EXPORT_PADDING,
+                skipInliningFonts: true
+            }
         });
 
-        // Sized by the box it is in rather than by the scene: `exportToSvg` stamps the drawing's own
+        // Sized by the box it is in rather than by the scene: `exportScene` stamps the drawing's own
         // pixel size on the root, which in a narrow column is a picture with its right-hand side cut
         // off. The `viewBox` it also stamps is what makes it scale instead.
         const natural = { width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };

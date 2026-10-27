@@ -123,11 +123,15 @@ function fingers(event: TouchEvent): Fingers | undefined {
 /**
  * Where the next `setScale` zooms about, in the scroller's own coordinates.
  *
- * The library's Ctrl+wheel handler leaves the pointer here for `setScale` to read, and there is no
- * public way to pass one: `setScale` alone zooms about the top of the view. `@silurus/ooxml` is pinned
- * exactly, and `test/office-pinch.test.ts` fails the version that stops reading it — without it the
- * pinch still zooms, only no longer under the fingers.
+ * The library's Ctrl+wheel handler leaves the pointer on the viewer's zoom controller for `setScale` to
+ * read, and there is no public way to pass one: `setScale` alone zooms about the top of the view.
+ * `@silurus/ooxml` is pinned exactly, and `test/office-pinch.test.ts` fails the version that stops
+ * reading it — without it the pinch still zooms, only no longer under the fingers. (Up to 0.88 the
+ * field was the viewer's own `_pendingZoomAnchor`; 0.89 moved zooming into the shared controller.)
  */
 function zoomAbout(viewer: Zoomable, point: { x: number; y: number }): void {
-    (viewer as unknown as { _pendingZoomAnchor: { x: number; y: number } | null })._pendingZoomAnchor = point;
+    const zoom = (viewer as unknown as { _zoom?: { pendingAnchor: { x: number; y: number } | null } })._zoom;
+    if (zoom) {
+        zoom.pendingAnchor = point;
+    }
 }

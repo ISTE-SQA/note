@@ -62,7 +62,7 @@ export interface StoredFile {
     mimeType: string;
 }
 
-/** What `DrawingPreview` asks `exportToSvg` for, and what {@link sceneBounds} therefore adds. */
+/** What `DrawingPreview` asks `exportScene` for, and what {@link sceneBounds} therefore adds. */
 export const EXPORT_PADDING = 8;
 
 const ELEMENTS = "elements";
@@ -123,7 +123,7 @@ export function sceneBounds(elements: StoredElement[]): { width: number; height:
     if (!Number.isFinite(left) || right <= left || bottom <= top) {
         return undefined;
     }
-    // The same padding `exportToSvg` is asked for, on all four sides, so this is the box the picture
+    // The same padding `exportScene` is asked for, on all four sides, so this is the box the picture
     // will actually have rather than the box the drawing occupies inside it.
     const padding = 2 * EXPORT_PADDING;
     return { width: right - left + padding, height: bottom - top + padding };

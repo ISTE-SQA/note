@@ -13,7 +13,7 @@
         "loro-crdt": "^1.14.1"
     },
     "devDependencies": {
-        "@excalidraw/excalidraw": "0.18.0-c0ad61c",
+        "@excalidraw/excalidraw": "0.18.0-17d8904",
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",

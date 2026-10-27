@@ -13,6 +13,7 @@
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",
+        "@silurus/ooxml": "0.89.4",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/tsconfig": "^0.9.1",

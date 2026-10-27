@@ -2,6 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-27 — dependencies to the newest the two-day cooldown allows, majors and exact pins
+included.** Not tagged, not released; nothing pushed.
+
+| What                             | From → to                        | What it took                                                              |
+| -------------------------------- | -------------------------------- | ------------------------------------------------------------------------- |
+| oxlint, oxfmt (exact)            | 1.85.0 → 1.89.0, 0.70.0 → 0.74.0 | one test file reformatted                                                 |
+| `@excalidraw/excalidraw` (exact) | 0.18.0-c0ad61c → 0.18.0-17d8904  | `exportToSvg` is now `exportScene({ type: "svg" })`                       |
+| `@silurus/ooxml` (exact)         | 0.88.0 → 0.89.4                  | the pinch's private anchor moved to `viewer._zoom.pendingAnchor`          |
+| electron (exact)                 | 44.9.3 → 45.0.0                  | nothing; Chromium 156, still Node 24.22.0                                 |
+| react, react-dom (excalidraw)    | 18 → 19.3                        | nothing; one React in the bundle                                          |
+| `@vueuse/core`                   | 14 → 15                          | `useTimeAgo`'s `updateInterval` → `scheduler`; reka-ui overridden onto 15 |
+| bullmq                           | 5 → 6.4                          | render-service names `ioredis` itself                                     |
+| undici (desktop/Android)         | 7 → 8.12                         | agents keep HTTP/1.1 (`allowH2: false`)                                   |
+| typescript                       | 5.9 → 6.0.3                      | `vite/client` types in 13 plugins; two `Uint8Array<ArrayBuffer>`          |
+
+**Half of this reaches nobody until a release.** Electron 45, undici 8 and `allowH2` are main-process
+changes: the desktop app needs an installer and Android an APK. The shell, plugins and services go out
+with the next tag. **The Windows installer has not been built on Electron 45**: `npm run desktop:build`
+filled the 48 GB disk (13 GB of it Docker build cache) and was stopped. Build it, with room, before a
+desktop release; nothing else here runs Electron.
+
+**Held back, on purpose:** TypeScript 7 (the Go compiler has no JavaScript API, so vue-tsc cannot run on
+it); `inversify` 8, `vscode-languageserver` 11 and `-protocol` 3.18 (the hylimo plugin must share
+the instances `@hylimo/*` and sprotty were built against: inversify ^6, LSP 9.0.1); `@types/node` 26
+(the runtimes are Node 24, and 25 is already ahead of them); hylimo 3.0.0-alpha.2 is the newest
+alpha. Infra images (`postgres:17`, CNPG 17.6, nginx 1.29, the test RC/Mongo/MediaWiki) were not
+touched.
+
+**What the run turned up that was not about versions.** loro-crdt 1.17 (from the in-range update the
+same morning, `49633970`) refuses op ids it has seen, where 1.16 dropped them silently — and two
+`projection.integration` tests edited one page from two `LoroDoc`s under one peer id, so one failed
+and the other had passed without its second edit ever landing (`c04794e8`). No source sets a peer id.
+`memory.integration.test.ts` fails three cases since 2026-10-02 (`45f9d1a3`, chat titles): it reads
+the system message of the provider's _last_ call, which is now the titling request. Not fixed.
+
+**Verified:** `npm run typecheck`, `lint:check`, `format:check`, `deps:audit`, `npm run build`; unit
+suites outside desktop (3995 passed; the failures are the above and the known-flaky heading test);
+fourteen desktop files one at a time; bullmq against the dev Redis under a throwaway prefix; undici 8's
+dispatcher reaching Node 24's own fetch, refusals included; the drawing preview (light and dark), the
+drawing editor and a .pptx in Chromium on the dev stack. **Not run:** `desktop:build`, `test:e2e`, `test:desktop`,
+`test:offline`.
+
 **2026-10-25 — cluster6 on `v1.0.44`, and Android 1.0.15 is published, so the broken APK is
 replaced.** The tag is built from `039cda4e`, this checkout's HEAD. Canonical
 `5 to add, 12 to change, 0 to destroy`, five `*-v1-0-44` Jobs Complete, 20 pods 1/1 at 0 restarts,

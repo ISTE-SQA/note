@@ -66,6 +66,11 @@ class ScriptedProvider implements LlmProvider {
     }
 
     async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        // A conversation is named after its first answer (`nameChat`), off the turn's path: answered
+        // with nothing, and not kept, so `seen.at(-1)` is still the turn's own request.
+        if (request.responseFormat?.name === "chat_title") {
+            return;
+        }
         this.seen.push(request);
         const summarising = request.messages[0]?.content.startsWith("Summarise this conversation");
         yield { type: "text", delta: summarising ? "They were talking about the roof." : this.answer };

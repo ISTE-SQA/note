@@ -2,6 +2,82 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-10-28 — cluster6 on `v1.0.46`, and the mail service does not start on it.** The tag is built
+from `a1768759`, this checkout's HEAD. The deploy itself was the canonical
+`5 to add, 12 to change, 0 to destroy`, five `*-v1-0-46` Jobs Complete, health `ok`, shell
+`a0e0d4c89a07d375` at contract 3. Nineteen pods 1/1 at 0 restarts and the twentieth, `note-svc-mail`,
+in `CrashLoopBackOff` from the first second.
+
+**The interpreter was at fault, and nothing in the stack trace names it.** The pod dies with
+`SyntaxError: Unexpected number` at `node_modules/tlds/index.json:5`, pointing at a file that is a
+valid JSON array of 1438 strings, reached through `mailparser/dist/esm/tlds.cjs`. The chain: the
+dependency round in `49633970` moved mailparser 3.9.28 → 3.12.4, which is where it gained an ESM
+build; `tlds` has `"main": "index.json"`; and **tsx 4.20.0** builds a named-exports facade for that
+JSON across the ESM bridge which comes out as `0 && (module.exports = {0,1,...,1437})` — numeric
+shorthand keys, not JavaScript. Plain `node` loads the same tree fine, which is why the error reads
+as a broken dependency rather than a broken runtime.
+
+Bisected inside the published image rather than guessed at: `node -e 'import("mailparser")'` in
+`plugin-mail:v1.0.46` prints `ok`; `tsx /app/probe.ts` with the same import dies; `tsx@4.23.15` and
+the real `CMD` get all the way to "MAIL_SERVICE_TOKEN is not set", which is the correct answer
+outside the cluster. A clean `npm i mailparser@3.12.4` + `import()` also passes, so neither the
+package nor Node 24.22.1 is the variable.
+
+**The fix is one line, and the gap it exposes is structural.** `infra/docker/Dockerfile` installs
+tsx globally — it is a devDependency, so `npm ci --omit=dev` drops it and the service image has to
+supply its own interpreter — and that pin answers to nothing. The lockfile has resolved **4.23.15**
+for a long time, so development, the dev stack and `test:e2e` have all been on it; the Dockerfile
+sat at 4.20.0, two minors below, and nothing in the repository compares the two. `npm run check`
+never starts a service image, so the only place the gap can appear is a deployed pod. The pin is now
+4.23.15 with the reasoning beside it. If this recurs, the real fix is a build-time smoke test that
+starts each service and fails on a module-load error — every one of these images exits cleanly with
+a "token is not set" message when its graph loads, so the check is cheap.
+
+**It could not be deployed from here, and there is no rollback that helps.** A fixed image needs a
+release tag on the GitLab remote, which this checkout does not have. `v1.0.45` is built from
+`49633970` — the dependency round itself — so it carries the same mailparser; and `v1.0.44` has
+already been swept by the two-tags-per-image retention. What _is_ still reachable is the v1.0.44
+mail image **by digest**, and the mail service's own source is unchanged across the whole range (the
+only non-dependency diff is `encodeBinaryFrame` gaining `Uint8Array<ArrayBuffer>`, a type), so it is
+the same build:
+
+```
+kubectl --context cluster6-context set image deploy/note-svc-mail -n note \
+  service=git.example.org:5050/niklas.krieger/note/plugin-mail@sha256:c357e281b4a6ab644ad972d99967dcfe41ae7de0f7d32949dce2480c24a13c12
+```
+
+That was attempted and refused by this session's permission gate, so **mail is down until someone
+runs it or tags the fix**. It is drift the next apply reverts on its own.
+
+**`LOG_LEVEL=warn`, so an empty server log is the good outcome** — worth writing down because it was
+briefly read as a logging regression. `note-server` and `note-render` produce _zero_ lines, and pino
+inside the pod writes to stdout correctly when probed. The first sweep of the other services was
+also worthless and looked clean: `-l app=note-server` matches nothing, because the label is
+`app.kubernetes.io/name=server`. A selector that matches no pods and a service with no warnings both
+print `0`.
+
+**Both native halves, and this time the diff says so plainly.** undici 8 offers h2 by default, so
+`8577c5b9`/`8c5096b7` put `allowH2: false` into `setGlobalDispatcher` in _both_ main processes —
+`packages/desktop/src/main.ts` and `src/android/main.ts` — and electron went 44.4.5 → 45.0.0. None of
+that reaches an installed app without an installer, so desktop 1.0.34 and Android 1.0.16.
+`preload.cjs` and `native-contract.ts` are untouched, so `nativeContract` stays 5.
+
+`Note Setup 1.0.34.exe` is **139,205,394 bytes against 1.0.33's 129,478,160** — a 9.7 MB jump that is
+electron 45 and not a packaging mistake. `note-1.0.16-release.apk`, 96,950,257 bytes. Signing
+certificate `3fd7b2b1…`, unchanged, checked before the upload; all fourteen Termux pins still resolved
+on both ABIs, so the APK keeps the exact Node that 1.0.15 proved works.
+
+**Checked in the artefacts rather than in the tree**, which is the habit `4437f467` bought: the asar
+carries `setGlobalDispatcher(new Agent({ allowH2: false, connect: verifiedConnector() }))` twice —
+once per compiled main process — and the APK's `assets/payload.zip` has it at line 86 of
+`app/dist/android/main.js`, with `setDefaultCACertificates(getCACertificates("bundled"))` still ahead
+of it at line 84. 11 `lib*.so` per ABI, 22 in all, same as 1.0.15.
+
+**The APK build has to be detached from the session now.** `gradlew assembleRelease` runs with `-q`
+and says nothing for several minutes, and twice in a row the session killed the build as idle at
+exactly the moment the Gradle download finished. `Start-Process` with the output redirected to a file,
+plus a watcher on `dist/android/`, is what completed it. Nothing was wrong with the build.
+
 **2026-10-27 — dependencies to the newest the two-day cooldown allows, majors and exact pins
 included.** Not tagged, not released; nothing pushed.
 

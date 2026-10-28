@@ -51,6 +51,28 @@ are `service/` and `src/` in the image. All eight bundles build in 0.3 s inside 
   v1.0.46-or-older image runs its own tsx CMD and a newer one runs node.
 - Not released: this needs a tag like anything else. Development is unchanged (`tsx watch`).
 
+**Released and deployed the same night: cluster6 is on `v1.0.47`, built from `d8340af5`, and mail is
+up.** The plan was the canonical `5 to add, 12 to change, 0 to destroy`, and the `command` removal is
+visible in it as eight `- "tsx", - "packages/plugins/<name>/service/main.ts"` deletions. Five
+`*-v1-0-47` Jobs Complete, **20 pods 1/1 at 0 restarts**, health `ok`, shell `a0e0d4c89a07d375`
+(unchanged — no client code in this tag) at contract 3. `note-svc-mail` logs `connected to the
+platform`, `event stream ready`, the five mirrored types and `listening for platform calls on 4311`;
+its container `command` is empty, so the image's own CMD is what runs. Zero error-level lines and zero
+`SyntaxError` across all eleven workloads in the window after the rollout.
+
+Two things about the apply itself, because both look like failures and neither is one:
+
+- **It exits non-zero with `Error: Deployment exceeded its progress deadline` for `plugin_service["mail"]`,
+  and the deploy is still complete.** Mail was the one workload whose _old_ ReplicaSet was
+  crash-looping, so there was never a healthy pod to roll from and the wait expired before the new one
+  went ready; it came up about a minute later. `terraform plan` afterwards says
+  `No changes. Your infrastructure matches the configuration.`, so nothing was left half-applied. Any
+  release that fixes a crash-looping workload will do this — read it by checking the pod, not the exit
+  code.
+- **Do not pipe a `plan -out=…` through `head`.** Closing the pipe early leaves the plan file
+  incomplete, and the apply then refuses it with `Error: Cannot apply incomplete plan` — which reads
+  like a stale-state problem and is not. Redirect the whole output to a file and grep the file.
+
 **It could not be deployed from here, and there is no rollback that helps.** A fixed image needs a
 release tag on the GitLab remote, which this checkout does not have. `v1.0.45` is built from
 `49633970` — the dependency round itself — so it carries the same mailparser; and `v1.0.44` has

@@ -281,7 +281,21 @@ ENV NODE_ENV=production
 # ARG does not survive into the running container, and the entrypoint needs the name.
 ENV PLUGIN=${PLUGIN}
 
-RUN npm install -g tsx@4.20.0
+# tsx is a devDependency, so `npm ci --omit=dev` drops it and the service's interpreter has to be
+# installed here instead — which means this version answers to nothing. The lockfile has resolved
+# 4.23.15 for a long time, so development, the dev stack and `test:e2e` all run that; this line sat
+# at 4.20.0, two minors below, and nothing compares the two. The gate never starts a service image,
+# so the only place the gap can show is a deployed pod.
+#
+# It showed in `v1.0.46`. mailparser 3.12.4 arrived with an ESM build whose `tlds.cjs` requires a
+# package whose main is a JSON *array*, and tsx 4.20.0 builds a named-exports facade for it that
+# comes out as `0 && (module.exports = {0,1,...,1437})` — not JavaScript. The mail service
+# crash-looped on a `SyntaxError` pointing at a file that is valid JSON, and only that service,
+# because only it reaches a JSON-main package across an ESM bridge. Plain `node` loads it fine, so
+# the stack names mailparser and tlds and never names the interpreter that is actually at fault.
+#
+# Keep this equal to the lockfile's `node_modules/tsx`, and raise both together.
+RUN npm install -g tsx@4.23.15
 
 COPY --from=plugin-deps /app ./
 

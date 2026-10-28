@@ -33,6 +33,24 @@ never starts a service image, so the only place the gap can appear is a deployed
 starts each service and fails on a module-load error — every one of these images exits cleanly with
 a "token is not set" message when its graph loads, so the check is cheap.
 
+**Later the same day: the service images run no tsx at all** (ADR 0004 §4). `npm run build:services`
+bundles each `service/main.ts` with esbuild into `packages/plugins/<name>/lib/service.js` — packages
+left as imports, so the `--workspace` tree and `check-runtime-deps.mjs` are unchanged — and the image's
+CMD is `node --enable-source-maps` on that file. The global tsx and its hand-kept pin are gone, and so
+are `service/` and `src/` in the image. All eight bundles build in 0.3 s inside `npm run build`.
+
+- Checked on this box: every bundle under plain `node` stops at the same "token is not set" line as tsx
+  from source, and mail with a bogus token loops on the event stream exactly as tsx does. The mail
+  image was built with `--target plugin-service` and run `--read-only --tmpfs /tmp --user 1000
+--cap-drop ALL --security-opt no-new-privileges`: same answers, no EROFS, no tsx in it, 435 MB. The
+  other seven images were not built here; CI's `verify-plugin-service` runs the same smoke on each, and
+  now also fails on `SyntaxError`, which is what `v1.0.46`'s crash would have printed.
+- **`infra/tofu/plugin-services.tf` no longer sets `command`**, and that is the part to know before the
+  next apply. It restated the tsx line, and the rollback target is the previous release's image applied
+  with the current config, so any restated command breaks one side of this change. With it gone, a
+  v1.0.46-or-older image runs its own tsx CMD and a newer one runs node.
+- Not released: this needs a tag like anything else. Development is unchanged (`tsx watch`).
+
 **It could not be deployed from here, and there is no rollback that helps.** A fixed image needs a
 release tag on the GitLab remote, which this checkout does not have. `v1.0.45` is built from
 `49633970` — the dependency round itself — so it carries the same mailparser; and `v1.0.44` has

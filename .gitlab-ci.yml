@@ -289,19 +289,17 @@ verify-plugin-service:
     matrix:
       - PLUGIN: *plugin_services
   script:
-    - test -f "/app/packages/plugins/$PLUGIN/service/main.ts"
-    # `src/` as well as `service/`: a service imports from its own sources — the mail preview, the
-    # calendar model, RocketChat's outbound formatting — and without them it dies on first import.
-    - test -d "/app/packages/plugins/$PLUGIN/src"
+    - test -f "/app/packages/plugins/$PLUGIN/lib/service.js"
     - |
       # Exactly what the CMD runs, under a timeout. It will either start listening or complain about
       # the token it has not been given; both mean every import resolved. The failure being looked
-      # for is the other one, and it names itself.
+      # for is the other one, and it names itself. `SyntaxError` too, because a module that loads
+      # wrong is how `v1.0.46` died, and the old pattern let that through.
       set -eu
       cd /app
-      timeout -s KILL 45 tsx "packages/plugins/$PLUGIN/service/main.ts" > /tmp/out 2>&1 || true
+      timeout -s KILL 45 node --enable-source-maps "packages/plugins/$PLUGIN/lib/service.js" > /tmp/out 2>&1 || true
       cat /tmp/out
-      ! grep -qE "Cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_UNSUPPORTED_DIR_IMPORT" /tmp/out
+      ! grep -qE "Cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_UNSUPPORTED_DIR_IMPORT|SyntaxError" /tmp/out
 
 # ---------------------------------------------------------------------------------------------
 # cleanup — the registry keeps the two most recent releases of every image, and nothing older.

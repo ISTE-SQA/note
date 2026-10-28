@@ -88,7 +88,7 @@ RUN npm ci --no-audit --no-fund
 
 
 # ---------------------------------------------------------------------------------------------
-# build — tsc -b, then the plugin bundles, then the client.
+# build — tsc -b, then the plugin bundles, the plugin services' bundles, then the client.
 # ---------------------------------------------------------------------------------------------
 FROM deps AS build
 WORKDIR /app
@@ -265,14 +265,17 @@ CMD ["node", "packages/server/dist/index.js"]
 # ---------------------------------------------------------------------------------------------
 # plugin-service — one image per plugin backend, selected with `--build-arg PLUGIN=<name>`.
 #
-# A plugin's backend is never compiled: `npm run build` in a plugin runs `vite build`, which emits
-# the browser bundle and the manifest and nothing else. The service is TypeScript executed by tsx,
-# here exactly as in development, so tsx is a runtime dependency of this image rather than a tool.
+# What runs is `lib/service.js`, which `npm run build:services` bundles from `service/main.ts` and
+# whatever it imports from the plugin's `src/` — the mail service's preview, the calendar's model,
+# RocketChat's outbound formatting (`scripts/build-services.mjs`). Packages are left as imports, so
+# the tree installed below is still what the service loads, and the image holds no TypeScript.
 #
-# `src/` comes along because a service imports from it — the mail service's preview, the calendar's
-# model, RocketChat's outbound formatting. Those files were written to be shared and import nothing
-# beyond `@note/protocol`, so nothing Vue is dragged in by taking the directory whole; taking it
-# whole means a service that starts importing one more of them still starts.
+# It used to be the TypeScript itself, run by a tsx installed globally here because `--omit=dev`
+# drops it. That pin answered to nothing, sat two minors behind the lockfile, and crash-looped the
+# mail service in `v1.0.46` on a facade tsx 4.20.0 generated for a JSON-main package — an interpreter
+# fault that no build here could see, because nothing was compiled until the pod started. The
+# bundle is made by the build stage's esbuild, from the lockfile, and a module that does not resolve
+# fails `npm run build` instead.
 # ---------------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS plugin-service
 ARG PLUGIN
@@ -280,22 +283,6 @@ WORKDIR /app
 ENV NODE_ENV=production
 # ARG does not survive into the running container, and the entrypoint needs the name.
 ENV PLUGIN=${PLUGIN}
-
-# tsx is a devDependency, so `npm ci --omit=dev` drops it and the service's interpreter has to be
-# installed here instead — which means this version answers to nothing. The lockfile has resolved
-# 4.23.15 for a long time, so development, the dev stack and `test:e2e` all run that; this line sat
-# at 4.20.0, two minors below, and nothing compares the two. The gate never starts a service image,
-# so the only place the gap can show is a deployed pod.
-#
-# It showed in `v1.0.46`. mailparser 3.12.4 arrived with an ESM build whose `tlds.cjs` requires a
-# package whose main is a JSON *array*, and tsx 4.20.0 builds a named-exports facade for it that
-# comes out as `0 && (module.exports = {0,1,...,1437})` — not JavaScript. The mail service
-# crash-looped on a `SyntaxError` pointing at a file that is valid JSON, and only that service,
-# because only it reaches a JSON-main package across an ESM bridge. Plain `node` loads it fine, so
-# the stack names mailparser and tlds and never names the interpreter that is actually at fault.
-#
-# Keep this equal to the lockfile's `node_modules/tsx`, and raise both together.
-RUN npm install -g tsx@4.23.15
 
 COPY --from=plugin-deps /app ./
 
@@ -306,14 +293,17 @@ COPY --from=build /app/packages/editor-model/dist              packages/editor-m
 COPY --from=build /app/packages/plugin-api/dist                packages/plugin-api/dist/
 COPY --from=build /app/packages/plugin-sdk-server/dist         packages/plugin-sdk-server/dist/
 
-COPY --from=build /app/packages/plugins/${PLUGIN}/service      packages/plugins/${PLUGIN}/service/
-COPY --from=build /app/packages/plugins/${PLUGIN}/src          packages/plugins/${PLUGIN}/src/
+# Inside the plugin's directory and not at the root, because the bundle resolves packages from where
+# it sits — the mail service asks `createRequire(import.meta.url)` for mailparser.
+COPY --from=build /app/packages/plugins/${PLUGIN}/lib          packages/plugins/${PLUGIN}/lib/
 
 COPY infra/docker/check-runtime-deps.mjs /opt/
 RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/plugins/${PLUGIN}
 
 USER node
-CMD ["sh", "-c", "exec tsx packages/plugins/$PLUGIN/service/main.ts"]
+# The deployment sets no `command` of its own (`infra/tofu/plugin-services.tf`), so this line is the
+# one place that says what a service image runs, and an older image keeps running what it shipped.
+CMD ["sh", "-c", "exec node --enable-source-maps packages/plugins/$PLUGIN/lib/service.js"]
 
 
 # ---------------------------------------------------------------------------------------------

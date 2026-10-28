@@ -7,6 +7,7 @@
     "ignorePatterns": [
         "packages/*/dist/",
         "packages/plugins/*/dist/",
+        "packages/plugins/*/lib/",
         "packages/client/dist/",
         "packages/ui/src/components/ui/",
         "packages/server/drizzle/",

@@ -1,8 +1,7 @@
 # The plugin backends (D9) — which ones, and what each is, is `local.plugin_services` in main.tf.
 #
-# An image each, built from one parameterised stage. A service is never compiled — `npm run build` in
-# a plugin is `vite build`, which emits the browser bundle and the manifest — so what ships is the
-# TypeScript, executed by tsx here exactly as in development, on a dependency tree installed with
+# An image each, built from one parameterised stage. What ships is the service bundled to one file by
+# `npm run build:services` and run by plain `node`, on a dependency tree installed with
 # `npm ci --workspace` and containing none of the platform's own.
 #
 # What they hold is only what cannot be kept anywhere else: open IMAP connections, poll timers. Every
@@ -44,9 +43,13 @@ resource "kubernetes_deployment" "plugin_service" {
         }
 
         container {
-          name    = "service"
-          image   = local.plugin_image[each.key]
-          command = ["tsx", "packages/plugins/${each.key}/service/main.ts"]
+          name  = "service"
+          image = local.plugin_image[each.key]
+
+          # No `command`: the image's own CMD is what runs. This used to restate it, which tied the
+          # deployment to one image layout — and the rollback target is always the *previous*
+          # release's image, applied with this config. Across the move from tsx and `service/main.ts`
+          # to `node lib/service.js` a restated command breaks either the new image or the rollback.
 
           # These eight are the least-trusted workloads in the namespace — they are the only ones
           # that dial arbitrary IMAP and HTTP servers — so they are the ones this matters most for
@@ -56,12 +59,11 @@ resource "kubernetes_deployment" "plugin_service" {
           # a name out of the image, so `runAsNonRoot` needs the number or the pod never starts.
           # Read off the image on 2026-09-07 rather than assumed.
           #
-          # Read-only root filesystem with an emptyDir at /tmp. The service is TypeScript run by
-          # `tsx`, which transpiles at startup and caches under the temp directory — verified on
-          # 2026-09-07 by running the mail image with `--read-only --tmpfs /tmp --user 1000
-          # --cap-drop ALL --security-opt no-new-privileges`: tsx compiled the whole service, the SDK
-          # opened its event stream and the run got as far as the platform rejecting a deliberately
-          # bogus token, with no EROFS or EACCES anywhere.
+          # Read-only root filesystem with an emptyDir at /tmp. The /tmp was for tsx, which transpiled
+          # at startup and cached there; the bundle needs no writable path, and the emptyDir stays so
+          # a rollback to a tsx image still starts. Verified on 2026-09-07 for the tsx image by running
+          # it with `--read-only --tmpfs /tmp --user 1000 --cap-drop ALL --security-opt
+          # no-new-privileges`, and for the bundle on 2026-10-28 the same way.
           security_context {
             run_as_non_root            = true
             run_as_user                = 1000

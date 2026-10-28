@@ -2,9 +2,9 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-11
-- **Revised:** 2026-08-19
+- **Revised:** 2026-10-28
 - **Absorbs:** 0026, 0038
-- **Related:** [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), [0015](0015-a-drawing-is-an-id-keyed-map-and-a-stroke-in-flight-is-presence.md), [0052](0052-a-platform-type-can-have-a-plugins-face.md), [0085](0085-a-diagram-is-a-program-and-one-language-server-draws-every-one.md)
+- **Related:** [0129](0129-the-images-come-from-the-projects-registry.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), [0015](0015-a-drawing-is-an-id-keyed-map-and-a-stroke-in-flight-is-presence.md), [0052](0052-a-platform-type-can-have-a-plugins-face.md), [0085](0085-a-diagram-is-a-program-and-one-language-server-draws-every-one.md)
 
 ## Context
 
@@ -20,7 +20,7 @@ Every plugin also wrote its own CSS from the shared tokens: over five thousand l
 inputs and menus, which drifted, and hand-rolled menus that were wrong about focus, Escape and arrow keys.
 
 And a plugin package is two programs sharing one `package.json`: `src/` is a browser bundle, `service/` a
-Node process run by `tsx`. The service image is built with `npm ci --omit=dev --workspace=…`, which read
+Node process (run by `tsx` until §4). The service image is built with `npm ci --omit=dev --workspace=…`, which read
 the single `dependencies` block and installed Vue, reka-ui and CodeMirror into a service that speaks IMAP.
 
 ## Options
@@ -93,6 +93,23 @@ of the root — so a frontend library in _any_ workspace's `dependencies` is unp
 image. Fixing the plugins alone moved nothing until `@note/ui` and `@note/client` were fixed too. `npm ls
 <pkg> --omit=dev` shows the path.
 
+### 4. A plugin's backend is a bundle too, and its packages stay imports
+
+`npm run build:services` (`scripts/build-services.mjs`) bundles every `service/main.ts` with esbuild into
+`lib/service.js` beside it, and the service image runs that with `node`. Only the plugin's own modules —
+`service/` and the `src/` files it imports — go into the bundle; every bare specifier is left an import
+(`packages: "external"`), so §3 still decides what the image installs and `check-runtime-deps.mjs` still
+checks what the bundle will load. `lib/`, not `dist/`, because the plugin origin serves `dist/` whole.
+Development keeps `tsx watch`, for the reload; it applies the same esbuild transform.
+
+Until 2026-10-28 the image ran the TypeScript with a tsx installed globally, because `--omit=dev` drops it.
+That copy was pinned by hand, drifted two minors behind the lockfile, and in `v1.0.46` generated invalid
+code for a JSON-main package that plain `node` loads fine — a failure no build could see, because nothing
+was compiled before the pod started.
+
+The deployment names no `command` and the image's `CMD` is the only statement of what runs, so a rollback
+to an image from before this change still starts.
+
 ## Consequences
 
 - **Plugins are versioned against the shell's Vue, Loro and reka-ui.** A major upgrade of any of them is a
@@ -106,6 +123,12 @@ image. Fixing the plugins alone moved nothing until `@note/ui` and `@note/client
   that never use it. It is invisible in a diff and shows only as image size (mail went from 270 MB to
   62 MB when this was fixed). Moving a package the other way when a service first imports it fails loudly
   at build time.
+- **A service's module graph is checked at build time.** A relative import that does not resolve, or a
+  `src/` module that pulls in a `.vue` file, fails `npm run build` rather than a pod. A missing _package_
+  still shows only in the image, at `check-runtime-deps.mjs`, because packages are not bundled.
+- Bundling every package as well would drop `npm ci --workspace` from the image entirely, and is not done:
+  native bindings (`@napi-rs/*`) and `createRequire` lookups such as mail's `flowed.ts` would each need an
+  exception, and the dependency rule in §3 would stop being checkable.
 - Not built: sharing `@note/ui` and `@note/editor-document`/CodeMirror across plugins at runtime. Several
   plugins ship byte-identical copies of them; the shim cannot enumerate an SFC module's exports.
 
@@ -114,3 +137,4 @@ image. Fixing the plugins alone moved nothing until `@note/ui` and `@note/client
 - 2026-08-11 — `__noteRuntime` shares Vue and loro-crdt with plugins through build-time shims (was ADR 0004).
 - 2026-08-15 — `@note/ui` and a shared Tailwind sheet adopted into plugin roots; `reka-ui` joins the shared runtime (was ADR 0026).
 - 2026-08-19 — Bundled packages declare no runtime dependencies (was ADR 0038).
+- 2026-10-28 — A plugin's backend is bundled by esbuild and run by `node`; the image's global tsx is gone.

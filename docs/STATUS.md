@@ -2,6 +2,55 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-06 — dependencies, all of them, to the newest the two-day cooldown allows.** Not tagged,
+not released; nothing pushed. Four commits: npm, infra images, `postgres` 4, Android.
+
+| What                                 | From → to                                       | Notes                                                    |
+| ------------------------------------ | ----------------------------------------------- | -------------------------------------------------------- |
+| every range in every `package.json`  | the floors of 2026-09 → newest in their major   | the lockfile had moved on 10-27, the manifests had not   |
+| electron (exact)                     | 45.0.0 → 45.2.2                                 | Node 24.22.2 inside: the Brotli CVE is fixed in the tree |
+| oxlint, oxfmt (exact)                | 1.89.0 → 1.91.0, 0.74.0 → 0.76.0                | nothing reformatted                                      |
+| excalidraw, `@silurus/ooxml` (exact) | 0.18.0-17d8904 → -4ce8305, 0.89.4 → 0.89.7      | ooxml was declared twice (0.88.0 in `dependencies`)      |
+| postgres                             | 3.4.9 → 4.0.0                                   | a rewrite below the API; see below                       |
+| Node base image                      | `node:24-bookworm-slim` → `node:24-trixie-slim` | bookworm is out of regular security support              |
+| nginx, CNPG, rclone                  | 1.29 → 1.31, 17.6 → 17.11, 1.75.0 → 1.75.2      | an apply rolls the Postgres instances                    |
+| test RocketChat, greenmail           | 8.8.1 → 8.9.0 (LTS), 2.1.5 → 2.1.15             | a running test stack keeps 8.8.1 until recreated         |
+| kaniko, alpine (CI)                  | v1.28.4 → v1.28.6, 3.22 → 3.24                  |                                                          |
+| AGP, Gradle, Kotlin                  | 8.13.2 → 9.5.0, 8.14.3 → 9.8.2, 2.2.21 → 2.4.21 | built-in Kotlin: the app no longer applies the plugin    |
+| AndroidX, Firebase, coroutines       | see `app/build.gradle.kts`                      | firebase-messaging 25 → 26; core-ktx held at 1.18        |
+| Termux Node, libsqlite               | 24.22.1 → 24.22.2, 3.54.1 → 3.54.1-1            | both old pins had rotated away (404)                     |
+| devbox Node (nvm default)            | 24.22.1 → 24.22.2                               |                                                          |
+
+**Held, and why.** TypeScript 7, `@types/node` 26, inversify 8, `vscode-languageserver` 11 /
+`-protocol` 3.18: as on 10-27. `androidx.core` 1.19 demands compileSdk 37. Termux's **zlib 1.4 was
+1.2 days old**, and the 1.3.2 the pin names is already gone from packages.termux.dev — so
+`prepare.mjs` cannot fetch it. On this box the two 1.3.2 debs are staged in
+`packages/android/build/runtime/debs/` (gitignored; from mirror.mwt.me, and the pinned hash is
+checked either way), which is how the build below ran; anywhere else `npm run android:build` fails
+until the pin moves to 1.4, which it may from 2026-11-07. Android cmdline-tools stay at revision 22.0: 23.0 turns `sdkmanager` into a
+shim that downloads an unpinned "Android CLI" with metrics on. kaniko 1.29 flips twenty-odd feature
+flags at once and only a tag would exercise it. The kubernetes tofu provider 3.x drops the
+unversioned resources this configuration uses. PostgreSQL 18 is a major. Too young today: jsdom 31,
+postgres 4.1, RocketChat 8.9.1/8.8.2, rclone 1.76, Gradle 9.9, AGP 9.5.1.
+
+**postgres 4.0.0** rewrites the pool, the connection and the protocol, and drizzle reaches into
+`client.options.parsers`/`serializers`, which is the layer rewritten. The whole server suite —
+integration files against the dev Postgres included — is green on it, as on 3.4.9 (894 passed each).
+What changed semantically (the server types every parameter; a `Date` on a `timestamp` column is
+UTC) does not reach this schema, whose timestamps are all `timestamptz`. If a deployment shows
+anything odd under load, reverting that one commit is the rollback.
+
+**Not verified:** no image from `infra/docker/Dockerfile` was built here — only Chromium on trixie,
+by hand (`playwright install --with-deps chromium` and a PDF). CI builds the twelve on the next tag.
+`desktop:build`, `test:e2e`, `test:desktop`, `test:offline`. **Verified:** typecheck, lint, format,
+build, `deps:audit` (976 packages); unit suites outside server and desktop (3110 passed); the server
+suite (894); nine desktop files one at a time (181); `npm run android:build` (a debug APK, AGP 9.5,
+Gradle 9.8.2, Kotlin and Firebase 26 compiling — not installed on a device).
+
+**RocketChat sends failing (reported the same day)** are not this round: nothing was deployed, and
+`send()` is a bare `chat.sendMessage {rid, msg, tmid}`. RocketChat 8.9.1 and 8.8.2 came out that
+morning with undisclosed security hotfixes; a server that took one is the first thing to check.
+
 **2026-10-28 — cluster6 on `v1.0.46`, and the mail service does not start on it.** The tag is built
 from `a1768759`, this checkout's HEAD. The deploy itself was the canonical
 `5 to add, 12 to change, 0 to destroy`, five `*-v1-0-46` Jobs Complete, health `ok`, shell

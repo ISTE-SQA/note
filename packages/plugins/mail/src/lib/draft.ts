@@ -48,6 +48,40 @@ export interface DraftFields {
      * a queued send that is refused later still has the mail it was refused for. `null` otherwise.
      */
     queuedAt: string | null;
+    /**
+     * Where the service is with sending it, once a person pressed Send and the service took the mail
+     * over (`service/courier.ts`). Written by the service only; {@link draftConfig} never writes it.
+     */
+    sending: DraftSending | null;
+}
+
+export interface DraftSending {
+    state: "sending" | "failed" | "sent";
+    /** When the service accepted the request this is about. */
+    at?: string;
+    error?: string;
+    /** When the service tries again, for a failure it expects to pass. */
+    retryAt?: string;
+    /** The connection broke once the mail was on its way, so it may have arrived. */
+    maybeSent?: boolean;
+}
+
+function readSending(raw: unknown): DraftSending | null {
+    if (!raw || typeof raw !== "object") {
+        return null;
+    }
+    const value = raw as Record<string, unknown>;
+    const state = value.state;
+    if (state !== "sending" && state !== "failed" && state !== "sent") {
+        return null;
+    }
+    return {
+        state,
+        ...(typeof value.at === "string" ? { at: value.at } : {}),
+        ...(typeof value.error === "string" ? { error: value.error } : {}),
+        ...(typeof value.retryAt === "string" ? { retryAt: value.retryAt } : {}),
+        ...(value.maybeSent === true ? { maybeSent: true } : {})
+    };
 }
 
 function list(raw: Record<string, unknown>, key: string): string[] {
@@ -69,7 +103,8 @@ export function readDraft(container: Container): DraftFields {
         answering: typeof raw.answering === "string" && raw.answering ? raw.answering : null,
         attachmentIds: list(raw, "attachmentIds"),
         quoteOnSend: mode === "reply" || mode === "replyAll" || (mode === "forward" && raw.quoteOnSend === true),
-        queuedAt: typeof raw.queuedAt === "string" && raw.queuedAt ? raw.queuedAt : null
+        queuedAt: typeof raw.queuedAt === "string" && raw.queuedAt ? raw.queuedAt : null,
+        sending: readSending(raw.sending)
     };
 }
 
@@ -192,7 +227,8 @@ export async function startDraft(
         answering: options.message.id,
         attachmentIds: options.mode === "forward" ? await attachmentsOf(ctx, options.message) : [],
         quoteOnSend: true,
-        queuedAt: null
+        queuedAt: null,
+        sending: null
     };
 
     const draft = await ctx.containers.create({

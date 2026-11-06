@@ -105,6 +105,27 @@ to `APPEND` on `\Sent` with `\Seen` (`service/imap.ts`). A second composition wo
 raised**: the mail was delivered, and saying otherwise invites a second send. The sent draft is deleted,
 here and from the server's drafts mailbox; the record is the copy in `Sent`.
 
+**The service sends it, as it sends a chat message (§5)** (`mail/service/courier.ts`, 2026-11-06). The
+composer prepares — the quote, the body's HTML, the embeds exported to files under the draft — and makes
+one `send` call. The service checks everything that decides whether the mail _may_ go (the draft is in
+the account, each attachment is the sender's, a stored body is this draft's), records the request on the
+draft sealed as in §5.4 (a body over 32 KB is stored as a file under the draft rather than in the
+config), and answers. Submitting, retrying and the tidying are its own from then on, and a sweep picks up
+what a restart interrupted. The composer is locked while the service holds the mail ("Sending", or "Not
+sent yet, trying again" with **Stop**), the Drafts listing says "Sending" or "Not sent", and a refusal
+leaves an editable draft with the reason and **Send again**.
+
+SMTP has no "did you get this one?", so a mail is tried again only when it **certainly did not go**: a
+4xx reply, or a connection that never got as far as speaking — the dial, the greeting or the TLS
+handshake timing out or being refused. A connection that broke once open is never retried, because
+nodemailer reports a socket error the same way before `MAIL FROM` and after the final `.`; it is said
+as "it may have gone, look in Sent". The `Message-ID` is chosen at acceptance and kept by every attempt.
+The draft is marked `sent` the moment SMTP has taken the mail, before the copy is filed and before the
+draft is deleted, so a crash after submission leaves a draft over rather than sending a second mail; a
+window writing an older copy of the draft back over that mark is caught by the process's own memory of
+what it submitted. **Stop** ends an attempt still reaching the server by closing its socket, which
+before the body's final `.` delivers nothing.
+
 ### 5. A sent chat message is its draft, shown at once and as written
 
 RocketChat cannot hold a table, so it is sent a translation — its dialect, every embed as an uploaded
@@ -132,7 +153,10 @@ and replace what was written.
    sweep delivers only requests whose seal verifies. A plain message is posted under an id derived from
    the draft; when a post fails, RocketChat is asked whether that id exists before anything is called a
    failure, so a lost answer or a second request for the same draft is never a second message. Uploads
-   cannot carry an id, so each is recorded as it goes and a retry resumes after the last. After posting,
+   cannot carry an id, and RocketChat posts a second confirmation of one stored file twice (measured on
+   8.9.0), so each upload's file id is recorded once stored (`stored`); a retry looks for a message
+   carrying that file (`chat.syncMessages`) before confirming it, and resumes after the last posted
+   upload. After posting,
    the service writes the upstream ids onto the draft _before_ the read-back, so the conversation hides
    the translation. Then, on the message the mirror made for the first id, it moves the draft's children
    (the table) under it, writes the draft's text as the body, records `written`, `sent` and
@@ -162,8 +186,11 @@ both halves of the containment rule.
 - A mail with tables and screenshots sends with no export job — when the render service is down, and
   in milliseconds. A `{width=…}` on a picture is not carried into the `<img>`. A workflow that one day
   mails a report would need a server-side way to ask a type for its part.
-- Mail's send-then-delete window: a failure after SMTP but before the delete leaves a draft that looks
-  unsent, and pressing Send again sends twice.
+- Mail sent from a window closed while it was still _preparing_ was never asked for; the draft stays a
+  draft. Once the service has it, no window is needed.
+- A mail whose connection broke once open is reported as "may have gone" and left to the person, never
+  retried; a Stop that lands in the milliseconds between the server taking the final `.` and its answer
+  arriving stops nothing.
 - Chat shows a table container, not a PNG; RocketChat still receives the translation. An edit in
   RocketChat's own client wins silently (D3), leaving the table a child but not in the body.
 - Offline chat is only partly covered: plain text queues in the desktop app ("Waiting to send"); a
@@ -171,7 +198,8 @@ both halves of the containment rule.
   when the network returns. Once a request has reached the service, no window is needed for anything.
   Adoption runs outside the mirror's queue, so one landing during an import's writing turn can still
   race it.
-- An upload whose answer is lost can still be posted twice: RocketChat gives an upload no id to look for.
+- A stored upload is found by its file id among the room's changes from a minute before it was stored,
+  a page of 100; a room with more traffic than that in those minutes could hide it and post it twice.
 
 ## History
 
@@ -187,3 +215,6 @@ both halves of the containment rule.
 - 2026-10-15 — A referenced `file` leaves as the file, not as its name.
 - 2026-11-06 — The service is the courier: the window prepares and asks once, the request is sealed on the
   draft, retried by the service and swept up after a restart; Delete on a message that did not go.
+- 2026-11-06 — Mail is sent by its service too: sealed request on the draft, retried only when it
+  certainly did not go, Stop, "Not sent" in the Drafts listing. A chat upload records its stored file so
+  a retry finds it rather than posting it twice.

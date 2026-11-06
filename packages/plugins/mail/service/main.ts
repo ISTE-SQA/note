@@ -12,10 +12,11 @@ import {
     type Logger
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
-import { ImapMailProvider, tlsInsecure } from "./imap.js";
+import { MailCourier, readMailSending, type MailSending } from "./courier.js";
+import { ImapMailProvider, mintMessageId, tlsInsecure } from "./imap.js";
 import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
-import { readSettings, senderName, type MailAttachment } from "./provider.js";
+import { readSettings, senderName, type MailAttachment, type OutgoingMail } from "./provider.js";
 import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 
 /**
@@ -352,6 +353,234 @@ function imageNameFrom(url: string, contentType: string): string {
         return `image.${extension}`;
     }
 }
+
+/** What the composer sends with `send`. */
+interface SendPayload {
+    to?: string[];
+    cc?: string[];
+    subject?: string;
+    markdown?: string;
+    inReplyTo?: string;
+    references?: string[];
+    /** File containers to send along — what a forward carries. */
+    attachmentIds?: string[];
+    /** The body as HTML, with tables and pictures written in (ADR 0025). */
+    html?: string;
+    /** The same, stored against the draft, for a body too large to carry here. */
+    htmlBlobId?: unknown;
+    /** Who is sending, for the `From` line of an account that names nobody itself. */
+    fromName?: unknown;
+    /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
+    inline?: { id?: unknown; cid?: unknown }[];
+    /**
+     * The draft this mail *is*. With one, the service takes the mail over (`courier.ts`): it records
+     * the request on the draft, sends it, and deletes the draft once it has gone — out of the
+     * server's drafts mailbox too (ADR 0164).
+     */
+    draftId?: unknown;
+}
+
+function inlineParts(payload: SendPayload): { id: string; cid: string }[] {
+    return (Array.isArray(payload.inline) ? payload.inline : []).flatMap((part) =>
+        typeof part?.id === "string" && typeof part.cid === "string" ? [{ id: part.id, cid: part.cid }] : []
+    );
+}
+
+/**
+ * One mail submitted from one account, and its copy filed in `Sent` — the part every send shares.
+ * `onSubmitted` runs the moment the SMTP server has taken it (`ImapMailProvider.send`).
+ */
+async function submitMail(
+    account: Container,
+    message: OutgoingMail,
+    options: { messageId?: string; onSubmitted?: () => Promise<void>; signal?: AbortSignal; draftId?: string } = {}
+): Promise<{ filed: boolean; draftRemoved: boolean }> {
+    const secrets = await service.client.getSecrets(account.id);
+    const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
+    const provider = new ImapMailProvider(settings);
+    let sent;
+    let draft: Container | undefined;
+    try {
+        sent = await provider.send(message, options);
+        // The mail has gone, so the draft it was written in is not one any more — here, in a moment,
+        // and upstream now, on the connection that is already open.
+        draft = options.draftId ? await unmakeDraft(options.draftId, account, provider) : undefined;
+    } finally {
+        await provider.close();
+    }
+    const draftRemoved = await removeSentDraft(draft);
+
+    if (sent.appended) {
+        logger.info(`sent ${sent.messageId} from ${account.title}, filed in ${sent.appended.path}`);
+        // The copy is upstream; the container that shows it is one mirror pass away. Started rather
+        // than awaited: reading the account is seconds of IMAP that has nothing to do with whether the
+        // mail went.
+        mirror ??= new MailMirror({ client: service.client, logger });
+        void mirror.syncAccount(account.id).catch((error: unknown) => {
+            logger.warn(`could not mirror ${account.title} after sending`, error);
+        });
+    } else {
+        // Said once, plainly. The mail has gone; what is missing is the record of it, and a person who
+        // sees nothing in Sent afterwards deserves this line in the log.
+        logger.warn(`sent ${sent.messageId} from ${account.title} but could not file a copy`, sent.appendError);
+    }
+    return { filed: Boolean(sent.appended), draftRemoved };
+}
+
+/** The HTML a request carries in the draft's config at most; more is stored as a file under the draft. */
+const HTML_IN_REQUEST = 32 * 1024;
+
+/**
+ * **A person asked for this mail to be sent; from here it is this service's** (`courier.ts`).
+ *
+ * Everything that decides whether it *may* go is checked now, against the request the platform
+ * authorised — the draft is in this account, every attachment is one this person may send, a stored
+ * body is this draft's — so a refusal is said to the person pressing Send. Then the request is
+ * recorded on the draft and answered; submitting, retrying and the tidying after are the courier's.
+ */
+async function acceptMail(
+    envelope: PluginRpcEnvelope,
+    account: Container,
+    payload: SendPayload,
+    draftId: string
+): Promise<Record<string, unknown>> {
+    const draft = await service.client.getContainer(draftId).catch(() => undefined);
+    if (!draft || draft.deletedAt) {
+        // Gone with its send — an earlier request whose answer was lost, a queued one delivered twice —
+        // or thrown away. Only the first is a mail that went.
+        if (draft && readMailSending(draft)?.state === "sent") {
+            return { sent: true, already: true };
+        }
+        throw new Error("That draft is gone, so there is nothing to send.");
+    }
+    if (draft.type !== "mail-draft") {
+        throw new Error("That is not a mail draft.");
+    }
+    if ((await ancestorOfType(draft, "mail-account")).id !== account.id) {
+        throw new Error("That draft is not in this account");
+    }
+    const to = (payload.to ?? []).filter((address) => typeof address === "string" && address.trim());
+    if (to.length === 0) {
+        throw new Error("This needs somebody to send it to.");
+    }
+    const inline = inlineParts(payload);
+    const attachmentIds = (payload.attachmentIds ?? [])
+        .filter((id) => typeof id === "string")
+        .slice(0, MAX_ATTACHMENTS);
+    for (const id of [...attachmentIds, ...inline.map((part) => part.id).slice(0, MAX_INLINE_PARTS)]) {
+        const holder = await service.client.getContainer(id).catch(() => undefined);
+        if (holder && !(await mayAttach(holder, envelope))) {
+            logger.warn(`refused attachment ${id}: not ${envelope.userId}'s to send from ${envelope.containerId}`);
+            throw new RefusedAttachment("That attachment is not yours to send.");
+        }
+    }
+    let html = typeof payload.html === "string" ? payload.html : undefined;
+    let htmlBlobId = typeof payload.htmlBlobId === "string" && payload.htmlBlobId ? payload.htmlBlobId : undefined;
+    if (htmlBlobId) {
+        // Read now, so a body that is not this draft's ends here rather than in a retry.
+        await storedHtml(htmlBlobId, draft.id, envelope);
+    } else if (html !== undefined && html.length > HTML_IN_REQUEST) {
+        // Kept out of the config, which every window holding the draft is sent on every change.
+        const stored = await service.client.uploadBlob(draft.id, new TextEncoder().encode(html), {
+            contentType: "text/html",
+            role: "outbound"
+        });
+        htmlBlobId = stored.id;
+        html = undefined;
+    }
+    const settings = (account.config as Record<string, unknown> | null) ?? {};
+    const from =
+        typeof settings.address === "string" && settings.address ? settings.address : String(settings.username ?? "");
+    await courier.accept(draft, {
+        accountId: account.id,
+        to,
+        cc: (payload.cc ?? []).filter((address) => typeof address === "string" && address.trim()),
+        subject: typeof payload.subject === "string" ? payload.subject : "",
+        markdown: typeof payload.markdown === "string" ? payload.markdown : "",
+        ...(html !== undefined ? { html } : {}),
+        ...(htmlBlobId ? { htmlBlobId } : {}),
+        attachmentIds,
+        inline,
+        ...(typeof payload.inReplyTo === "string" && payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
+        ...(Array.isArray(payload.references)
+            ? { references: payload.references.filter((entry) => typeof entry === "string") }
+            : {}),
+        ...(senderName(payload.fromName) ? { fromName: senderName(payload.fromName) } : {}),
+        requestedBy: envelope.userId ?? "",
+        messageId: mintMessageId(from)
+    });
+    return { accepted: true };
+}
+
+/** Every mail draft on the platform, for {@link courier}'s sweep. */
+async function* everyDraft(): AsyncIterable<Container> {
+    yield* service.client.iterateByType("mail-draft");
+}
+
+const courier = new MailCourier({
+    logger,
+    key: token,
+    getDraft: (draftId) => service.client.getContainer(draftId).catch(() => undefined),
+    async writeSending(draftId: string, sending: MailSending | undefined) {
+        // Over what the draft says *now*, and replacing `sending` whole, so a cleared error is cleared.
+        // The desktop's `queuedAt` goes with the first write: the queue has delivered the request.
+        const current = await service.client.getContainer(draftId);
+        const rest = { ...configOf(current) };
+        delete rest.sending;
+        delete rest.queuedAt;
+        await service.client.updateContainer(draftId, { config: sending ? { ...rest, sending } : rest });
+    },
+    listDrafts: everyDraft,
+    async submit(draft, request, submitted, signal) {
+        const account = await service.client.getContainer(request.accountId);
+        // As the person who pressed Send: their right to each file is checked again on every attempt,
+        // so one taken away while the mail waited is not sent on their behalf afterwards.
+        const asked = { containerId: account.id, userId: request.requestedBy } as PluginRpcEnvelope;
+        const html = request.htmlBlobId ? await storedHtml(request.htmlBlobId, draft.id, asked) : request.html;
+        const attachments = [
+            ...(await readAttachments(request.attachmentIds, asked)),
+            ...(await readAttachments(
+                request.inline.map((part) => part.id),
+                asked,
+                new Map(request.inline.map((part) => [part.id, part.cid])),
+                MAX_INLINE_PARTS
+            ))
+        ];
+        await submitMail(
+            account,
+            {
+                to: request.to,
+                cc: request.cc,
+                subject: request.subject,
+                markdown: request.markdown,
+                html,
+                inReplyTo: request.inReplyTo,
+                references: request.references,
+                attachments,
+                fromName: request.fromName
+            },
+            { messageId: request.messageId, onSubmitted: submitted, signal, draftId: draft.id }
+        );
+    },
+    async finish(draft, request) {
+        // Normally done inside `submit`, on the connection that sent it; this is for a draft marked
+        // sent by a run that stopped before the tidying.
+        const current = await service.client.getContainer(draft.id).catch(() => undefined);
+        if (!current || current.deletedAt) {
+            return;
+        }
+        const account = await service.client.getContainer(request.accountId);
+        const secrets = await service.client.getSecrets(account.id);
+        const provider = new ImapMailProvider(readSettings(configOf(account), secrets));
+        let unmade: Container | undefined;
+        try {
+            unmade = await unmakeDraft(draft.id, account, provider);
+        } finally {
+            await provider.close();
+        }
+        await removeSentDraft(unmade);
+    }
+});
 
 const service = definePluginService({
     baseUrl,
@@ -729,40 +958,15 @@ const rpc = serveRpc({
             return containerId ? { containerId } : {};
         },
 
-        /** Sends a new mail, or a reply when the envelope names the message it answers. */
+        /**
+         * Sends a new mail, or a reply when the envelope names the message it answers.
+         *
+         * With a draft — which is every mail the composer sends — the request is accepted and answered
+         * at once, and {@link courier} sends it ({@link acceptMail}). Without one it is sent while the
+         * caller waits, as it always was.
+         */
         send: async (envelope: PluginRpcEnvelope) => {
-            const payload = (envelope.payload ?? {}) as {
-                to?: string[];
-                cc?: string[];
-                subject?: string;
-                markdown?: string;
-                inReplyTo?: string;
-                references?: string[];
-                /** File containers to send along — what a forward carries. */
-                attachmentIds?: string[];
-                /** The body as HTML, with tables and pictures written in (ADR 0025). */
-                html?: string;
-                /** The same, stored against the draft, for a body too large to carry here. */
-                htmlBlobId?: unknown;
-                /** Who is sending, for the `From` line of an account that names nobody itself. */
-                fromName?: unknown;
-                /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
-                inline?: { id?: unknown; cid?: unknown }[];
-                /**
-                 * The draft this mail *is*, when it was written in one — so the copy the composer
-                 * saved into the server's drafts mailbox stops being a draft here (ADR 0164).
-                 *
-                 * Named by the sender rather than inferred from the delete that follows: a draft is
-                 * removed from the tree by the browser a moment after this returns, and the service
-                 * hears about that as a `container.changed` it may miss, may see after a reconnect,
-                 * and sees at all only if the container still carries the pointer to its upstream
-                 * copy. Doing it here makes "sent" and "no longer a draft" one act on one connection.
-                 */
-                draftId?: unknown;
-            };
-            const inline = (Array.isArray(payload.inline) ? payload.inline : []).flatMap((part) =>
-                typeof part?.id === "string" && typeof part.cid === "string" ? [{ id: part.id, cid: part.cid }] : []
-            );
+            const payload = (envelope.payload ?? {}) as SendPayload;
             // The container the action is *about* is the account, and the platform has already
             // checked that this user may edit it. Resolving the settings here rather than trusting
             // anything in the payload is what stops a crafted call from sending through somebody
@@ -771,12 +975,11 @@ const rpc = serveRpc({
             if (account.type !== "mail-account") {
                 throw new Error("send must be called on a mail account");
             }
-            const secrets = await service.client.getSecrets(account.id);
-            const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
-            // Read before the connection opens: a body that is not this person's to send ends here.
-            const html =
-                (await storedHtml(payload.htmlBlobId, payload.draftId, envelope)) ??
-                (typeof payload.html === "string" ? payload.html : undefined);
+            if (typeof payload.draftId === "string" && payload.draftId) {
+                return acceptMail(envelope, account, payload, payload.draftId);
+            }
+            const inline = inlineParts(payload);
+            const html = typeof payload.html === "string" ? payload.html : undefined;
             const attachments = [
                 ...(await readAttachments(payload.attachmentIds ?? [], envelope)),
                 ...(await readAttachments(
@@ -786,44 +989,30 @@ const rpc = serveRpc({
                     MAX_INLINE_PARTS
                 ))
             ];
-            const provider = new ImapMailProvider(settings);
-            let sent;
-            let draft: Container | undefined;
-            try {
-                sent = await provider.send({
-                    to: payload.to ?? [],
-                    cc: payload.cc ?? [],
-                    subject: payload.subject ?? "",
-                    markdown: payload.markdown ?? "",
-                    html,
-                    inReplyTo: payload.inReplyTo,
-                    references: payload.references,
-                    attachments,
-                    fromName: senderName(payload.fromName)
-                });
-                // The mail has gone, so the draft it was written in is not one any more — here, in a
-                // moment, and upstream now, on the connection that is already open.
-                draft = await unmakeDraft(payload.draftId, account, provider);
-            } finally {
-                await provider.close();
-            }
-            const draftRemoved = await removeSentDraft(draft);
+            const sent = await submitMail(account, {
+                to: payload.to ?? [],
+                cc: payload.cc ?? [],
+                subject: payload.subject ?? "",
+                markdown: payload.markdown ?? "",
+                html,
+                inReplyTo: payload.inReplyTo,
+                references: payload.references,
+                attachments,
+                fromName: senderName(payload.fromName)
+            });
+            return { sent: true, filed: sent.filed, draftRemoved: false };
+        },
 
-            if (sent.appended) {
-                logger.info(`sent ${sent.messageId} from ${account.title}, filed in ${sent.appended.path}`);
-                // The copy is upstream; the container that shows it is one mirror pass away. Started
-                // rather than awaited: the person pressing Send is waiting on this call, and reading
-                // the account is seconds of IMAP that has nothing to do with whether the mail went.
-                mirror ??= new MailMirror({ client: service.client, logger });
-                void mirror.syncAccount(account.id).catch((error: unknown) => {
-                    logger.warn(`could not mirror ${account.title} after sending`, error);
-                });
-            } else {
-                // Said once, plainly. The mail has gone; what is missing is the record of it, and a
-                // person who sees nothing in Sent afterwards deserves this line in the log.
-                logger.warn(`sent ${sent.messageId} from ${account.title} but could not file a copy`, sent.appendError);
+        /**
+         * Takes back a mail the courier is holding — waiting to try again, or not yet started — and
+         * makes it an ordinary draft. Refused while it is in the middle of being submitted.
+         */
+        cancelSend: async (envelope: PluginRpcEnvelope) => {
+            const draft = await service.client.getContainer(envelope.containerId);
+            if (draft.type !== "mail-draft") {
+                throw new Error("cancelSend must be called on a mail draft");
             }
-            return { sent: true, filed: Boolean(sent.appended), draftRemoved };
+            return { cancelled: await courier.cancel(draft.id) };
         },
 
         /**
@@ -1328,9 +1517,22 @@ const timer = setInterval(() => {
     });
 }, pollMs);
 
+/**
+ * Mail the courier holds, picked up after a restart and checked again on a timer — a send accepted
+ * by a process that stopped before it went, or one whose retry timer died with it.
+ */
+const courierMs = Number(process.env.MAIL_COURIER_MS ?? 60_000);
+function sweepDrafts(): void {
+    void courier.sweep().catch((error: unknown) => logger.warn("could not look for unsent mail", error));
+}
+setTimeout(sweepDrafts, 5_000).unref();
+const courierTimer = setInterval(sweepDrafts, courierMs);
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         clearInterval(timer);
+        clearInterval(courierTimer);
+        courier.close();
         // An import outlives the request that started it; without this the process waits for one that
         // may have an hour left. What it stored stays stored, and it resumes from its cursor.
         imports.cancelAll();

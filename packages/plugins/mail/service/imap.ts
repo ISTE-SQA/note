@@ -711,12 +711,20 @@ export class ImapMailProvider implements MailProvider {
         return name ? { name, address } : address;
     }
 
-    async send(message: OutgoingMail): Promise<SentMail> {
+    /**
+     * `messageId` is the id a courier chose when it accepted the mail, so every attempt carries one;
+     * `onSubmitted` runs the moment the SMTP server has taken it, before the copy is filed — the
+     * point after which the mail must never be submitted again (`courier.ts`).
+     */
+    async send(
+        message: OutgoingMail,
+        options: { messageId?: string; onSubmitted?: () => Promise<void>; signal?: AbortSignal } = {}
+    ): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;
         // Ours rather than nodemailer's, because the mirror will read this mail back off the server in
         // a minute and has to recognise it: `Message-ID` is what a conversation is keyed on, and the
         // one the far end quotes in its reply.
-        const messageId = `<${randomUUID()}@${domainOf(from)}>`;
+        const messageId = options.messageId ?? mintMessageId(from);
         const raw = await new MailComposer({
             from: this.sender(message.fromName),
             to: message.to,
@@ -743,7 +751,8 @@ export class ImapMailProvider implements MailProvider {
             .compile()
             .build();
 
-        await this.transmit(raw, { from, to: [...message.to, ...message.cc] });
+        await this.transmit(raw, { from, to: [...message.to, ...message.cc] }, options.signal);
+        await options.onSubmitted?.();
 
         try {
             return { messageId, appended: await this.fileCopy(raw) };
@@ -783,10 +792,11 @@ export class ImapMailProvider implements MailProvider {
      * connection dropped mid-body — is raised untouched, because a mail that *may* have arrived must
      * never be sent again ({@link send}'s reasoning about the `Sent` copy, for the same reason).
      */
-    private async transmit(raw: Buffer, envelope: { from: string; to: string[] }): Promise<void> {
+    private async transmit(raw: Buffer, envelope: { from: string; to: string[] }, signal?: AbortSignal): Promise<void> {
         const preferred = this.implicitTls ?? this.settings.smtpSecure;
         try {
-            await this.transmitOver(raw, envelope, preferred);
+            signal?.throwIfAborted();
+            await this.transmitOver(raw, envelope, preferred, signal);
             this.implicitTls = preferred;
             return;
         } catch (error) {
@@ -800,7 +810,8 @@ export class ImapMailProvider implements MailProvider {
                     `${preferred ? "off" : "on"} to save the failed attempt.`
             );
         }
-        await this.transmitOver(raw, envelope, !preferred);
+        signal?.throwIfAborted();
+        await this.transmitOver(raw, envelope, !preferred, signal);
         this.implicitTls = !preferred;
     }
 
@@ -822,8 +833,19 @@ export class ImapMailProvider implements MailProvider {
     private async transmitOver(
         raw: Buffer,
         envelope: { from: string; to: string[] },
-        implicitTls: boolean
+        implicitTls: boolean,
+        signal?: AbortSignal
     ): Promise<void> {
+        /**
+         * The socket, so a person pressing Stop (`courier.ts`) can end an attempt that is stuck
+         * reaching a server that does not answer — which is where a send spends its time when it
+         * fails slowly. Closing it before the body's final `.` delivers nothing, by SMTP's own rule.
+         */
+        let held: Socket | undefined;
+        const stop = (): void => {
+            held?.destroy(new Error("Stopped by the sender."));
+        };
+        signal?.addEventListener("abort", stop, { once: true });
         const transport = createTransport({
             host: this.settings.smtpHost,
             port: this.settings.smtpPort,
@@ -843,7 +865,15 @@ export class ImapMailProvider implements MailProvider {
              */
             getSocket: (_options, callback) => {
                 dialSmtp(this.settings.smtpHost, this.settings.smtpPort).then(
-                    (connection) => callback(null, { connection }),
+                    (connection) => {
+                        if (signal?.aborted) {
+                            connection.destroy();
+                            callback(new Error("Stopped by the sender."));
+                            return;
+                        }
+                        held = connection;
+                        callback(null, { connection });
+                    },
                     (error: Error) => callback(error)
                 );
             }
@@ -853,6 +883,7 @@ export class ImapMailProvider implements MailProvider {
             // fields it composed, and there are none here for it to read.
             await transport.sendMail({ raw, envelope });
         } finally {
+            signal?.removeEventListener("abort", stop);
             transport.close();
         }
     }
@@ -923,6 +954,11 @@ function htmlOf(markdown: string, html?: string): string {
  * yet, so an error raised from any later stage — where a retry could deliver a mail twice — cannot
  * reach the fallback however its text reads.
  */
+/** A fresh `Message-ID` on the sender's own domain. */
+export function mintMessageId(from: string): string {
+    return `<${randomUUID()}@${domainOf(from)}>`;
+}
+
 function isTlsShapeMismatch(error: unknown, implicitTls: boolean): boolean {
     if (!(error instanceof Error)) {
         return false;
@@ -956,7 +992,14 @@ function dialSmtp(host: string, port: number): Promise<Socket> {
             reject(error);
         };
         const timer = setTimeout(
-            () => fail(new Error(`Could not reach ${host}:${port} within ${smtpDialTimeoutMs / 1000}s`)),
+            // Marked as nodemailer marks its own: a connection that never opened offered nothing, and
+            // the courier tries such a mail again (`courier.ts`).
+            () =>
+                fail(
+                    Object.assign(new Error(`Could not reach ${host}:${port} within ${smtpDialTimeoutMs / 1000}s`), {
+                        timeoutType: "CONNECT_TIMEOUT"
+                    })
+                ),
             smtpDialTimeoutMs
         );
         socket.once("error", fail);

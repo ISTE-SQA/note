@@ -1,6 +1,6 @@
-import { markRead, RETRY_AFTER_MS } from "../src/lib/read";
+import { markRead, owed, OWED_FOR_MS, RETRY_AFTER_MS, settleOwed } from "../src/lib/read";
 import type { ContainerContext } from "@note/plugin-api";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nextTick, ref } from "vue";
 
 /**
@@ -210,5 +210,71 @@ describe("markRead", () => {
         await nextTick();
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(calls).toEqual([id, id]);
+    });
+});
+
+/**
+ * A read made offline in a window that closed before the network came back used to be lost: the wait
+ * belonged to the view. It is written down in this browser and settled by the next view here.
+ */
+describe("a read owed from a window that has gone", () => {
+    const user = { id: "u-owed", displayName: "A", email: "a@example.org" };
+    let storage: Map<string, string>;
+    beforeEach(() => {
+        storage = new Map();
+        (globalThis as { localStorage?: unknown }).localStorage = {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => storage.set(key, value),
+            removeItem: (key: string) => storage.delete(key)
+        };
+    });
+    afterEach(() => {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+    });
+
+    function windowWith(online: boolean, calls: string[]) {
+        const reachability = ref<"online" | "offline">(online ? "online" : "offline");
+        const disposers: (() => void)[] = [];
+        const ctx = {
+            core: { reachability },
+            platform: { user },
+            onDispose: (dispose: () => void) => disposers.push(dispose),
+            rpc: (request: { containerId: string }) => {
+                calls.push(request.containerId);
+                if (reachability.value !== "online") {
+                    throw new Error("This needs the server, and this machine cannot reach it.");
+                }
+                return Promise.resolve({ read: 1 });
+            },
+            log: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
+        } as unknown as ContainerContext;
+        return { ctx, close: () => disposers.forEach((dispose) => dispose()) };
+    }
+
+    it("is asked for by the next window, and then is owed no more", async () => {
+        const calls: string[] = [];
+        const first = windowWith(false, calls);
+        const id = anId();
+        markRead(first.ctx, id);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(Object.keys(owed(first.ctx))).toEqual([id]);
+        first.close();
+
+        const second = windowWith(true, calls);
+        settleOwed(second.ctx);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toEqual([id, id]);
+        expect(owed(second.ctx)).toEqual({});
+    });
+
+    it("drops one that has been owed too long, unasked", async () => {
+        const calls: string[] = [];
+        const id = anId();
+        const { ctx } = windowWith(true, calls);
+        storage.set(`note.mail.owedReads.${user.id}`, JSON.stringify({ [id]: Date.now() - OWED_FOR_MS - 1 }));
+        settleOwed(ctx);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toEqual([]);
+        expect(owed(ctx)).toEqual({});
     });
 });

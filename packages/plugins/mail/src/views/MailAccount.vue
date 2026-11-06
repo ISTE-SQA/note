@@ -168,7 +168,8 @@ async function compose(): Promise<void> {
                 answering: null,
                 attachmentIds: [],
                 quoteOnSend: false,
-                queuedAt: null
+                queuedAt: null,
+                sending: null
             })
         });
         props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value = draft.id;

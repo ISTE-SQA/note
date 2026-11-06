@@ -26,6 +26,7 @@ import {
 import { isFiled, readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
+import { settleOwed } from "../lib/read";
 import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
 import { maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
@@ -98,6 +99,8 @@ interface Row {
     unread: boolean;
     /** An unsent reply is waiting here — in this conversation, or as a mail on its own. */
     draft: boolean;
+    /** For a draft row: the service is sending it, or gave up on it (`service/courier.ts`). */
+    pending?: "sending" | "failed";
     count: number;
 }
 
@@ -485,6 +488,11 @@ function describeDraft(container: Container): Row {
         at: Date.parse(container.updatedAt) || 0,
         unread: false,
         draft: true,
+        ...(fields.sending?.state === "failed"
+            ? { pending: "failed" as const }
+            : fields.sending
+              ? { pending: "sending" as const }
+              : {}),
         count: 1
     };
 }
@@ -1380,6 +1388,9 @@ watch(reading, (containerId) => void mountReader(containerId));
 // And whatever was selected before this list existed: a new mail written from another folder switches
 // to Drafts with the draft already chosen (`MailAccount.compose`), and a watcher never hears a value
 // that was there from the start — the reader opened with its header and nothing under it.
+// Reads an earlier window made offline and closed before the network came back (`lib/read.ts`).
+onMounted(() => settleOwed(props.ctx));
+
 onMounted(() => {
     if (reading.value) {
         void mountReader(reading.value);
@@ -1772,7 +1783,18 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                                             <!-- Said on the row, because a folder is where you go looking for the
                                      reply you never finished. -->
                                             <span
-                                                v-if="row.draft"
+                                                v-if="row.pending === 'failed'"
+                                                class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--destructive)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
+                                                data-testid="mail-row-not-sent"
+                                                >Not sent</span
+                                            >
+                                            <span
+                                                v-else-if="row.pending === 'sending'"
+                                                class="mr-[0.35rem] rounded-full bg-muted px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-muted-foreground uppercase"
+                                                >Sending</span
+                                            >
+                                            <span
+                                                v-else-if="row.draft"
                                                 class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
                                                 >Draft</span
                                             >

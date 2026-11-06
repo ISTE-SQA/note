@@ -124,10 +124,71 @@ const fields = ref(readDraft(props.draft));
  * and Send is offered again rather than leaving the mail locked.
  */
 const stillQueued = computed(() => fields.value.queuedAt !== null && props.ctx.core.reachability.value !== "online");
+/** Preparing the mail and handing it over — this window's part of sending, which is short. */
 const sending = ref(false);
 const progress = ref("");
 const failure = ref("");
-const canEdit = computed(() => props.ctx.permission.value !== "view");
+/**
+ * Handed over, and the service has not said otherwise yet: the answer to `send` arrives before the
+ * draft's own change does, and the box must not offer Send again in between.
+ */
+const handedOver = ref(false);
+/** The request a failure shown before the hand-over was about, so its echo is not read as the new one's. */
+let staleRequest: string | undefined;
+/**
+ * **The service has the mail** (`service/courier.ts`): it is sending it, waiting to try again, or has
+ * sent it and is about to delete the draft. Nothing here is edited then — what goes is what was
+ * handed over, and a header written now would be written over the service's record of the send.
+ */
+const onItsWay = computed(() => {
+    const sending = fields.value.sending;
+    const fresh = sending?.state === "failed" && sending.at !== staleRequest;
+    return sending?.state === "sending" || sending?.state === "sent" || (handedOver.value && !fresh);
+});
+const canEdit = computed(() => props.ctx.permission.value !== "view" && !onItsWay.value);
+/** A failure the service is going to try again after. */
+const retrying = computed(() =>
+    fields.value.sending?.state === "sending" && fields.value.sending.retryAt ? fields.value.sending : null
+);
+/** What the service said when it gave up, for the line above the headers. */
+const refused = computed(() =>
+    fields.value.sending?.state === "failed" && !onItsWay.value
+        ? `Not sent: ${fields.value.sending.error ?? "it could not go."}`
+        : ""
+);
+const stopping = ref(false);
+
+/** When the next attempt is, as a time of day: "trying again at 14:05". */
+function clock(iso: string): string {
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? "" : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Takes a mail the service is waiting to try again back, so it can be changed or thrown away. */
+async function stopSending(): Promise<void> {
+    stopping.value = true;
+    try {
+        const answer = (await props.ctx.rpc({ containerId: props.draft.id, action: "cancelSend" })) as {
+            cancelled?: boolean;
+        } | null;
+        if (answer?.cancelled === false) {
+            props.ctx.ui.toast("It is being sent right now", {
+                kind: "info",
+                description: "An attempt is under way. If it does not get through, Stop works until the next one."
+            });
+            return;
+        }
+        handedOver.value = false;
+        fields.value = { ...fields.value, sending: null };
+    } catch (error) {
+        props.ctx.ui.toast("Could not stop it", {
+            kind: "error",
+            description: error instanceof Error ? error.message : String(error)
+        });
+    } finally {
+        stopping.value = false;
+    }
+}
 
 /** Comma-separated, because that is how a person types recipients and how they read them back. */
 const toField = ref(fields.value.to.join(", "));
@@ -250,6 +311,9 @@ watch(
             subjectField.value = incoming.subject;
         }
         fields.value = incoming;
+        if (incoming.sending?.state === "failed" && incoming.sending.at !== staleRequest) {
+            handedOver.value = false;
+        }
     }
 );
 
@@ -553,7 +617,26 @@ async function send(): Promise<void> {
                     ? {}
                     : { inReplyTo: fields.value.inReplyTo, references: fields.value.references })
             }
-        })) as { queued?: boolean; draftRemoved?: boolean } | null;
+        })) as { queued?: boolean; draftRemoved?: boolean; accepted?: boolean; already?: boolean } | null;
+
+        if (answer?.accepted) {
+            /*
+             * **The service has it.** It sends it, tries again if the server is not there, and deletes
+             * this draft once the mail has gone — with or without this window (`service/courier.ts`).
+             * Nothing is pending here any more: the headers were written before the hand-over, and
+             * the box is locked until the service says how it went.
+             */
+            staleRequest = fields.value.sending?.at;
+            handedOver.value = true;
+            clearTimeout(timer);
+            clearTimeout(pushTimer);
+            headersPending = false;
+            dirty = false;
+            props.ctx.ui.toast("Sending", { kind: "info" });
+            await props.afterSend?.();
+            emit("sent");
+            return;
+        }
 
         if (answer?.queued) {
             /*
@@ -691,7 +774,9 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
                 is a row among mails that did go — the folder listing and the tree, which both mark
                 it — because that is where the two are otherwise indistinguishable.
             -->
-            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
+            <p v-if="failure || refused" class="px-[0.1rem] py-2 text-destructive" data-testid="mail-draft-failure">
+                {{ failure || refused }}
+            </p>
 
             <label class="flex w-full items-center gap-2">
                 <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">To</span>
@@ -765,14 +850,30 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
 
             <div class="flex items-center gap-2">
                 <Button size="sm" type="button" :disabled="sending || !canEdit || stillQueued" @click="send">
-                    {{ sending ? "Sending…" : "Send" }}
+                    {{ sending || onItsWay ? "Sending…" : refused ? "Send again" : "Send" }}
                 </Button>
                 <Button v-if="canEdit" variant="ghost" size="sm" type="button" :disabled="sending" @click="discard">
                     Discard
                 </Button>
                 <span v-if="progress" class="text-[0.8125rem] text-muted-foreground">{{ progress }}</span>
+                <template v-else-if="retrying">
+                    <span class="text-[0.8125rem] text-muted-foreground" data-testid="mail-draft-retrying">
+                        Not sent yet, trying again{{ retrying.retryAt ? ` at ${clock(retrying.retryAt)}` : "" }}
+                        <template v-if="retrying.error">— {{ retrying.error }}</template>
+                    </span>
+                    <Button variant="ghost" size="sm" type="button" :disabled="stopping" @click="stopSending">
+                        Stop
+                    </Button>
+                </template>
                 <span
-                    v-else-if="fields.queuedAt"
+                    v-else-if="onItsWay"
+                    class="text-[0.8125rem] text-muted-foreground"
+                    data-testid="mail-draft-sending"
+                >
+                    Sending. You can close this; it goes either way.
+                </span>
+                <span
+                    v-else-if="fields.queuedAt && !fields.sending"
                     class="text-[0.8125rem] text-muted-foreground"
                     data-testid="mail-draft-queued"
                     >{{

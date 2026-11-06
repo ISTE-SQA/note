@@ -767,7 +767,7 @@ So the first step is not a command:
    metadata: { name: note-pg-restored, namespace: note }
    spec:
      instances: 1
-     imageName: ghcr.io/cloudnative-pg/postgresql:17.6
+     imageName: ghcr.io/cloudnative-pg/postgresql:17.11
      bootstrap:
        recovery:
          source: note-pg

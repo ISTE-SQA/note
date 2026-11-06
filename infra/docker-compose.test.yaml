@@ -29,7 +29,7 @@ services:
   # what makes a send-and-receive test possible without an admin API.
   greenmail:
     logging: *default-logging
-    image: greenmail/standalone:2.1.5
+    image: greenmail/standalone:2.1.15
     restart: unless-stopped
     environment:
       GREENMAIL_OPTS: >-
@@ -92,7 +92,7 @@ services:
   # a bare 404. A test target a major version behind the thing it stands in for is not a test target.
   rocketchat:
     logging: *default-logging
-    image: registry.rocket.chat/rocketchat/rocket.chat:8.8.1
+    image: registry.rocket.chat/rocketchat/rocket.chat:8.9.0
     restart: unless-stopped
     depends_on:
       mongo:

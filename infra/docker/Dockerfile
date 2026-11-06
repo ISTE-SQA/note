@@ -18,7 +18,7 @@
 # matters now that the renderer installs its browser onto this base rather than starting from
 # Playwright's own image.
 
-ARG NODE_IMAGE=node:24-bookworm-slim
+ARG NODE_IMAGE=node:24-trixie-slim
 
 
 # ---------------------------------------------------------------------------------------------
@@ -362,7 +362,7 @@ CMD ["node", "packages/render-service/dist/index.js"]
 # ---------------------------------------------------------------------------------------------
 # client — the shell, as static files.
 # ---------------------------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.29-alpine AS client
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS client
 COPY infra/docker/nginx-client.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/packages/client/dist /usr/share/nginx/html
 EXPOSE 8080
@@ -379,7 +379,7 @@ EXPOSE 8080
 # `firstParty` list in `packages/server/src/cli/sync-plugins.ts`: that list decides what gets
 # *installed*, this stage decides what gets *served*, and the two are different questions.
 # ---------------------------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.29-alpine AS plugin-origin
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS plugin-origin
 COPY infra/docker/nginx-plugin-origin.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /origin /usr/share/nginx/html
 EXPOSE 8080

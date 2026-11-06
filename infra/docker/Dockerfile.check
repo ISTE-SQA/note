@@ -19,7 +19,7 @@
 # alternative is the thirty-line manifest-by-manifest COPY the image Dockerfile uses to keep that
 # layer cached, duplicated here, and drifting the first time a package is added.
 
-ARG NODE_IMAGE=node:24-bookworm-slim
+ARG NODE_IMAGE=node:24-trixie-slim
 
 # ---------------------------------------------------------------------------------------------
 # deps — the tree and its node_modules, which is also what `--format` runs the formatters out of.

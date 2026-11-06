@@ -385,7 +385,7 @@ variable "postgres_storage_size" {
 variable "postgres_image" {
   description = "CloudNativePG operand image. Must be a PostgreSQL 17 build with ICU available."
   type        = string
-  default     = "ghcr.io/cloudnative-pg/postgresql:17.6"
+  default     = "ghcr.io/cloudnative-pg/postgresql:17.11"
 }
 
 variable "postgres_locale_provider" {
@@ -832,5 +832,5 @@ variable "backup_retention" {
 variable "rclone_image" {
   description = "The image the blob-store copy runs in."
   type        = string
-  default     = "rclone/rclone:1.75.0"
+  default     = "rclone/rclone:1.75.2"
 }

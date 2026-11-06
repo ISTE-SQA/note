@@ -115,7 +115,7 @@ workflow:
 
 variables:
   # -debug carries a busybox shell, which GitLab needs to run the script.
-  KANIKO_IMAGE: ghcr.io/osscontainertools/kaniko:v1.28.4-debug
+  KANIKO_IMAGE: ghcr.io/osscontainertools/kaniko:v1.28.6-debug
 
   # Layer cache, shared by every build job in the pipeline. Without it each of the twelve jobs runs
   # `npm ci` and `npm run build` from scratch — the same eight minutes, twelve times. It is a
@@ -326,7 +326,7 @@ verify-plugin-service:
 # ---------------------------------------------------------------------------------------------
 cleanup-registry:
   stage: cleanup
-  image: alpine:3.22
+  image: alpine:3.24
   before_script:
     - apk add --no-cache curl jq
   script:

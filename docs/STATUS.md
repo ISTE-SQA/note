@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-06 (night) — mail is sent by its service too; files drop anywhere in a chat room.** Not tagged,
+not released; nothing pushed. Everything here reaches users with the next tag (service + shell); none of
+it needs a desktop release.
+
+- **`0171fb56` mail:** the composer prepares and hands over; `mail/service/courier.ts` submits, retries
+  only when the mail certainly did not go (4xx, or a connection that never got to speak — a frozen server
+  ends in a TLS-fallback handshake timeout, measured), reports a connection lost once open as "may have
+  gone", marks the draft `sent` the moment SMTP takes it, and deletes it after. **Stop** ends an attempt
+  still reaching the server; the Drafts listing says Sending / Not sent. New action `cancelSend`
+  (`docs/agent/operations.md`). Probed against GreenMail (`.measure/mail-courier.mts`, needs the stack
+  started with `MAIL_TLS_INSECURE=true`): sent and window closed, one copy; sent with GreenMail paused
+  and no window, delivered once after unpause; Stop mid-attempt (`mail-courier-look.mts`). A window
+  closed while still _preparing_ (≈1 s) has asked for nothing. Offline mark-reads are now remembered in
+  `localStorage` and settled by the next mail view.
+- **`757f7dd0` rocketchat:** a second `rooms.mediaConfirm` of one file posts a second message (measured
+  on 8.9.0, `.measure/rc-confirm-twice.mts`), so an upload's file id is recorded once stored and a retry
+  looks for the message carrying it (`chat.syncMessages`) before confirming. Seal helpers moved to
+  `@note/plugin-sdk-server` (`sealed.ts`).
+- **`e76798d8` rocketchat:** files from the desktop dropped anywhere on a room (transcript, thread panel,
+  room list) go into the message being written, the draft made if there is none — before, only the
+  editor took them, and only after a click. Same for the mail composer's headers and margin. Probed:
+  `.measure/rc-file-drop.mts`, 3/3.
+- **`315a111f` rocketchat:** a full import no longer fails on a file in a message written in Note (the
+  children were parked in the room, which refuses a file — the cluster6 DM import failure). They wait
+  in a hidden holder draft that a later import finishes if one stops halfway.
+
+**Still open:** the probe mails stay in bob's GreenMail inbox and Alice's Sent (mirrored, undeletable via
+the API); probe uploads stay in nik's private RocketChat probe group. Desktop release still pending for
+`4955c404` and Electron 45.2.2.
+
 **2026-11-06 (evening) — sending chat no longer needs a window; a chat room broken for good is fixed.**
 Not tagged, not released; nothing pushed.
 
@@ -23,9 +53,7 @@ Not tagged, not released; nothing pushed.
   `queuedAt`) until the service has sent it and deleted the draft. **Not probed live**: no real send
   (GreenMail needs `MAIL_TLS_INSECURE=true` in the service's env) and no desktop queue on this box.
 
-**Still open:** mail Send itself still runs in the window (the window renders the HTML parts, which only
-a browser can), so it is not yet on the courier model chat has. A read marked in a window that closes
-before the network returns is not sent later. An upload whose answer is lost can still post twice.
+**Still open:** all three closed the same night (see above).
 
 **2026-11-06 — dependencies, all of them, to the newest the two-day cooldown allows.** Not tagged,
 not released; nothing pushed. Four commits: npm, infra images, `postgres` 4, Android.

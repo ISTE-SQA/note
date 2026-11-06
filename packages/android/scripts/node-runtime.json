@@ -5,9 +5,9 @@
         "arm64-v8a": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.1",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.1_aarch64.deb",
-                "sha256": "c4aae57009e4398613807d77ff395026455fe03b6d9d8a29f929212b04f74719"
+                "version": "24.22.2",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2_aarch64.deb",
+                "sha256": "150d7dd382e92587808d96813b9538fe5c6c41fa33f1a1033daa4e30c6ff2695"
             },
             {
                 "package": "zlib",
@@ -17,9 +17,9 @@
             },
             {
                 "package": "libsqlite",
-                "version": "3.54.1",
-                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1_aarch64.deb",
-                "sha256": "0856cac8cc87f6e112f2eef4fcac6ad5cb08209ecb7cc260f997874fc186a3c0"
+                "version": "3.54.1-1",
+                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1-1_aarch64.deb",
+                "sha256": "661fb995f7215845007b222a85266ae99d9443e87e0604f8677edfd738e6b81a"
             },
             {
                 "package": "libicu",
@@ -49,9 +49,9 @@
         "x86_64": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.1",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.1_x86_64.deb",
-                "sha256": "0e485c9bb50bab5be692c6f8cbdec3934bb66795f089af2b67274c4583b85767"
+                "version": "24.22.2",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2_x86_64.deb",
+                "sha256": "0dbbc99d03af8093ce2b8029930fcf80b201372ed2cf2275722decdb8f974fbe"
             },
             {
                 "package": "zlib",
@@ -61,9 +61,9 @@
             },
             {
                 "package": "libsqlite",
-                "version": "3.54.1",
-                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1_x86_64.deb",
-                "sha256": "b064739a8f4f1a67c55b3edc444688f9973a6c9ba5a1d2d4cc277e5eed08e375"
+                "version": "3.54.1-1",
+                "file": "pool/main/libs/libsqlite/libsqlite_3.54.1-1_x86_64.deb",
+                "sha256": "497471806378934fec8a6f3b5db70cf52a3652828786a241e2e37eebc19112b0"
             },
             {
                 "package": "libicu",

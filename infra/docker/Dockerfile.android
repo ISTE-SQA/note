@@ -28,13 +28,18 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The SDK, by its command-line tools alone. `sdkmanager` then fetches what
-# `packages/android/app/build.gradle.kts` asks for (compileSdk 36, build-tools 35), and the accepted
+# `packages/android/app/build.gradle.kts` asks for (compileSdk 36, build-tools 36), and the accepted
 # licences are also what lets the Android Gradle Plugin fetch a component this list turns out to be
 # missing, rather than failing with a sentence about `sdkmanager --licenses`.
 #
 # Pinned: an image that installs "latest" is one that builds differently tomorrow, which is what
 # `.npmrc`'s cooldown says one directory up.
-ARG ANDROID_CMDLINE_TOOLS=13114758
+#
+# **15859902 (revision 22.0) is the newest that still is `sdkmanager`.** Revision 23.0 (16111833)
+# turns `sdkmanager` into a shim that downloads an "Android CLI" at build time — not pinned by this
+# number, so the pin stops meaning anything — and that CLI collects usage metrics unless told
+# `--no-metrics`. Moving past 22.0 means pinning that CLI as well, which is its own change.
+ARG ANDROID_CMDLINE_TOOLS=15859902
 RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
  && curl -fsSL -o /tmp/tools.zip \
       https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip \
@@ -43,7 +48,7 @@ RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
  && rm /tmp/tools.zip \
  && yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null \
  && ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \
-      "platform-tools" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+      "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
 WORKDIR /app
 

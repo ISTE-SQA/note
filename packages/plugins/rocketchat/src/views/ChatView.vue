@@ -18,7 +18,7 @@ import { drawnIndexOf, FLAT, sectionsOf, unreadIn, windowOf, type GroupedRooms, 
 import { startChatDrag } from "../lib/drag";
 import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { readPeople } from "../lib/people";
-import { containerFromDrag, isContainerDrag } from "@note/editor-document";
+import { containerFromDrag, isContainerDrag, isFileDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { noClickThrough } from "@note/ui/lib/click-through";
 import { everyChild, traceOpen } from "@note/plugin-api";
@@ -682,6 +682,7 @@ onMounted(() => {
  */
 interface ConversationBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    acceptFiles(files: File[]): Promise<void>;
     /** Scrolls to a message and lights it, widening the drawn window or opening a thread to get there. */
     revealMessage(containerId: string): Promise<boolean>;
     focusComposer(): Promise<void>;
@@ -689,17 +690,24 @@ interface ConversationBox {
 const conversation = useTemplateRef<ConversationBox>("conversation");
 
 function overDrop(event: DragEvent): void {
-    if (event.defaultPrevented || !showing.value || !isContainerDrag(event)) {
+    const files = isFileDrag(event);
+    if (event.defaultPrevented || !showing.value || (!files && !isContainerDrag(event))) {
         return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
     }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
     if (event.defaultPrevented) {
+        return;
+    }
+    if (showing.value && isFileDrag(event)) {
+        const files = [...(event.dataTransfer?.files ?? [])];
+        event.preventDefault();
+        await conversation.value?.acceptFiles(files);
         return;
     }
     const dropped = containerFromDrag(event);

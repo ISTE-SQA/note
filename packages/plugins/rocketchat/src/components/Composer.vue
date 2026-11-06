@@ -18,6 +18,7 @@ import {
     sendOnEnter,
     tableCommand,
     tableImport,
+    takeFilesAtEnd,
     type AppendEmbedOptions,
     type Mentionable
 } from "@note/editor-document";
@@ -161,7 +162,11 @@ const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
 const rest = useTemplateRef<HTMLButtonElement>("rest");
 const catcher = useTemplateRef<HTMLTextAreaElement>("catcher");
-const editor = useTemplateRef<{ select(from: number, to: number): boolean; toEnd(): boolean }>("editor");
+const editor = useTemplateRef<{
+    select(from: number, to: number): boolean;
+    toEnd(): boolean;
+    view(): Parameters<typeof takeFilesAtEnd>[2] | undefined;
+}>("editor");
 let release: (() => void) | undefined;
 let stopChanges: (() => void) | undefined;
 /** The box changing shape — a drag on the grip, a pane resized, a line wrapping — is a remeasure. */
@@ -454,9 +459,43 @@ async function accept(containerId: string, mode: "embed" | "link", options?: App
     focusWhenReady();
 }
 
+/**
+ * Files dropped **anywhere on the room** — from the desktop, another application, a download bar —
+ * put at the end of the message being written.
+ *
+ * The editor took a dropped file all along, but only the editor: the transcript, which is nearly the
+ * whole window, refused one, and the box refused it too until somebody had clicked it into an editor.
+ * So the gesture worked only on the one line at the bottom, and only the second time. The draft is
+ * made here if there is none, as for a dropped container ({@link accept}); then the files take the
+ * editor's own path — a file container under the draft, drawn at once while it uploads.
+ */
+async function acceptFiles(files: File[]): Promise<void> {
+    if (props.ctx.permission.value === "view" || files.length === 0) {
+        return;
+    }
+    if (!handle.value) {
+        await begin();
+    }
+    const into = draft.value?.id;
+    if (!into) {
+        return;
+    }
+    // The editor mounts a frame or two after the draft is attached.
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+        const view = editor.value?.view();
+        if (view) {
+            takeFilesAtEnd(props.ctx, into, view, files);
+            focusWhenReady();
+            return;
+        }
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    props.ctx.ui.toast("Could not add the file to the message", { kind: "error" });
+}
+
 // `startCorrection` is here as well as behind ↑ because the transcript's own right-click menu is the
 // way to reach a message further up than the last one, and the conversation is what draws that menu.
-defineExpose({ accept, startCorrection, focus, take });
+defineExpose({ accept, acceptFiles, startCorrection, focus, take });
 
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.

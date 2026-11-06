@@ -60,6 +60,7 @@ import { Button } from "@note/ui/button";
 import {
     containerFromDrag,
     isContainerDrag,
+    isFileDrag,
     openMenu,
     type AppendEmbedOptions,
     type Mentionable,
@@ -2827,6 +2828,7 @@ async function copyText(container: Container): Promise<void> {
  */
 interface ComposerBox {
     accept(containerId: string, mode: "embed" | "link", options?: AppendEmbedOptions): Promise<void>;
+    acceptFiles(files: File[]): Promise<void>;
     startCorrection(containerId: string): Promise<void>;
     focus(): Promise<void>;
     take(draftId: string): Promise<void>;
@@ -2836,7 +2838,10 @@ const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
 function overDrop(event: DragEvent): void {
     // The room's target is the whole view and the thread panel sits inside it, so the panel — which
     // is the inner element and therefore first — has already answered by the time this runs there.
-    if (event.defaultPrevented || !isContainerDrag(event)) {
+    // Files from the desktop as well as containers from the sidebar: both used to be taken only by
+    // the editor at the bottom, and only once somebody had clicked it into one.
+    const files = isFileDrag(event);
+    if (event.defaultPrevented || (!files && !isContainerDrag(event)) || props.ctx.permission.value === "view") {
         return;
     }
     // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
@@ -2846,7 +2851,7 @@ function overDrop(event: DragEvent): void {
     // for a fact the cursor already carries.
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
     }
 }
 
@@ -2854,12 +2859,20 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
     if (event.defaultPrevented) {
         return;
     }
+    // The side panel listing threads has no reply box until one is opened; the room's message then.
+    const target = where === "thread" ? (threadComposer.value ?? composer.value) : composer.value;
+    if (isFileDrag(event)) {
+        // Read now: `dataTransfer` is unreadable once this handler has returned.
+        const files = [...(event.dataTransfer?.files ?? [])];
+        event.preventDefault();
+        await target?.acceptFiles(files);
+        return;
+    }
     const dropped = containerFromDrag(event);
     if (!dropped) {
         return;
     }
     event.preventDefault();
-    const target = where === "thread" ? threadComposer.value : composer.value;
     await target?.accept(dropped.containerId, dropped.mode);
 }
 
@@ -2870,6 +2883,9 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
 defineExpose({
     async accept(containerId: string, mode: "embed" | "link"): Promise<void> {
         await composer.value?.accept(containerId, mode);
+    },
+    async acceptFiles(files: File[]): Promise<void> {
+        await composer.value?.acceptFiles(files);
     },
     /** For `ChatView`, which owns the room list and therefore has to select the room first. */
     revealMessage,

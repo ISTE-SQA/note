@@ -18,8 +18,10 @@ import {
     containerFromDrag,
     exportEmbeds,
     isContainerDrag,
+    isFileDrag,
     tableCommand,
-    tableImport
+    tableImport,
+    takeFilesAtEnd
 } from "@note/editor-document";
 import type { DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
@@ -226,7 +228,9 @@ const extensions = [
  * reaches, so in a wide pane the corner beside a narrow composer stays the shell's.
  */
 const box = useTemplateRef<HTMLElement>("box");
-const editor = useTemplateRef<{ focus: () => void }>("editor");
+const editor = useTemplateRef<{ focus: () => void; view: () => Parameters<typeof takeFilesAtEnd>[2] | undefined }>(
+    "editor"
+);
 
 // No grip on a reply: it grows with its text and shrinks with it, and nothing else sizes it. A
 // draggable top edge was removed on 2026-09-13 for the reason given in the chat composer.
@@ -494,16 +498,26 @@ function body(): string {
 function overDrop(event: DragEvent): void {
     // The editor is inside this element and takes its own drops, which is the better gesture over the
     // text. Standing back for it is what keeps one drop one embed rather than two.
-    if (event.defaultPrevented || !isContainerDrag(event) || !canEdit.value) {
+    const files = isFileDrag(event);
+    if (event.defaultPrevented || (!files && !isContainerDrag(event)) || !canEdit.value) {
         return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
     }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
+    // Files from the desktop, onto the headers or the margin: attached the way a drop on the text
+    // attaches them, at the end.
+    const view = editor.value?.view();
+    if (!event.defaultPrevented && canEdit.value && view && isFileDrag(event)) {
+        const files = [...(event.dataTransfer?.files ?? [])];
+        event.preventDefault();
+        takeFilesAtEnd(props.ctx, props.draft.id, view, files);
+        return;
+    }
     const dropped = containerFromDrag(event);
     if (event.defaultPrevented || !dropped || !canEdit.value) {
         return;

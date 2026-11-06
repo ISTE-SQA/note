@@ -188,6 +188,11 @@ defineExpose({
     /** The markdown source, for callers that need it without reading the CRDT. */
     source: () => view.value?.state.doc.toString() ?? "",
     /**
+     * The CodeMirror view, for a host that hands it something the editor's own handlers did not see —
+     * files dropped beside it (`takeFilesAtEnd`). `undefined` until the editor has mounted.
+     */
+    view: (): EditorView | undefined => view.value,
+    /**
      * Where the line holding a source position starts, in client coordinates — for the page outline.
      *
      * From CodeMirror's height map rather than the DOM, because the line is usually not drawn: the

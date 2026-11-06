@@ -720,6 +720,27 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
  * was uploaded again — a second file container, a second embed, the same bytes. Reported 2026-09-21,
  * one image dragged between two sections leaving two pictures and three rows in the tree.
  */
+/**
+ * Files dropped **near** an editor rather than on it — a chat room's transcript, the strip under a
+ * composer — put at the end of its text, through the same path as a drop on the text itself
+ * ({@link takeFiles}): a file container under `into`, embedded, drawn at once while it uploads.
+ */
+export function takeFilesAtEnd(ctx: ContainerContext, into: string, view: EditorView, files: File[]): void {
+    if (files.length > 0) {
+        takeFiles(ctx, into, view, view.state.doc.length, files);
+    }
+}
+
+/**
+ * Whether a drag is bringing files in from outside — the desktop, another application, another tab —
+ * and not a container, nor a picture lifted out of this window. For a drop target beside an editor
+ * that wants to offer what the editor would take.
+ */
+export function isFileDrag(event: DragEvent): boolean {
+    watchLocalDrags();
+    return carriesFiles(event);
+}
+
 function carriesFiles(event: DragEvent): boolean {
     const types = event.dataTransfer?.types;
     return (

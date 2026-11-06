@@ -44,7 +44,9 @@ export {
     containerDrop,
     containerFromDrag,
     isContainerDrag,
+    isFileDrag,
     tableCommand,
+    takeFilesAtEnd,
     type AppendEmbedOptions,
     type ContainerCommandOptions,
     type ContainerDropOptions

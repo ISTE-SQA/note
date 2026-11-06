@@ -381,8 +381,31 @@ interface WrittenMessage {
     text: string;
     sent?: string;
     alsoMessageIds: string[];
-    /** The containers embedded in it, parked in the room while the room is rewritten. */
+    /** The containers embedded in it, parked in a holder while the room is rewritten. */
     children: string[];
+}
+
+/**
+ * Where a full import parks the containers embedded in messages written here while it rewrites the
+ * room: a `rocketchat-draft`, because a room may hold only messages and drafts and a draft may hold
+ * what a message holds — files and tables. The room itself refused a file (400: "A File cannot be put
+ * inside a channel"), which failed the whole import of any room a picture had been sent into.
+ *
+ * Marked as already having become a message (`sending.adoptedAs`), which is what every reader of
+ * drafts already passes over: the composer does not offer it, the conversation does not draw it as
+ * on its way, and the courier does not send it. It carries the map of what belongs where (`aside`),
+ * so an import that stopped before putting everything back is finished by the next one.
+ */
+const asideMark = "import-aside";
+
+function asideOf(container: Container): Record<string, WrittenMessage> | undefined {
+    const config = configOf(container);
+    const sending = config.sending as { adoptedAs?: unknown } | undefined;
+    if (container.type !== "rocketchat-draft" || sending?.adoptedAs !== asideMark) {
+        return undefined;
+    }
+    const aside = config.aside;
+    return aside && typeof aside === "object" ? (aside as Record<string, WrittenMessage>) : {};
 }
 
 /** The upstream ids a message written in Note absorbed besides its own. */
@@ -1958,7 +1981,7 @@ export class ChatMirror {
         }
 
         // Messages sent from Note hold what was written and the containers embedded in it, and
-        // the discard below would take both (ADR 0025). Their children wait in the room.
+        // the discard below would take both (ADR 0025). Their children wait in a holder.
         const written = await this.setAsideWritten(container);
         await this.deps.client.discardChildren(container.id, [messageType]);
 
@@ -2005,6 +2028,7 @@ export class ChatMirror {
                 this.deps.logger.warn(`could not store message ${message.id} while importing ${room.name}`, error);
             }
         }
+        await this.releaseAside(written.holder, container);
 
         const config = configOf(container);
         const patch: Record<string, unknown> = {
@@ -2344,10 +2368,23 @@ export class ChatMirror {
      */
     private async setAsideWritten(
         room: Container
-    ): Promise<{ byId: Map<string, WrittenMessage>; absorbed: Set<string> }> {
+    ): Promise<{ byId: Map<string, WrittenMessage>; absorbed: Set<string>; holder: Container | undefined }> {
         const byId = new Map<string, WrittenMessage>();
         const absorbed = new Set<string>();
+        let holder: Container | undefined;
+        const parked: { inner: string; messageId: string }[] = [];
         for await (const child of this.deps.client.iterateChildren(room.id)) {
+            const earlier = asideOf(child);
+            if (earlier) {
+                // An import that stopped before putting these back.
+                holder ??= child;
+                for (const [messageId, kept] of Object.entries(earlier)) {
+                    if (!byId.has(messageId)) {
+                        byId.set(messageId, { ...kept, children: [...kept.children] });
+                    }
+                }
+                continue;
+            }
             const config = configOf(child) as Partial<ChatMessageConfig>;
             if (child.type !== messageType || typeof config.written !== "string" || !config.messageId) {
                 continue;
@@ -2359,15 +2396,54 @@ export class ChatMirror {
                 children: []
             };
             for await (const inner of this.deps.client.iterateChildren(child.id)) {
-                await this.deps.client.moveContainer(inner.id, { parentId: room.id });
                 kept.children.push(inner.id);
+                parked.push({ inner: inner.id, messageId: config.messageId });
             }
             byId.set(config.messageId, kept);
+        }
+        if (parked.length > 0) {
+            holder ??= await this.deps.client.createContainer({
+                type: "rocketchat-draft",
+                parentId: room.id,
+                title: "Set aside while importing",
+                config: { threadId: "", draft: true, sending: { at: new Date().toISOString(), adoptedAs: asideMark } }
+            });
+            // The map first, so an import that stops halfway through the moves still knows whose
+            // each one is.
+            await this.deps.client.updateContainer(holder.id, {
+                config: { ...configOf(holder), aside: Object.fromEntries(byId) }
+            });
+            for (const { inner } of parked) {
+                await this.deps.client.moveContainer(inner, { parentId: holder.id });
+            }
+        }
+        for (const kept of byId.values()) {
             for (const also of kept.alsoMessageIds) {
                 absorbed.add(also);
             }
         }
-        return { byId, absorbed };
+        return { byId, absorbed, holder };
+    }
+
+    /**
+     * The holder, once everything has gone back. Kept, with its map, while anything is still in it — a
+     * message that could not be stored this time is put right by the next import rather than losing
+     * the table that was in it.
+     */
+    private async releaseAside(holder: Container | undefined, room: Container): Promise<void> {
+        if (!holder) {
+            return;
+        }
+        try {
+            const left = await this.deps.client.listChildren(holder.id, { limit: 1 });
+            if (left.items.length > 0) {
+                this.deps.logger.warn(`some of what was written in ${room.title} could not be put back; kept aside`);
+                return;
+            }
+            await this.deps.client.deleteContainer(holder.id);
+        } catch (error) {
+            this.deps.logger.warn("could not tidy what an import set aside", error);
+        }
     }
 
     /** The other half of {@link setAsideWritten}: the embedded containers go back under their message. */

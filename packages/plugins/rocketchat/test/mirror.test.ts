@@ -2280,6 +2280,65 @@ describe("a message written in Note", () => {
         expect(ofType(platform, "table").map((entry) => entry.parentId)).toEqual([rewritten.id]);
         expect(ofType(platform, "file")).toHaveLength(0);
     });
+
+    /**
+     * A file in a written message — a picture dropped into it — failed the whole import: the
+     * children were set aside **in the room**, which may hold only messages and drafts, and the
+     * platform refused the file (2026-11-06, a DM's "Import the whole history").
+     */
+    it("carries a file in a written message across an import, without putting it in the room", async () => {
+        const { platform, server, mirror, room, primary } = await adopted();
+        platform.make({ type: "file", parentId: primary.id, title: "photo.png" });
+        const moves: string[] = [];
+        const move = platform.client.moveContainer.bind(platform.client);
+        platform.client.moveContainer = async (id: string, request: { parentId: string | null }) => {
+            const child = platform.containers.get(id)!;
+            const into = request.parentId ? platform.containers.get(request.parentId)! : undefined;
+            if (into?.type === "rocketchat-channel" && child.type !== "rocketchat-message") {
+                throw new Error(`A ${child.type} cannot be put inside a channel`);
+            }
+            moves.push(`${child.type}→${into?.type}`);
+            return move(id, request);
+        };
+
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+
+        const rewritten = ofType(platform, "rocketchat-message")[0]!;
+        expect(ofType(platform, "file").map((entry) => entry.parentId)).toEqual([rewritten.id]);
+        expect(ofType(platform, "table").map((entry) => entry.parentId)).toEqual([rewritten.id]);
+        expect(moves).toContain("file→rocketchat-draft");
+        // The holder is gone once everything is back.
+        expect(ofType(platform, "rocketchat-draft")).toEqual([]);
+    });
+
+    it("finishes putting back what an import that stopped halfway set aside", async () => {
+        const { platform, server, mirror, room, primary } = await adopted();
+        const table = ofType(platform, "table")[0]!;
+        // What a stopped import leaves: the message gone, its table in the holder, the map on it.
+        const config = platform.containers.get(primary.id)!.config as Record<string, unknown>;
+        const holder = platform.make({
+            type: "rocketchat-draft",
+            parentId: room.id,
+            title: "Set aside while importing",
+            config: {
+                threadId: "",
+                draft: true,
+                sending: { at: "2026-11-06T20:00:00.000Z", adoptedAs: "import-aside" },
+                aside: {
+                    m1: { text: config.written, sent: config.sent, alsoMessageIds: ["m2"], children: [table.id] }
+                }
+            }
+        });
+        await platform.client.moveContainer(table.id, { parentId: holder.id });
+        platform.containers.delete(primary.id);
+
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+
+        const rewritten = ofType(platform, "rocketchat-message")[0]!;
+        expect((rewritten.config as Record<string, unknown>).written).toBe(config.written);
+        expect(ofType(platform, "table").map((entry) => entry.parentId)).toEqual([rewritten.id]);
+        expect(ofType(platform, "rocketchat-draft")).toEqual([]);
+    });
 });
 
 /** A promise a test opens when it chooses: what holds a piece of work at the moment under test. */

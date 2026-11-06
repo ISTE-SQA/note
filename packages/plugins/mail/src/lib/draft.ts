@@ -42,6 +42,12 @@ export interface DraftFields {
      * would send the original twice.
      */
     quoteOnSend: boolean;
+    /**
+     * When Send was pressed on a machine with no server and the desktop app took the mail into its
+     * outbox (ADR 0042). The draft is kept until the mail has gone — the service deletes it then — so
+     * a queued send that is refused later still has the mail it was refused for. `null` otherwise.
+     */
+    queuedAt: string | null;
 }
 
 function list(raw: Record<string, unknown>, key: string): string[] {
@@ -62,7 +68,8 @@ export function readDraft(container: Container): DraftFields {
         references: list(raw, "references"),
         answering: typeof raw.answering === "string" && raw.answering ? raw.answering : null,
         attachmentIds: list(raw, "attachmentIds"),
-        quoteOnSend: mode === "reply" || mode === "replyAll" || (mode === "forward" && raw.quoteOnSend === true)
+        quoteOnSend: mode === "reply" || mode === "replyAll" || (mode === "forward" && raw.quoteOnSend === true),
+        queuedAt: typeof raw.queuedAt === "string" && raw.queuedAt ? raw.queuedAt : null
     };
 }
 
@@ -77,6 +84,7 @@ export function draftConfig(fields: DraftFields): Record<string, unknown> {
         answering: fields.answering,
         attachmentIds: fields.attachmentIds,
         quoteOnSend: fields.quoteOnSend,
+        ...(fields.queuedAt ? { queuedAt: fields.queuedAt } : {}),
         /** What the tree and the folder listing read to draw the row as unsent. */
         draft: true
     };
@@ -183,7 +191,8 @@ export async function startDraft(
         references: prepared.references,
         answering: options.message.id,
         attachmentIds: options.mode === "forward" ? await attachmentsOf(ctx, options.message) : [],
-        quoteOnSend: true
+        quoteOnSend: true,
+        queuedAt: null
     };
 
     const draft = await ctx.containers.create({

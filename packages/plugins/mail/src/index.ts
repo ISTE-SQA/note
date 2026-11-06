@@ -108,7 +108,8 @@ async function newDraft(
             references: [],
             answering: null,
             attachmentIds: [],
-            quoteOnSend: false
+            quoteOnSend: false,
+            queuedAt: null
         })
     });
     return draft.id;

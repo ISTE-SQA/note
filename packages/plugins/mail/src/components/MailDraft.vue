@@ -118,6 +118,12 @@ let stopWatching: (() => void) | undefined;
 /** Bumped to remount the editor when the text is changed underneath it; see {@link accept}. */
 const editorKey = ref(0);
 const fields = ref(readDraft(props.draft));
+/**
+ * A mail the desktop app holds is not sent a second time from here while it may still go on its own.
+ * Online again with the mark still on, the queue has had its chance — refused, or the outbox cleared —
+ * and Send is offered again rather than leaving the mail locked.
+ */
+const stillQueued = computed(() => fields.value.queuedAt !== null && props.ctx.core.reachability.value !== "online");
 const sending = ref(false);
 const progress = ref("");
 const failure = ref("");
@@ -521,7 +527,7 @@ async function send(): Promise<void> {
             ...(trail?.inline ?? [])
         ];
 
-        await props.ctx.rpc({
+        const answer = (await props.ctx.rpc({
             containerId: account.id,
             action: "send",
             payload: {
@@ -547,13 +553,39 @@ async function send(): Promise<void> {
                     ? {}
                     : { inReplyTo: fields.value.inReplyTo, references: fields.value.references })
             }
-        });
+        })) as { queued?: boolean; draftRemoved?: boolean } | null;
+
+        if (answer?.queued) {
+            /*
+             * **Not sent: waiting to be.** The desktop app has the mail in its outbox and will send it
+             * when this machine can reach the server (ADR 0042). The draft stays, marked, until then —
+             * the service deletes it once the mail has actually gone — because deleting it now was a
+             * second queued call that went through even when the send was refused, and took the mail
+             * with it.
+             */
+            forget();
+            fields.value = { ...fields.value, queuedAt: new Date().toISOString() };
+            await props.ctx.containers
+                .update(props.draft.id, { config: { ...(props.draft.config ?? {}), ...draftConfig(fields.value) } })
+                .catch(() => undefined);
+            props.ctx.ui.toast("Waiting to send", {
+                kind: "info",
+                description: "It goes when this machine can reach the server."
+            });
+            await props.afterSend?.();
+            emit("sent");
+            return;
+        }
 
         // Gone once it has gone. What was sent comes back through the mirror as a message in the Sent
         // folder, which is the copy that is a record; a draft left behind here would be a second one
         // that quietly stops matching it.
         forget();
-        await props.ctx.containers.remove(props.draft.id);
+        // The service deletes it with the send now, so that a send nobody is waiting for — one the
+        // desktop app delivered later — does not leave its draft behind. An older service does not.
+        if (!answer?.draftRemoved) {
+            await props.ctx.containers.remove(props.draft.id).catch(() => undefined);
+        }
         props.ctx.ui.toast("Sent", { kind: "success" });
         // In that order: the reader is moved once the mail has gone and the draft with it, so nothing
         // lands on a folder that still lists what was just sent. See {@link afterSend} for why this is
@@ -732,13 +764,23 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
             </div>
 
             <div class="flex items-center gap-2">
-                <Button size="sm" type="button" :disabled="sending || !canEdit" @click="send">
+                <Button size="sm" type="button" :disabled="sending || !canEdit || stillQueued" @click="send">
                     {{ sending ? "Sending…" : "Send" }}
                 </Button>
                 <Button v-if="canEdit" variant="ghost" size="sm" type="button" :disabled="sending" @click="discard">
                     Discard
                 </Button>
                 <span v-if="progress" class="text-[0.8125rem] text-muted-foreground">{{ progress }}</span>
+                <span
+                    v-else-if="fields.queuedAt"
+                    class="text-[0.8125rem] text-muted-foreground"
+                    data-testid="mail-draft-queued"
+                    >{{
+                        stillQueued
+                            ? "Waiting to send. It goes when this machine can reach the server."
+                            : "This was waiting to send. If it has not arrived, send it again."
+                    }}</span
+                >
             </div>
         </div>
     </section>

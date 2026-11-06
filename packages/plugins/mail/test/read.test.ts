@@ -1,6 +1,7 @@
 import { markRead, RETRY_AFTER_MS } from "../src/lib/read";
 import type { ContainerContext } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
+import { nextTick, ref } from "vue";
 
 /**
  * The guards around "this mail has been read".
@@ -173,5 +174,41 @@ describe("markRead", () => {
         markRead(ctx, id, () => clock);
 
         expect(calls).toHaveLength(2);
+    });
+
+    /**
+     * Offline, the shell refuses the call by throwing before there is a promise. That escaped, and a
+     * thread opened offline showed the refusal in place of the mail (2026-11-06).
+     */
+    it("does not let the shell's offline refusal out, and asks again when the network is back", async () => {
+        const reachability = ref<"online" | "offline" | "connecting">("offline");
+        const calls: string[] = [];
+        const ctx = {
+            core: { reachability },
+            onDispose: () => undefined,
+            rpc: (request: { containerId: string }) => {
+                calls.push(request.containerId);
+                if (reachability.value !== "online") {
+                    throw new Error("This needs the server, and this machine cannot reach it.");
+                }
+                return Promise.resolve({ read: 1 });
+            },
+            log: { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
+        } as unknown as ContainerContext;
+        const id = anId();
+
+        expect(() => markRead(ctx, id)).not.toThrow();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toEqual([id]);
+
+        // Asked again while still offline: it is waiting, not calling.
+        markRead(ctx, id);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toEqual([id]);
+
+        reachability.value = "online";
+        await nextTick();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls).toEqual([id, id]);
     });
 });

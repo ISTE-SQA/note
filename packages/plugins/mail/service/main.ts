@@ -475,24 +475,54 @@ async function ancestorOfType(from: Container, type: string): Promise<Container>
  * A failure is logged and swallowed. The mail has left; telling the person it did not, because the
  * tidying after it failed, is how a mail gets sent twice.
  */
-async function unmakeDraft(draftId: unknown, account: Container, provider: ImapMailProvider): Promise<void> {
+async function unmakeDraft(
+    draftId: unknown,
+    account: Container,
+    provider: ImapMailProvider
+): Promise<Container | undefined> {
     if (typeof draftId !== "string" || !draftId) {
-        return;
+        return undefined;
     }
+    let draft: Container;
     try {
-        const draft = await service.client.getContainer(draftId);
+        draft = await service.client.getContainer(draftId);
         if (draft.type !== "mail-draft") {
-            return;
+            return undefined;
         }
         if ((await ancestorOfType(draft, "mail-account")).id !== account.id) {
             throw new Error("That draft is not in this account");
         }
+    } catch (error) {
+        logger.warn(`could not remove the sent draft ${draftId} from the server`, error);
+        return undefined;
+    }
+    try {
         mirror ??= new MailMirror({ client: service.client, logger });
         if (await mirror.removeDraftWith(provider, account.id, draft)) {
             logger.info(`removed the sent draft ${draftId} from the server's drafts mailbox`);
         }
     } catch (error) {
         logger.warn(`could not remove the sent draft ${draftId} from the server`, error);
+    }
+    return draft;
+}
+
+/**
+ * The container a sent mail was written in, deleted — by the service, because the window that pressed
+ * Send may be long gone: a mail the desktop app queued is delivered when the machine is online again,
+ * with nobody looking. Answers whether it went. The mail has been sent either way, so a failure here
+ * is a draft left over, said in the log, and never a failed send.
+ */
+async function removeSentDraft(draft: Container | undefined): Promise<boolean> {
+    if (!draft) {
+        return false;
+    }
+    try {
+        await service.client.deleteContainer(draft.id);
+        return true;
+    } catch (error) {
+        logger.warn(`sent a mail but could not delete its draft ${draft.id}`, error);
+        return false;
     }
 }
 
@@ -758,6 +788,7 @@ const rpc = serveRpc({
             ];
             const provider = new ImapMailProvider(settings);
             let sent;
+            let draft: Container | undefined;
             try {
                 sent = await provider.send({
                     to: payload.to ?? [],
@@ -772,10 +803,11 @@ const rpc = serveRpc({
                 });
                 // The mail has gone, so the draft it was written in is not one any more — here, in a
                 // moment, and upstream now, on the connection that is already open.
-                await unmakeDraft(payload.draftId, account, provider);
+                draft = await unmakeDraft(payload.draftId, account, provider);
             } finally {
                 await provider.close();
             }
+            const draftRemoved = await removeSentDraft(draft);
 
             if (sent.appended) {
                 logger.info(`sent ${sent.messageId} from ${account.title}, filed in ${sent.appended.path}`);
@@ -791,7 +823,7 @@ const rpc = serveRpc({
                 // person who sees nothing in Sent afterwards deserves this line in the log.
                 logger.warn(`sent ${sent.messageId} from ${account.title} but could not file a copy`, sent.appendError);
             }
-            return { sent: true, filed: Boolean(sent.appended) };
+            return { sent: true, filed: Boolean(sent.appended), draftRemoved };
         },
 
         /**

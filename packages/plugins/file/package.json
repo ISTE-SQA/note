@@ -8,22 +8,22 @@
         "clean": "rm -rf dist node_modules/.tmp"
     },
     "devDependencies": {
-        "@lucide/vue": "^1.31.0",
+        "@lucide/vue": "^1.68.0",
         "@note/editor-document": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",
-        "@silurus/ooxml": "0.89.4",
-        "@tailwindcss/vite": "^4.3.3",
-        "@vitejs/plugin-vue": "^6.0.8",
+        "@silurus/ooxml": "0.89.7",
+        "@tailwindcss/vite": "^4.3.4",
+        "@vitejs/plugin-vue": "^6.0.10",
         "@vue/tsconfig": "^0.9.1",
-        "pdfjs-dist": "^6.2.108",
-        "tailwindcss": "^4.3.3",
-        "vite": "^8.2.1",
-        "vue": "^3.5.41",
-        "vue-tsc": "^3.3.9"
+        "pdfjs-dist": "^6.5.438",
+        "tailwindcss": "^4.3.4",
+        "vite": "^8.3.5",
+        "vue": "^3.5.44",
+        "vue-tsc": "^3.3.14"
     },
     "dependencies": {
-        "@silurus/ooxml": "0.88.0"
+        "@silurus/ooxml": "0.89.7"
     }
 }

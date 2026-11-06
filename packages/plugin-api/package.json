@@ -25,7 +25,7 @@
         "vue": "^3.5.41"
     },
     "devDependencies": {
-        "loro-crdt": "^1.14.1",
-        "vue": "^3.5.41"
+        "loro-crdt": "^1.17.1",
+        "vue": "^3.5.44"
     }
 }

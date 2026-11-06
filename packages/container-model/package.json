@@ -22,6 +22,6 @@
         "fractional-indexing": "^4.0.0"
     },
     "devDependencies": {
-        "loro-crdt": "^1.14.1"
+        "loro-crdt": "^1.17.1"
     }
 }

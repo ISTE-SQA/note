@@ -13,24 +13,24 @@
         "package": "node ./scripts/package.mjs"
     },
     "devDependencies": {
-        "@electron/asar": "^4.3.0",
-        "@types/node": "^25.3.1",
-        "@types/ws": "^8.5.13",
-        "electron": "45.0.0",
-        "electron-builder": "^26.0.12"
+        "@electron/asar": "^4.3.1",
+        "@types/node": "^25.9.9",
+        "@types/ws": "^8.18.2",
+        "electron": "45.2.2",
+        "electron-builder": "^26.18.1"
     },
     "description": "Note as a desktop application",
     "author": "Note",
     "dependencies": {
-        "@electric-sql/pglite": "^0.5.7",
+        "@electric-sql/pglite": "^0.5.15",
         "@note/compression": "^1.0.0",
         "@note/container-model": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/search-sql": "^1.0.0",
-        "electron-updater": "^6.8.9",
-        "loro-crdt": "^1.14.1",
+        "electron-updater": "^6.8.12",
+        "loro-crdt": "^1.17.1",
         "undici": "^8.12.3",
-        "ws": "^8.18.0"
+        "ws": "^8.22.1"
     },
     "desktopName": "note.desktop"
 }

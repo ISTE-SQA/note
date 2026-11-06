@@ -11,9 +11,9 @@
             },
             {
                 "package": "zlib",
-                "version": "1.3.2",
-                "file": "pool/main/z/zlib/zlib_1.3.2_aarch64.deb",
-                "sha256": "75e7d0af17fcc3b40004309fdc00a1ddb9ae08346dce5e269902c34ac3966ac9"
+                "version": "1.4",
+                "file": "pool/main/z/zlib/zlib_1.4_aarch64.deb",
+                "sha256": "e3027565ae50bcd8ba5113c988b589754ae192c9cc3e6afbe3e4ed7c06b2598e"
             },
             {
                 "package": "libsqlite",
@@ -55,9 +55,9 @@
             },
             {
                 "package": "zlib",
-                "version": "1.3.2",
-                "file": "pool/main/z/zlib/zlib_1.3.2_x86_64.deb",
-                "sha256": "c61b089dd30981452f5953b2bad4c4e7857062b2abd971f87fb0aec441bc02f4"
+                "version": "1.4",
+                "file": "pool/main/z/zlib/zlib_1.4_x86_64.deb",
+                "sha256": "55ab8f16e492d6ed03c2e2bf701af52cf54a313442dd7adedd3d6f3e3eba2e4f"
             },
             {
                 "package": "libsqlite",

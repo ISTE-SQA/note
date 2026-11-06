@@ -34,6 +34,69 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   pressed, so a mode that changes the form's shape is applied only when the person touches it; date
   pickers, contextual bars, banners, command previews.
 
+**2026-11-07 — desktop 1.0.35 and Android 1.0.17 are published, and `v1.0.48` is deployed.** The tag was already cut and built before this session: all twelve `v1.0.48` images were on
+the registry, labelled `org.opencontainers.image.revision=db041a7cbb6365e4161f055070692eb65565755c`,
+which is this checkout's HEAD — so nothing was tagged or pushed here, and `terraform.tfvars` now says
+`image_tag = "v1.0.48"`.
+
+**The apply was run by the user rather than by the session**, because `terraform apply` is refused
+here by the harness's classifier; the plan was taken and reviewed first. `5 to add, 13 to change,
+0 to destroy`, enumerated rather than read off the summary line: twelve `kubernetes_deployment`
+updates (eight plugin services, server, render, plugin-origin, client), five `kubernetes_job_v1`
+creates, and **one `kubectl_manifest` update that is the CNPG `Cluster` going
+`postgresql:17.6 → 17.11`** from `73331ab0` — three instances, healthy, primary `note-pg-1`, so a
+rolling switchover, with `enable_backups = false` on this instance, which is worth knowing before
+such an apply rather than after.
+
+**It landed, and the shell hash is what proves it**: `a0e0d4c89a07d375` → `568ee162ad74a8d3`, still
+contract 3, and `note-server` moved from `sha256:978d8956…` (`v1.0.47`) to `sha256:02b17a76…`. Checked
+about twenty-one hours later: twenty pods 1/1 Running at **0 restarts**, health `ok`. The five
+`*-v1-0-48` Jobs were already reaped by their `ttlSecondsAfterFinished: 3600`, so their completion was
+not observed by this session — the deploy is evidenced by the digests, the shell hash and the pods.
+
+**Both app halves needed a build, and the tree says why.** `4955c404` is `packages/desktop/src`
+(`origin.ts`, `sync/gateway.ts`) and electron went 45.0.0 → 45.2.2 in `2c5be67d`; neither reaches an
+installed app without an installer, and the APK carries the same two modules through the desktop core.
+`preload.cjs`, `shell-source.ts` and `native-contract.ts` are untouched since 1.0.34, so the contract
+stays where it was.
+
+**Checked in the artefacts rather than in the tree.** The asar holds
+`the server has no such container; the copy lets go of it` once and
+`the server will not open this document; letting go of it` once; in the APK's `assets/payload.zip`
+they are in `app/dist/origin.js` and `app/dist/sync/gateway.js`. 22 native files in the APK, 11 per
+ABI, the same names as 1.0.16 — the eleventh is `libdatastore_shared_counter.so`, which AndroidX
+contributes, so `prepare.mjs`'s own "10 native files" per ABI is not a file having gone missing.
+
+`Note Setup 1.0.35.exe` is **139,604,394 bytes against 1.0.34's 139,205,394** — +399 KB, which is a
+patch release of Electron. `note-1.0.17-release.apk` is **98,396,024 against 96,950,257** (+1.45 MB):
+1.0.16 was built on 10-28, so this is the first APK carrying AGP 9.5, Gradle 9.8.2, Kotlin 2.4.21 and
+Firebase 26 from `7fb2f3b3`. Signing certificate `3fd7b2b1…`, checked against 1.0.16's **before** the
+upload and again on the downloaded copy afterwards.
+
+**Both publishes verified by bytes, three ways each**, and `cmp` rather than a matching hash: the local
+file, the sha512 the instance stored, and a full download over `https://note.example.org`
+all agree — `/+cenp2w…` at 139,604,394 for win-x64, `r3Bt0uVF…` at 98,396,024 for android. The one-day
+`releases:write` token is revoked (204) and **0 tokens are live**. `POST /api/tokens` still needs a
+`name`, and the session token from `POST /api/auth/login` expires in **900 s**, which is short enough
+that a publish and its read-back need two logins.
+
+**zlib 1.3.2 is gone, so the pin is 1.4 (`abcc58f0`).** Termux had swept it from
+`packages.termux.dev` (404) and `mirror.mwt.me` (404), and the two debs staged under
+`packages/android/build/runtime/debs/` for the 11-06 round were no longer on the box — that directory
+does not exist — so **no Android build anywhere could fetch its Node runtime**, not just one on
+another machine. 1.4 is the only version published. Both hashes were taken from the download and
+matched against the `SHA256` field in Termux's own signed `Packages` index per ABI;
+`libz.so.1` is still the soname `prepare.mjs` renames, now a symlink to `libz.so.1.4`, which
+`copyFileSync` follows. The shipped `libnote_z.so` says `deflate 1.4 Copyright 1995-2026`. It was
+~1.5 days old rather than two (published 2026-11-05 11:57 UTC) and the user took that call explicitly.
+
+**Not verified:** nothing was run on a device or on Windows — no `adb install`, no installer run, and
+`test:e2e`, `test:desktop` and `test:offline` were not run. **Verified:** the container gate
+(typecheck, lint 0/0, format clean), both builds green, and the artefact checks above.
+
+**`PLAN.md` and `Note.md` are not on this box.** CLAUDE.md points at `../PLAN.md` and `../Note.md` and
+neither path exists, so this file was the only record to update.
+
 **2026-11-06 (night) — mail is sent by its service too; files drop anywhere in a chat room.** Not tagged,
 not released; nothing pushed. Everything here reaches users with the next tag (service + shell); none of
 it needs a desktop release.

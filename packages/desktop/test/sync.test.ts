@@ -72,6 +72,10 @@ class FakeServer {
     onPing: (() => void) | undefined;
     /** Frames to answer `containersSince` with, in order. */
     containerFrames: unknown[] = [];
+    /** Every container somebody subscribed to, in order. */
+    readonly subscribes: string[] = [];
+    /** Containers this server will not open: gone, or not this account's. */
+    readonly refuses = new Set<string>();
     private http: Server | undefined;
     private sockets: WebSocketServer | undefined;
     readonly port: number;
@@ -149,6 +153,21 @@ class FakeServer {
                     return;
                 }
                 if (message.type === "subscribe" && message.containerId) {
+                    this.subscribes.push(message.containerId);
+                    if (this.refuses.has(message.containerId)) {
+                        // `SyncService.subscribe`, for a container the ACL does not resolve.
+                        socket.send(
+                            JSON.stringify({
+                                channel: "sync",
+                                type: "syncError",
+                                containerId: message.containerId,
+                                kind: message.kind ?? "content",
+                                code: "forbidden",
+                                message: "No access to this container"
+                            })
+                        );
+                        return;
+                    }
                     // What the real server does, in this order: the bytes on a binary frame, then the
                     // acknowledgement carrying its version vector. A stand-in that skipped the first
                     // would be a stand-in for a server that never sends anyone anything.
@@ -413,6 +432,77 @@ describe("when the server comes back", () => {
                 () => documents.open(containerId, "content").getText("content").toString() === "written somewhere else",
                 "the server's state to reach the peer"
             );
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+});
+
+describe("a document the server will not open", () => {
+    /**
+     * A chat draft the server had deleted kept its room broken for good (2026-11-06): the window was
+     * told "subscribed" by this process, every keystroke was forwarded and refused, and the document
+     * was asked for again on every reconnection. The copy has to let go of it.
+     */
+    it("is let go of, and not asked for again on the next connection", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        let server = new FakeServer(port);
+        server.refuses.add(containerId);
+        await server.start();
+        const gone: string[] = [];
+        await rebuildWith({}, { onContainerGone: (id) => gone.push(id) });
+
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed by the server");
+            const refusal = nextJson(socket, (message) => message.type === "syncError");
+            socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId, kind: "content" }));
+            // The window is told what the server said, as before.
+            expect((await refusal).code).toBe("forbidden");
+            await until(() => gone.includes(containerId), "the copy to let go of the container");
+
+            // A new connection re-establishes every subscription this process holds — and this is no
+            // longer one of them.
+            await server.stop();
+            await until(() => !gateway.online, "the app to notice the server went");
+            server = new FakeServer(port);
+            await server.start();
+            await until(() => gateway.online, "the app to be welcomed again", 30_000);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(server.subscribes).not.toContain(containerId);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    it("is not let go of when only an update was refused", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+        const gone: string[] = [];
+        await rebuildWith({}, { onContainerGone: (id) => gone.push(id) });
+
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed by the server");
+            socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId, kind: "content" }));
+            await until(() => server.subscribes.includes(containerId), "the subscribe to reach the server");
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            // A transcript nobody may rewrite, say: refused, and still there.
+            server.push({
+                channel: "sync",
+                type: "syncError",
+                containerId,
+                kind: "content",
+                code: "forbidden",
+                message: "This transcript is the platform's to write"
+            });
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            expect(gone).toEqual([]);
             socket.close();
         } finally {
             await server.stop();

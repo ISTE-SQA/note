@@ -800,6 +800,7 @@ function openCopy(account: { id: string; email: string }): void {
         model,
         containers: offlineContainers,
         uploads,
+        forget: forgetContainer,
         outbox: {
             queue: outbox,
             // Which actions may wait is the plugin's declaration, read from the registry the

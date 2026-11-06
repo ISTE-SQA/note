@@ -16,6 +16,7 @@ import {
 import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";
+import { forgetContainer } from "../src/store/forget.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
 import { ContainerModel } from "../src/store/model.js";
@@ -140,7 +141,10 @@ beforeEach(async () => {
         model,
         // The rows as well as the cache: since ADR 0135 the shell no longer fetches a container, so
         // for anything this machine did not itself make, the cache holds nothing to read a parent from.
-        containers: new OfflineContainers(store, documents, outbox, log, projection, model)
+        containers: new OfflineContainers(store, documents, outbox, log, projection, model),
+        // As `core.ts` wires them: the same queue the offline writes go into, and the same forget.
+        outbox: { queue: outbox, deferrable: () => false },
+        forget: (id) => forgetContainer(id, store, projection, documents)
     });
     running = await origin.start();
 });
@@ -268,6 +272,56 @@ describe("the level a container was made in", () => {
         expect((await call("DELETE", `/api/containers/${made.id}`)).status).toBe(204);
 
         expect((await childrenOf(folderId)).items).toEqual([]);
+    });
+
+    /** A server that has none of the containers it is asked about. */
+    async function serverWithNothing(): Promise<void> {
+        const port = await reservePort();
+        upstream = createServer((request, response) => {
+            request.resume();
+            request.on("end", () => {
+                response.writeHead(404, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: { code: "not_found", message: "Container not found" } }));
+            });
+        });
+        await new Promise<void>((resolve) => upstream!.listen(port, "127.0.0.1", resolve));
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+    }
+
+    /**
+     * A chat draft the server had already deleted stayed in this machine's copy (2026-11-06), so the
+     * room's composer bound to it on every visit and the room never worked again. Deleting it was
+     * answered 404 and changed nothing here.
+     */
+    it("stops listing one the server says does not exist", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Gone upstream" })
+        ).json()) as Container;
+        // Its create went out, and the server has since let go of it without this machine hearing.
+        for (const item of outbox.pending()) {
+            outbox.remove(item.id);
+        }
+
+        await serverWithNothing();
+        expect((await call("DELETE", `/api/containers/${made.id}`)).status).toBe(404);
+        await projection.flush();
+
+        // Read back out of the copy, which is where the windows read it.
+        session.setServerUrl("http://127.0.0.1:1");
+        expect((await childrenOf(folderId)).items).toEqual([]);
+    });
+
+    it("keeps one this machine made and has not delivered yet, whatever the server says", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Not there yet" })
+        ).json()) as Container;
+
+        await serverWithNothing();
+        expect((await call("PATCH", `/api/containers/${made.id}`, { title: "Renamed" })).status).toBe(404);
+        await projection.flush();
+
+        session.setServerUrl("http://127.0.0.1:1");
+        expect((await childrenOf(folderId)).items.map((item) => item.id)).toEqual([made.id]);
     });
 
     /**

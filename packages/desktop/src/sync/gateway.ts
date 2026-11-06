@@ -261,6 +261,12 @@ export class SyncGateway {
     private saidItHasNoToken = false;
     /** What this process is subscribed to upstream, so a reconnect can re-establish exactly that. */
     private readonly upstreamSubscriptions = new Set<string>();
+    /**
+     * Subscribes sent upstream on this connection and not yet answered — so that a refusal can be
+     * told apart from a refused *update*, which arrives as the same `syncError`. See
+     * {@link refusedSubscribe}.
+     */
+    private readonly awaitingSubscribe = new Set<string>();
     private readonly timing: GatewayTiming;
     /**
      * The pushed batches, applied **one after another**.
@@ -703,6 +709,7 @@ export class SyncGateway {
             const wasReady = this.upstreamReady;
             this.upstream = undefined;
             this.upstreamReady = false;
+            this.awaitingSubscribe.clear();
             if (wasReady) {
                 this.options.onChange?.(false);
                 // Nothing half-arrived survives a connection (ADR 0103): a file is written whole or
@@ -742,6 +749,7 @@ export class SyncGateway {
             version?: string;
             pluginRegistryVersion?: number;
             registryVersion?: number;
+            code?: string;
         };
         try {
             parsed = JSON.parse(raw) as typeof parsed;
@@ -817,6 +825,14 @@ export class SyncGateway {
                     this.toUpstream(frame);
                 }
             }
+        }
+
+        if (parsed.channel === "sync" && parsed.type === "subscribed" && parsed.containerId) {
+            this.awaitingSubscribe.delete(docKey(parsed.containerId, parsed.kind ?? "content"));
+        }
+        if (parsed.channel === "sync" && parsed.type === "syncError" && parsed.containerId) {
+            // Forwarded below as before: the windows holding it are told the same thing.
+            this.refusedSubscribe(parsed.containerId, parsed.kind ?? "content", parsed.code);
         }
 
         if (parsed.channel === "sync" && parsed.type === "subscribed" && parsed.containerId && parsed.version) {
@@ -1128,7 +1144,33 @@ export class SyncGateway {
         }
     }
 
+    /**
+     * **The server will not open this document for this account**, so this process stops asking.
+     *
+     * A window's subscribe is answered here, from the copy, and the upstream one is remembered for the
+     * life of the process and re-sent on every reconnection. So a document the server refused —
+     * `forbidden` for a container that is gone or not this account's, `not_found` — was refused once,
+     * and from then on every window that opened it was told "subscribed" by this process, typed into
+     * it, and had each update forwarded and answered `rejected: Subscribe before sending updates`.
+     * The windows treat `rejected` as transient, so it went on for ever, and a document holding an
+     * unsent edit was offered again at every launch (2026-11-06: a chat draft the server had deleted,
+     * which kept its room's composer broken for good).
+     *
+     * Only the answer to a subscribe counts. An *update* can be refused `forbidden` too — a session
+     * that may only read, a transcript nobody may rewrite — and the document is no less there for it.
+     */
+    private refusedSubscribe(containerId: string, kind: DocKind, code: string | undefined): void {
+        const key = docKey(containerId, kind);
+        if (!this.awaitingSubscribe.delete(key) || (code !== "forbidden" && code !== "not_found")) {
+            return;
+        }
+        this.upstreamSubscriptions.delete(key);
+        this.options.log.info({ containerId, kind, code }, "the server will not open this document; letting go of it");
+        this.options.onContainerGone?.(containerId);
+    }
+
     private sendSubscribe(containerId: string, kind: DocKind): void {
+        this.awaitingSubscribe.add(docKey(containerId, kind));
         this.toUpstream(
             JSON.stringify({
                 channel: "sync",
@@ -1258,6 +1300,7 @@ export class SyncGateway {
         const wasReady = this.upstreamReady;
         this.upstream = undefined;
         this.upstreamReady = false;
+        this.awaitingSubscribe.clear();
         if (wasReady) {
             this.options.onChange?.(false);
             this.options.blobs?.reset();

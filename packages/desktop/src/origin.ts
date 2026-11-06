@@ -74,7 +74,7 @@ import { newRequestCost, requestCost, type RequestCost } from "./request-cost.js
 /** The parts of {@link OriginOptions} that are the local copy's, and come and go with it. */
 export type CopyParts = Pick<
     OriginOptions,
-    "store" | "gateway" | "outbox" | "search" | "projection" | "containers" | "model" | "uploads"
+    "store" | "gateway" | "outbox" | "search" | "projection" | "containers" | "model" | "uploads" | "forget"
 >;
 const copyKeys = [
     "store",
@@ -84,7 +84,8 @@ const copyKeys = [
     "projection",
     "model",
     "containers",
-    "uploads"
+    "uploads",
+    "forget"
 ] as const satisfies readonly (keyof CopyParts)[];
 
 export interface OriginOptions {
@@ -155,6 +156,11 @@ export interface OriginOptions {
      * is answered here, and a call that needs the server to hold those bytes waits for them.
      */
     uploads?: LocalUploads;
+    /**
+     * Drops one container from the copy — its row, bodies, files and document (`forgetContainer` in
+     * `core.ts`). Asked when the server says a container this copy holds does not exist.
+     */
+    forget?: (containerId: string) => void;
 }
 
 /**
@@ -2113,12 +2119,18 @@ export class LocalOrigin {
         // Not asked with an invented token, as in `deferIfSend`.
         const server = tryServer ? this.options.session.serverUrl() : undefined;
         if (server) {
+            let forwarded: Response | undefined;
             try {
-                const forwarded = await this.forwardJson(request, url, body, server, method);
-                await pipeJson(forwarded, response);
-                return true;
+                forwarded = await this.forwardJson(request, url, body, server, method);
             } catch {
                 // No server. Answered below, from what this machine has.
+            }
+            if (forwarded) {
+                if (forwarded.status === 404 && single) {
+                    this.forgetGone(single[1]!);
+                }
+                await pipeJson(forwarded, response);
+                return true;
             }
         }
 
@@ -2192,6 +2204,31 @@ export class LocalOrigin {
             );
         }
         return true;
+    }
+
+    /**
+     * **The server says a container this copy holds is not there**, so the copy stops holding it.
+     *
+     * Every other way a container leaves the copy is the server announcing it — a pushed deletion, a
+     * batch that leaves it out — and a container whose going was never announced to this machine had
+     * no way out at all. The windows read the copy, so it went on being listed; a write to it was
+     * forwarded and answered 404, and the copy carried on regardless. A chat room is where that showed
+     * (2026-11-06): its composer bound to a draft the server had already taken away, every keystroke
+     * was refused, Back deleted it with a 404, and the next visit bound to it again. That room stayed
+     * broken, permanently, while every other room worked.
+     *
+     * **Not while this machine still owes the server something for it.** A container made here waits in
+     * the outbox for its create, and until that goes the server's 404 means "not yet", not "never".
+     */
+    private forgetGone(containerId: string): void {
+        const queue = this.options.outbox?.queue;
+        if (queue?.pending().some((item) => item.containerId === containerId)) {
+            return;
+        }
+        if (this.options.forget) {
+            this.options.log.info({ containerId }, "the server has no such container; the copy lets go of it");
+            this.options.forget(containerId);
+        }
     }
 
     /**

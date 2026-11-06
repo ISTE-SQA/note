@@ -1,5 +1,11 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import type { Logger } from "@note/plugin-sdk-server";
+import { createHash } from "node:crypto";
+import {
+    canonical,
+    courierRetryDelays,
+    sealHolds as sealOver,
+    sealRequest,
+    type Logger
+} from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
 /**
@@ -31,8 +37,10 @@ import type { Container } from "@note/protocol";
  * message and the reply never came back. A plain message is posted under an id derived from the draft,
  * and when posting it fails RocketChat is asked whether a message with that id exists — so a lost
  * answer, a retry or a second request for the same draft finds the first send rather than repeating
- * it (RocketChat refuses a second message under one id). An upload cannot carry an id; those are recorded one
- * by one as they go (`posted`), so a retry resumes after the last one that went.
+ * it (RocketChat refuses a second message under one id). An upload cannot carry an id, and a second confirmation of one
+ * stored file posts it twice; so each upload's file id is recorded once it is stored (`stored`), each
+ * posted one as it goes (`posted`), and a retry looks for the message carrying a stored file before
+ * posting it — and resumes after the last one that went.
  */
 
 /** What RocketChat will be sent for one draft, decided by the window that pressed Send. */
@@ -61,11 +69,30 @@ export interface Sending {
     seal?: string;
     /** Upstream ids posted so far, in order — the resumption point for a send with uploads. */
     posted?: string[];
+    /** The upload after those, stored and maybe posted — see {@link StoredUpload}. */
+    stored?: StoredUpload;
     /** The upstream messages it became, once every part of it has gone. */
     messageIds?: string[];
     /** What RocketChat was sent, for a hand-over finished later. */
     sent?: string;
     adoptedAs?: string;
+}
+
+/**
+ * An upload stored upstream and not yet known to be posted: its file id, so a retry can look for the
+ * message carrying it before posting it again (RocketChat posts a second confirmation twice).
+ */
+export interface StoredUpload {
+    /** Which of the request's attachments. */
+    index: number;
+    fileId: string;
+    at: string;
+}
+
+export interface UploadProgress {
+    stored?: StoredUpload;
+    /** Called once an upload is stored, before it is posted; `undefined` once it is posted. */
+    onStored(stored: StoredUpload | undefined): Promise<void>;
 }
 
 export interface CourierDeps {
@@ -84,7 +111,8 @@ export interface CourierDeps {
         draft: Container,
         request: SendRequest,
         already: string[],
-        onPosted: (ids: string[]) => Promise<void>
+        onPosted: (ids: string[]) => Promise<void>,
+        upload?: UploadProgress
     ): Promise<string[]>;
     /** Whether RocketChat holds a message under this id, in the draft's room. */
     exists(draft: Container, messageId: string): Promise<boolean>;
@@ -93,8 +121,10 @@ export interface CourierDeps {
     now?: () => number;
 }
 
-/** How long after a failure that passes the next attempt comes: quick at first, then every quarter hour. */
-export const retryDelays = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000];
+/** How long after a failure that passes the next attempt comes (shared with mail's courier). */
+export const retryDelays = courierRetryDelays;
+
+export { canonical };
 
 export function readSendingState(container: Container): Sending | undefined {
     const raw = ((container.config as Record<string, unknown> | null) ?? {}).sending;
@@ -115,33 +145,12 @@ export function messageIdFor(draftId: string): string {
     return id;
 }
 
-/** JSON with every object's keys sorted, because the platform stores config as `jsonb`, which reorders them. */
-export function canonical(value: unknown): string {
-    if (Array.isArray(value)) {
-        return `[${value.map(canonical).join(",")}]`;
-    }
-    if (value && typeof value === "object") {
-        const entries = Object.entries(value as Record<string, unknown>)
-            .filter(([, inner]) => inner !== undefined)
-            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-        return `{${entries.map(([name, inner]) => `${JSON.stringify(name)}:${canonical(inner)}`).join(",")}}`;
-    }
-    return JSON.stringify(value);
-}
-
 export function seal(key: string, draftId: string, request: SendRequest): string {
-    return createHmac("sha256", key)
-        .update(canonical([draftId, request]))
-        .digest("hex");
+    return sealRequest(key, draftId, request);
 }
 
 export function sealHolds(key: string, draftId: string, sending: Sending): boolean {
-    if (!sending.request || typeof sending.seal !== "string") {
-        return false;
-    }
-    const expected = Buffer.from(seal(key, draftId, sending.request), "hex");
-    const presented = Buffer.from(sending.seal, "hex");
-    return presented.length === expected.length && timingSafeEqual(presented, expected);
+    return sealOver(key, draftId, sending.request, sending.seal);
 }
 
 /**
@@ -284,12 +293,26 @@ export class DraftCourier {
         }
 
         let posted = sending.posted ?? [];
+        let stored = sending.stored;
         const plain = (request.attachments?.length ?? 0) === 0;
         try {
-            posted = await this.deps.post(draft, request, posted, async (ids) => {
-                posted = ids;
-                await this.deps.writeSending(draftId, { ...sending, posted: ids });
-            });
+            posted = await this.deps.post(
+                draft,
+                request,
+                posted,
+                async (ids) => {
+                    posted = ids;
+                    stored = undefined;
+                    await this.deps.writeSending(draftId, { ...sending, posted: ids, stored: undefined });
+                },
+                {
+                    stored,
+                    onStored: async (next) => {
+                        stored = next;
+                        await this.deps.writeSending(draftId, { ...sending, posted, stored: next });
+                    }
+                }
+            );
         } catch (error) {
             // A plain message is posted under its own id, so a failure may be RocketChat refusing a
             // second message under that id — an earlier attempt, or a second request for the same
@@ -297,7 +320,7 @@ export class DraftCourier {
             if (plain && posted.length === 0 && (await this.deps.exists(draft, request.messageId).catch(() => false))) {
                 posted = [request.messageId];
             } else {
-                await this.failed(draftId, sending, posted, error);
+                await this.failed(draftId, { ...sending, stored }, posted, error);
                 return;
             }
         }
@@ -308,6 +331,7 @@ export class DraftCourier {
             error: undefined,
             retryAt: undefined,
             posted,
+            stored: undefined,
             messageIds: posted,
             sent: request.markdown
         };

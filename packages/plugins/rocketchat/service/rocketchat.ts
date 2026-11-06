@@ -1138,6 +1138,16 @@ export class RocketChatSource implements ChatSource {
         file: ChatAttachment,
         options: { markdown?: string; threadId?: string } = {}
     ): Promise<string | undefined> {
+        return this.confirm(roomId, await this.store(roomId, file), options);
+    }
+
+    /**
+     * The first half of {@link upload}: the bytes, as a **temporary** file that posts nothing. Answers
+     * the file's id, which is what a courier records before the second half — so an answer to that
+     * one lost on the way back can be checked for ({@link messageCarrying}) rather than repeated.
+     * RocketChat posts a second message for a second confirmation of one file (measured on 8.9.0).
+     */
+    async store(roomId: string, file: ChatAttachment): Promise<string> {
         const form = new FormData();
         // Copied into a plain `ArrayBuffer` first: a `Uint8Array` may be backed by a `SharedArrayBuffer`,
         // which `Blob` does not accept, and the type system is right that we cannot know which this is.
@@ -1154,8 +1164,17 @@ export class RocketChatSource implements ChatSource {
         if (!fileId) {
             throw new Error("RocketChat took the upload and did not say which file it is");
         }
+        return fileId;
+    }
+
+    /** The second half of {@link upload}: the stored file, posted as a message. */
+    async confirm(
+        roomId: string,
+        fileId: string,
+        options: { markdown?: string; threadId?: string } = {}
+    ): Promise<string | undefined> {
         const confirmed = await this.request(
-            `api/v1/rooms.mediaConfirm/${room}/${encodeURIComponent(fileId)}`,
+            `api/v1/rooms.mediaConfirm/${encodeURIComponent(roomId)}/${encodeURIComponent(fileId)}`,
             {
                 method: "POST",
                 headers: { "content-type": "application/json" },
@@ -1176,6 +1195,27 @@ export class RocketChatSource implements ChatSource {
         // it afterwards. A body this cannot read is not a reason to call a successful upload failed.
         const body = (await confirmed.json().catch(() => undefined)) as { message?: { _id?: string } } | undefined;
         return body?.message?._id;
+    }
+
+    /**
+     * The message in this room that carries an uploaded file, if one does — looked for among what
+     * changed in the room since `since`, a page at most, which is the minutes around one send.
+     */
+    async messageCarrying(roomId: string, fileId: string, since: string): Promise<string | undefined> {
+        const from = Date.parse(since);
+        const query = new URLSearchParams({
+            roomId,
+            type: "UPDATED",
+            next: String(Number.isFinite(from) ? from - 60_000 : Date.now() - 3_600_000),
+            count: "100"
+        });
+        const answer = await this.call<{ result?: { updated?: RawMessage[] } }>(`chat.syncMessages?${query}`);
+        const carrying = (answer.result?.updated ?? []).find(
+            (raw) =>
+                raw.file?._id === fileId ||
+                (raw as { files?: { _id?: string }[] }).files?.some((file) => file._id === fileId)
+        );
+        return carrying?._id;
     }
 
     /**

@@ -14,7 +14,7 @@ import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
 import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
-import { DraftCourier, readSendingState, type SendRequest, type Sending } from "./courier.js";
+import { DraftCourier, readSendingState, type SendRequest, type Sending, type UploadProgress } from "./courier.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
 import { findAction, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
@@ -402,7 +402,8 @@ async function postParts(
     draft: Container,
     request: SendRequest,
     already: string[],
-    onPosted: (ids: string[]) => Promise<void>
+    onPosted: (ids: string[]) => Promise<void>,
+    upload?: UploadProgress
 ): Promise<string[]> {
     if (!draft.parentId) {
         throw new Error("That draft is in no room");
@@ -430,12 +431,29 @@ async function postParts(
                 if (index < posted.length) {
                     continue;
                 }
-                const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
-                const id = await source.upload(
-                    channelId,
-                    { filename: attachment.filename, contentType: attachment.contentType, content },
-                    { markdown: index === 0 ? request.markdown : undefined, threadId: request.threadId }
-                );
+                const options = { markdown: index === 0 ? request.markdown : undefined, threadId: request.threadId };
+                const earlier = upload?.stored?.index === index ? upload.stored : undefined;
+                if (earlier) {
+                    // Stored by an attempt that did not hear how the posting went. Posted, if a message
+                    // carries it; confirmed now if not — the bytes are already there.
+                    const carrying = await source.messageCarrying(channelId, earlier.fileId, earlier.at);
+                    if (carrying) {
+                        posted.push(carrying);
+                        await onPosted([...posted]);
+                        continue;
+                    }
+                }
+                let fileId = earlier?.fileId;
+                if (!fileId) {
+                    const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
+                    fileId = await source.store(channelId, {
+                        filename: attachment.filename,
+                        contentType: attachment.contentType,
+                        content
+                    });
+                    await upload?.onStored({ index, fileId, at: new Date().toISOString() });
+                }
+                const id = await source.confirm(channelId, fileId, options);
                 posted.push(id ?? "");
                 await onPosted([...posted]);
             }

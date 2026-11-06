@@ -55,6 +55,7 @@ export {
     type TextProjectionOptions,
     type TextProjectionService
 } from "./projection.js";
+export { canonical, courierRetryDelay, courierRetryDelays, sealHolds, sealRequest } from "./sealed.js";
 export { serveRpc, type RpcHandler, type RpcHandlers, type RpcServer, type RpcServerOptions } from "./rpc.js";
 export {
     escapeSnippet,

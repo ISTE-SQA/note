@@ -236,6 +236,40 @@ describe("a draft somebody pressed Send on", () => {
         expect(readSendingState(held.draft!)!.messageIds).toEqual(["up0", "up1", "up2"]);
     });
 
+    it("tells the next attempt which upload was stored and not heard back from", async () => {
+        vi.useFakeTimers();
+        const held = platform();
+        const attachments = [{ blobId: "b1", containerId: "room", filename: "1.png", contentType: "image/png" }];
+        const seen: (string | undefined)[] = [];
+        let first = true;
+        const { courier } = courierFor(held, {
+            async post(_draft, _req, already, onPosted, upload) {
+                seen.push(upload?.stored?.fileId);
+                if (first) {
+                    first = false;
+                    await upload!.onStored({ index: 0, fileId: "F1", at: new Date().toISOString() });
+                    // The confirmation went out and its answer never came back.
+                    throw new TypeError("fetch failed");
+                }
+                // The next attempt finds the message carrying F1 rather than posting it again.
+                const ids = [...already, "carrying-F1"];
+                await onPosted(ids);
+                return ids;
+            }
+        });
+
+        await courier.accept(held.draft!, { ...request, attachments });
+        await courier.start(draftId);
+        expect(readSendingState(held.draft!)!.stored?.fileId).toBe("F1");
+        await vi.advanceTimersByTimeAsync(5_000);
+        await courier.start(draftId);
+
+        expect(seen).toEqual([undefined, "F1"]);
+        const sending = readSendingState(held.draft!)!;
+        expect(sending.messageIds).toEqual(["carrying-F1"]);
+        expect(sending.stored).toBeUndefined();
+    });
+
     it("stops when it was taken back into the box", async () => {
         vi.useFakeTimers();
         const held = platform();

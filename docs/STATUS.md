@@ -2,6 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-06 (evening) — sending chat no longer needs a window; a chat room broken for good is fixed.**
+Not tagged, not released; nothing pushed.
+
+- **`4955c404` desktop:** a chat room whose composer was bound to a draft the server had deleted stayed
+  broken permanently in the desktop app (every keystroke `rejected: Subscribe before sending updates`,
+  Back answered 404). The origin now forgets a container the server answers 404 for, unless the outbox
+  still owes the server a create for it, and the gateway lets go of a subscription the server refused.
+  **Reaches nobody until a desktop release**, and with it Electron 45.2.2.
+- **`211e2755` rocketchat:** the window prepares and asks once; `service/courier.ts` posts, retries
+  what passes ("Not sent yet, trying again"), marks refusals failed (Retry / Edit / Delete), and a sweep
+  picks up what a restart interrupted. Requests are HMAC-sealed (the agent can write draft config), and
+  a plain message is posted under an id derived from the draft, so a lost answer is never a second
+  message. Probed on the dev stack: tab switched 50 ms after Send, delivered under a second; sent with
+  RocketChat paused and the browser closed, delivered after it came back; one copy each
+  (`.measure/rc-courier.mts`, `rc-courier-look.mts`, `rc-failed-row.mts`). Takes effect for the
+  service and the shell with the next tag.
+- **`d64e766e` mail:** an offline mark-read no longer replaces the thread with "This needs the server…"
+  and is asked again when the network returns; a mail the desktop app queued keeps its draft (marked
+  `queuedAt`) until the service has sent it and deleted the draft. **Not probed live**: no real send
+  (GreenMail needs `MAIL_TLS_INSECURE=true` in the service's env) and no desktop queue on this box.
+
+**Still open:** mail Send itself still runs in the window (the window renders the HTML parts, which only
+a browser can), so it is not yet on the courier model chat has. A read marked in a window that closes
+before the network returns is not sent later. An upload whose answer is lost can still post twice.
+
 **2026-11-06 — dependencies, all of them, to the newest the two-day cooldown allows.** Not tagged,
 not released; nothing pushed. Four commits: npm, infra images, `postgres` 4, Android.
 

@@ -1080,13 +1080,24 @@ export class RocketChatSource implements ChatSource {
 
     /**
      * Posts a message. `chat.sendMessage` rather than `chat.postMessage`, because only the former
-     * carries `tmid` — replying inside a thread is otherwise a new line in the channel.
+     * carries `tmid` — replying inside a thread is otherwise a new line in the channel — and `_id`:
+     * a message posted under an id of the caller's choosing is one a second attempt can look for
+     * before it posts again (`courier.ts`). RocketChat refuses a second message under the same id.
      */
-    async send(roomId: string, markdown: string, options: { threadId?: string } = {}): Promise<string | undefined> {
+    async send(
+        roomId: string,
+        markdown: string,
+        options: { threadId?: string; id?: string } = {}
+    ): Promise<string | undefined> {
         const answer = await this.call<{ message?: { _id?: string } }>("chat.sendMessage", {
             method: "POST",
             body: JSON.stringify({
-                message: { rid: roomId, msg: markdown, ...(options.threadId ? { tmid: options.threadId } : {}) }
+                message: {
+                    ...(options.id ? { _id: options.id } : {}),
+                    rid: roomId,
+                    msg: markdown,
+                    ...(options.threadId ? { tmid: options.threadId } : {})
+                }
             })
         });
         // The upstream id of what was just posted, so the caller can find the container the mirror

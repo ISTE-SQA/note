@@ -35,13 +35,18 @@ export interface DraftFields {
  *
  * Written on the draft rather than held in a window, so every window of this person draws the same
  * row, and a window opened later — or the one reopened after the laptop was shut mid-send — finds it.
+ * **The service writes it** once it has the request (`service/courier.ts`); a window writes it only to
+ * say a request it could not even make failed.
  */
 export interface DraftSending {
-    /** When Send was pressed. The row's time, and what "this has been sending for too long" is measured from. */
+    /** When Send was pressed. The row's time. */
     at: string;
-    /** `queued` is the desktop app holding it until there is a network (ADR 0042). */
+    /** `queued` is the desktop app holding the request until there is a network (ADR 0042). */
     state: "sending" | "queued" | "failed";
+    /** Why it has not gone: final when `failed`, passing when `retryAt` says another attempt is due. */
     error?: string;
+    /** When the service tries again, after a failure that passes — the network, RocketChat down. */
+    retryAt?: string;
     /** The failure was the network going, so coming back is the moment to try again. */
     offline?: boolean;
     /** The upstream messages it became, written by the service once RocketChat has them. */
@@ -52,10 +57,7 @@ export interface DraftSending {
      * listing afterwards — see `finished` in `outgoing.ts`.
      */
     adoptedAs?: string;
-    /**
-     * What RocketChat was sent, written by the service beside {@link messageIds}. Kept so a hand-over
-     * finished later knows it without the request that sent it (`finishHandOver` in `outgoing.ts`).
-     */
+    /** What RocketChat was sent, written by the service beside {@link messageIds}. */
     sent?: string;
 }
 
@@ -71,6 +73,7 @@ export function readSending(container: Container): DraftSending | undefined {
         at: raw.at,
         state,
         ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+        ...(typeof raw.retryAt === "string" ? { retryAt: raw.retryAt } : {}),
         ...(raw.offline === true ? { offline: true } : {}),
         ...(typeof raw.adoptedAs === "string" && raw.adoptedAs ? { adoptedAs: raw.adoptedAs } : {}),
         ...(typeof raw.sent === "string" ? { sent: raw.sent } : {}),

@@ -1084,8 +1084,21 @@ async function take(draftId: string): Promise<void> {
         return;
     }
     const config = { ...((container.config as Record<string, unknown> | null) ?? {}) };
+    // Taking `sending` away is also what stops the service: it reads the draft again before every
+    // attempt, and a draft with no request on it is one it leaves alone.
     delete config.sending;
-    const updated = await props.ctx.containers.update(draftId, { config });
+    let updated: Container;
+    try {
+        updated = await props.ctx.containers.update(draftId, { config });
+    } catch (error) {
+        // Said, rather than a button that does nothing: the usual reason is that it went in the
+        // meantime, or that this machine cannot reach the server to say it is a draft again.
+        props.ctx.ui.toast("Could not take that message back", {
+            kind: "error",
+            description: error instanceof Error ? error.message : String(error)
+        });
+        return;
+    }
     dropOutgoing(props.roomId, draftId);
     await releaseDraft();
     drafts.value = [...drafts.value.filter((candidate) => candidate.id !== draftId), updated];

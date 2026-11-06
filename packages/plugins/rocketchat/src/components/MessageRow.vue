@@ -70,7 +70,7 @@ const props = defineProps<{
      * under — so the actions give way to where it is, and to Retry and Edit when it did not go.
      * `sent` is RocketChat having it while Note is still filing it: said no more, and no longer dimmed.
      */
-    pending?: { state: "sending" | "queued" | "sent" | "failed"; error?: string };
+    pending?: { state: "sending" | "queued" | "waiting" | "sent" | "failed"; error?: string };
 }>();
 
 const emit = defineEmits<{
@@ -115,7 +115,25 @@ const emit = defineEmits<{
     retry: [];
     /** A message that did not go: back into the box it was written in. */
     takeBack: [];
+    /** A message that did not go: thrown away. */
+    discard: [];
 }>();
+
+/** A message sent from here that has not arrived yet, and is not refused either. */
+const onItsWay = computed(
+    () => props.pending?.state === "sending" || props.pending?.state === "queued" || props.pending?.state === "waiting"
+);
+/** What the row says while it is on its way — one wording wherever it is drawn. */
+const pendingLabel = computed(() => {
+    const state = props.pending?.state;
+    return {
+        text: state === "sending" ? "Sending…" : state === "waiting" ? "Not sent yet, trying again" : "Waiting to send",
+        attrs: {
+            class: "inline-flex items-center gap-[0.3rem] text-[0.75rem] text-muted-foreground select-none",
+            "data-tip": state === "waiting" ? props.pending?.error : undefined
+        }
+    };
+});
 
 const busy = ref("");
 /** Whether the reaction palette is open. One message at a time, by construction. */
@@ -713,14 +731,10 @@ const GLYPH = "size-[15px]";
                     data-tip="Edited on the server"
                     >edited</span
                 >
-                <span
-                    v-if="pending && (pending.state === 'sending' || pending.state === 'queued')"
-                    class="inline-flex items-center gap-[0.3rem] text-[0.75rem] text-muted-foreground select-none"
-                    data-testid="message-pending"
-                >
-                    <Loader2 v-if="pending.state === 'sending'" class="size-3 animate-spin" aria-hidden="true" />
+                <span v-if="onItsWay" v-bind="pendingLabel.attrs" data-testid="message-pending">
+                    <Loader2 v-if="pending!.state === 'sending'" class="size-3 animate-spin" aria-hidden="true" />
                     <Clock v-else class="size-3" aria-hidden="true" />
-                    {{ pending.state === "sending" ? "Sending…" : "Waiting to send" }}
+                    {{ pendingLabel.text }}
                 </span>
             </p>
 
@@ -733,11 +747,21 @@ const GLYPH = "size-[15px]";
                 :blocks="info.blocks"
                 :lead="info.lead"
                 :pictures="info.pictures"
-                :class="pending && (pending.state === 'sending' || pending.state === 'queued') && 'opacity-70'"
+                :class="pending && pending.state !== 'sent' && pending.state !== 'failed' && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"
                 @person="emit('person', $event)"
             />
+
+            <!-- A message after another of one's own has no header line to say it is on its way, and a
+                 faded line alone does not say "not sent yet" — so it is said under the message instead. -->
+            <p v-if="run && onItsWay" class="mt-[0.2rem]">
+                <span v-bind="pendingLabel.attrs" data-testid="message-pending">
+                    <Loader2 v-if="pending!.state === 'sending'" class="size-3 animate-spin" aria-hidden="true" />
+                    <Clock v-else class="size-3" aria-hidden="true" />
+                    {{ pendingLabel.text }}
+                </span>
+            </p>
 
             <!-- Said under the message rather than over it: what was written is still the thing to read,
                  and the reason it did not go is the next thing. -->
@@ -752,6 +776,7 @@ const GLYPH = "size-[15px]";
                 </span>
                 <Button variant="outline" size="xs" type="button" @click="emit('retry')">Retry</Button>
                 <Button variant="ghost" size="xs" type="button" @click="emit('takeBack')">Edit</Button>
+                <Button variant="ghost" size="xs" type="button" @click="emit('discard')">Delete</Button>
             </p>
 
             <ul v-if="reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">

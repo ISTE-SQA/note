@@ -111,24 +111,33 @@ RocketChat cannot hold a table, so it is sent a translation — its dialect, eve
 picture, each upload after the first a message of its own. The mirror would read that translation back
 and replace what was written.
 
-1. **Send is instant.** The composer writes `sending: { at, state }` onto the draft, puts it in a
-   per-window store (`src/lib/outgoing.ts`), and opens a fresh draft. The conversation draws each sending
-   draft under the transcript with "Sending…"; rendering, uploading and the RPC run behind it.
-2. **The state lives on the draft**, so a reload or another window draws the same row. `state` is
-   `sending`, `queued` (the desktop app holds it, [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)) or `failed` (with the error and
-   whether the network caused it). A failed row offers **Retry** and **Edit**. A `sending` row no window
-   is running, over a minute old, with nothing posted, is drawn as failed. Network failures retry when
-   the network returns.
-3. **The service adopts the draft** (`sendDraft` in `service/main.ts`). After posting it writes the
-   upstream ids onto the draft _before_ the read-back, so the conversation hides the translation. Then, on
-   the message the mirror made for the first id, it moves the draft's children (the table) under it,
-   writes the draft's text as the body, records `written`, `sent` (the translated text) and
-   `alsoMessageIds`, deletes the exported pictures and the extra upload messages, and deletes the draft —
-   which removes the pending row. If the mirror has not got the message yet, adoption is retried with
-   backoff for about two minutes.
-4. **Once per draft.** One delivery per draft at a time; a draft already gone answers "sent"; a draft
-   with upstream ids is only adopted, never posted again. The browser merges its state writes over the
-   draft's current config, so recording a failure cannot erase the ids.
+1. **Send is instant.** The box empties at once and the conversation draws the draft under the
+   transcript with "Sending…".
+2. **The window prepares; the service sends** (`service/courier.ts`, 2026-11-06). The window translates
+   the text, renders and stores the embeds' pictures, and makes one `send` call, which the service
+   answers as soon as it has recorded the request on the draft. Posting, retrying and the hand-over are
+   the service's from then on, whether or not any window is still open, and a sweep at startup and every
+   minute picks up whatever a restart interrupted. A window closed while still _preparing_ has asked
+   for nothing, and its draft is a draft again. There is no state in which a send belongs to a window,
+   so there is no "this window stopped before it was sent".
+3. **The state lives on the draft and the service writes it.** `state` is `sending`, `queued` (the
+   desktop app holds the request, [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md))
+   or `failed`. A failure that passes (the network, RocketChat down or rate-limiting, an expired
+   session) keeps `sending` with `error` and `retryAt`, drawn as "Not sent yet, trying again", and is
+   retried with backoff (5 s up to every 15 min). A refusal is `failed`, with **Retry**, **Edit** (back
+   into the box, which also stops the courier) and **Delete**. A window writes the state only for a
+   request it could not even make, and never over one the service accepted.
+4. **Sealed, once, and resumable.** The agent can write a draft's config, so a request is accepted only
+   through the `send` action (a person's push) and recorded with an HMAC under the service's secret. The
+   sweep delivers only requests whose seal verifies. A plain message is posted under an id derived from
+   the draft; when a post fails, RocketChat is asked whether that id exists before anything is called a
+   failure, so a lost answer or a second request for the same draft is never a second message. Uploads
+   cannot carry an id, so each is recorded as it goes and a retry resumes after the last. After posting,
+   the service writes the upstream ids onto the draft _before_ the read-back, so the conversation hides
+   the translation. Then, on the message the mirror made for the first id, it moves the draft's children
+   (the table) under it, writes the draft's text as the body, records `written`, `sent` and
+   `alsoMessageIds`, deletes the exported pictures and the extra upload messages, and deletes the draft,
+   which removes the pending row. The sweep finishes a hand-over the mirror was too slow for.
 5. **The mirror keeps what was written.** Later passes keep `written` and `hasFile: false`; an absorbed
    upload id maps to the message that absorbed it; an upstream edit replaces the words unless RocketChat's
    text still equals `sent`; a full import sets written messages and their children aside and puts them
@@ -157,10 +166,12 @@ both halves of the containment rule.
   unsent, and pressing Send again sends twice.
 - Chat shows a table container, not a PNG; RocketChat still receives the translation. An edit in
   RocketChat's own client wins silently (D3), leaving the table a child but not in the body.
-- Offline chat is only partly covered: plain text queues ("Waiting to send"); a message with an embed
-  needs the render service first, shows "Not sent" and retries when the network returns. Nothing is sent
-  by the desktop app with no window open. Adoption runs outside the mirror's queue, so one landing
-  during an import's writing turn can still race it.
+- Offline chat is only partly covered: plain text queues in the desktop app ("Waiting to send"); a
+  message with an embed needs the render service to prepare it, shows "Not sent" and is prepared again
+  when the network returns. Once a request has reached the service, no window is needed for anything.
+  Adoption runs outside the mirror's queue, so one landing during an import's writing turn can still
+  race it.
+- An upload whose answer is lost can still be posted twice: RocketChat gives an upload no id to look for.
 
 ## History
 
@@ -174,3 +185,5 @@ both halves of the containment rule.
 - 2026-09-16 — A sent chat message is its draft: instant send with state on the draft, and adoption of
   the mirrored message (was ADR 0190).
 - 2026-10-15 — A referenced `file` leaves as the file, not as its name.
+- 2026-11-06 — The service is the courier: the window prepares and asks once, the request is sealed on the
+  draft, retried by the service and swept up after a restart; Delete on a message that did not go.

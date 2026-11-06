@@ -33,15 +33,13 @@ import { readSending } from "../lib/draft";
 import { pendingEdit } from "../lib/pending-edits";
 import {
     deliver,
+    discard,
     dropOutgoing,
     finished,
-    finishHandOver,
-    handOverStalled,
     isOutgoing,
     outgoingGone,
     outgoingIn,
     refreshOutgoing,
-    stalled,
     type Outgoing
 } from "../lib/outgoing";
 import { recordBodies, settledBodies, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
@@ -533,19 +531,23 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
 }
 
 /**
- * What the row says about where the message is. `stalled` is a sending nobody here is running any more.
+ * What the row says about where the message is — read off the draft, which the service writes as it
+ * goes (`service/courier.ts`). `waiting` is a failure that passes: the service tries again on its own.
  *
  * **Sent the moment RocketChat names the message**, which the service writes onto the draft before it
  * reads the room back and files the message. That filing is seconds on a busy server, and a row that
  * went on saying "Sending…" through it contradicted RocketChat's own client, which already showed the
  * message delivered.
  */
-function outgoingState(entry: Outgoing): { state: "sending" | "queued" | "sent" | "failed"; error?: string } {
+function outgoingState(entry: Outgoing): {
+    state: "sending" | "queued" | "waiting" | "sent" | "failed";
+    error?: string;
+} {
     if ((entry.sending.messageIds?.length ?? 0) > 0) {
         return { state: "sent" };
     }
-    if (stalled(entry, now.value)) {
-        return { state: "failed", error: "This window stopped before it was sent." };
+    if (entry.sending.state === "sending" && entry.sending.retryAt && entry.sending.error) {
+        return { state: "waiting", error: entry.sending.error };
     }
     return { state: entry.sending.state, ...(entry.sending.error ? { error: entry.sending.error } : {}) };
 }
@@ -561,6 +563,11 @@ function retryOutgoing(entry: Outgoing): void {
 /** "Edit": the unsent message goes back into the box it was written in. */
 function editOutgoing(entry: Outgoing): void {
     void (entry.threadId ? threadComposer.value : composer.value)?.take(entry.draft.id);
+}
+
+/** "Delete": the unsent message is thrown away. */
+function discardOutgoing(entry: Outgoing): void {
+    void discard(props.ctx, roomId.value, entry);
 }
 
 /*
@@ -1057,28 +1064,6 @@ const correctingId = ref<string>();
  * than that.
  */
 const now = ref(Date.now());
-
-/**
- * Sent drafts whose message the room already holds but the service never turned the draft into — it
- * stopped retrying, or restarted — finished from here (`handOverStalled`). Until then the draft is
- * drawn under every later message at its own time, and the message it became is hidden behind it.
- * Rechecked as the clock ticks, so a draft is left to the service for a grace period first.
- */
-watch(
-    () => {
-        const mirrored = new Set(
-            messages.value
-                .filter((row) => typeof (row.container.config as Record<string, unknown> | null)?.written !== "string")
-                .map((row) => row.info.messageId)
-        );
-        return outgoing.value.filter((entry) => handOverStalled(entry, mirrored, now.value));
-    },
-    (stuck) => {
-        for (const entry of stuck) {
-            void finishHandOver(props.ctx, roomId.value, entry);
-        }
-    }
-);
 
 /**
  * How tall a message box may grow before it scrolls: **half this conversation**.
@@ -3215,6 +3200,7 @@ defineExpose({
                                     @edit="composer?.startCorrection($event.id)"
                                     @retry="entry.sent && retryOutgoing(entry.sent)"
                                     @take-back="entry.sent && editOutgoing(entry.sent)"
+                                    @discard="entry.sent && discardOutgoing(entry.sent)"
                                 />
                             </template>
                             <!-- Under the transcript and not instead of it: what was read is still worth
@@ -3449,6 +3435,7 @@ defineExpose({
                                     @edit="threadComposer?.startCorrection($event.id)"
                                     @retry="reply.sent && retryOutgoing(reply.sent)"
                                     @take-back="reply.sent && editOutgoing(reply.sent)"
+                                    @discard="reply.sent && discardOutgoing(reply.sent)"
                                 />
                             </template>
                         </div>

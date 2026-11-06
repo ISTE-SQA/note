@@ -14,6 +14,7 @@ import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
 import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
+import { DraftCourier, readSendingState, type SendRequest, type Sending } from "./courier.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
 import { findAction, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
@@ -310,9 +311,6 @@ interface SendPayload {
     written?: string;
 }
 
-/** Sends in flight, by draft. */
-const delivering = new Map<string, Promise<Record<string, unknown>>>();
-
 /**
  * Posts a message to a channel, with whatever the composer could not say in text attached.
  *
@@ -393,19 +391,120 @@ async function sendNow(envelope: PluginRpcEnvelope, payload: SendPayload): Promi
 }
 
 /**
- * A draft sent: posted, and then **the draft becomes the message** (ADR 0025).
+ * The parts of a request after the `already` posted ones, posted to the draft's room — the courier's
+ * half of {@link post}, which has no request in flight to ask about permissions: those were settled
+ * when the request was accepted (`acceptDraft`).
  *
- * RocketChat is sent a translation — the text in its dialect and every embed as a picture — and the
- * mirror would draw that translation back: a table as a PNG under a message that no longer says what
- * was written. So once the upstream messages exist, the container the mirror made for the first one is
- * given the draft's own text, the draft's embedded containers move under it, and the pictures and the
- * extra upload-only messages are taken away. What stays in Note is what was written; what went to
- * RocketChat is what RocketChat can hold.
- *
- * The upstream ids are written onto the draft *before* the read-back, so a window drawing the draft as
- * "sending" can hide the translation the mirror is about to write rather than show both for a moment.
+ * A plain message goes under the request's own id, so a second attempt can find it. Each upload is
+ * recorded as it goes, because an upload cannot carry an id and a retry has to know where to resume.
  */
-async function sendDraft(
+async function postParts(
+    draft: Container,
+    request: SendRequest,
+    already: string[],
+    onPosted: (ids: string[]) => Promise<void>
+): Promise<string[]> {
+    if (!draft.parentId) {
+        throw new Error("That draft is in no room");
+    }
+    const channel = await service.client.getContainer(draft.parentId);
+    const channelId = textAt(channel, "channelId");
+    if (channel.type !== "rocketchat-channel" || !channelId) {
+        throw new Error("That draft's room has no upstream id");
+    }
+    const server = await serverOf(channel.id);
+    const source = await connect(server);
+    const posted = [...already];
+    try {
+        const attachments = request.attachments ?? [];
+        if (attachments.length === 0) {
+            if (posted.length === 0) {
+                const id = await source.send(channelId, request.markdown, {
+                    threadId: request.threadId,
+                    id: request.messageId
+                });
+                posted.push(id ?? request.messageId);
+            }
+        } else {
+            for (const [index, attachment] of attachments.entries()) {
+                if (index < posted.length) {
+                    continue;
+                }
+                const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
+                const id = await source.upload(
+                    channelId,
+                    { filename: attachment.filename, contentType: attachment.contentType, content },
+                    { markdown: index === 0 ? request.markdown : undefined, threadId: request.threadId }
+                );
+                posted.push(id ?? "");
+                await onPosted([...posted]);
+            }
+        }
+    } finally {
+        await source.close();
+    }
+    return posted.filter((id) => id !== "");
+}
+
+/** Every unsent draft on the platform, for {@link courier}'s sweep. */
+async function* everyDraft(): AsyncIterable<Container> {
+    yield* service.client.iterateByType("rocketchat-draft");
+}
+
+const courier = new DraftCourier({
+    logger,
+    key: token,
+    getDraft: (draftId) => service.client.getContainer(draftId).catch(() => undefined),
+    async writeSending(draftId: string, sending: Sending) {
+        // Over what the draft says *now*, and replacing `sending` whole, so a cleared error is cleared.
+        const current = await service.client.getContainer(draftId);
+        await service.client.updateContainer(draftId, { config: { ...configOf(current), sending } });
+    },
+    listDrafts: everyDraft,
+    post: postParts,
+    async exists(draft, messageId) {
+        const server = await serverOf(draft.id);
+        const source = await connect(server);
+        try {
+            return (await source.fetchMessage(messageId)) !== undefined;
+        } finally {
+            await source.close();
+        }
+    },
+    async handOver(draft, request, posted) {
+        if (!draft.parentId) {
+            return;
+        }
+        const channel = await service.client.getContainer(draft.parentId);
+        const server = await serverOf(channel.id);
+        const payload: SendPayload = {
+            markdown: request.markdown,
+            threadId: request.threadId,
+            draftId: draft.id,
+            ...(request.written !== undefined ? { written: request.written } : {})
+        };
+        // Straight back for the message just posted, so it appears where it was typed rather than up
+        // to a poll interval later.
+        await echo(server.id, channel).catch((error: unknown) =>
+            logger.warn("could not read a sent message back", error)
+        );
+        const adopted = await handOver(channel, draft.id, posted, payload);
+        if (!adopted) {
+            // The read-back has not got there yet. Tried again in the background, and by the sweep
+            // after that: the send has happened, and nobody is waiting on the tidying.
+            void adoptLater(channel, draft.id, posted, payload);
+        }
+    }
+});
+
+/**
+ * **A person asked for this draft to be sent; from here it is this service's** (ADR 0025 §5).
+ *
+ * Checked against the request the platform authorised — the draft is in this room, every attachment is
+ * one this person may post — then recorded on the draft and answered at once. The posting, the
+ * retrying and the hand-over are {@link courier}'s, and none of them needs the window that asked.
+ */
+async function acceptDraft(
     envelope: PluginRpcEnvelope,
     payload: SendPayload & { draftId: string }
 ): Promise<Record<string, unknown>> {
@@ -417,44 +516,30 @@ async function sendDraft(
     if (draft.type !== "rocketchat-draft" || draft.parentId !== envelope.containerId) {
         throw new Error("That draft does not belong to this room.");
     }
-    const sending = (configOf(draft).sending as Record<string, unknown> | undefined) ?? {};
-    const already = Array.isArray(sending.messageIds)
-        ? sending.messageIds.filter((id): id is string => typeof id === "string")
-        : [];
-    if (already.length > 0) {
-        // Posted before, and only the tidying is outstanding: a retry must not say it twice. This is
-        // also how a window finishes a hand-over the service gave up on (`finishHandOver`).
-        const channel = await service.client.getContainer(envelope.containerId);
-        const adopted = await handOver(channel, draft.id, already, payload);
-        if (!adopted) {
-            void adoptLater(channel, draft.id, already, payload);
+    const current = readSendingState(draft);
+    const markdown = payload.markdown;
+    const attachments = payload.attachments ?? [];
+    if (!current?.messageIds?.length && markdown === undefined && attachments.length === 0) {
+        // A shell from before the courier asking only for the tidying of something never posted.
+        return { accepted: false };
+    }
+    for (const attachment of attachments) {
+        const holder = await service.client.getContainer(attachment.containerId);
+        if (!(await mayPost(holder, envelope))) {
+            logger.warn(
+                `refused attachment ${attachment.containerId}: not ${envelope.userId}'s to post in ${draft.parentId}`
+            );
+            throw new Error("That attachment is not yours to send.");
         }
-        return { sent: true, already: true, ...(adopted?.containerId ? { containerId: adopted.containerId } : {}) };
     }
-    const { channel, server, posted } = await post(envelope, payload);
-    await service.client
-        .updateContainer(draft.id, {
-            config: {
-                ...configOf(draft),
-                // What RocketChat was sent goes with the ids, so a hand-over finished later — by a
-                // window, long after this request is gone — needs nothing but the draft.
-                sending: {
-                    ...sending,
-                    messageIds: posted,
-                    ...(payload.markdown !== undefined ? { sent: payload.markdown } : {})
-                }
-            }
-        })
-        .catch((error: unknown) => logger.warn("could not mark a draft as sent", error));
-    await echo(server.id, channel);
-
-    const adopted = await handOver(channel, draft.id, posted, payload);
-    if (!adopted) {
-        // The read-back has not got there yet. Tried again in the background: the send has happened,
-        // and the person is not waiting on the tidying.
-        void adoptLater(channel, draft.id, posted, payload);
-    }
-    return { sent: true, ...(adopted?.containerId ? { containerId: adopted.containerId } : {}) };
+    await courier.accept(draft, {
+        markdown: markdown ?? current?.sent ?? "",
+        ...(payload.threadId ? { threadId: payload.threadId } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(payload.written !== undefined ? { written: payload.written } : {}),
+        requestedBy: envelope.userId ?? ""
+    });
+    return { accepted: true };
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -763,7 +848,7 @@ const rpc = serveRpc({
         },
 
         /**
-         * Posts a message to a channel — see {@link post} for the sending, and {@link sendDraft} for
+         * Posts a message to a channel — see {@link post} for the sending, and {@link acceptDraft} for
          * what happens to the draft it was written in (ADR 0025).
          */
         send: async (envelope: PluginRpcEnvelope) => {
@@ -771,16 +856,9 @@ const rpc = serveRpc({
             if (!payload.draftId) {
                 return sendNow(envelope, payload);
             }
-            // One delivery per draft. Two windows retrying the same unsent message, or a queued send
-            // arriving while the window that wrote it is still trying, are the same message once.
-            const running = delivering.get(payload.draftId);
-            if (running) {
-                return running;
-            }
-            const draftId = payload.draftId;
-            const run = sendDraft(envelope, { ...payload, draftId }).finally(() => delivering.delete(draftId));
-            delivering.set(draftId, run);
-            return run;
+            // Accepted and answered at once; the courier is single-flight per draft, so two windows
+            // asking, or a queued send arriving while the first is still going, are one message.
+            return acceptDraft(envelope, { ...payload, draftId: payload.draftId });
         },
 
         /**
@@ -1312,9 +1390,22 @@ const timer = setInterval(() => {
     });
 }, pollMs);
 
+/**
+ * Every unsent draft, picked up: a restart's worth now, and once a minute after — which is what makes
+ * a request outlive this process as well as the window that made it.
+ */
+const courierMs = Number(process.env.ROCKETCHAT_COURIER_MS ?? 60_000);
+function sweepDrafts(): void {
+    void courier.sweep().catch((error: unknown) => logger.warn("could not look for unsent drafts", error));
+}
+setTimeout(sweepDrafts, 5_000).unref();
+const courierTimer = setInterval(sweepDrafts, courierMs);
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         clearInterval(timer);
+        clearInterval(courierTimer);
+        courier.close();
         realtime?.stop();
         // A whole-room fetch outlives the request that started it; without this the process waits
         // for one that may have an hour left. What it stored stays stored, and the same menu item

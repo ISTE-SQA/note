@@ -18,9 +18,11 @@ import { shallowRef, triggerRef } from "vue";
  * happens behind that row. When RocketChat has it, the service turns the draft into the mirrored
  * message and the row becomes an ordinary one.
  *
- * The state is on the draft (`DraftSending`), which is what makes it survive a reload and appear in
- * every window. This module is the window's copy of it: what the conversation draws, and the one
- * place a delivery is started from, whether by Send, by Retry, or by the network coming back.
+ * **The window prepares and the service sends** (`service/courier.ts`). What happens after the hand-over
+ * is written on the draft by the service (`DraftSending`), which is what makes it survive a reload, a
+ * closed window and a restart, and appear the same in every window. This module is the window's copy
+ * of it — what the conversation draws — and the one place a request is made from, whether by Send, by
+ * Retry, or by the network coming back.
  */
 
 export interface Outgoing {
@@ -132,23 +134,12 @@ export function refreshOutgoing(roomId: string, draft: Container): void {
     patch(roomId, draft.id, { draft, sending });
 }
 
-/** Deliveries this window is running, so a second Retry, or the network returning, does not start another. */
+/** Drafts this window is preparing, so a second Retry, or the network returning, does not start another. */
 const inFlight = new Set<string>();
 
-/**
- * Whether a row can be trusted to still be on its way.
- *
- * A delivery lives in the window that started it. A draft that says `sending` with no window here
- * running it, nothing posted, and a minute gone is one whose window was closed mid-send; it is shown
- * as not sent, so that somebody can send it, rather than as a spinner that never ends.
- */
-export function stalled(entry: Outgoing, now: number): boolean {
-    return (
-        entry.sending.state === "sending" &&
-        !inFlight.has(entry.draft.id) &&
-        (entry.sending.messageIds?.length ?? 0) === 0 &&
-        now - Date.parse(entry.sending.at) > 60_000
-    );
+/** Whether this window is still preparing a draft — rendering its pictures — before it is handed over. */
+export function preparing(draftId: string): boolean {
+    return inFlight.has(draftId);
 }
 
 export interface DeliveryTarget {
@@ -159,60 +150,48 @@ export interface DeliveryTarget {
     policy: UploadPolicy;
 }
 
-async function persist(ctx: ContainerContext, entry: Outgoing): Promise<void> {
+/**
+ * A failure written onto the draft, so every window draws it and the draft is not lost behind it —
+ * **only when the service never accepted the request**. Once it has, the draft carries the request
+ * and its seal, and the service is the one that says what happened; writing over that would take the
+ * request away from the courier that is delivering it.
+ */
+async function persistFailure(ctx: ContainerContext, entry: Outgoing): Promise<void> {
     try {
-        // Merged over what the draft says now, never over what this window last read: the service
-        // writes the upstream ids onto it once RocketChat has the message, and a failure recorded here
-        // afterwards — the read-back timing out, say — must not erase the one fact that stops a retry
-        // from posting it a second time.
         const current = await ctx.containers.get(entry.draft.id);
-        const held = readSending(current);
-        const messageIds = held?.messageIds?.length ? held.messageIds : (entry.sending.messageIds ?? []);
-        await ctx.containers.update(entry.draft.id, {
-            config: draftConfig(readDraft(current), { ...entry.sending, messageIds })
-        });
+        const held = (((current.config as Record<string, unknown> | null) ?? {}).sending ?? {}) as Record<
+            string,
+            unknown
+        >;
+        if (typeof held.seal === "string" || (Array.isArray(held.messageIds) && held.messageIds.length > 0)) {
+            return;
+        }
+        await ctx.containers.update(entry.draft.id, { config: draftConfig(readDraft(current), entry.sending) });
     } catch (error) {
         // The row is right in this window either way; another window will catch up on the next change.
-        ctx.log.debug("could not record a draft's sending state", { error: String(error) });
+        ctx.log.debug("could not record that a draft was not sent", { error: String(error) });
     }
 }
 
 /**
- * Sends one draft: its embeds rendered, its text translated, and the service asked to post it and
- * turn the draft into the message.
+ * Prepares one draft — its embeds rendered and stored, its text translated — and **hands it to the
+ * service**, which answers at once and does the sending (ADR 0025 §5, `service/courier.ts`).
  *
- * Never throws — every failure ends as a row that says so and offers to try again. The draft is not
- * deleted here on success: the service does that once the message exists, and the deletion is what
- * takes the row away, so there is never a moment with neither the row nor the message on screen.
+ * That is the whole of this window's part. The posting, a retry when RocketChat is down, and the
+ * hand-over to the mirrored message happen in the service whether or not this window is still open,
+ * and the service writes how it is going onto the draft, which is what every window draws
+ * (`refreshOutgoing`). A window closed while it is still *preparing* has asked for nothing: the draft
+ * is a draft again, with nothing lost, rather than a row saying the window stopped.
+ *
+ * Never throws — a request that could not be made ends as a row that says so and offers to try again.
  */
 export async function deliver(ctx: ContainerContext, target: DeliveryTarget, entry: Outgoing): Promise<void> {
     if (inFlight.has(entry.draft.id)) {
         return;
     }
     inFlight.add(entry.draft.id);
-    /*
-     * **Nothing this window writes about a send may be queued behind it.**
-     *
-     * With no server, the send below is queued in the desktop app's outbox, and so is every write to
-     * the draft — in the order they were made. A "queued" written *after* the send was answered is
-     * therefore delivered after the send, and by then the service has written the upstream ids onto
-     * the draft: the late write replaced them with none, the row went back to waiting on a message
-     * RocketChat already had, and the one fact that stops a retry from posting it twice was gone.
-     *
-     * So the state is decided before the send and written ahead of it: "queued" when there is no
-     * server to be seen, "sending" otherwise. When the send is queued anyway — the network went in
-     * between — the row says so in this window only; the draft goes on saying "sending", which the
-     * service answers once it is delivered.
-     */
-    const expectQueue = ctx.core.reachability.value !== "online";
-    const sending: DraftSending = {
-        ...entry.sending,
-        state: expectQueue ? "queued" : "sending",
-        error: undefined,
-        offline: undefined
-    };
-    const current = patch(target.roomId, entry.draft.id, { sending }) ?? { ...entry, sending };
-    await persist(ctx, current);
+    const sending: DraftSending = { ...entry.sending, state: "sending", error: undefined, offline: undefined };
+    patch(target.roomId, entry.draft.id, { sending });
     try {
         const quoted = await asQuotes(ctx, target.siteUrl, entry.body);
         const outbound = await exportEmbeds(ctx, quoted, {
@@ -244,8 +223,7 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
             }
         })) as { queued?: boolean } | null;
         if (answer?.queued) {
-            // The desktop app has it and will send it when there is a network (ADR 0042). Not written
-            // to the draft: see above.
+            // The desktop app holds the request and will hand it over when there is a network (ADR 0042).
             patch(target.roomId, entry.draft.id, { sending: { ...sending, state: "queued" } });
         }
     } catch (error) {
@@ -258,71 +236,28 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
             }
         });
         if (failed) {
-            await persist(ctx, failed);
+            await persistFailure(ctx, failed);
         }
     } finally {
         inFlight.delete(entry.draft.id);
     }
 }
 
-/** When this window last asked the service to finish each draft's hand-over. */
-const handOversAsked = new Map<string, number>();
-
-/** How long a draft whose message is in the room is left to the service before a window steps in. */
-const HAND_OVER_GRACE = 20_000;
-
-/** How long between two asks for the same draft, should the first not take. */
-const HAND_OVER_AGAIN = 60_000;
-
 /**
- * Whether a sent draft's hand-over has stalled: RocketChat named its message, the mirror has filed
- * that message (`mirrored`: upstream ids of the messages in sight that do **not** carry what was
- * written), and the service has not turned the draft into it.
+ * **"Delete" on a message that did not go**: the draft is thrown away, here and everywhere.
  *
- * The service tries for a while after the send and then stops, and a restart stops it at once. Until
- * somebody finishes it the draft is drawn under every later message at its own time, with the message
- * it became hidden behind it — a reply from the morning sitting under the evening's (2026-10-13).
- * `HAND_OVER_GRACE` after the draft last changed leaves the ordinary case, where the service's own
- * hand-over follows the mirror within seconds, entirely to the service.
+ * A draft that is already gone is the outcome that was wanted, so a refusal for that reason is not
+ * one. The row goes either way: whatever the service does with a draft it can no longer read is
+ * nothing (`courier.ts` reads it again before every attempt).
  */
-export function handOverStalled(entry: Outgoing, mirrored: ReadonlySet<string>, now: number): boolean {
-    const first = entry.sending.messageIds?.[0];
-    if (!first || entry.sending.adoptedAs !== undefined || !mirrored.has(first) || inFlight.has(entry.draft.id)) {
-        return false;
-    }
-    const changed = Date.parse(entry.draft.updatedAt) || Date.parse(entry.sending.at) || 0;
-    const asked = handOversAsked.get(entry.draft.id) ?? 0;
-    return now - changed >= HAND_OVER_GRACE && now - asked >= HAND_OVER_AGAIN;
-}
-
-/**
- * Asks the service to finish turning a sent draft into its message.
- *
- * The same `send` action, which for a draft RocketChat already has is only the tidying and never a
- * second post (`sendDraft`). What RocketChat was sent is on the draft (`DraftSending.sent`); what was
- * written is the row's body.
- */
-export async function finishHandOver(ctx: ContainerContext, roomId: string, entry: Outgoing): Promise<void> {
-    if (inFlight.has(entry.draft.id)) {
-        return;
-    }
-    inFlight.add(entry.draft.id);
-    handOversAsked.set(entry.draft.id, Date.now());
+export async function discard(ctx: ContainerContext, roomId: string, entry: Outgoing): Promise<void> {
     try {
-        await ctx.rpc({
-            containerId: roomId,
-            action: "send",
-            payload: {
-                ...(entry.threadId ? { threadId: entry.threadId } : {}),
-                draftId: entry.draft.id,
-                written: entry.body
-            }
-        });
+        await ctx.containers.remove(entry.draft.id);
     } catch (error) {
-        ctx.log.debug("could not finish handing a sent draft over", { error: String(error) });
-    } finally {
-        inFlight.delete(entry.draft.id);
+        ctx.log.debug("could not delete a draft that was not sent", { error: String(error) });
     }
+    outgoingGone(entry.draft.id);
+    dropOutgoing(roomId, entry.draft.id);
 }
 
 /**

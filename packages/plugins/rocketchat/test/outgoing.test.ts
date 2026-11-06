@@ -1,15 +1,13 @@
 import { draftConfig, readSending } from "../src/lib/draft.js";
 import {
     deliver,
+    discard,
     dropOutgoing,
     finished,
-    finishHandOver,
-    handOverStalled,
     isOutgoing,
     outgoingGone,
     outgoingIn,
     putOutgoing,
-    stalled,
     type Outgoing
 } from "../src/lib/outgoing.js";
 import type { Container } from "@note/protocol";
@@ -18,12 +16,8 @@ import { describe, expect, it } from "vitest";
 import { ref } from "vue";
 
 /**
- * A message on its way (ADR 0025): what a draft says about its sending, and when a row that says
- * "Sending…" has stopped being believable.
- *
- * The browser probe sends a table into a real RocketChat and watches the row become the message; what
- * it cannot reach in reasonable time is the clock that turns an abandoned send into one somebody can
- * retry, which is why that is a pure function of `now`.
+ * A message on its way (ADR 0025): what a draft says about its sending, and the window's half of it —
+ * prepare, hand over, and never stand between the service and the draft (`service/courier.ts`).
  */
 
 function draft(config: Record<string, unknown>): Container {
@@ -59,26 +53,6 @@ describe("what a draft says about being sent", () => {
     it("treats a state it does not know as still sending, and ignores ids that are not ids", () => {
         const config = { draft: true, sending: { at: sentAt, state: "exploded", messageIds: ["m1", 7, null] } };
         expect(readSending(draft(config))).toEqual({ at: sentAt, state: "sending", messageIds: ["m1"] });
-    });
-});
-
-describe("a send nobody is running any more", () => {
-    it("is still believed for a minute", () => {
-        expect(stalled(outgoing({ at: sentAt, state: "sending", messageIds: [] }), later(59))).toBe(false);
-    });
-
-    it("is offered for retrying after that", () => {
-        expect(stalled(outgoing({ at: sentAt, state: "sending", messageIds: [] }), later(61))).toBe(true);
-    });
-
-    it("is never stalled once RocketChat has it, however long the tidying takes", () => {
-        // Retrying one of these must not post it again; the service only finishes the adopting.
-        expect(stalled(outgoing({ at: sentAt, state: "sending", messageIds: ["m1"] }), later(600))).toBe(false);
-    });
-
-    it("leaves a queued or failed row saying what it already says", () => {
-        expect(stalled(outgoing({ at: sentAt, state: "queued", messageIds: [] }), later(600))).toBe(false);
-        expect(stalled(outgoing({ at: sentAt, state: "failed", messageIds: [] }), later(600))).toBe(false);
     });
 });
 
@@ -152,17 +126,14 @@ describe("a draft that has already become its message", () => {
 });
 
 /**
- * A send made with no server, as the desktop app's outbox replays it: every write to the draft and the
- * send itself, in the order they were made. A write about the send that lands *after* it replaces what
- * the service wrote when it made it — the upstream ids — and the row goes back to waiting on a message
- * RocketChat already has.
+ * The window prepares and hands over; from the answer on, the draft is the service's to write.
  */
-describe("a send made with no server", () => {
-    function fake(reach: "online" | "offline") {
+describe("a send this window hands over", () => {
+    function fake(options: { answer?: unknown; refuse?: Error; held?: Record<string, unknown> } = {}) {
         const order: string[] = [];
-        let config: Record<string, unknown> = draftConfig({ threadId: "" });
+        let config: Record<string, unknown> = { ...draftConfig({ threadId: "" }), ...(options.held ?? {}) };
         const ctx = {
-            core: { reachability: ref(reach) },
+            core: { reachability: ref("online") },
             log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
             containers: {
                 get: async () => draft(config),
@@ -174,87 +145,106 @@ describe("a send made with no server", () => {
             },
             rpc: async () => {
                 order.push("send");
-                return { queued: true };
+                if (options.refuse) {
+                    throw options.refuse;
+                }
+                return options.answer ?? { accepted: true };
             }
         } as unknown as ContainerContext;
         return { ctx, order };
     }
 
-    const target = { roomId: "room-queued", threadId: "", policy: { allow: [], deny: [] } };
+    const target = { roomId: "room-handover", threadId: "", policy: { allow: [], deny: [] } };
+    function entryFor(id: string): Outgoing {
+        return { ...outgoing({ at: sentAt, state: "sending", messageIds: [] }), draft: { ...draft({}), id } };
+    }
 
-    it("writes that it is queued ahead of the send, and nothing after it", async () => {
-        const { ctx, order } = fake("offline");
-        const entry = {
-            ...outgoing({ at: sentAt, state: "sending", messageIds: [] }),
-            draft: { ...draft({}), id: "d3" }
-        };
+    it("asks the service and writes nothing about it itself", async () => {
+        const { ctx, order } = fake();
+        const entry = entryFor("d3");
         putOutgoing(target.roomId, entry);
         await deliver(ctx, target, entry);
-        expect(order).toEqual(["write queued", "send"]);
-        expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d3")?.sending.state).toBe("queued");
+        expect(order).toEqual(["send"]);
+        expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d3")?.sending.state).toBe("sending");
     });
 
-    it("says queued in this window only when the send was queued without being expected to be", async () => {
-        const { ctx, order } = fake("online");
-        const entry = {
-            ...outgoing({ at: sentAt, state: "sending", messageIds: [] }),
-            draft: { ...draft({}), id: "d4" }
-        };
+    it("says queued in this window when the desktop app is holding the request", async () => {
+        const { ctx, order } = fake({ answer: { queued: true } });
+        const entry = entryFor("d4");
         putOutgoing(target.roomId, entry);
         await deliver(ctx, target, entry);
-        expect(order).toEqual(["write sending", "send"]);
+        expect(order).toEqual(["send"]);
         expect(outgoingIn(target.roomId).find((sent) => sent.draft.id === "d4")?.sending.state).toBe("queued");
+    });
+
+    it("writes that it failed when the request could not be made at all", async () => {
+        const { ctx, order } = fake({ refuse: new Error("This needs the server, and this machine cannot reach it.") });
+        const entry = entryFor("d5");
+        putOutgoing(target.roomId, entry);
+        await deliver(ctx, target, entry);
+        expect(order).toEqual(["send", "write failed"]);
+    });
+
+    /**
+     * The answer can be lost after the service took the request. The draft then carries the request
+     * and its seal, and a "failed" written over it would take the request away from the courier.
+     */
+    it("does not write over a request the service has already taken", async () => {
+        const { ctx, order } = fake({
+            refuse: new TypeError("Failed to fetch"),
+            held: { sending: { at: sentAt, state: "sending", request: { markdown: "x" }, seal: "ab" } }
+        });
+        const entry = entryFor("d6");
+        putOutgoing(target.roomId, entry);
+        await deliver(ctx, target, entry);
+        expect(order).toEqual(["send"]);
     });
 });
 
-describe("a sent draft the service stopped handing over", () => {
-    // The 2026-10-13 case: Send at 10:55:52, ids written at 10:56:15, the service's retries over by
-    // about 10:58:10, and the message filed at 10:58:21 — the draft then sat at the bottom of the room.
-    function stuck(id: string, updatedAt = sentAt): Outgoing {
-        return {
-            ...outgoing({ at: sentAt, state: "sending", messageIds: ["m1"], sent: "Numbers" }),
-            draft: { ...draft({}), id, updatedAt }
-        };
-    }
-
-    it("is left to the service while it may still be handing it over", () => {
-        expect(handOverStalled(stuck("h1"), new Set(["m1"]), later(19))).toBe(false);
-        expect(handOverStalled(stuck("h1"), new Set(["m1"]), later(20))).toBe(true);
-    });
-
-    it("is only stalled once the room has the message it became", () => {
-        expect(handOverStalled(stuck("h2"), new Set(), later(600))).toBe(false);
-        expect(handOverStalled(stuck("h2"), new Set(["m2"]), later(600))).toBe(false);
-    });
-
-    it("is never stalled once handed over, or before RocketChat named a message", () => {
-        const handed = { ...stuck("h3"), sending: { ...stuck("h3").sending, adoptedAs: "c1" } };
-        expect(handOverStalled(handed, new Set(["m1"]), later(600))).toBe(false);
-        const unnamed = { ...stuck("h3"), sending: { at: sentAt, state: "sending" as const, messageIds: [] } };
-        expect(handOverStalled(unnamed, new Set(["m1"]), later(600))).toBe(false);
-    });
-
-    it("asks the service to finish it, without posting, and not again straight away", async () => {
-        const asked: unknown[] = [];
+describe("a message that did not go, thrown away", () => {
+    it("deletes the draft and takes the row, even when the draft was already gone", async () => {
+        const removed: string[] = [];
         const ctx = {
-            rpc: async (request: unknown) => {
-                asked.push(request);
-                return { sent: true, already: true };
-            },
-            log: { debug: () => undefined }
+            log: { debug: () => {} },
+            containers: {
+                remove: async (id: string) => {
+                    removed.push(id);
+                    throw new Error("404");
+                }
+            }
         } as unknown as ContainerContext;
-        const entry = stuck("h4");
-        await finishHandOver(ctx, "room-stuck", entry);
-        expect(asked).toEqual([
-            { containerId: "room-stuck", action: "send", payload: { draftId: "h4", written: "Numbers" } }
-        ]);
-        // Asked just now: not stalled again until a minute has gone, whatever the clock in the test says.
-        expect(handOverStalled(entry, new Set(["m1"]), Date.now() + 30_000)).toBe(false);
-        expect(handOverStalled(entry, new Set(["m1"]), Date.now() + 61_000)).toBe(true);
+        const room = "room-discard";
+        const entry = {
+            ...outgoing({ at: sentAt, state: "failed", messageIds: [] }),
+            draft: { ...draft({}), id: "x1" }
+        };
+        putOutgoing(room, entry);
+        await discard(ctx, room, entry);
+        expect(removed).toEqual(["x1"]);
+        expect(isOutgoing(room, "x1")).toBe(false);
+        // And no listing brings it back.
+        putOutgoing(room, entry);
+        expect(isOutgoing(room, "x1")).toBe(false);
     });
+});
 
-    it("keeps what RocketChat was sent when the draft is read back", () => {
+describe("what RocketChat was sent", () => {
+    it("is kept when the draft is read back", () => {
         const config = draftConfig({ threadId: "" }, { at: sentAt, state: "sending", messageIds: ["m1"], sent: "x" });
         expect(readSending(draft(config))?.sent).toBe("x");
+    });
+
+    it("comes with when the service tries again", () => {
+        const config = draftConfig(
+            { threadId: "" },
+            {
+                at: sentAt,
+                state: "sending",
+                error: "RocketChat answered 503",
+                retryAt: new Date(later(30)).toISOString(),
+                messageIds: []
+            }
+        );
+        expect(readSending(draft(config))?.retryAt).toBe(new Date(later(30)).toISOString());
     });
 });

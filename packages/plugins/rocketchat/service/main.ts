@@ -1126,6 +1126,7 @@ const rpc = serveRpc({
         "rocketchat.commands": (envelope: PluginRpcEnvelope) => forms.commands(envelope),
         "rocketchat.checkForm": (envelope: PluginRpcEnvelope) => forms.checkForm(envelope),
         "rocketchat.draftForm": (envelope: PluginRpcEnvelope) => forms.draftForm(envelope),
+        "rocketchat.formSteps": (envelope: PluginRpcEnvelope) => forms.formSteps(envelope),
 
         /**
          * Rewrites a message that has already been sent — what ↑ in an empty box starts.

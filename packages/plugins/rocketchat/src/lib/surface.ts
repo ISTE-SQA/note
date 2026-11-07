@@ -333,6 +333,77 @@ export function findViewAction(view: UiView, press: UiPress): ReturnType<typeof 
     );
 }
 
+/**
+ * A control of the form named the way the agent names it (ADR 0231): a button by its words or its
+ * `actionId`, a menu in a row of actions by its field key, `actionId` or label, with a value among its
+ * options (value or words). Never the submit, which is not in the blocks. What is not there comes back
+ * as a sentence listing what is.
+ */
+export function resolveControl(
+    view: UiView,
+    control: string,
+    value?: string
+): { press: UiPress; field?: FormField } | { problem: string } {
+    const named = normal(control);
+    const buttons = view.blocks.flatMap((block) =>
+        block.type === "actions" ? block.elements.filter((element) => element.type === "button") : []
+    );
+    const button = buttons.find(
+        (element) =>
+            element.type === "button" &&
+            (normal(element.text.text) === named ||
+                element.actionId === control ||
+                `${element.blockId}/${element.actionId}` === control)
+    );
+    if (button) {
+        return {
+            press: {
+                blockId: button.blockId,
+                actionId: button.actionId,
+                ...(button.value ? { value: button.value } : {})
+            }
+        };
+    }
+    const menus = formFields(view).filter((field) => field.pressed);
+    const menu = menus.find(
+        (field) => field.key === control || field.actionId === control || (field.label && normal(field.label) === named)
+    );
+    if (menu) {
+        const chosen = value === undefined ? undefined : optionFor(menu, value);
+        if (!chosen) {
+            return {
+                problem:
+                    `"${control}" is a menu; give a value, one of: ` +
+                    `${(menu.options ?? []).map((option) => `${option.value} (${option.text.text})`).join(", ")}.`
+            };
+        }
+        return { press: { blockId: menu.blockId, actionId: menu.actionId, value: chosen }, field: menu };
+    }
+    const offered = [
+        ...buttons.flatMap((element) => (element.type === "button" ? [`"${element.text.text}" (a button)`] : [])),
+        ...menus.map((field) => `${field.key} (a menu)`)
+    ];
+    return {
+        problem: `The form has no control "${control}". It has: ${offered.join(", ") || "none"}. The submit is the person's.`
+    };
+}
+
+/**
+ * Every field's value as the form would show it now: what was typed or stored, the agent's answers,
+ * and the app's initial values — what goes with a press, so the app keeps the form's state.
+ */
+export function currentValues(view: UiView, config: Record<string, unknown>): FormValues {
+    const { values } = matchAnswers(view, config.answers, readFormValues(config));
+    const all: FormValues = {};
+    for (const field of formFields(view)) {
+        const value = valueOf(field, values);
+        if (value !== undefined) {
+            all[field.key] = value;
+        }
+    }
+    return all;
+}
+
 /** An answer the agent drafted that no field of the form took. Shown, never sent. */
 export interface Unmatched {
     field: string;
@@ -688,6 +759,39 @@ export function checkAnswers(
         (a, b) => order(a) - order(b) || a.localeCompare(b, undefined, { numeric: true })
     );
     return { answers: Object.fromEntries(sorted.map((key) => [key, clean[key]!])) };
+}
+
+/**
+ * The steps cleaned answers still need before the form can hold them (ADR 0231): one press per entry
+ * of a numbered row past what the form draws — with the button, when the form has only one — for the
+ * agent to ask for with `rocketchat.formSteps`. Empty when the form takes the answers as they are.
+ */
+export function stepsNeeded(
+    form: KnownForm,
+    answers: Record<string, string | string[]>
+): { why: string; presses?: { control: string }[] }[] {
+    const needed: { why: string; presses?: { control: string }[] }[] = [];
+    for (const row of knownRows(form)) {
+        const used = Object.keys(answers)
+            .filter((key) => key.startsWith(row.prefix) && /^\d+$/.test(key.slice(row.prefix.length)))
+            .map((key) => Number(key.slice(row.prefix.length)));
+        const past = used.length > 0 ? Math.max(...used) + 1 - (row.first + row.count) : 0;
+        if (past <= 0) {
+            continue;
+        }
+        const button = form.buttons.length === 1 ? form.buttons[0] : undefined;
+        needed.push({
+            why:
+                `The form draws ${row.count} ${row.names[0]} field${row.count === 1 ? "" : "s"} and the answers ` +
+                `fill ${row.count + past}: ${past} more must be added on the server, ` +
+                (button
+                    ? `by pressing "${button}" ${past} time${past === 1 ? "" : "s"}`
+                    : `with one of its buttons (${form.buttons.join(", ")})`) +
+                " — rocketchat.formSteps, after the draft is made.",
+            ...(button ? { presses: Array.from({ length: past }, () => ({ control: button })) } : {})
+        });
+    }
+    return needed;
 }
 
 interface KnownRow {

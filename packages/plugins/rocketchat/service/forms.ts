@@ -4,7 +4,12 @@ import type { CreateContainerInput, Logger } from "@note/plugin-sdk-server";
 import { commandIn, readCommands } from "../src/lib/commands.js";
 import {
     checkAnswers,
+    currentValues,
+    stepsNeeded,
     describeForm,
+    formFields,
+    matchAnswers,
+    resolveControl,
     readKnownForm,
     findViewAction,
     readForm,
@@ -277,9 +282,15 @@ export function formHandlers(deps: FormDeps) {
      * `rocketchat.draftForm`, which then writes the draft; so a person is asked to approve only a draft
      * that will be made, and no draft holds answers its form cannot take.
      */
-    async function checked(
-        envelope: PluginRpcEnvelope
-    ): Promise<{ line: string; title: string; answers: Record<string, string | string[]> } | { refused: string }> {
+    async function checked(envelope: PluginRpcEnvelope): Promise<
+        | {
+              line: string;
+              title: string;
+              answers: Record<string, string | string[]>;
+              steps?: ReturnType<typeof stepsNeeded>;
+          }
+        | { refused: string }
+    > {
         const payload = (envelope.payload ?? {}) as { command?: unknown; answers?: unknown };
         const { server } = await placeOf(envelope);
         const config = configOf(server);
@@ -324,10 +335,54 @@ export function formHandlers(deps: FormDeps) {
         if ("problems" in result) {
             return { refused: `These answers do not fit the form /${name} opens:\n- ${result.problems.join("\n- ")}` };
         }
-        return { line, title: known.title || `/${name}`, answers: result.answers };
+        return {
+            line,
+            title: known.title || `/${name}`,
+            answers: result.answers,
+            steps: stepsNeeded(known, result.answers)
+        };
     }
 
-    return {
+    /** One press in a draft's form, sent to the app, and what it leaves the draft as. */
+    async function pressOn(
+        envelope: PluginRpcEnvelope,
+        draft: Container,
+        form: StoredForm,
+        action: NonNullable<ReturnType<typeof findViewAction>>,
+        values: FormValues
+    ): Promise<FormAnswer> {
+        const { roomId, server } = await placeOf(envelope);
+        return listening(server, async (source, watch, triggerId): Promise<FormAnswer> => {
+            let answer: UiAnswer;
+            try {
+                answer = await source.viewAction({
+                    appId: action.appId,
+                    viewId: form.view.id,
+                    roomId,
+                    blockId: action.blockId,
+                    actionId: action.actionId,
+                    value: action.value,
+                    triggerId
+                });
+            } catch (error) {
+                return { refused: message(error, "The app did not take that.") };
+            }
+            const settled = await settle(draft, form, answer, values, watch, triggerId);
+            if (settled === "closed") {
+                await deps.client.deleteContainer(draft.id).catch(() => undefined);
+                return { closed: true };
+            }
+            if (typeof settled === "object") {
+                return settled;
+            }
+            if (settled === "accepted") {
+                await storeForm(draft.id, form, values);
+            }
+            return { form: true };
+        });
+    }
+
+    const handlers = {
         /** Runs the command the draft's text starts with (ADR 0231). */
         async runCommand(envelope: PluginRpcEnvelope): Promise<FormAnswer> {
             const payload = (envelope.payload ?? {}) as { draftId?: unknown; text?: unknown; threadId?: unknown };
@@ -433,36 +488,7 @@ export function formHandlers(deps: FormDeps) {
             if (!action) {
                 return { refused: "That is no longer in the form. It may have changed since it was drawn." };
             }
-            const values = readFormValues({ formValues: payload.values });
-            const { roomId, server } = await placeOf(envelope);
-            return listening(server, async (source, watch, triggerId): Promise<FormAnswer> => {
-                let answer: UiAnswer;
-                try {
-                    answer = await source.viewAction({
-                        appId: action.appId,
-                        viewId: form.view.id,
-                        roomId,
-                        blockId: action.blockId,
-                        actionId: action.actionId,
-                        value: action.value,
-                        triggerId
-                    });
-                } catch (error) {
-                    return { refused: message(error, "The app did not take that.") };
-                }
-                const settled = await settle(draft, form, answer, values, watch, triggerId);
-                if (settled === "closed") {
-                    await deps.client.deleteContainer(draft.id).catch(() => undefined);
-                    return { closed: true };
-                }
-                if (typeof settled === "object") {
-                    return settled;
-                }
-                if (settled === "accepted") {
-                    await storeForm(draft.id, form, values);
-                }
-                return { form: true };
-            });
+            return pressOn(envelope, draft, form, action, readFormValues({ formValues: payload.values }));
         },
 
         /** Submits the draft's form with what the window showed. */
@@ -548,20 +574,27 @@ export function formHandlers(deps: FormDeps) {
                     ...(forms[command.command] ? { form: forms[command.command] } : {})
                 })),
                 howTo:
-                    "To draft a form (a command with opensForm), call rocketchat.checkForm with the command " +
-                    "line and `answers`, fix what it says does not fit, then rocketchat.draftForm with the " +
-                    "same. Name fields as listed (blockId/actionId) or by label; a numbered row " +
-                    "(poll/option-0, poll/option-1, …) takes one list under its name, more items than it " +
-                    "shows included — they fill in as the person adds the fields. The draft is the form: " +
-                    "the person opens it, checks it and submits. A command with no form is a message " +
-                    "whose content is the command line."
+                    "To draft a form (a command with opensForm): call rocketchat.checkForm with the command " +
+                    "line and `answers` and fix what it says does not fit; then rocketchat.draftForm with the " +
+                    "same and, as `presses`, the stepsNeeded checkForm listed — one call, one approval, and " +
+                    "the form is complete on the server. Name fields as listed (blockId/actionId) or by " +
+                    "label; a numbered row (poll/option-0, poll/option-1, …) takes one list under its name. " +
+                    "rocketchat.formSteps presses more in a draft that exists. The person opens it and " +
+                    "submits. A command with no form is a message whose content is the command line."
             };
         },
 
         /** The agent's answers for a form, checked and cleaned; nothing is written (`rocketchat.checkForm`). */
         async checkForm(envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
             const result = await checked(envelope);
-            return "refused" in result ? result : { ok: true, command: result.line, answers: result.answers };
+            return "refused" in result
+                ? result
+                : {
+                      ok: true,
+                      command: result.line,
+                      answers: result.answers,
+                      ...(result.steps?.length ? { stepsNeeded: result.steps } : {})
+                  };
         },
 
         /**
@@ -574,12 +607,13 @@ export function formHandlers(deps: FormDeps) {
             if ("refused" in result) {
                 return result;
             }
-            const payload = (envelope.payload ?? {}) as { title?: unknown; draftId?: unknown };
+            const payload = (envelope.payload ?? {}) as { title?: unknown; draftId?: unknown; presses?: unknown };
             const title = (typeof payload.title === "string" && payload.title.trim()) || result.title;
             const config = {
                 ...(Object.keys(result.answers).length > 0 ? { answers: result.answers } : {}),
                 command: result.line
             };
+            let draftId: string;
             if (payload.draftId !== undefined) {
                 const draft = await draftIn(envelope, payload.draftId);
                 if (typeof draft === "string") {
@@ -595,16 +629,144 @@ export function formHandlers(deps: FormDeps) {
                     title: title.slice(0, 200),
                     config: { ...kept, ...config }
                 });
-                return { draftId: draft.id, ...config };
+                draftId = draft.id;
+            } else {
+                const room = await deps.client.getContainer(envelope.containerId);
+                const made = await deps.client.createContainer({
+                    type: "rocketchat-draft",
+                    parentId: room.id,
+                    title: title.slice(0, 200),
+                    config: { threadId: "", draft: true, ...config }
+                });
+                draftId = made.id;
             }
-            const room = await deps.client.getContainer(envelope.containerId);
-            const made = await deps.client.createContainer({
-                type: "rocketchat-draft",
-                parentId: room.id,
-                title: title.slice(0, 200),
-                config: { threadId: "", draft: true, ...config }
-            });
-            return { draftId: made.id, ...config };
+            // With `presses`, the steps on the server too — one approval, which showed them.
+            if (Array.isArray(payload.presses) && payload.presses.length > 0) {
+                return { draftId, ...config, ...(await steps(envelope, draftId, payload.presses)) };
+            }
+            return { draftId, ...config, ...(result.steps?.length ? { stepsNeeded: result.steps } : {}) };
+        },
+
+        /**
+         * The agent's steps in a form draft (`rocketchat.formSteps`, ADR 0231): opens its form on the
+         * server if it is not open yet — running the command, as the person's Open does — and presses
+         * the controls it names, in order: buttons and menus, never the submit, which is not a control
+         * of the form's and stays the person's. Every step reaches the app on the RocketChat server, so
+         * the capability always asks, once, with the steps in the question. Stops at the first step that
+         * does not work, and answers with what was done and what the form holds now.
+         */
+        async formSteps(envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
+            const payload = (envelope.payload ?? {}) as Record<string, unknown>;
+            const unknown = Object.keys(payload).filter((key) => key !== "draftId" && key !== "presses");
+            if (unknown.length > 0) {
+                return {
+                    refused:
+                        `Unknown argument${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}. This takes ` +
+                        '`draftId` and `presses`: ["Add a choice", { "control": "config/mode", "value": "single" }].'
+                };
+            }
+            return steps(envelope, payload.draftId, payload.presses);
         }
     };
+
+    /**
+     * The steps in a form draft (ADR 0231), for `rocketchat.formSteps` and for `rocketchat.draftForm`
+     * given `presses`: opens the form on the server if it is not open yet, then presses each control in
+     * order. A press is a control's name, or `{ control, value }` for a menu.
+     */
+    async function steps(
+        envelope: PluginRpcEnvelope,
+        draftId: unknown,
+        given: unknown
+    ): Promise<Record<string, unknown>> {
+        const presses = (Array.isArray(given) ? given : []).slice(0, 20);
+        const first = await draftIn(envelope, draftId);
+        if (typeof first === "string") {
+            return { refused: first };
+        }
+        let draft = first;
+        const done: string[] = [];
+        const stop = async (why: string): Promise<Record<string, unknown>> => ({
+            refused: why,
+            done,
+            ...(await formState(draft.id))
+        });
+        if (readForm(configOf(draft)) && presses.length === 0) {
+            return {
+                refused: "The form is open already and no presses were given, so there is nothing to do.",
+                ...(await formState(draft.id))
+            };
+        }
+        if (!readForm(configOf(draft))) {
+            const line = textAt(draft, "command");
+            if (!line) {
+                return { refused: "That draft is not a form. Draft one with rocketchat.draftForm." };
+            }
+            const opened = await handlers.runCommand({
+                ...envelope,
+                payload: { draftId: draft.id, text: line, threadId: textAt(draft, "threadId") }
+            });
+            if ("refused" in opened) {
+                return stop(opened.refused);
+            }
+            if (!("form" in opened)) {
+                return { refused: `${line} opened no form; it ran, and the draft is gone.`, done };
+            }
+            done.push(`opened ${line}`);
+            draft = await deps.client.getContainer(draft.id);
+        }
+        for (const raw of presses) {
+            const step = typeof raw === "string" ? { control: raw } : record(raw);
+            const control = typeof step?.control === "string" ? step.control : "";
+            const value = typeof step?.value === "string" ? step.value : undefined;
+            const form = readForm(configOf(draft));
+            if (!form) {
+                return stop("The form is not open any more.");
+            }
+            const resolved = resolveControl(form.view, control, value);
+            if ("problem" in resolved) {
+                return stop(resolved.problem);
+            }
+            const action = findViewAction(form.view, resolved.press);
+            if (!action) {
+                return stop(`"${control}" cannot be pressed in this form.`);
+            }
+            const values = currentValues(form.view, configOf(draft));
+            if (resolved.field && resolved.press.value !== undefined) {
+                values[resolved.field.key] = resolved.press.value;
+            }
+            const answer = await pressOn(envelope, draft, form, action, values);
+            if ("refused" in answer) {
+                return stop(answer.refused);
+            }
+            if ("closed" in answer) {
+                done.push(`pressed ${control}; the app closed the form and the draft is gone`);
+                return { done };
+            }
+            done.push(value === undefined ? `pressed ${control}` : `set ${control} to ${value}`);
+            draft = await deps.client.getContainer(draft.id);
+        }
+        return { done, ...(await formState(draft.id)) };
+    }
+
+    return handlers;
+
+    /** What a form draft holds now, for the agent: each field and its value, and what still waits. */
+    async function formState(draftId: string): Promise<Record<string, unknown>> {
+        const draft = await deps.client.getContainer(draftId).catch(() => undefined);
+        const form = draft ? readForm(configOf(draft)) : undefined;
+        if (!draft || !form) {
+            return {};
+        }
+        const values = currentValues(form.view, configOf(draft));
+        const { unmatched } = matchAnswers(form.view, configOf(draft).answers, readFormValues(configOf(draft)));
+        return {
+            fields: formFields(form.view).map((field) => ({
+                field: field.key,
+                label: field.label,
+                value: values[field.key]
+            })),
+            ...(unmatched.length > 0 ? { waiting: unmatched } : {})
+        };
+    }
 }

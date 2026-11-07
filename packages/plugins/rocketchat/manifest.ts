@@ -23,6 +23,22 @@ import type { PluginManifestInput } from "@note/protocol";
  * `rocketchat.commands` lists it (`poll/option-0`) or by its label. Kept on the draft and put into the
  * form when a person runs the command; the person reads it there and submits, or does not.
  */
+/** Steps on the server in a form, in order (ADR 0231). Each a control's words, or a menu with a value. */
+const pressesSchema = {
+    type: "array",
+    description:
+        "Presses in the form on the server, in order, at most 20: a button by its words, or " +
+        '{ "control": "<menu field>", "value": "<choice>" } for a menu — e.g. checkForm\'s stepsNeeded. Never the submit.',
+    items: {
+        type: "object",
+        properties: {
+            control: { type: "string", description: "A button's words, or a menu's field." },
+            value: { type: "string", description: "For a menu: the choice." }
+        },
+        required: ["control"]
+    }
+};
+
 /** What `rocketchat.checkForm` and `rocketchat.draftForm` take (ADR 0231). */
 const formArgs = {
     command: {
@@ -391,17 +407,41 @@ export const manifest = {
                     risk: "confirm",
                     description:
                         "Drafts the form an app's command opens (e.g. /poll) in this room, for the person to " +
-                        "open, check and submit — the only way to draft one. Checks the answers first and makes " +
-                        "nothing if they do not fit; call rocketchat.checkForm before, so the person is not " +
-                        "asked to approve a draft that is then refused. `draftId` replaces an earlier one.",
+                        "submit — the only way to draft one. Checks the answers first and makes nothing if they " +
+                        "do not fit; call rocketchat.checkForm before. With `presses` (checkForm's stepsNeeded) " +
+                        "it also opens the form on the RocketChat server and presses them, so the form is " +
+                        "complete — all in this one approval. `draftId` replaces an earlier draft.",
                     argsSchema: {
                         type: "object",
                         properties: {
                             ...formArgs,
                             title: { type: "string", description: "A short label; the form's title when left out." },
+                            presses: pressesSchema,
                             draftId: { type: "string", description: "A form draft of this room's to replace." }
                         },
                         required: ["command"]
+                    }
+                },
+                {
+                    name: "rocketchat.formSteps",
+                    /**
+                     * Every step reaches the app on the RocketChat server — running the command, and each
+                     * press — so it always asks, once, with the steps shown (ADR 0231). Never the submit.
+                     */
+                    risk: "confirm",
+                    description:
+                        "Steps on the RocketChat server in a form draft of this room: opens its form (runs the " +
+                        "command) if it is not open yet, then presses the form's controls in order — a button by " +
+                        'its words ("Add a choice"), a menu by its field with a value — so the form is ' +
+                        "complete when the person opens it. Never submits; that is the person's. Answers with " +
+                        "the steps done and the form's fields and values now.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            draftId: { type: "string", description: "The form draft, from rocketchat.draftForm." },
+                            presses: pressesSchema
+                        },
+                        required: ["draftId"]
                     }
                 }
             ],

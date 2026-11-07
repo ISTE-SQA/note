@@ -325,7 +325,14 @@ describe("the agent drafting a form", () => {
         ).toEqual({
             ok: true,
             command: "/poll Friday?",
-            answers: { "poll/option-0": "A", "poll/option-1": "B", "poll/option-2": "C" }
+            answers: { "poll/option-0": "A", "poll/option-1": "B", "poll/option-2": "C" },
+            // The form draws two options; the third is one press of its button, asked for separately.
+            stepsNeeded: [
+                {
+                    why: expect.stringContaining('pressing "Add a choice" 1 time'),
+                    presses: [{ control: "Add a choice" }]
+                }
+            ]
         });
         expect(store.size).toBe(before);
     });
@@ -379,5 +386,84 @@ describe("the agent drafting a form", () => {
         const config = store.get("draft")!.config as Record<string, unknown>;
         expect(config.form).toBeUndefined();
         expect(config).toMatchObject({ command: "/poll Other?", answers: { "poll/question": "Other?" } });
+    });
+});
+
+describe("the agent's steps in a form draft", () => {
+    it("opens the form, sets a menu and adds a choice, then says what the form holds", async () => {
+        const made = world({ opens: true, press: () => readAnswer(recorded.addChoice) });
+        const { store, calls, handlers, envelope } = made;
+        // Somebody opened /poll once, so its fields are known; then the agent drafts and steps.
+        await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        const drafted = (await handlers.draftForm(
+            envelope({ command: "/poll Friday?", answers: { options: ["A", "B", "C"], mode: "single" } })
+        )) as { draftId: string };
+        const answer = (await handlers.formSteps(
+            envelope({
+                draftId: drafted.draftId,
+                presses: [{ control: "config/mode", value: "Single choice" }, { control: "Add a choice" }]
+            })
+        )) as { done: string[]; fields: { field: string; value: unknown }[]; waiting?: unknown };
+        expect(answer.done).toEqual([
+            "opened /poll Friday?",
+            "set config/mode to Single choice",
+            "pressed Add a choice"
+        ]);
+        const presses = calls.filter((call) => call.kind === "press").map((call) => call.request);
+        expect(presses[0]).toMatchObject({ blockId: "config", actionId: "mode", value: "single" });
+        expect(presses[1]).toMatchObject({ actionId: "addChoice" });
+        expect(answer.fields.find((field) => field.field === "poll/option-2")?.value).toBe("C");
+        expect(answer.waiting).toBeUndefined();
+        expect(readForm(store.get(drafted.draftId)!.config as Record<string, unknown>)).toBeDefined();
+    });
+
+    it("stops at a control the form does not have, and never offers the submit", async () => {
+        const { handlers, envelope } = world({ opens: true });
+        await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        const answer = (await handlers.formSteps(envelope({ draftId: "draft", presses: [{ control: "Create" }] }))) as {
+            refused: string;
+            done: string[];
+        };
+        expect(answer.refused).toContain('The form has no control "Create"');
+        expect(answer.refused).toContain("The submit is the person's.");
+        expect(answer.done).toEqual([]);
+    });
+});
+
+describe("the agent's steps, as it actually writes them", () => {
+    async function known() {
+        const made = world({ opens: true, press: () => readAnswer(recorded.addChoice) });
+        await made.handlers.runCommand(made.envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        return made;
+    }
+
+    it("drafts, opens and presses in one call, with presses as plain words", async () => {
+        const { store, calls, handlers, envelope } = await known();
+        const answer = (await handlers.draftForm(
+            envelope({
+                command: "/poll",
+                answers: { question: "Q", options: ["A", "B", "C"] },
+                presses: ["Add a choice"]
+            })
+        )) as { draftId: string; done: string[]; waiting?: unknown };
+        expect(answer.done).toEqual(["opened /poll", "pressed Add a choice"]);
+        expect(answer.waiting).toBeUndefined();
+        expect(calls.filter((call) => call.kind === "press")).toHaveLength(1);
+        expect(readForm(store.get(answer.draftId)!.config as Record<string, unknown>)).toBeDefined();
+    });
+
+    it("refuses an argument it does not take, rather than doing nothing quietly", async () => {
+        const { handlers, envelope } = await known();
+        const answer = (await handlers.formSteps(envelope({ draftId: "draft", press: "Add a choice" }))) as {
+            refused: string;
+        };
+        expect(answer.refused).toContain("Unknown argument press");
+        expect(answer.refused).toContain("`presses`");
+    });
+
+    it("says so when there is nothing to do", async () => {
+        const { handlers, envelope } = await known();
+        const answer = (await handlers.formSteps(envelope({ draftId: "draft" }))) as { refused: string };
+        expect(answer.refused).toContain("nothing to do");
     });
 });

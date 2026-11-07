@@ -24,6 +24,8 @@ export interface ChatCommand {
     appId?: string;
     /** The title of its form, once somebody has opened it on this server (`forms`). */
     formTitle?: string;
+    /** The key of that form's first text field — what the form asks first, the poll's question. */
+    formLead?: string;
 }
 
 /** The commands mirrored onto a server container, read leniently. */
@@ -37,14 +39,19 @@ export function readCommands(config: Record<string, unknown> | null | undefined)
         const params = str(raw?.params);
         const description = str(raw?.description);
         const appId = str(raw?.appId);
-        const formTitle = str(record(record(config?.forms)?.[command])?.title);
+        const known = record(record(config?.forms)?.[command]);
+        const formTitle = str(known?.title);
+        const formLead = str(
+            record(list(known?.fields).find((field) => ["text", "multiline"].includes(str(record(field)?.kind))))?.field
+        );
         return [
             {
                 command,
                 ...(params ? { params } : {}),
                 ...(description ? { description } : {}),
                 ...(appId ? { appId } : {}),
-                ...(formTitle ? { formTitle } : {})
+                ...(formTitle ? { formTitle } : {}),
+                ...(formLead ? { formLead } : {})
             }
         ];
     });

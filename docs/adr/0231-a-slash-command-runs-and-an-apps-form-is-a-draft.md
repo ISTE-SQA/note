@@ -106,17 +106,20 @@ of its own — the whole of one, never a part — until it is submitted or throw
 - Not drawn: contextual bars and banners (said, as before), `viewClosed` (closing keeps the draft, so the
   app is not told), date pickers and other inputs outside the list above, command previews
   (`providesPreview`, `/giphy`).
-- An agent-drafted form is carried out when it is opened, with the form's own controls and never its
-  submit (a modal's submit is the footer, not a block). A **menu** the agent set is pressed with that
-  value, so an app that redraws on it does (the poll's "1-to-5" takes the options away) — once per menu
-  and value per window, never one the person changed. A **numbered row** the answers run past
-  (`poll/option-2` while `-1` is drawn) is grown with whichever button adds to it: the likeliest first
-  ("add", "more", "new", or a word of the row), and a button whose press added no field is not tried
-  again. It stops at a refusal, when nothing waits, at twenty presses, offline, or while anything else is
-  in flight. Every press is a block action to the app on the RocketChat server, as it would be from
-  RocketChat's client; it is the person's opening of the form that starts them. (First left out as a
-  push on the person's behalf; the user wanted the drafted form whole, and any non-submit button fair
-  game.)
+- **Steps on the server are the agent's, and asked for in the chat.** Running a command and every press
+  in a form are block actions that reach the app on the RocketChat server, so the form does not press
+  anything by itself when it is opened. Where a drafted form needs presses to take what was drafted —
+  "Add a choice" once per option past those it shows, a menu the app redraws on — the agent asks for
+  them — as `presses` on `rocketchat.draftForm`, which `rocketchat.checkForm` lists as `stepsNeeded`, so
+  drafting, opening and pressing are one call and one approval; or later with `rocketchat.formSteps`
+  (🟡). Either opens the draft's form on the server if it is not open yet,
+  then presses the controls it names in order, a button by its words, a menu by its field with a value
+  (`resolveControl`); never the submit, which is not a control of the form's. One approval for the
+  list, and the approval shows the steps: a capability's question now carries its arguments
+  (`argumentsInWords`), because its fixed description says what it _can_ do and the arguments say what
+  this call _will_. It stops at the first step that does not work and answers with the form's fields
+  and values. Opening a form yourself runs its command and nothing more; what the agent drafted that
+  has no field yet is listed, with the button that makes room.
 
 ### Testing
 
@@ -146,3 +149,8 @@ fresh load, submit, and an agent-drafted form.
 - 2026-11-07 — opening an agent-drafted form presses its one button for answers waiting on a numbered
   row, so a four-option poll opens with four options; then any button of the form, likeliest first, and
   the menus the agent set are pressed too.
+- 2026-11-07 — no presses without approval (the user: those steps reach the server, so they are asked
+  for in the chat): the form presses nothing by itself; `rocketchat.formSteps` (🟡) does them for the
+  agent, and a capability's approval question shows its arguments. `checkForm` says which presses are
+  needed and `draftForm` takes them, so a complete poll is one approval; a press may be plain words, and
+  an argument the action does not take is refused rather than ignored.

@@ -124,7 +124,11 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                 const found = await findCapability(deps, args);
                 const what = found?.capability.description ?? String(args.capability ?? "a capability");
                 const where = named(await titleOf(deps, String(args.containerId ?? "")));
-                return `${what} — on ${where}${budgetNote(ctx, found ? resolveRisk(found.capability) : "confirm")}`;
+                const given = argumentsInWords(asRecord(args.args));
+                return (
+                    `${what} — on ${where}${given ? `. With ${given}` : ""}` +
+                    budgetNote(ctx, found ? resolveRisk(found.capability) : "confirm")
+                );
             },
             async run(ctx, args) {
                 const containerId = requireId(args.containerId);
@@ -355,6 +359,31 @@ async function callService(
 }
 
 /** A service answers with whatever it likes. This is what the model is told about it. */
+/**
+ * A capability's arguments as the person approving it reads them: `presses: control: Add a choice;
+ * control: mode, value: single`. A capability's description is fixed and says what it *can* do; what
+ * this call will do is in its arguments, and a question that leaves them out asks for a blank cheque —
+ * "presses controls in a form" without which ones. Bounded, because it is a sentence, not a dump.
+ */
+export function argumentsInWords(args: Record<string, unknown>): string {
+    const word = (value: unknown, depth: number): string => {
+        if (value === null || value === undefined) {
+            return "";
+        }
+        if (typeof value !== "object") {
+            return String(value);
+        }
+        if (Array.isArray(value)) {
+            return value.map((entry) => word(entry, depth + 1)).join("; ");
+        }
+        return Object.entries(value as Record<string, unknown>)
+            .map(([key, entry]) => `${key}: ${word(entry, depth + 1)}`)
+            .join(depth === 0 ? " · " : ", ");
+    };
+    const said = word(args, 0);
+    return said.length > 600 ? `${said.slice(0, 599)}…` : said;
+}
+
 function describeResult(name: string, result: unknown): string {
     if (result === undefined || result === null) {
         return `${name} completed.`;

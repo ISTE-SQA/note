@@ -196,6 +196,7 @@ describe("the first-party manifests", () => {
             "rocketchat:rocketchat.checkForm": "read",
             "rocketchat:rocketchat.commands": "read",
             "rocketchat:rocketchat.draftForm": "confirm",
+            "rocketchat:rocketchat.formSteps": "confirm",
             "rocketchat:rocketchat.startDirectMessage": "never",
             "table:table.fromCells": "write",
             "table:table.setCells": "write",

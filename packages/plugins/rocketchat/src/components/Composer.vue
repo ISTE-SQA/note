@@ -1407,6 +1407,8 @@ const outbound = computed(() => ({
                 <span class="truncate select-none"
                     ><span class="font-medium text-foreground">/{{ call.command.command }}</span
                     ><template v-if="call.command.description"> — {{ call.command.description }}</template
+                    ><template v-if="call.dropped">
+                        · only the first line is used, as in RocketChat</template
                     ><span class="note-key-hint">
                         · Enter {{ call.command.appId ? "opens its form" : "runs it" }}</span
                     ></span

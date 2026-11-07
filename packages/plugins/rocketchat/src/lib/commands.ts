@@ -49,24 +49,36 @@ export function readCommands(config: Record<string, unknown> | null | undefined)
 /** A draft that is a command: which one, and everything after it. */
 export interface CommandCall {
     command: ChatCommand;
-    /** The rest of the message, as RocketChat passes it: one string, trimmed. */
+    /** The rest of the first line, as RocketChat passes it: one string, trimmed. */
     args: string;
+    /**
+     * Whether there is more after the first line. RocketChat's client runs the first line and throws
+     * the rest away without a word (measured on 8.9.0: `/poll A?` ⏎ `/poll B?` runs one poll, "A?", and
+     * clears the box), so the same text runs the same way here — and the composer says so first.
+     */
+    dropped: boolean;
 }
 
 /**
  * The command a draft's text runs, or nothing when it is a message.
  *
  * Only at the very start, and only a word the server has: RocketChat's client reads `^/(\S+)` the same
- * way. The comparison ignores case because RocketChat's does.
+ * way. The comparison ignores case because RocketChat's does. Only the first line is the command's —
+ * see {@link CommandCall.dropped}.
  */
 export function commandIn(text: string, commands: readonly ChatCommand[]): CommandCall | undefined {
-    const match = /^\/([\w.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+    const trimmed = text.trim();
+    const newline = trimmed.indexOf("\n");
+    const line = newline < 0 ? trimmed : trimmed.slice(0, newline);
+    const match = /^\/([\w.-]+)(?:\s+(.*))?$/.exec(line.trimEnd());
     if (!match) {
         return undefined;
     }
     const name = match[1]!.toLowerCase();
     const command = commands.find((candidate) => candidate.command.toLowerCase() === name);
-    return command ? { command, args: (match[2] ?? "").trim() } : undefined;
+    return command
+        ? { command, args: (match[2] ?? "").trim(), dropped: newline >= 0 && trimmed.slice(newline).trim() !== "" }
+        : undefined;
 }
 
 /**

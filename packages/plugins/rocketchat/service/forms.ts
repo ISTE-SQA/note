@@ -462,7 +462,8 @@ export function formHandlers(deps: FormDeps) {
                     "named as listed (blockId/actionId) or by its label. Nothing runs until a person " +
                     "presses Enter and then submits the form. A form that grows with a button (the poll " +
                     "app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills answers for the " +
-                    "new fields in as they appear. A command with no form is just its text."
+                    "new fields in as they appear. A command with no form is just its text. Only the first " +
+                    "line runs, as in RocketChat — one command per draft, on one line."
             };
         }
     };

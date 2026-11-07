@@ -30,7 +30,9 @@ that draft until it is submitted or thrown away.**
   hint are resolved from `api/apps/languages`; a built-in's translation key is turned into words where
   it is words (`Ban_user_from_room`) and dropped where it is not (`Slash_Topic_Description`).
   `src/lib/commands.ts` reads the list and finds a command at the start of a text (`commandIn`); a word
-  the server does not have stays text, as in RocketChat.
+  the server does not have stays text, as in RocketChat. **Only the first line is the command**, also
+  as in RocketChat — measured on 8.9.0, `/poll A?` ⏎ `/poll B?` runs one poll, "A?", and its client
+  clears the rest without a word. Here the hint line says "only the first line is used" first.
 - **`/` offers them.** At the very start of a message, `/` opens the composer's completion menu with the
   server's commands — name, what it takes, description — above the editor's own (`/table`, `/embed`),
   narrowing as the name is typed (`src/lib/command-complete.ts`). Picking one writes `/poll ` and the
@@ -106,3 +108,4 @@ fresh load, submit, and an agent-drafted form.
   use: typing `/poll` from memory is not discoverable).
 - 2026-11-07 — no "Drafted by the assistant" marks on fields and no "N answers drafted" in the
   composer: the user found them noise. The answers are filled in; what has no field yet is still listed.
+- 2026-11-07 — only the first line runs, measured against RocketChat's own client.

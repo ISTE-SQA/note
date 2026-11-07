@@ -147,6 +147,7 @@ Nothing outstanding.
 | [0179](0179-a-transcript-is-a-bounded-window-held-by-a-row.md)                            | A chat transcript is a bounded window around an anchor, held by a row, and shows a message once its height is known             |
 | [0197](0197-a-reply-carries-the-thread-and-folds-it.md)                                   | A reply carries the thread, and the reading pane folds it                                                                       |
 | [0230](0230-an-apps-message-is-drawn-from-a-whitelist-and-pressed-through-the-service.md) | A RocketChat app's message — a poll — is drawn from a whitelist of its UIKit blocks and pressed through the service             |
+| [0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)                          | A RocketChat slash command runs, and the form its app opens (`/poll`) is a draft the agent can fill and a person submits        |
 
 ### Sharing, access and sign-in
 

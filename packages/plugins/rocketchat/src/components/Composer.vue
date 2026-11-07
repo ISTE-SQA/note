@@ -4,6 +4,9 @@ import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/dra
 import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
 import { editAnswered, intendEdit } from "../lib/pending-edits";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
+import { commandIn, type ChatCommand } from "../lib/commands";
+import { askForm, useFormHost } from "../lib/forms";
+import { readForm } from "../lib/surface";
 import {
     CONTENT,
     NoteEditor,
@@ -116,6 +119,11 @@ const props = defineProps<{
      * server's people folder.
      */
     mentionable?: () => readonly Mentionable[];
+    /**
+     * The slash commands the server runs (ADR 0231), from the server container. A draft that starts
+     * with one of them is not posted: Enter runs it, and an app's command opens its form.
+     */
+    commands?: readonly ChatCommand[];
 }>();
 
 const emit = defineEmits<{
@@ -130,6 +138,8 @@ const emit = defineEmits<{
 }>();
 
 const draft = shallowRef<Container>();
+/** The view this box is drawn in, which is the one that shows a form it opens (ADR 0231). */
+const formHost = useFormHost();
 /**
  * Every draft this box could be holding, in the order they were started — what the arrows step
  * through and what `2/3` counts.
@@ -147,6 +157,30 @@ const sending = ref(false);
 const failure = ref("");
 /** Bumped on every edit, so the Send button knows whether there is anything to send. */
 const revision = ref(0);
+/**
+ * The attached draft as it is **now**: the service writes a form onto it (ADR 0231) and the agent its
+ * `answers`, neither of which is a change to the document the editor follows.
+ */
+const draftNow = shallowRef<Container>();
+watch(draft, (current) => {
+    draftNow.value = current;
+});
+const draftSettings = computed(() => (draftNow.value?.config as Record<string, unknown> | null) ?? {});
+/** The command the text in the box runs, when it starts with one this server has. */
+const call = computed(() => {
+    void revision.value;
+    return correcting.value ? undefined : commandIn(text(), props.commands ?? []);
+});
+/** The app form this draft holds, unsubmitted. */
+const heldForm = computed(() => readForm(draftSettings.value));
+/** How many answers the assistant drafted for the command's form. */
+const draftedAnswers = computed(() => {
+    const answers = draftSettings.value.answers;
+    if (Array.isArray(answers)) {
+        return answers.length;
+    }
+    return answers && typeof answers === "object" ? Object.keys(answers).length : 0;
+});
 let unwatch: (() => void) | undefined;
 /** The current room's look for a draft, so `focus` knows whether it is aiming at an editor or at the stand-in. */
 let settled: Promise<void> = Promise.resolve();
@@ -189,7 +223,18 @@ onMounted(() => {
             if (event.change === "deleted" || event.change === "moved") {
                 detach();
                 draftsMayHaveChanged();
+                return;
             }
+            // Its settings: a form the service opened on it, answers the agent drafted (ADR 0231).
+            const id = event.containerId;
+            void props.ctx.containers
+                .get(id)
+                .then((fresh) => {
+                    if (draft.value?.id === id) {
+                        draftNow.value = fresh;
+                    }
+                })
+                .catch(() => undefined);
             return;
         }
         // A sibling appearing or going: the one that is attached is unaffected, but the row of arrows
@@ -1077,6 +1122,16 @@ async function send(typed?: string): Promise<void> {
     if (!current) {
         return;
     }
+    // A form this draft already holds is opened again, not opened twice; a command is run (ADR 0231).
+    const command = commandIn(body, props.commands ?? []);
+    if (heldForm.value && (!command || command.command.command === heldForm.value.command)) {
+        askForm(props.roomId, current.id, formHost);
+        return;
+    }
+    if (command) {
+        await runCommand(current, body);
+        return;
+    }
     // The message itself is what the others see next; an indicator still up beside it says "more".
     stopTyping();
     failure.value = "";
@@ -1106,6 +1161,68 @@ async function send(typed?: string): Promise<void> {
     // brought it straight back up over the conversation the message just landed in. Sent is done;
     // the next message starts with a tap on the box, as it does in every phone's chat app.
     await start(!phoneShell());
+}
+
+/**
+ * Runs the command the draft starts with (ADR 0231). The service runs it as this account and answers
+ * with what happened: a **form**, which it has put on this draft and which opens over the room; a
+ * command that **ran** and is done, whose draft the service has removed; or one that ran and only
+ * answered with words ("User not found"), whose draft stays here to be corrected.
+ */
+async function runCommand(current: Container, body: string): Promise<void> {
+    sending.value = true;
+    failure.value = "";
+    stopTyping();
+    try {
+        const answer = (await props.ctx.rpc({
+            containerId: props.roomId,
+            action: "runCommand",
+            payload: { draftId: current.id, text: body, threadId: props.threadId ?? "" }
+        })) as {
+            form?: boolean;
+            ran?: boolean;
+            kept?: boolean;
+            said?: string[];
+            surface?: string;
+            refused?: string;
+        } | null;
+        if (answer?.refused) {
+            failure.value = answer.refused;
+            return;
+        }
+        if (answer?.said?.length) {
+            props.ctx.ui.toast(answer.said.join("\n"), { kind: answer.kept ? "error" : "info" });
+        }
+        if (answer?.form) {
+            draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
+            askForm(props.roomId, current.id, formHost);
+            return;
+        }
+        if (answer?.surface) {
+            props.ctx.ui.toast("This app wants to open a window Note cannot show", {
+                description: "Continue in RocketChat to finish what you started.",
+                kind: "info"
+            });
+        }
+        if (answer?.ran && !answer.kept) {
+            // Done, like a sent message: the draft is gone and the box is ready for the next thing.
+            detach();
+            drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
+            emit("sent");
+            await start(!phoneShell());
+        }
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : "That command could not be run.";
+    } finally {
+        sending.value = false;
+    }
+}
+
+/** Opens the form this draft holds — the row above the box. */
+function openForm(): void {
+    if (draft.value && heldForm.value) {
+        askForm(props.roomId, draft.value.id, formHost);
+    }
 }
 
 function phoneShell(): boolean {
@@ -1268,6 +1385,43 @@ const outbound = computed(() => ({
                 </svg>
                 <span class="select-none">Correcting<span class="note-key-hint"> · Esc to cancel</span></span>
             </p>
+            <!-- A form this draft holds, not yet submitted (ADR 0231): what it is, and the way back in.
+                 And a command in the box: that Enter runs it rather than posting it, and what it is. -->
+            <p
+                v-else-if="heldForm"
+                class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
+                data-slot="composer-form"
+            >
+                <span class="truncate select-none"
+                    >{{ heldForm.view.title?.text || "A form" }} — not submitted yet<template v-if="draftedAnswers">
+                        · {{ draftedAnswers }} answer{{ draftedAnswers === 1 ? "" : "s" }} drafted</template
+                    ></span
+                >
+                <button
+                    type="button"
+                    class="cursor-pointer rounded px-1 text-primary hover:underline"
+                    data-testid="composer-open-form"
+                    @click="openForm"
+                >
+                    Open
+                </button>
+            </p>
+            <p
+                v-else-if="call"
+                class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
+                data-slot="composer-command"
+            >
+                <span class="truncate select-none"
+                    ><span class="font-medium text-foreground">/{{ call.command.command }}</span
+                    ><template v-if="call.command.description"> — {{ call.command.description }}</template
+                    ><template v-if="draftedAnswers">
+                        · {{ draftedAnswers }} answer{{ draftedAnswers === 1 ? "" : "s" }} drafted for its
+                        form</template
+                    ><span class="note-key-hint">
+                        · Enter {{ call.command.appId ? "opens its form" : "runs it" }}</span
+                    ></span
+                >
+            </p>
 
             <div class="flex items-end gap-2">
                 <div
@@ -1429,7 +1583,17 @@ const outbound = computed(() => ({
                     class="flex flex-none cursor-pointer items-center justify-center rounded-lg border border-transparent bg-primary text-primary-foreground disabled:cursor-default disabled:opacity-45 [block-size:var(--chat-line)] [inline-size:var(--chat-line)]"
                     type="button"
                     :disabled="!canSend"
-                    :aria-label="correcting ? 'Save the correction' : threadId ? 'Send the reply' : 'Send the message'"
+                    :aria-label="
+                        correcting
+                            ? 'Save the correction'
+                            : heldForm
+                              ? 'Open the form'
+                              : call
+                                ? `Run /${call.command.command}`
+                                : threadId
+                                  ? 'Send the reply'
+                                  : 'Send the message'
+                    "
                     @click="send()"
                 >
                     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">

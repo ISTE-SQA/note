@@ -47,11 +47,16 @@ function container(id: string, type: string, config: Record<string, unknown> | n
  * A platform that pages, because paging is the point: a fake that answered every listing in one page
  * would agree with the code that could not read past the first.
  */
-function fakeCtx(children: Map<string, Container[]>) {
+function fakeCtx(children: Map<string, Container[]>, stored: Map<string, Container> = new Map()) {
     const removed: string[] = [];
     const listings: { id: string; limit: number }[] = [];
     const ctx = {
         containers: {
+            get(id: string): Promise<Container> {
+                return Promise.resolve(
+                    stored.get(id) ?? container(id, "rocketchat-draft", { threadId: "", draft: true })
+                );
+            },
             children(id: string, options?: { after?: string; limit?: number }): Promise<Page> {
                 const limit = options?.limit ?? 200;
                 listings.push({ id, limit });
@@ -148,6 +153,16 @@ describe("a draft nobody wrote in", () => {
         const { ctx, removed } = fakeCtx(new Map([["d1", []]]));
 
         expect(await dropEmptyDraft(ctx, draft, "half a sentence")).toBe(false);
+        expect(removed).toEqual([]);
+    });
+
+    it("stays when it holds an app's form, or answers drafted for one (ADR 0231)", async () => {
+        const draft = container("d1", "rocketchat-draft", { threadId: "", draft: true });
+        const held = container("d1", "rocketchat-draft", { threadId: "", draft: true, form: { view: {} } });
+        const { ctx, removed } = fakeCtx(new Map([["d1", []]]), new Map([["d1", held]]));
+
+        // The copy the box holds is from before the form was written; the decision reads it fresh.
+        expect(await dropEmptyDraft(ctx, draft, "")).toBe(false);
         expect(removed).toEqual([]);
     });
 

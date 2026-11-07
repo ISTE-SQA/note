@@ -18,6 +18,7 @@ import { DraftCourier, readSendingState, type SendRequest, type Sending, type Up
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
 import { findAction, readBlocks, type UiAnswer } from "../src/lib/uikit.js";
+import { formHandlers } from "./forms.js";
 
 /**
  * The RocketChat plugin's backend service (D9, §7.7).
@@ -737,6 +738,9 @@ const perRoomHits = 10;
  */
 const searchConcurrency = 4;
 
+/** Slash commands and the forms apps open for them (ADR 0231). */
+const forms = formHandlers({ client: service.client, logger, serverOf, connect, echo });
+
 const rpc = serveRpc({
     token,
     port,
@@ -1098,8 +1102,28 @@ const rpc = serveRpc({
                 return { refused: answer.message };
             }
             await echo(server.id, room);
-            return answer.kind === "view" ? { view: answer.surface } : { done: true };
+            if (answer.kind === "view") {
+                // A form opened from a message ("Add an option") is held by a draft like a command's
+                // (ADR 0231), so it can be filled in, kept and submitted here.
+                const made = await forms
+                    .draftForPress(room, textAt(message, "threadId"), answer)
+                    .catch((error: unknown) => {
+                        logger.warn("could not keep an app's form as a draft", error);
+                        return undefined;
+                    });
+                return made ? { form: made.draftId } : { view: answer.surface };
+            }
+            return { done: true };
         },
+
+        /** Runs the slash command a draft starts with (ADR 0231, `forms.ts`). A person's press only. */
+        runCommand: (envelope: PluginRpcEnvelope) => forms.runCommand(envelope),
+        /** Presses something inside a draft's form. */
+        formAction: (envelope: PluginRpcEnvelope) => forms.formAction(envelope),
+        /** Submits a draft's form. */
+        submitForm: (envelope: PluginRpcEnvelope) => forms.submitForm(envelope),
+        /** The server's commands and the fields of their forms, for the agent to draft one (🟢). */
+        "rocketchat.commands": (envelope: PluginRpcEnvelope) => forms.commands(envelope),
 
         /**
          * Rewrites a message that has already been sent — what ↑ in an empty box starts.

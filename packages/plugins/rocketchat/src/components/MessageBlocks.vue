@@ -6,6 +6,7 @@ import { ImageOff } from "@lucide/vue";
 import { computed, ref } from "vue";
 import BlockControl from "./BlockControl.vue";
 import { fromRocketChat } from "../lib/outbound";
+import { askForm, useFormHost } from "../lib/forms";
 import type { BlockPicture } from "../lib/pictures";
 import { pressKey, type UiBlock, type UiElement, type UiText } from "../lib/uikit";
 
@@ -66,6 +67,8 @@ function shapeOf(picture: BlockPicture): Record<string, string> {
 
 /** Which control is waiting on its app (`pressKey`). One at a time, as with reactions. */
 const pressing = ref("");
+/** The view this message is drawn in, which shows a form its app opens (ADR 0231). */
+const formHost = useFormHost();
 
 async function press(element: UiElement, value: string | undefined): Promise<void> {
     if (pressing.value || inert.value || !("appId" in element)) {
@@ -77,10 +80,13 @@ async function press(element: UiElement, value: string | undefined): Promise<voi
             containerId: props.container.id,
             action: "interact",
             payload: { blockId: element.blockId, actionId: element.actionId, value }
-        })) as { view?: string; refused?: string } | null;
+        })) as { view?: string; form?: string; refused?: string } | null;
         if (answer?.refused) {
             // The app's own words, or RocketChat's when the app is not there (see `interact`).
             props.ctx.ui.toast(answer.refused, { kind: "error" });
+        } else if (answer?.form && props.container.parentId) {
+            // The app opened a form, which the service has put into a draft in this room (ADR 0231).
+            askForm(props.container.parentId, answer.form, formHost);
         } else if (answer?.view) {
             // The app wants a dialog or a side panel, which this client does not draw. Said, so the
             // button is not a button that did nothing.

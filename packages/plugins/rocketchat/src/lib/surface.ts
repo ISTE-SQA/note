@@ -1,0 +1,516 @@
+/**
+ * A form an app opened: a UIKit **modal** (ADR 0231), read, described and answered.
+ *
+ * `/poll` does not post anything. RocketChat runs the app's command, and the app answers by asking the
+ * client to open a modal — a view of `input` blocks (a question, two options, a menu or three) with a
+ * Create button. Submitting it is a second request, and only that one makes the poll. A button inside
+ * the form ("Add a choice") is a third kind, which the app answers with the form redrawn.
+ *
+ * Here a modal is held by a **draft**: the service writes what the app sent onto the
+ * `rocketchat-draft` it was opened for (`form`), the browser draws it and writes what was typed into
+ * it (`formValues`), and the draft stays until it is submitted or thrown away. So a form can be left
+ * half-filled, reopened tomorrow, or written by the agent — which drafts `answers` it cannot send.
+ *
+ * Shared by both halves for the reason `uikit.ts` is: the service reads RocketChat's view through
+ * {@link readView} before it stores it, and the browser reads the stored copy through the same
+ * function. **Nothing an app sent is ever markup** — text is text or RocketChat markdown, and an
+ * element this does not know is kept as a marker with its words.
+ */
+
+import {
+    findAction,
+    list,
+    readBlock,
+    readOptions,
+    readText,
+    record,
+    str,
+    wordsIn,
+    type UiBlock,
+    type UiOption,
+    type UiPress,
+    type UiText,
+    type UiUnsupported
+} from "./uikit";
+
+/** A field the person fills in. `actionId` is the name the app reads its value back under. */
+export type UiField =
+    | {
+          type: "plain_text_input";
+          actionId: string;
+          multiline: boolean;
+          placeholder?: UiText;
+          initialValue?: string;
+      }
+    | {
+          type: "static_select" | "radio_button";
+          actionId: string;
+          options: UiOption[];
+          placeholder?: UiText;
+          initialValue?: string;
+      }
+    | {
+          type: "multi_static_select" | "checkbox";
+          actionId: string;
+          options: UiOption[];
+          placeholder?: UiText;
+          initialValue: string[];
+      };
+
+/** One labelled field. Several may share a `blockId` — the poll app puts every option in `poll`. */
+export interface UiInputBlock {
+    type: "input";
+    appId: string;
+    blockId: string;
+    label?: UiText;
+    hint?: UiText;
+    optional: boolean;
+    element: UiField | UiUnsupported;
+}
+
+export type UiViewBlock = UiBlock | UiInputBlock;
+
+/** A modal, as this plugin draws it. */
+export interface UiView {
+    /** The app that opened it, and the one every press and the submit go to. */
+    appId: string;
+    /** The app's own name for this form; it is how the app finds its state again on submit. */
+    id: string;
+    title?: UiText;
+    /** The label of the submit button. A view with none cannot be submitted, only closed. */
+    submit?: UiText;
+    /** The label of the close button. */
+    close?: UiText;
+    blocks: UiViewBlock[];
+}
+
+/** What was typed or chosen, by {@link fieldKey}. A multi-choice is a list. */
+export type FormValues = Record<string, string | string[]>;
+
+/** How large a stored form may be. A modal is rewritten whole on every redraw; this bounds that. */
+export const VIEW_LIMIT = 32_000;
+
+/** The name of one field: the block it sits in and the element's own id. */
+export function fieldKey(blockId: string, actionId: string): string {
+    return `${blockId}/${actionId}`;
+}
+
+function readInitialOne(raw: Record<string, unknown>): string | undefined {
+    const value = str(raw.initialValue) || str(record(raw.initialOption)?.value);
+    return value || undefined;
+}
+
+function readInitialMany(raw: Record<string, unknown>): string[] {
+    if (Array.isArray(raw.initialValue)) {
+        return raw.initialValue.filter((entry): entry is string => typeof entry === "string");
+    }
+    return list(raw.initialOptions).flatMap((option) => {
+        const value = str(record(option)?.value);
+        return value ? [value] : [];
+    });
+}
+
+function readField(value: unknown): UiField | UiUnsupported {
+    const raw = record(value) ?? {};
+    const type = str(raw.type);
+    const actionId = str(raw.actionId);
+    const placeholder = readText(raw.placeholder);
+    const hint = placeholder ? { placeholder } : {};
+    if (!actionId) {
+        return { type: "unsupported", kind: type || "unknown", text: wordsIn(raw) };
+    }
+    switch (type) {
+        case "plain_text_input": {
+            const initial = str(raw.initialValue);
+            return {
+                type,
+                actionId,
+                multiline: raw.multiline === true,
+                ...hint,
+                ...(initial ? { initialValue: initial } : {})
+            };
+        }
+        case "static_select":
+        case "radio_button": {
+            const initial = readInitialOne(raw);
+            return {
+                type,
+                actionId,
+                options: readOptions(raw.options),
+                ...hint,
+                ...(initial ? { initialValue: initial } : {})
+            };
+        }
+        case "multi_static_select":
+        case "checkbox":
+            return { type, actionId, options: readOptions(raw.options), ...hint, initialValue: readInitialMany(raw) };
+        default:
+            return { type: "unsupported", kind: type || "unknown", text: wordsIn(raw) };
+    }
+}
+
+function readViewBlock(value: unknown, appId: string): UiViewBlock | undefined {
+    const raw = record(value);
+    if (!raw) {
+        return undefined;
+    }
+    if (str(raw.type) === "input") {
+        const label = readText(raw.label);
+        const hint = readText(raw.hint);
+        return {
+            type: "input",
+            appId: str(raw.appId) || appId,
+            blockId: str(raw.blockId),
+            ...(label ? { label } : {}),
+            ...(hint ? { hint } : {}),
+            optional: raw.optional === true,
+            element: readField(raw.element)
+        };
+    }
+    // An element inside a view's `actions` names the app the view does, when the block does not.
+    return readBlock(str(raw.appId) ? raw : { ...raw, appId });
+}
+
+/**
+ * A modal as this plugin draws it, or nothing when it is not one.
+ *
+ * Total, like `readBlocks`: it reads both what RocketChat sent and what a draft stored, and neither is
+ * a thing this code wrote the type of. A view with no `id` or no app is not a view anything can be
+ * done with — there is nobody to submit it to — so it is not one.
+ */
+export function readView(value: unknown): UiView | undefined {
+    const raw = record(value);
+    if (!raw) {
+        return undefined;
+    }
+    const appId = str(raw.appId);
+    const id = str(raw.id);
+    if (!appId || !id) {
+        return undefined;
+    }
+    const title = readText(raw.title);
+    const submit = readText(record(raw.submit)?.text) ?? readText(raw.submit);
+    const close = readText(record(raw.close)?.text) ?? readText(raw.close);
+    return {
+        appId,
+        id,
+        ...(title ? { title } : {}),
+        ...(submit ? { submit } : {}),
+        ...(close ? { close } : {}),
+        blocks: list(raw.blocks).flatMap((block) => readViewBlock(block, appId) ?? [])
+    };
+}
+
+/** Whether a view fits in a draft's configuration ({@link VIEW_LIMIT}). */
+export function viewFits(view: UiView): boolean {
+    return JSON.stringify(view).length <= VIEW_LIMIT;
+}
+
+/** One thing in a form that holds a value: a field, or a menu in a row of actions. */
+export interface FormField {
+    key: string;
+    blockId: string;
+    actionId: string;
+    /** What the field is called — its label, else its placeholder — for the agent and for a summary. */
+    label: string;
+    kind: "text" | "multiline" | "choice" | "choices";
+    options?: UiOption[];
+    initial?: string | string[];
+    optional: boolean;
+    /**
+     * A menu in a row of actions rather than a labelled field: changing it is also a press, and the app
+     * may redraw the form in answer (the poll app's "Single choice" takes the options away).
+     */
+    pressed: boolean;
+}
+
+/** Every value a form holds, in the order it is drawn. */
+export function formFields(view: UiView): FormField[] {
+    const fields: FormField[] = [];
+    for (const block of view.blocks) {
+        if (block.type === "input") {
+            const element = block.element;
+            if (element.type === "unsupported") {
+                continue;
+            }
+            const label = block.label?.text.trim() || element.placeholder?.text.trim() || "";
+            const base = {
+                key: fieldKey(block.blockId, element.actionId),
+                blockId: block.blockId,
+                actionId: element.actionId,
+                label,
+                optional: block.optional,
+                pressed: false
+            };
+            if (element.type === "plain_text_input") {
+                fields.push({
+                    ...base,
+                    kind: element.multiline ? "multiline" : "text",
+                    ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
+                });
+            } else if (element.type === "static_select" || element.type === "radio_button") {
+                fields.push({
+                    ...base,
+                    kind: "choice",
+                    options: element.options,
+                    ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
+                });
+            } else {
+                fields.push({ ...base, kind: "choices", options: element.options, initial: element.initialValue });
+            }
+        } else if (block.type === "actions") {
+            for (const element of block.elements) {
+                if (element.type !== "static_select") {
+                    continue;
+                }
+                fields.push({
+                    key: fieldKey(element.blockId, element.actionId),
+                    blockId: element.blockId,
+                    actionId: element.actionId,
+                    label: element.placeholder?.text.trim() || element.actionId,
+                    kind: "choice",
+                    options: element.options,
+                    ...(element.initialValue !== undefined ? { initial: element.initialValue } : {}),
+                    optional: true,
+                    pressed: true
+                });
+            }
+        }
+    }
+    return fields;
+}
+
+/** What a field holds now: what was typed, else what the app filled in. */
+export function valueOf(field: FormField, values: FormValues): string | string[] | undefined {
+    return values[field.key] ?? field.initial;
+}
+
+/**
+ * The form's `state`, as RocketChat's own client sends it on submit: `state[blockId][actionId]`.
+ *
+ * Only the fields the stored view has. A value for anything else — a key the agent made up, a field
+ * the app has since taken away — is not sent, because it is not something anybody was shown.
+ */
+export function viewState(view: UiView, values: FormValues): Record<string, Record<string, string | string[]>> {
+    const state: Record<string, Record<string, string | string[]>> = {};
+    for (const field of formFields(view)) {
+        const allowed = field.options?.map((option) => option.value);
+        const usable = (value: string | string[] | undefined): string | string[] | undefined => {
+            if (value === undefined || !allowed) {
+                return value;
+            }
+            if (Array.isArray(value)) {
+                return value.filter((entry) => allowed.includes(entry));
+            }
+            return allowed.includes(value) ? value : undefined;
+        };
+        // A choice that is not one of the options is not sent; the form's own choice stands instead.
+        const kept = usable(values[field.key]) ?? usable(field.initial);
+        if (kept === undefined) {
+            continue;
+        }
+        (state[field.blockId] ??= {})[field.actionId] = kept;
+    }
+    return state;
+}
+
+/** The fields a submit would leave empty although the form requires them. */
+export function missingFields(view: UiView, values: FormValues): FormField[] {
+    return formFields(view).filter((field) => {
+        if (field.optional) {
+            return false;
+        }
+        const value = valueOf(field, values);
+        return value === undefined || (Array.isArray(value) ? value.length === 0 : !value.trim());
+    });
+}
+
+/** A press inside the form: something in it, checked against the stored view (`findAction`). */
+export function findViewAction(view: UiView, press: UiPress): ReturnType<typeof findAction> {
+    return findAction(
+        view.blocks.filter((block): block is UiBlock => block.type !== "input"),
+        press
+    );
+}
+
+/** An answer the agent drafted that no field of the form took. Shown, never sent. */
+export interface Unmatched {
+    field: string;
+    value: string;
+}
+
+function normal(text: string): string {
+    return text
+        .toLowerCase()
+        .replace(/[\s*:?.]+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function asStrings(value: unknown): string[] {
+    if (Array.isArray(value)) {
+        return value.flatMap((entry) =>
+            typeof entry === "string" || typeof entry === "number" ? [String(entry)] : []
+        );
+    }
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? [String(value)] : [];
+}
+
+/** An option by its value or its words — the agent may say "single" or "Single choice". */
+function optionFor(field: FormField, said: string): string | undefined {
+    const wanted = normal(said);
+    return field.options?.find((option) => option.value === said || normal(option.text.text) === wanted)?.value;
+}
+
+/**
+ * What the agent drafted for a form (`answers` on the draft), put into the fields it names.
+ *
+ * `answers` is `{ field: value }` or a list of `{ field, value }`. A field is named the way the
+ * `rocketchat.commands` capability lists it — `blockId/actionId`, as `poll/option-0` — or by its
+ * label, or by its `actionId` alone when only one field has it. A choice takes an option's value or
+ * its words. What matches no field, or no option, comes back in `unmatched`: the form says so, and it
+ * is never sent. The poll app draws two options until "Add a choice" is pressed, so `poll/option-3`
+ * waits there until the form has a fourth.
+ *
+ * Nothing here overrides what a person typed: `typed` wins over every answer.
+ */
+export function matchAnswers(
+    view: UiView,
+    answers: unknown,
+    typed: FormValues = {}
+): { values: FormValues; unmatched: Unmatched[]; drafted: string[] } {
+    const fields = formFields(view);
+    const values: FormValues = { ...typed };
+    const unmatched: Unmatched[] = [];
+    const drafted: string[] = [];
+    const pairs: [string, unknown][] = Array.isArray(answers)
+        ? answers.flatMap((entry) => {
+              const raw = record(entry);
+              const name = str(raw?.field) || str(raw?.key) || str(raw?.name);
+              return name ? [[name, raw?.value] as [string, unknown]] : [];
+          })
+        : Object.entries(record(answers) ?? {});
+    for (const [name, value] of pairs) {
+        const said = asStrings(value);
+        const wanted = normal(name);
+        const byId = fields.filter((field) => field.actionId === name);
+        const field =
+            fields.find((candidate) => candidate.key === name) ??
+            (byId.length === 1 ? byId[0] : undefined) ??
+            fields.find((candidate) => candidate.label && normal(candidate.label) === wanted);
+        if (!field || said.length === 0) {
+            if (said.length > 0) {
+                unmatched.push({ field: name, value: said.join(", ") });
+            }
+            continue;
+        }
+        if (field.key in typed) {
+            continue;
+        }
+        if (field.kind === "text" || field.kind === "multiline") {
+            values[field.key] = said.join(field.kind === "multiline" ? "\n" : ", ");
+            drafted.push(field.key);
+            continue;
+        }
+        const chosen = said.map((entry) => optionFor(field, entry));
+        const known = chosen.filter((entry): entry is string => entry !== undefined);
+        said.forEach((entry, index) => {
+            if (chosen[index] === undefined) {
+                unmatched.push({ field: name, value: entry });
+            }
+        });
+        if (known.length === 0) {
+            continue;
+        }
+        values[field.key] = field.kind === "choices" ? known : known[0]!;
+        drafted.push(field.key);
+    }
+    return { values, unmatched, drafted };
+}
+
+/** A form's fields as the agent is told about them: enough to name each and to fill it. */
+export function describeForm(view: UiView): {
+    title: string;
+    fields: { field: string; label: string; kind: FormField["kind"]; required: boolean; options?: string[] }[];
+    buttons?: string[];
+} {
+    const buttons = view.blocks.flatMap((block) =>
+        block.type === "actions"
+            ? block.elements.flatMap((element) => (element.type === "button" ? [element.text.text] : []))
+            : []
+    );
+    return {
+        title: view.title?.text ?? "",
+        ...(buttons.length > 0 ? { buttons } : {}),
+        fields: formFields(view).map((field) => ({
+            field: field.key,
+            label: field.label,
+            kind: field.kind,
+            required: !field.optional,
+            ...(field.options
+                ? { options: field.options.map((option) => `${option.value} (${option.text.text})`) }
+                : {})
+        }))
+    };
+}
+
+/**
+ * What a draft holds of a form, written by the service: the view the app sent, which app and command
+ * opened it, and when. `formValues` beside it is what has been typed into it.
+ */
+export interface StoredForm {
+    view: UiView;
+    /** The slash command that opened it, without the slash — absent when a button in a message did. */
+    command?: string;
+    args?: string;
+    openedAt: string;
+}
+
+/** A draft's form, read from its configuration, or nothing. */
+export function readForm(config: Record<string, unknown> | null | undefined): StoredForm | undefined {
+    const raw = record(config?.form);
+    const view = readView(raw?.view);
+    if (!raw || !view) {
+        return undefined;
+    }
+    const command = str(raw.command);
+    const args = str(raw.args);
+    return {
+        view,
+        ...(command ? { command } : {}),
+        ...(args ? { args } : {}),
+        openedAt: str(raw.openedAt)
+    };
+}
+
+/** What has been typed into a draft's form, read leniently. */
+export function readFormValues(config: Record<string, unknown> | null | undefined): FormValues {
+    const values: FormValues = {};
+    for (const [key, value] of Object.entries(record(config?.formValues) ?? {})) {
+        if (typeof value === "string") {
+            values[key] = value;
+        } else if (Array.isArray(value)) {
+            values[key] = value.filter((entry): entry is string => typeof entry === "string");
+        }
+    }
+    return values;
+}
+
+/** The words of a filled form, for the row that stands for it: the title, then each value given. */
+export function formText(view: UiView, values: FormValues): string {
+    const lines = [view.title?.text ?? ""];
+    for (const field of formFields(view)) {
+        const value = valueOf(field, values);
+        const shown = Array.isArray(value)
+            ? value
+                  .map((entry) => field.options?.find((option) => option.value === entry)?.text.text ?? entry)
+                  .join(", ")
+            : field.options
+              ? (field.options.find((option) => option.value === value)?.text.text ?? "")
+              : (value ?? "");
+        if (shown.trim() && !field.pressed) {
+            lines.push(field.label ? `${field.label}: ${shown}` : shown);
+        }
+    }
+    return lines.filter((line) => line.trim()).join("\n");
+}

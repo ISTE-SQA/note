@@ -1431,6 +1431,9 @@ export class ChatMirror {
             // A pass that mirrored a hundred messages must not fail over a settings lookup.
             return;
         }
+        // The slash commands this account can run (ADR 0231), for the composer and the agent. A list
+        // that could not be read keeps the last one rather than emptying the menu for a pass.
+        const commands = await source.commands?.().catch(() => undefined);
         const server = await this.deps.client.getContainer(serverId);
         const config = configOf(server);
         const self = asked ?? config.selfUsername;
@@ -1446,7 +1449,8 @@ export class ChatMirror {
             // `{ allow, deny }` and stored by Postgres as `{ deny, allow }`, so comparing the two as
             // text was false on every pass — and this container is one this service also *listens*
             // to, which turned the write that followed into a mirror triggering itself forever.
-            same(config.uploads, settings.uploads);
+            same(config.uploads, settings.uploads) &&
+            (commands === undefined || same(config.commands, commands));
         if (unchanged) {
             return;
         }
@@ -1461,7 +1465,8 @@ export class ChatMirror {
                 ...(selfId ? { selfUserId: selfId } : {}),
                 // What this server will take as an attachment, so the composer negotiates an export
                 // it can actually upload rather than one `rooms.media` answers 400 to.
-                uploads: settings.uploads
+                uploads: settings.uploads,
+                ...(commands !== undefined ? { commands } : {})
             }
         });
     }

@@ -1,5 +1,6 @@
 import { previewText } from "../src/lib/preview.js";
 import { blocksText, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
+import type { ChatCommand } from "../src/lib/commands.js";
 import { pictureLabel, type ChatPicture } from "../src/lib/pictures.js";
 
 /**
@@ -259,6 +260,8 @@ export interface ChatInteraction {
     blockId: string;
     actionId: string;
     value: string | undefined;
+    /** The gesture's id, when the caller listens for a form the app may open in answer (ADR 0231). */
+    triggerId?: string;
 }
 
 /**
@@ -462,6 +465,8 @@ export interface ChatSource {
      * back as an edit like any other; sometimes it asks to open a dialog, which is answered as `view`.
      */
     interact(request: ChatInteraction): Promise<UiAnswer>;
+    /** The slash commands this account can run (ADR 0231). Optional: a test source has none. */
+    commands?(): Promise<ChatCommand[]>;
     /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
     react(messageId: string, emoji: string, on: boolean): Promise<void>;
     /**

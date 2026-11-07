@@ -1,0 +1,264 @@
+import { readFileSync } from "node:fs";
+import type { Container, PluginRpcEnvelope } from "@note/protocol";
+import { formHandlers, type FormSource, type SurfaceWatch } from "../service/forms.js";
+import type { SurfaceEvent } from "../service/surfaces.js";
+import { readForm, readFormValues } from "../src/lib/surface.js";
+import { readAnswer, type UiAnswer } from "../src/lib/uikit.js";
+import { describe, expect, it } from "vitest";
+
+/**
+ * Running a command, pressing inside its form and submitting it (ADR 0231), against a fake account
+ * that answers with what the real poll app sent on the local RocketChat (`fixtures/poll-modal.json`).
+ */
+const recorded = JSON.parse(readFileSync(new URL("./fixtures/poll-modal.json", import.meta.url), "utf8")) as {
+    open: { type: string; appId: string; view: unknown };
+    addChoice: { type: string; view: unknown };
+};
+
+function container(id: string, type: string, parentId: string | null, config: Record<string, unknown> = {}): Container {
+    return { id, type, parentId, title: id, config } as unknown as Container;
+}
+
+function world(options: {
+    opens?: boolean;
+    notices?: string[];
+    run?: () => void;
+    press?: () => UiAnswer;
+    submit?: (state: unknown) => UiAnswer;
+}) {
+    const store = new Map<string, Container>([
+        [
+            "server",
+            container("server", "rocketchat-server", null, {
+                commands: [
+                    { command: "poll", appId: recorded.open.appId, description: "Create a simple poll" },
+                    { command: "topic" }
+                ]
+            })
+        ],
+        ["room", container("room", "rocketchat-channel", "server", { channelId: "R1" })],
+        ["draft", container("draft", "rocketchat-draft", "room", { threadId: "", draft: true })]
+    ]);
+    const deleted: string[] = [];
+    const calls: { kind: string; request: unknown }[] = [];
+    const echoes: string[] = [];
+    let trigger = "";
+    const source: FormSource = {
+        async runCommand(request) {
+            calls.push({ kind: "run", request });
+            trigger = request.triggerId;
+            options.run?.();
+        },
+        async viewAction(request) {
+            calls.push({ kind: "press", request });
+            return options.press?.() ?? { kind: "done" };
+        },
+        async submitView(request) {
+            calls.push({ kind: "submit", request });
+            return options.submit?.(request.state) ?? { kind: "done" };
+        },
+        async listenForSurfaces(): Promise<SurfaceWatch> {
+            return {
+                async wait(triggerId: string): Promise<SurfaceEvent | undefined> {
+                    return options.opens && triggerId === trigger
+                        ? { type: "modal.open", triggerId, appId: recorded.open.appId, view: recorded.open.view }
+                        : undefined;
+                },
+                notices: () => options.notices ?? [],
+                close() {}
+            };
+        },
+        async close() {}
+    };
+    const handlers = formHandlers({
+        client: {
+            async getContainer(id) {
+                const found = store.get(id);
+                if (!found) {
+                    throw new Error("404");
+                }
+                return found;
+            },
+            async updateContainer(id, patch) {
+                const updated = { ...store.get(id)!, ...(patch.config ? { config: patch.config } : {}) } as Container;
+                store.set(id, updated);
+                return updated;
+            },
+            async createContainer(request) {
+                const made = {
+                    ...container(`made-${store.size}`, request.type, request.parentId ?? null, request.config ?? {}),
+                    title: request.title ?? ""
+                } as Container;
+                store.set(made.id, made);
+                return made;
+            },
+            async deleteContainer(id) {
+                deleted.push(id);
+                store.delete(id);
+            }
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        serverOf: async () => store.get("server")!,
+        connect: async () => source,
+        echo: async (_server, room) => {
+            echoes.push(room.id);
+        },
+        waits: { app: 5, builtIn: 5, afterPress: 5 }
+    });
+    const envelope = (payload: Record<string, unknown>): PluginRpcEnvelope =>
+        ({ containerId: "room", action: "x", payload, userId: "u" }) as unknown as PluginRpcEnvelope;
+    return { store, deleted, calls, echoes, handlers, envelope };
+}
+
+describe("running a command", () => {
+    it("holds the form the app opened on the draft, and remembers its fields for the agent", async () => {
+        const { store, calls, handlers, envelope } = world({ opens: true });
+        const answer = await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        expect(answer).toEqual({ form: true });
+        expect(calls[0]).toMatchObject({ kind: "run", request: { command: "poll", params: "Lunch?", roomId: "R1" } });
+        const form = readForm(store.get("draft")!.config as Record<string, unknown>);
+        expect(form).toMatchObject({ command: "poll", args: "Lunch?", view: { title: { text: "Create a Poll" } } });
+        const forms = (store.get("server")!.config as { forms: Record<string, { fields: { field: string }[] }> }).forms;
+        expect(forms.poll?.fields[0]?.field).toBe("poll/question");
+    });
+
+    it("lets a command that opened nothing be done, and its draft go", async () => {
+        const { deleted, handlers, envelope, echoes } = world({});
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/topic Friday" }))).toEqual({ ran: true });
+        expect(deleted).toEqual(["draft"]);
+        expect(echoes).toEqual(["room"]);
+    });
+
+    it("keeps the draft when the server only answered with words", async () => {
+        const { deleted, handlers, envelope } = world({ notices: ["User not found"] });
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/topic" }))).toEqual({
+            ran: true,
+            kept: true,
+            said: ["User not found"]
+        });
+        expect(deleted).toEqual([]);
+    });
+
+    it("runs nothing the server does not have, and nothing for a draft from another room", async () => {
+        const { calls, handlers, envelope, store } = world({ opens: true });
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/kick bob" }))).toEqual({
+            refused: "This server has no such command."
+        });
+        store.set("elsewhere", container("elsewhere", "rocketchat-draft", "other-room"));
+        await expect(handlers.runCommand(envelope({ draftId: "elsewhere", text: "/poll" }))).rejects.toThrow(
+            "does not belong"
+        );
+        expect(calls).toEqual([]);
+    });
+
+    it("says RocketChat's own refusal", async () => {
+        const { handlers, envelope } = world({
+            run: () => {
+                throw new Error("The command provided does not exist");
+            }
+        });
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/poll" }))).toEqual({
+            refused: "The command provided does not exist"
+        });
+    });
+});
+
+describe("inside the form", () => {
+    async function opened(options: Parameters<typeof world>[0]) {
+        const made = world({ opens: true, ...options });
+        await made.handlers.runCommand(made.envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        return made;
+    }
+
+    it("presses Add a choice and holds the redrawn form, with what was typed", async () => {
+        const { store, calls, handlers, envelope } = await opened({ press: () => readAnswer(recorded.addChoice) });
+        const answer = await handlers.formAction(
+            envelope({
+                draftId: "draft",
+                blockId: "config",
+                actionId: "addChoice",
+                value: "3",
+                values: { "poll/option-0": "Pizza" }
+            })
+        );
+        expect(answer).toEqual({ form: true });
+        const press = calls.find((call) => call.kind === "press")!.request as Record<string, unknown>;
+        expect(press).toMatchObject({ appId: recorded.open.appId, actionId: "addChoice", value: "3", roomId: "R1" });
+        expect(String(press.viewId)).toMatch(/^create-poll-modal-/);
+        const config = store.get("draft")!.config as Record<string, unknown>;
+        // The question and three options: the button asked for a third.
+        expect(readForm(config)!.view.blocks.filter((block) => block.type === "input")).toHaveLength(4);
+        expect(readFormValues(config)).toEqual({ "poll/option-0": "Pizza" });
+    });
+
+    it("presses nothing the form did not draw", async () => {
+        const { calls, handlers, envelope } = await opened({});
+        const answer = await handlers.formAction(envelope({ draftId: "draft", blockId: "config", actionId: "finish" }));
+        expect(answer).toHaveProperty("refused");
+        expect(calls.some((call) => call.kind === "press")).toBe(false);
+    });
+
+    it("submits only the form's own fields, and the draft goes once the app took it", async () => {
+        let sent: unknown;
+        const { deleted, handlers, envelope, echoes } = await opened({
+            submit: (state) => {
+                sent = state;
+                return { kind: "done" };
+            }
+        });
+        const answer = await handlers.submitForm(
+            envelope({
+                draftId: "draft",
+                values: { "poll/option-0": "Pizza", "poll/option-1": "Sushi", "made/up": "x" }
+            })
+        );
+        expect(answer).toEqual({ done: true });
+        expect(sent).toMatchObject({ poll: { question: "Lunch?", "option-0": "Pizza", "option-1": "Sushi" } });
+        expect((sent as Record<string, unknown>).made).toBeUndefined();
+        expect(deleted).toEqual(["draft"]);
+        expect(echoes).toContain("room");
+    });
+
+    it("keeps the draft and says which field the app refused", async () => {
+        const { deleted, handlers, envelope, store } = await opened({
+            submit: () => ({ kind: "error", message: "Say something", fields: { question: "Say something" } })
+        });
+        const answer = await handlers.submitForm(envelope({ draftId: "draft", values: { "poll/question": "" } }));
+        expect(answer).toEqual({ refused: "Say something", fields: { question: "Say something" } });
+        expect(deleted).toEqual([]);
+        expect(readFormValues(store.get("draft")!.config as Record<string, unknown>)).toEqual({ "poll/question": "" });
+    });
+});
+
+describe("a form opened from a message", () => {
+    it("becomes a draft in the room, in the message's thread", async () => {
+        const { store, handlers } = world({});
+        const made = await handlers.draftForPress(store.get("room")!, "T1", {
+            kind: "view",
+            surface: "modal",
+            view: recorded.open.view
+        });
+        const draft = store.get(made!.draftId)!;
+        expect(draft).toMatchObject({ type: "rocketchat-draft", parentId: "room", title: "Create a Poll" });
+        expect((draft.config as Record<string, unknown>).threadId).toBe("T1");
+        expect(
+            await handlers.draftForPress(store.get("room")!, "", { kind: "view", surface: "banner" })
+        ).toBeUndefined();
+    });
+});
+
+describe("what the agent is told", () => {
+    it("lists the commands, which open forms, and the fields of one somebody opened", async () => {
+        const { handlers, envelope } = await (async () => {
+            const made = world({ opens: true });
+            await made.handlers.runCommand(made.envelope({ draftId: "draft", text: "/poll" }));
+            return made;
+        })();
+        const answer = (await handlers.commands(envelope({}))) as {
+            commands: { command: string; opensForm?: boolean; form?: { fields: unknown[] } }[];
+        };
+        expect(answer.commands[0]).toMatchObject({ command: "/poll", opensForm: true });
+        expect(answer.commands[0]!.form?.fields.length).toBeGreaterThan(3);
+        expect(answer.commands[1]).toEqual({ command: "/topic" });
+    });
+});

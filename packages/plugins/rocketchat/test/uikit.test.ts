@@ -180,11 +180,12 @@ describe("what an app answers", () => {
     it("is done, a window this client does not draw, or the app's own refusal", () => {
         expect(readAnswer({})).toEqual({ kind: "done" });
         expect(readAnswer(undefined)).toEqual({ kind: "done" });
-        expect(readAnswer({ type: "modal.open", view: {} })).toEqual({ kind: "view", surface: "modal" });
+        expect(readAnswer({ type: "modal.open", view: {} })).toEqual({ kind: "view", surface: "modal", view: {} });
         expect(readAnswer({ type: "contextual_bar.update" })).toEqual({ kind: "view", surface: "contextual_bar" });
         expect(readAnswer({ type: "errors", errors: { vote: "This poll is closed." } })).toEqual({
             kind: "error",
-            message: "This poll is closed."
+            message: "This poll is closed.",
+            fields: { vote: "This poll is closed." }
         });
     });
 });
@@ -239,7 +240,7 @@ describe("the wire", () => {
             value: "0"
         });
 
-        expect(answer).toEqual({ kind: "view", surface: "modal" });
+        expect(answer).toMatchObject({ kind: "view", surface: "modal" });
         expect(stub.calls).toHaveLength(1);
         expect(stub.calls[0]!.path).toBe(`/api/apps/ui.interaction/${APP}`);
         expect(stub.calls[0]!.body).toEqual({
@@ -272,7 +273,7 @@ describe("the wire", () => {
                 actionId: "a",
                 value: undefined
             })
-        ).rejects.toThrow("The app that posted this is not installed or not enabled on the RocketChat server.");
+        ).rejects.toThrow("That app is not installed or not enabled on the RocketChat server.");
     });
 
     it("passes on an app's own error as the app's", async () => {
@@ -281,8 +282,6 @@ describe("the wire", () => {
             server(() => new Response(JSON.stringify({ error: "poll closed" }), { status: 500 })).fetch
         );
         const press = { appId: "a", roomId: "R", messageId: "M", blockId: "b", actionId: "x", value: undefined };
-        await expect(source("broken.test").interact(press)).rejects.toThrow(
-            "The app that posted this ran into an error: poll closed"
-        );
+        await expect(source("broken.test").interact(press)).rejects.toThrow("The app ran into an error: poll closed");
     });
 });

@@ -1,0 +1,94 @@
+/**
+ * RocketChat's slash commands (ADR 0231): which a server has, and whether a draft is one.
+ *
+ * A message that begins with `/poll` is not a message. RocketChat's own client sees the slash, looks
+ * the word up in the server's commands and **runs** it (`commands.run`) instead of posting it; an
+ * app's command usually answers by opening a form (`surface.ts`). The list is mirrored onto the
+ * server container by the service (`commands`, from `commands.list`), because the browser cannot ask
+ * (D4), and both halves read it through {@link readCommands}.
+ *
+ * A word after a slash that the server does not know is text, which is what RocketChat does too:
+ * `/shrug` is drawn by RocketChat's client and is not in the list as something to run (`clientOnly`),
+ * and `/etc/hosts` is a path somebody is talking about.
+ */
+
+import { list, record, str } from "./uikit";
+
+export interface ChatCommand {
+    /** Without the slash. */
+    command: string;
+    /** What it takes, in RocketChat's words — `@username`, `#channel`, "Type your question". */
+    params?: string;
+    description?: string;
+    /** The app behind it, when an app registered it. Its commands are the ones that open forms. */
+    appId?: string;
+}
+
+/** The commands mirrored onto a server container, read leniently. */
+export function readCommands(config: Record<string, unknown> | null | undefined): ChatCommand[] {
+    return list(config?.commands).flatMap((entry) => {
+        const raw = record(entry);
+        const command = str(raw?.command);
+        if (!command || !/^[\w.-]+$/.test(command)) {
+            return [];
+        }
+        const params = str(raw?.params);
+        const description = str(raw?.description);
+        const appId = str(raw?.appId);
+        return [
+            {
+                command,
+                ...(params ? { params } : {}),
+                ...(description ? { description } : {}),
+                ...(appId ? { appId } : {})
+            }
+        ];
+    });
+}
+
+/** A draft that is a command: which one, and everything after it. */
+export interface CommandCall {
+    command: ChatCommand;
+    /** The rest of the message, as RocketChat passes it: one string, trimmed. */
+    args: string;
+}
+
+/**
+ * The command a draft's text runs, or nothing when it is a message.
+ *
+ * Only at the very start, and only a word the server has: RocketChat's client reads `^/(\S+)` the same
+ * way. The comparison ignores case because RocketChat's does.
+ */
+export function commandIn(text: string, commands: readonly ChatCommand[]): CommandCall | undefined {
+    const match = /^\/([\w.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+    if (!match) {
+        return undefined;
+    }
+    const name = match[1]!.toLowerCase();
+    const command = commands.find((candidate) => candidate.command.toLowerCase() === name);
+    return command ? { command, args: (match[2] ?? "").trim() } : undefined;
+}
+
+/**
+ * RocketChat's words for a built-in command, from the translation key it answers with.
+ *
+ * `commands.list` gives a built-in's description as a key into RocketChat's own translations —
+ * `Ban_user_from_room` — and the file holding them is a megabyte nobody here should fetch. Most keys are
+ * the sentence with underscores, so that is what they are read as; the ones that are not
+ * (`Slash_Topic_Description`) are dropped rather than shown as a key. An app's keys are resolved by the
+ * service from the app's own languages before they get here.
+ */
+export function readableDescription(value: string): string | undefined {
+    const text = value.trim();
+    if (!text) {
+        return undefined;
+    }
+    if (!/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$/.test(text)) {
+        return text;
+    }
+    if (/^Slash_|_Description$|_Params$/.test(text)) {
+        return undefined;
+    }
+    const words = text.split("_").join(" ");
+    return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
+}

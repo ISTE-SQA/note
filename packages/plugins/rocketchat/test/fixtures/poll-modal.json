@@ -1,0 +1,570 @@
+{
+    "recorded": "Poll Plus 3.0.0 on RocketChat 8.9.0, 2026-11-07 (.measure-free probe: commands.run /poll Lunch?, then addChoice)",
+    "open": {
+        "type": "modal.open",
+        "triggerId": "445897c7-2333-4e93-ac66-522e6087d637",
+        "appId": "0a63d0d1-42a1-4951-80ed-023b89352473",
+        "view": {
+            "appId": "0a63d0d1-42a1-4951-80ed-023b89352473",
+            "type": "modal",
+            "id": "create-poll-modal-d5b95a15-c87d-4a17-bd76-7f4b96d5c17a",
+            "title": {
+                "type": "plain_text",
+                "text": "Create a Poll",
+                "emoji": false
+            },
+            "submit": {
+                "type": "button",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Create",
+                    "emoji": false
+                },
+                "actionId": "fa810780-da8d-11f1-bf58-332cfe7e0d81"
+            },
+            "close": {
+                "type": "button",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Dismiss",
+                    "emoji": false
+                },
+                "actionId": "fa810781-da8d-11f1-bf58-332cfe7e0d81"
+            },
+            "blocks": [
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "element": {
+                        "type": "plain_text_input",
+                        "initialValue": "Lunch?",
+                        "actionId": "question"
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "Insert your question",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "divider",
+                    "blockId": "fa80e070-da8d-11f1-bf58-332cfe7e0d81",
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "optional": true,
+                    "element": {
+                        "type": "plain_text_input",
+                        "actionId": "option-0",
+                        "placeholder": {
+                            "type": "plain_text",
+                            "text": "Insert an option",
+                            "emoji": false
+                        }
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "optional": true,
+                    "element": {
+                        "type": "plain_text_input",
+                        "actionId": "option-1",
+                        "placeholder": {
+                            "type": "plain_text",
+                            "text": "Insert an option",
+                            "emoji": false
+                        }
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "actions",
+                    "blockId": "config",
+                    "elements": [
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Multiple choices",
+                                "emoji": false
+                            },
+                            "actionId": "mode",
+                            "initialValue": "multiple",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Multiple choices",
+                                        "emoji": false
+                                    },
+                                    "value": "multiple"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Single choice",
+                                        "emoji": false
+                                    },
+                                    "value": "single"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Overrated/Underrated Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "over-under"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "1-to-5 Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "1-to-5"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "1-to-10 Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "1-to-10"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Agree/Disagree Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "agree-disagree"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Emoji Rank Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "emoji-rank"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "actionId": "addChoice",
+                            "text": {
+                                "type": "plain_text",
+                                "text": "Add a choice",
+                                "emoji": false
+                            },
+                            "value": "3"
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Open vote",
+                                "emoji": false
+                            },
+                            "actionId": "visibility",
+                            "initialValue": "open",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Open vote",
+                                        "emoji": false
+                                    },
+                                    "value": "open"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Confidential vote",
+                                        "emoji": false
+                                    },
+                                    "value": "confidential"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Mixed Visibility vote",
+                                        "emoji": false
+                                    },
+                                    "value": "mixed"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Disallow Adding Choices",
+                                "emoji": false
+                            },
+                            "actionId": "additionalChoices",
+                            "initialValue": "disallowAddingChoices",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Allow Adding Choices",
+                                        "emoji": false
+                                    },
+                                    "value": "allowAddingChoices"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Disallow Adding Choices",
+                                        "emoji": false
+                                    },
+                                    "value": "disallowAddingChoices"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Wordcloud disabled",
+                                "emoji": false
+                            },
+                            "actionId": "wordCloud",
+                            "initialValue": "disabled",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Wordcloud enabled",
+                                        "emoji": false
+                                    },
+                                    "value": "enabled"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Wordcloud disabled",
+                                        "emoji": false
+                                    },
+                                    "value": "disabled"
+                                }
+                            ]
+                        }
+                    ],
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                }
+            ],
+            "showIcon": true
+        }
+    },
+    "addChoice": {
+        "success": true,
+        "type": "modal.update",
+        "triggerId": "5c768921-2386-4129-9ae9-318e42f03f68",
+        "appId": "0a63d0d1-42a1-4951-80ed-023b89352473",
+        "view": {
+            "appId": "0a63d0d1-42a1-4951-80ed-023b89352473",
+            "type": "modal",
+            "id": "create-poll-modal-d5b95a15-c87d-4a17-bd76-7f4b96d5c17a",
+            "title": {
+                "type": "plain_text",
+                "text": "Create a Poll",
+                "emoji": false
+            },
+            "submit": {
+                "type": "button",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Create",
+                    "emoji": false
+                },
+                "actionId": "fa948f81-da8d-11f1-bf58-332cfe7e0d81"
+            },
+            "close": {
+                "type": "button",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Dismiss",
+                    "emoji": false
+                },
+                "actionId": "fa948f82-da8d-11f1-bf58-332cfe7e0d81"
+            },
+            "blocks": [
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "element": {
+                        "type": "plain_text_input",
+                        "initialValue": null,
+                        "actionId": "question"
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "Insert your question",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "divider",
+                    "blockId": "fa948f80-da8d-11f1-bf58-332cfe7e0d81",
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "optional": true,
+                    "element": {
+                        "type": "plain_text_input",
+                        "actionId": "option-0",
+                        "placeholder": {
+                            "type": "plain_text",
+                            "text": "Insert an option",
+                            "emoji": false
+                        }
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "optional": true,
+                    "element": {
+                        "type": "plain_text_input",
+                        "actionId": "option-1",
+                        "placeholder": {
+                            "type": "plain_text",
+                            "text": "Insert an option",
+                            "emoji": false
+                        }
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "input",
+                    "blockId": "poll",
+                    "optional": true,
+                    "element": {
+                        "type": "plain_text_input",
+                        "actionId": "option-2",
+                        "placeholder": {
+                            "type": "plain_text",
+                            "text": "Insert an option",
+                            "emoji": false
+                        }
+                    },
+                    "label": {
+                        "type": "plain_text",
+                        "text": "",
+                        "emoji": false
+                    },
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                },
+                {
+                    "type": "actions",
+                    "blockId": "config",
+                    "elements": [
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Multiple choices",
+                                "emoji": false
+                            },
+                            "actionId": "mode",
+                            "initialValue": "multiple",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Multiple choices",
+                                        "emoji": false
+                                    },
+                                    "value": "multiple"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Single choice",
+                                        "emoji": false
+                                    },
+                                    "value": "single"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Overrated/Underrated Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "over-under"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "1-to-5 Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "1-to-5"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "1-to-10 Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "1-to-10"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Agree/Disagree Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "agree-disagree"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Emoji Rank Poll",
+                                        "emoji": false
+                                    },
+                                    "value": "emoji-rank"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "button",
+                            "actionId": "addChoice",
+                            "text": {
+                                "type": "plain_text",
+                                "text": "Add a choice",
+                                "emoji": false
+                            },
+                            "value": "4"
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Open vote",
+                                "emoji": false
+                            },
+                            "actionId": "visibility",
+                            "initialValue": "open",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Open vote",
+                                        "emoji": false
+                                    },
+                                    "value": "open"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Confidential vote",
+                                        "emoji": false
+                                    },
+                                    "value": "confidential"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Mixed Visibility vote",
+                                        "emoji": false
+                                    },
+                                    "value": "mixed"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Disallow Adding Choices",
+                                "emoji": false
+                            },
+                            "actionId": "additionalChoices",
+                            "initialValue": "disallowAddingChoices",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Allow Adding Choices",
+                                        "emoji": false
+                                    },
+                                    "value": "allowAddingChoices"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Disallow Adding Choices",
+                                        "emoji": false
+                                    },
+                                    "value": "disallowAddingChoices"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "static_select",
+                            "placeholder": {
+                                "type": "plain_text",
+                                "text": "Wordcloud disabled",
+                                "emoji": false
+                            },
+                            "actionId": "wordCloud",
+                            "initialValue": "disabled",
+                            "options": [
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Wordcloud enabled",
+                                        "emoji": false
+                                    },
+                                    "value": "enabled"
+                                },
+                                {
+                                    "text": {
+                                        "type": "plain_text",
+                                        "text": "Wordcloud disabled",
+                                        "emoji": false
+                                    },
+                                    "value": "disabled"
+                                }
+                            ]
+                        }
+                    ],
+                    "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+                }
+            ],
+            "showIcon": true
+        }
+    }
+}

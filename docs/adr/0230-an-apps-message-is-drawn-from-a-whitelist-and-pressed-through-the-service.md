@@ -71,3 +71,7 @@ than offering a click whose only answer is the shell's offline refusal.
 
 - 2026-10-15 — written.
 - 2026-10-15 — controls disabled while offline.
+- 2026-11-07 — a **modal** an app opens in answer to a press is no longer refused: it becomes a draft
+  holding the form, drawn and submitted in Note ([0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)).
+  Contextual bars and banners are still said and not drawn. The dev RocketChat now runs the official
+  poll app, so the round trip this ADR could not test is tested there.

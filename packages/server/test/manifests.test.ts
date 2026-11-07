@@ -193,6 +193,7 @@ describe("the first-party manifests", () => {
             "rocketchat:rocketchat-channel.fetchAll": "confirm",
             "rocketchat:rocketchat-channel.refresh": "write",
             "rocketchat:rocketchat-channel.stopFetching": "write",
+            "rocketchat:rocketchat.commands": "read",
             "rocketchat:rocketchat.startDirectMessage": "never",
             "table:table.fromCells": "write",
             "table:table.setCells": "write",

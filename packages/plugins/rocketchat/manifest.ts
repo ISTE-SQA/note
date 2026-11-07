@@ -18,6 +18,19 @@ import type { PluginManifestInput } from "@note/protocol";
  * **Files are kept.** RocketChat's retention deletes attachments; a copy that lives here outlives it,
  * which §7.7 calls out as the *especially* important half.
  */
+/**
+ * What the agent may draft for a command's form (ADR 0231): `{ field: value }`, a field named as
+ * `rocketchat.commands` lists it (`poll/option-0`) or by its label. Kept on the draft and put into the
+ * form when a person runs the command; the person reads it there and submits, or does not.
+ */
+const answersSchema = {
+    type: "object",
+    description:
+        "For a draft that is a slash command whose app opens a form: what to fill in, as { field: value } " +
+        "with fields from rocketchat.commands. Nothing is run or submitted; a person does that.",
+    additionalProperties: true
+};
+
 export const manifest = {
     id: "dev.note.rocketchat",
     name: "RocketChat",
@@ -342,6 +355,17 @@ export const manifest = {
              * this file: nothing bulk-loads *by itself*, and a person asking for one room to be
              * archived here is not the mirror deciding to have every room.
              */
+            capabilities: [
+                {
+                    name: "rocketchat.commands",
+                    /** Reads what is mirrored on the server container. Runs nothing (ADR 0231). */
+                    risk: "read",
+                    description:
+                        "The slash commands this room's server has, and the fields of the forms their apps " +
+                        "open — what a draft's `answers` fill in. Runs nothing.",
+                    argsSchema: { type: "object", properties: {} }
+                }
+            ],
             actions: [
                 {
                     id: "fetchAll",
@@ -503,8 +527,10 @@ export const manifest = {
                             description:
                                 "The message, as markdown. Reference another container with " +
                                 "!embed[<containerId>] on a line of its own; it is rendered and " +
-                                "attached when a person sends this."
-                        }
+                                "attached when a person sends this. A slash command is its line, " +
+                                "e.g. '/poll Lunch on Friday?' — see rocketchat.commands."
+                        },
+                        answers: answersSchema
                     }
                 },
                 edit: {
@@ -512,7 +538,8 @@ export const manifest = {
                     properties: {
                         title: { type: "string" },
                         content: { type: "string", description: "Replacement message text." },
-                        append: { type: "string", description: "Markdown added to the end." }
+                        append: { type: "string", description: "Markdown added to the end." },
+                        answers: answersSchema
                     }
                 }
             }

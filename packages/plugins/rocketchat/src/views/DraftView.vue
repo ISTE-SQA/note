@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import Composer from "../components/Composer.vue";
+import CommandForm from "../components/CommandForm.vue";
+import { readCommands, type ChatCommand } from "../lib/commands";
 import { readDraft } from "../lib/draft";
+import { askedForm, isFor, provideFormHost } from "../lib/forms";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
-import { computed, ref, useTemplateRef, watchEffect } from "vue";
+import { computed, ref, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
 
 /**
  * An unsent message opened on its own — from the tree, or from search after the agent left one.
@@ -25,6 +28,36 @@ const roomId = ref("");
 
 watchEffect(() => {
     roomId.value = props.ctx.container.value.parentId ?? "";
+});
+
+/**
+ * The server's slash commands (ADR 0231), so a draft the agent wrote as `/poll …` is shown as the
+ * command it is and opens its form here — reviewing it is the reason somebody opened it on its own.
+ */
+const commands = shallowRef<ChatCommand[]>([]);
+watch(
+    roomId,
+    async (room) => {
+        let current = room ? await props.ctx.containers.get(room).catch(() => undefined) : undefined;
+        for (let step = 0; step < 4 && current && current.type !== "rocketchat-server"; step += 1) {
+            current = current.parentId
+                ? await props.ctx.containers.get(current.parentId).catch(() => undefined)
+                : undefined;
+        }
+        commands.value =
+            current?.type === "rocketchat-server" ? readCommands(current.config as Record<string, unknown>) : [];
+    },
+    { immediate: true }
+);
+
+const formDraftId = ref("");
+const formOpen = ref(false);
+const formHost = provideFormHost();
+watch(askedForm, (asked) => {
+    if (isFor(asked, formHost, roomId.value)) {
+        formDraftId.value = asked.draftId;
+        formOpen.value = true;
+    }
 });
 
 /**
@@ -82,8 +115,11 @@ async function onDrop(event: DragEvent): Promise<void> {
             :room-id="roomId"
             :thread-id="fields.threadId || undefined"
             :draft-id="ctx.containerId"
+            :commands="commands"
             placeholder="Write a message…"
         />
         <p v-else class="mt-[0.4rem] px-4 text-destructive select-none">This draft is not in a room.</p>
+        <!-- The form a command in this draft opened (ADR 0231). -->
+        <CommandForm v-if="formDraftId" v-model:open="formOpen" :ctx="ctx" :room-id="roomId" :draft-id="formDraftId" />
     </div>
 </template>

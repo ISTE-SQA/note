@@ -117,21 +117,21 @@ export const BLOCKS_LIMIT = 32_000;
 /** No more than this many blocks, elements in a block, or options in a menu are kept. */
 const MANY = 50;
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === "object" && !Array.isArray(value)
         ? (value as Record<string, unknown>)
         : undefined;
 }
 
-function str(value: unknown): string {
+export function str(value: unknown): string {
     return typeof value === "string" ? value : "";
 }
 
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
     return Array.isArray(value) ? value.slice(0, MANY) : [];
 }
 
-function readText(value: unknown): UiText | undefined {
+export function readText(value: unknown): UiText | undefined {
     const raw = record(value);
     if (!raw) {
         return undefined;
@@ -143,7 +143,7 @@ function readText(value: unknown): UiText | undefined {
     return { type: raw.type === "mrkdwn" ? "mrkdwn" : "plain_text", text };
 }
 
-function readOptions(value: unknown): UiOption[] {
+export function readOptions(value: unknown): UiOption[] {
     return list(value).flatMap((entry) => {
         const raw = record(entry);
         const text = readText(raw?.text);
@@ -169,7 +169,7 @@ function readTarget(raw: Record<string, unknown>, block: { appId: string; blockI
     };
 }
 
-function readElement(value: unknown, block: { appId: string; blockId: string }): UiElement | undefined {
+export function readElement(value: unknown, block: { appId: string; blockId: string }): UiElement | undefined {
     const raw = record(value);
     if (!raw) {
         return undefined;
@@ -218,14 +218,14 @@ function readElement(value: unknown, block: { appId: string; blockId: string }):
 }
 
 /** Whatever words an element we do not draw carried: its label, its placeholder, its options. */
-function wordsIn(raw: Record<string, unknown>): string {
+export function wordsIn(raw: Record<string, unknown>): string {
     const said = [readText(raw.text), readText(raw.label), readText(raw.placeholder), readText(raw.title)]
         .filter((text): text is UiText => text !== undefined)
         .map((text) => text.text);
     return said.join(" — ");
 }
 
-function readBlock(value: unknown): UiBlock | undefined {
+export function readBlock(value: unknown): UiBlock | undefined {
     const raw = record(value);
     if (!raw) {
         return undefined;
@@ -410,11 +410,18 @@ export function findAction(
  * What an app answered a press with, reduced to what Note can act on.
  *
  * `done` covers the common case — the app updated the message, which arrives as an edit like any
- * other. `view` is the app asking to open a modal, a side panel or a banner, which this client does not
- * draw (ADR 0230): the person is told to finish in RocketChat rather than left looking at a button
- * that did nothing. `errors` is the app's own words for what went wrong.
+ * other. `view` is the app asking to open or redraw a modal, a side panel or a banner: a **modal** is
+ * drawn as a form held by a draft (ADR 0231, `surface.ts`), and `view` carries what the app sent for
+ * it, unread — the caller reads it through `readView`. The other two surfaces are not drawn (ADR 0230)
+ * and the person is told to finish in RocketChat. `close` is the app closing the modal it opened.
+ * `errors` is the app's own words for what went wrong, and `fields` the same words by the field they
+ * are about, which is how a form says "this one" rather than "something".
  */
-export type UiAnswer = { kind: "done" } | { kind: "view"; surface: string } | { kind: "error"; message: string };
+export type UiAnswer =
+    | { kind: "done" }
+    | { kind: "view"; surface: string; view?: unknown }
+    | { kind: "close" }
+    | { kind: "error"; message: string; fields?: Record<string, string> };
 
 /** RocketChat's interaction response (`IUIKitResponse`), read. */
 export function readAnswer(value: unknown): UiAnswer {
@@ -422,12 +429,29 @@ export function readAnswer(value: unknown): UiAnswer {
     const type = str(raw?.type);
     if (type === "errors") {
         const errors = record(raw?.errors);
-        const said = errors ? Object.values(errors).filter((entry): entry is string => typeof entry === "string") : [];
-        return { kind: "error", message: said.join(" ") || "The app refused that." };
+        const fields: Record<string, string> = {};
+        for (const [key, entry] of Object.entries(errors ?? {})) {
+            if (typeof entry === "string" && entry.trim()) {
+                fields[key] = entry;
+            }
+        }
+        const said = Object.values(fields);
+        return {
+            kind: "error",
+            message: said.join(" ") || "The app refused that.",
+            ...(said.length > 0 ? { fields } : {})
+        };
+    }
+    if (type.endsWith(".close")) {
+        return { kind: "close" };
     }
     if (type.endsWith(".open") || type.endsWith(".update")) {
         // `modal.open`, `contextual_bar.update`, `banner.open` — a surface, named by its first half.
-        return { kind: "view", surface: type.slice(0, type.lastIndexOf(".")) };
+        return {
+            kind: "view",
+            surface: type.slice(0, type.lastIndexOf(".")),
+            ...(raw?.view !== undefined ? { view: raw.view } : {})
+        };
     }
     return { kind: "done" };
 }

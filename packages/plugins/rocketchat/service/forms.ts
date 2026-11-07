@@ -1,0 +1,469 @@
+import { randomUUID } from "node:crypto";
+import type { Container, PluginRpcEnvelope, UpdateContainerRequest } from "@note/protocol";
+import type { CreateContainerInput, Logger } from "@note/plugin-sdk-server";
+import { commandIn, readCommands } from "../src/lib/commands.js";
+import {
+    describeForm,
+    findViewAction,
+    readForm,
+    readFormValues,
+    readView,
+    viewFits,
+    viewState,
+    type FormValues,
+    type StoredForm,
+    type UiView
+} from "../src/lib/surface.js";
+import type { UiAnswer } from "../src/lib/uikit.js";
+import type { SurfaceEvent } from "./surfaces.js";
+
+/**
+ * Slash commands and the forms apps open for them, as the service runs them (ADR 0231).
+ *
+ * Three gestures, each a person's press and none of them the agent's — they are RPC actions the
+ * manifest does not declare, so the platform asks for `edit` on the room and no tool reaches them:
+ *
+ * - **`runCommand`** runs the command a draft's text starts with. An app's command usually answers by
+ *   opening a form; the form is written onto the draft (`form`), and the draft stays — half-filled,
+ *   reopened later, or filled in by the agent's `answers` — until it is submitted or thrown away. A
+ *   command that opens nothing has done what it does, and its draft goes, unless the server answered
+ *   with something to read ("User not found"), in which case the draft stays to be corrected.
+ * - **`formAction`** presses something inside the form ("Add a choice"), checked against the stored
+ *   view as a press in a message is checked against its stored blocks.
+ * - **`submitForm`** submits it. The values come from the window that showed them, and only fields the
+ *   stored view has are sent (`viewState`): what is submitted is what somebody was shown.
+ *
+ * A refusal is an answer (`{ refused }`), never a throw: the platform turns every thrown service error
+ * into "the service refused that action", and the app's own words are what the person needs.
+ */
+
+/** The parts of a RocketChat account this needs. `RocketChatSource` is one. */
+export interface FormSource {
+    runCommand(request: {
+        command: string;
+        params: string;
+        roomId: string;
+        threadId?: string;
+        triggerId: string;
+    }): Promise<void>;
+    viewAction(request: {
+        appId: string;
+        viewId: string;
+        roomId: string;
+        blockId: string;
+        actionId: string;
+        value: string | undefined;
+        triggerId: string;
+    }): Promise<UiAnswer>;
+    submitView(request: {
+        appId: string;
+        viewId: string;
+        state: Record<string, Record<string, string | string[]>>;
+        triggerId: string;
+    }): Promise<UiAnswer>;
+    listenForSurfaces(): Promise<SurfaceWatch>;
+    close(): Promise<void>;
+}
+
+export interface SurfaceWatch {
+    wait(triggerId: string, ms: number): Promise<SurfaceEvent | undefined>;
+    notices(roomId: string): string[];
+    close(): void;
+}
+
+export interface FormClient {
+    getContainer(id: string): Promise<Container>;
+    updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container>;
+    createContainer(request: CreateContainerInput): Promise<Container>;
+    deleteContainer(id: string): Promise<void>;
+}
+
+export interface FormDeps {
+    client: FormClient;
+    logger: Logger;
+    /** The server container above a room or a draft. */
+    serverOf(containerId: string): Promise<Container>;
+    connect(server: Container): Promise<FormSource>;
+    /** Reads the room back at once, so what the app posted appears where it was asked for. */
+    echo(serverId: string, room: Container): Promise<void>;
+    /** How long to wait for an app's form after the REST call, and for a built-in's notice. */
+    waits?: { app: number; builtIn: number; afterPress: number };
+}
+
+/** What every answer to the browser is made of. */
+export type FormAnswer =
+    | { form: true; said?: string[] }
+    | { ran: true; kept?: boolean; said?: string[]; surface?: string }
+    | { done: true; said?: string[] }
+    | { closed: true }
+    | { refused: string; fields?: Record<string, string> };
+
+/** How many commands' forms the server container remembers for the agent. */
+const MAX_REMEMBERED = 24;
+
+function configOf(container: Container): Record<string, unknown> {
+    return (container.config as Record<string, unknown> | null) ?? {};
+}
+
+function textAt(container: Container, key: string): string {
+    const value = configOf(container)[key];
+    return typeof value === "string" ? value : "";
+}
+
+function message(error: unknown, fallback: string): string {
+    return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+    return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function formHandlers(deps: FormDeps) {
+    const waits = deps.waits ?? { app: 3_000, builtIn: 800, afterPress: 1_200 };
+
+    /** The draft a gesture is about, which must be in the room the platform checked. */
+    async function draftIn(envelope: PluginRpcEnvelope, draftId: unknown): Promise<Container | string> {
+        if (typeof draftId !== "string" || !draftId) {
+            return "Which draft?";
+        }
+        const draft = await deps.client.getContainer(draftId).catch(() => undefined);
+        if (!draft || draft.deletedAt) {
+            return "That draft is gone.";
+        }
+        if (draft.type !== "rocketchat-draft" || draft.parentId !== envelope.containerId) {
+            throw new Error("That draft does not belong to this room.");
+        }
+        return draft;
+    }
+
+    /** The room, its upstream id and its server. */
+    async function placeOf(
+        envelope: PluginRpcEnvelope
+    ): Promise<{ room: Container; roomId: string; server: Container }> {
+        const room = await deps.client.getContainer(envelope.containerId);
+        const roomId = textAt(room, "channelId");
+        if (room.type !== "rocketchat-channel" || !roomId) {
+            throw new Error("That is not a mirrored room");
+        }
+        return { room, roomId, server: await deps.serverOf(room.id) };
+    }
+
+    /**
+     * The form written onto the draft — over what the draft says *now*, so a window's `formValues`
+     * written a moment ago survives — and remembered on the server for the agent.
+     */
+    async function storeForm(draftId: string, form: StoredForm, values?: FormValues): Promise<void> {
+        const current = await deps.client.getContainer(draftId);
+        await deps.client.updateContainer(draftId, {
+            config: { ...configOf(current), form, ...(values ? { formValues: values } : {}) }
+        });
+    }
+
+    /**
+     * What the command's form asks, kept on the server container (`forms`) so the agent can name the
+     * fields of a form it has never been shown (`rocketchat.commands`). The fields, not the view: no
+     * value anybody typed, and nothing that changes from one opening to the next, so it is written
+     * only when the form itself changes.
+     */
+    async function remember(server: Container, command: string, view: UiView): Promise<void> {
+        const current = await deps.client.getContainer(server.id);
+        const config = configOf(current);
+        const forms = { ...((config.forms as Record<string, unknown> | undefined) ?? {}) };
+        const described = describeForm(view);
+        if (sameJson(forms[command], described)) {
+            return;
+        }
+        forms[command] = described;
+        const names = Object.keys(forms);
+        for (const name of names.slice(0, Math.max(0, names.length - MAX_REMEMBERED))) {
+            delete forms[name];
+        }
+        await deps.client.updateContainer(server.id, { config: { ...config, forms } });
+    }
+
+    /** A view the app sent, if it is a modal this can hold. */
+    function modalOf(type: string, raw: unknown): UiView | undefined {
+        if (!type.startsWith("modal")) {
+            return undefined;
+        }
+        const view = readView(raw);
+        return view && viewFits(view) ? view : undefined;
+    }
+
+    /** Opens the socket a gesture listens on, runs it, and closes both. */
+    async function listening<T>(
+        server: Container,
+        act: (source: FormSource, watch: SurfaceWatch, triggerId: string) => Promise<T>
+    ): Promise<T | { refused: string }> {
+        const source = await deps.connect(server);
+        let watch: SurfaceWatch;
+        try {
+            watch = await source.listenForSurfaces();
+        } catch (error) {
+            await source.close();
+            return { refused: message(error, "Could not reach RocketChat.") };
+        }
+        try {
+            return await act(source, watch, randomUUID());
+        } finally {
+            watch.close();
+            await source.close();
+        }
+    }
+
+    /**
+     * What an app's answer to a press or a submit leaves the draft as. A redrawn or second form is
+     * stored; a refusal keeps what was typed and says which field; anything else is the app accepting.
+     */
+    async function settle(
+        draft: Container,
+        form: StoredForm,
+        answer: UiAnswer,
+        values: FormValues,
+        watch: SurfaceWatch,
+        triggerId: string
+    ): Promise<"stored" | "accepted" | "closed" | { refused: string; fields?: Record<string, string> }> {
+        if (answer.kind === "error") {
+            await storeForm(draft.id, form, values);
+            return { refused: answer.message, ...(answer.fields ? { fields: answer.fields } : {}) };
+        }
+        if (answer.kind === "close") {
+            return "closed";
+        }
+        let view = answer.kind === "view" ? modalOf(`${answer.surface}.`, answer.view) : undefined;
+        if (answer.kind === "view" && !view) {
+            return {
+                refused: `The app wants to show a ${answer.surface} here, which Note does not draw. Finish in RocketChat.`
+            };
+        }
+        if (!view) {
+            // Accepted in the reply; a second form, if there is one, comes on the stream.
+            const event = await watch.wait(triggerId, waits.afterPress);
+            view = event ? modalOf(event.type, event.view) : undefined;
+        }
+        if (!view) {
+            return "accepted";
+        }
+        await storeForm(draft.id, { ...form, view, openedAt: form.openedAt }, values);
+        return "stored";
+    }
+
+    return {
+        /** Runs the command the draft's text starts with (ADR 0231). */
+        async runCommand(envelope: PluginRpcEnvelope): Promise<FormAnswer> {
+            const payload = (envelope.payload ?? {}) as { draftId?: unknown; text?: unknown; threadId?: unknown };
+            const draft = await draftIn(envelope, payload.draftId);
+            if (typeof draft === "string") {
+                return { refused: draft };
+            }
+            const { room, roomId, server } = await placeOf(envelope);
+            const text = typeof payload.text === "string" ? payload.text : "";
+            const call = commandIn(text, readCommands(configOf(server)));
+            if (!call) {
+                return { refused: "This server has no such command." };
+            }
+            const threadId = typeof payload.threadId === "string" ? payload.threadId : "";
+            const answer = await listening(server, async (source, watch, triggerId): Promise<FormAnswer> => {
+                try {
+                    await source.runCommand({
+                        command: call.command.command,
+                        params: call.args,
+                        roomId,
+                        ...(threadId ? { threadId } : {}),
+                        triggerId
+                    });
+                } catch (error) {
+                    return { refused: message(error, `RocketChat did not run /${call.command.command}.`) };
+                }
+                const event = await watch.wait(triggerId, call.command.appId ? waits.app : waits.builtIn);
+                const said = watch.notices(roomId);
+                const view = event ? modalOf(event.type, event.view) : undefined;
+                if (view) {
+                    const form: StoredForm = {
+                        view,
+                        command: call.command.command,
+                        ...(call.args ? { args: call.args } : {}),
+                        openedAt: new Date().toISOString()
+                    };
+                    await storeForm(draft.id, form);
+                    await remember(server, call.command.command, view).catch((error: unknown) =>
+                        deps.logger.warn("could not remember a command's form", error)
+                    );
+                    return { form: true, ...(said.length > 0 ? { said } : {}) };
+                }
+                if (said.length > 0) {
+                    // The server answered with words and opened nothing: usually "that did not work".
+                    // The draft stays, so the command can be corrected rather than typed again.
+                    return { ran: true, kept: true, said };
+                }
+                await deps.client.deleteContainer(draft.id).catch(() => undefined);
+                return { ran: true, ...(event ? { surface: event.type.split(".")[0] } : {}) };
+            });
+            if ("ran" in answer || "form" in answer) {
+                await deps
+                    .echo(server.id, room)
+                    .catch((error: unknown) => deps.logger.warn("could not read a room back after a command", error));
+            }
+            return answer;
+        },
+
+        /** Presses a button, or picks from a menu, inside the draft's form. */
+        async formAction(envelope: PluginRpcEnvelope): Promise<FormAnswer> {
+            const payload = (envelope.payload ?? {}) as {
+                draftId?: unknown;
+                blockId?: unknown;
+                actionId?: unknown;
+                value?: unknown;
+                values?: unknown;
+            };
+            const draft = await draftIn(envelope, payload.draftId);
+            if (typeof draft === "string") {
+                return { refused: draft };
+            }
+            const form = readForm(configOf(draft));
+            if (!form) {
+                return { refused: "That form is not open any more." };
+            }
+            const press = {
+                blockId: typeof payload.blockId === "string" ? payload.blockId : "",
+                actionId: typeof payload.actionId === "string" ? payload.actionId : "",
+                ...(typeof payload.value === "string" ? { value: payload.value } : {})
+            };
+            const action = findViewAction(form.view, press);
+            if (!action) {
+                return { refused: "That is no longer in the form. It may have changed since it was drawn." };
+            }
+            const values = readFormValues({ formValues: payload.values });
+            const { roomId, server } = await placeOf(envelope);
+            return listening(server, async (source, watch, triggerId): Promise<FormAnswer> => {
+                let answer: UiAnswer;
+                try {
+                    answer = await source.viewAction({
+                        appId: action.appId,
+                        viewId: form.view.id,
+                        roomId,
+                        blockId: action.blockId,
+                        actionId: action.actionId,
+                        value: action.value,
+                        triggerId
+                    });
+                } catch (error) {
+                    return { refused: message(error, "The app did not take that.") };
+                }
+                const settled = await settle(draft, form, answer, values, watch, triggerId);
+                if (settled === "closed") {
+                    await deps.client.deleteContainer(draft.id).catch(() => undefined);
+                    return { closed: true };
+                }
+                if (typeof settled === "object") {
+                    return settled;
+                }
+                if (settled === "accepted") {
+                    await storeForm(draft.id, form, values);
+                }
+                return { form: true };
+            });
+        },
+
+        /** Submits the draft's form with what the window showed. */
+        async submitForm(envelope: PluginRpcEnvelope): Promise<FormAnswer> {
+            const payload = (envelope.payload ?? {}) as { draftId?: unknown; values?: unknown };
+            const draft = await draftIn(envelope, payload.draftId);
+            if (typeof draft === "string") {
+                return { refused: draft };
+            }
+            const form = readForm(configOf(draft));
+            if (!form) {
+                return { refused: "That form is not open any more." };
+            }
+            const values = readFormValues({ formValues: payload.values });
+            const { room, roomId, server } = await placeOf(envelope);
+            const answer = await listening(server, async (source, watch, triggerId): Promise<FormAnswer> => {
+                let reply: UiAnswer;
+                try {
+                    reply = await source.submitView({
+                        appId: form.view.appId,
+                        viewId: form.view.id,
+                        state: viewState(form.view, values),
+                        triggerId
+                    });
+                } catch (error) {
+                    await storeForm(draft.id, form, values);
+                    return { refused: message(error, "The app did not take that.") };
+                }
+                const settled = await settle(draft, form, reply, values, watch, triggerId);
+                if (typeof settled === "object") {
+                    return settled;
+                }
+                if (settled === "stored") {
+                    return { form: true };
+                }
+                const said = watch.notices(roomId);
+                await deps.client.deleteContainer(draft.id).catch(() => undefined);
+                return { done: true, ...(said.length > 0 ? { said } : {}) };
+            });
+            if ("done" in answer) {
+                await deps
+                    .echo(server.id, room)
+                    .catch((error: unknown) => deps.logger.warn("could not read a room back after a form", error));
+            }
+            return answer;
+        },
+
+        /**
+         * A form an app opened in answer to a press in a **message** (ADR 0230's `view`), put into a
+         * new draft in the room so it is drawn, kept and submitted like any other. Answers with the
+         * draft, or nothing when the view is not a modal this can hold.
+         */
+        async draftForPress(
+            room: Container,
+            threadId: string,
+            answer: UiAnswer
+        ): Promise<{ draftId: string } | undefined> {
+            if (answer.kind !== "view") {
+                return undefined;
+            }
+            const view = modalOf(`${answer.surface}.`, answer.view);
+            if (!view) {
+                return undefined;
+            }
+            const draft = await deps.client.createContainer({
+                type: "rocketchat-draft",
+                parentId: room.id,
+                title: view.title?.text.slice(0, 120) || "Form",
+                config: {
+                    threadId,
+                    draft: true,
+                    form: { view, openedAt: new Date().toISOString() } satisfies StoredForm
+                }
+            });
+            return { draftId: draft.id };
+        },
+
+        /**
+         * The commands this server has, for the agent: what each is, and — for one whose form somebody
+         * has opened before — the fields it asks, named the way a draft's `answers` names them.
+         */
+        async commands(envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
+            const server = await deps.serverOf(envelope.containerId);
+            const config = configOf(server);
+            const forms = (config.forms as Record<string, unknown> | undefined) ?? {};
+            return {
+                commands: readCommands(config).map((command) => ({
+                    command: `/${command.command}`,
+                    ...(command.params ? { params: command.params } : {}),
+                    ...(command.description ? { description: command.description } : {}),
+                    ...(command.appId ? { opensForm: true } : {}),
+                    ...(forms[command.command] ? { form: forms[command.command] } : {})
+                })),
+                howTo:
+                    "To draft one, create a rocketchat-draft whose content is the command line (e.g. " +
+                    "'/poll Lunch on Friday?') and give `answers` for its form as { field: value }, a field " +
+                    "named as listed (blockId/actionId) or by its label. Nothing runs until a person " +
+                    "presses Enter and then submits the form. A form that grows with a button (the poll " +
+                    "app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills answers for the " +
+                    "new fields in as they appear. A command with no form is just its text."
+            };
+        }
+    };
+}

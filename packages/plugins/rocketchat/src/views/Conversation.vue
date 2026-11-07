@@ -8,6 +8,9 @@ import { provideCustomEmoji } from "../lib/custom-emoji";
 import DiscussionList from "../components/DiscussionList.vue";
 import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
 import PersonCard from "../components/PersonCard.vue";
+import CommandForm from "../components/CommandForm.vue";
+import { askedForm, isFor, provideFormHost } from "../lib/forms";
+import { readCommands } from "../lib/commands";
 import RoomMark from "../components/RoomMark.vue";
 import ThreadList from "../components/ThreadList.vue";
 import { discussionsOf, oneLine, threadsIn } from "../lib/threads";
@@ -1114,6 +1117,22 @@ function canEdit(entry: Entry): boolean {
 const siteUrl = computed(() => readSiteUrl(server.value));
 /** What this server will take as an attachment, so a composer negotiates an export it can upload. */
 const uploads = computed(() => readUploadPolicy(server.value));
+/** The slash commands this server runs (ADR 0231), so a composer knows `/poll` is not a message. */
+const commands = computed(() => readCommands((server.value?.config as Record<string, unknown> | null) ?? {}));
+
+/**
+ * The app form showing over this room, if any (ADR 0231). Asked for by the composer and by a button in
+ * a message (`forms.ts`); held by a draft, so closing it here loses nothing.
+ */
+const formDraftId = ref("");
+const formOpen = ref(false);
+const formHost = provideFormHost();
+watch(askedForm, (asked) => {
+    if (isFor(asked, formHost, roomId.value)) {
+        formDraftId.value = asked.draftId;
+        formOpen.value = true;
+    }
+});
 
 /**
  * Quoting: the message goes into the box below as an **embed of itself**.
@@ -3278,6 +3297,7 @@ defineExpose({
                     :correctable="correctable"
                     :site-url="siteUrl"
                     :uploads="uploads"
+                    :commands="commands"
                     :mentionable="mentionable"
                     @sent="stickToBottom(true)"
                     @edited="stickToBottom()"
@@ -3464,6 +3484,7 @@ defineExpose({
                         :correctable="threadCorrectable"
                         :site-url="siteUrl"
                         :uploads="uploads"
+                        :commands="commands"
                         :mentionable="mentionable"
                         placeholder="Reply in this thread…"
                         @correcting="correctingId = $event"
@@ -3471,6 +3492,9 @@ defineExpose({
                 </template>
             </aside>
         </div>
+
+        <!-- An app's form, held by a draft in this room (ADR 0231). -->
+        <CommandForm v-if="formDraftId" v-model:open="formOpen" :ctx="ctx" :room-id="roomId" :draft-id="formDraftId" />
 
         <!-- Who that is, beside where it was asked. One at a time, in front of everything. -->
         <PersonCard

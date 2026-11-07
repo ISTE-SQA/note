@@ -106,9 +106,12 @@ of its own — the whole of one, never a part — until it is submitted or throw
 - Not drawn: contextual bars and banners (said, as before), `viewClosed` (closing keeps the draft, so the
   app is not told), date pickers and other inputs outside the list above, command previews
   (`providesPreview`, `/giphy`).
-- An agent-drafted form still needs one press per added field ("Add a choice" twice for four options).
-  Pressing it automatically was left out: it is a push to the app on the person's behalf before they
-  have looked at anything.
+- An agent-drafted form grows itself: when it is opened and an answer waits for the next field of a
+  numbered row (`poll/option-2` while `-1` is drawn), the window presses the form's button for it, once
+  per waiting answer, and the answers fall in as the fields appear. Guarded, because a button is the
+  app's: only a form with exactly **one** button, only for the next number of a row on screen, and it
+  stops at a press that adds no field or is refused. It is the person's opening of the form that does it.
+  (First left out as a push on the person's behalf; the user wanted the drafted poll whole.)
 
 ### Testing
 
@@ -135,3 +138,5 @@ fresh load, submit, and an agent-drafted form.
 - 2026-11-07 — the agent's answers are checked (the user: "an agent can't just specify incorrect
   stuff"): `rocketchat.checkForm` and `rocketchat.draftForm`, and `command`/`answers` leave the draft's
   `agentSchema`.
+- 2026-11-07 — opening an agent-drafted form presses its one button for answers waiting on a numbered
+  row, so a four-option poll opens with four options.

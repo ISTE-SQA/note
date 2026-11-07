@@ -86,12 +86,13 @@ const addHint = computed(() => {
     return ` — press ${press}${waiting.value.length > 1 ? " once for each" : ""}.`;
 });
 /** The form's buttons, which are what adds a field when one does ("Add a choice"). */
-const adders = computed(() =>
+const buttons = computed(() =>
     (view.value?.blocks ?? []).flatMap((block) =>
-        block.type === "actions"
-            ? block.elements.flatMap((element) => (element.type === "button" ? [element.text.text] : []))
-            : []
+        block.type === "actions" ? block.elements.filter((element) => element.type === "button") : []
     )
+);
+const adders = computed(() =>
+    buttons.value.flatMap((element) => (element.type === "button" ? [element.text.text] : []))
 );
 /**
  * Every field's value as it is on screen, the app's own initial values included — what goes with a
@@ -248,6 +249,59 @@ async function call(action: "formAction" | "submitForm", payload: Record<string,
         payload: { draftId: props.draftId, values: shown.value, ...payload }
     })) as Answer;
 }
+
+/**
+ * **Room for what the assistant drafted, made by pressing for it** (ADR 0231). The agent's answers for
+ * a numbered row run past what the form draws — `poll/option-2`, `poll/option-3` behind two fields —
+ * and the form's own button is what adds the next one. So when the form is opened it presses that
+ * button once per waiting answer, as the person would, and the answers fall into the fields as they
+ * appear (`matchAnswers`).
+ *
+ * Guarded, because a button is the app's and could do anything: only the form's **one** button, only
+ * while an answer waits for the **next** number of a row the form already draws, and it stops the
+ * moment a press adds no field, is refused, or there is nothing left waiting. Never offline, never
+ * while something else is in flight, and at most twenty presses.
+ */
+let growing = false;
+
+/** A waiting answer that is the next field of a row on screen: `poll/option-2` while `-1` is drawn. */
+function waitsForNext(): boolean {
+    return filled.value.unmatched.some((entry) => {
+        const numbered = entry.reason === "no-field" ? /^(.*?[^\d])(\d+)$/.exec(entry.field) : null;
+        return !!numbered && fieldsByKey.value.has(`${numbered[1]}${Number(numbered[2]) - 1}`);
+    });
+}
+
+async function growForAnswers(): Promise<void> {
+    if (growing || busy.value || offline.value || !props.open) {
+        return;
+    }
+    growing = true;
+    try {
+        for (let presses = 0; presses < 20; presses += 1) {
+            const button = buttons.value.length === 1 ? buttons.value[0] : undefined;
+            if (!button || button.type !== "button" || !waitsForNext()) {
+                return;
+            }
+            const before = fields.value.length;
+            await press(button, button.value);
+            if (failure.value || fields.value.length <= before) {
+                return;
+            }
+        }
+    } finally {
+        growing = false;
+    }
+}
+
+watch(
+    () => [view.value, props.open] as const,
+    ([shown, open]) => {
+        if (shown && open) {
+            void growForAnswers();
+        }
+    }
+);
 
 /** Something inside the form was pressed: the app answers, usually with the form redrawn. */
 async function press(element: UiElement, value: string | undefined): Promise<void> {

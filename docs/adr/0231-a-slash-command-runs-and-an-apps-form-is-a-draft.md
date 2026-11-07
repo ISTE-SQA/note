@@ -106,12 +106,17 @@ of its own — the whole of one, never a part — until it is submitted or throw
 - Not drawn: contextual bars and banners (said, as before), `viewClosed` (closing keeps the draft, so the
   app is not told), date pickers and other inputs outside the list above, command previews
   (`providesPreview`, `/giphy`).
-- An agent-drafted form grows itself: when it is opened and an answer waits for the next field of a
-  numbered row (`poll/option-2` while `-1` is drawn), the window presses the form's button for it, once
-  per waiting answer, and the answers fall in as the fields appear. Guarded, because a button is the
-  app's: only a form with exactly **one** button, only for the next number of a row on screen, and it
-  stops at a press that adds no field or is refused. It is the person's opening of the form that does it.
-  (First left out as a push on the person's behalf; the user wanted the drafted poll whole.)
+- An agent-drafted form is carried out when it is opened, with the form's own controls and never its
+  submit (a modal's submit is the footer, not a block). A **menu** the agent set is pressed with that
+  value, so an app that redraws on it does (the poll's "1-to-5" takes the options away) — once per menu
+  and value per window, never one the person changed. A **numbered row** the answers run past
+  (`poll/option-2` while `-1` is drawn) is grown with whichever button adds to it: the likeliest first
+  ("add", "more", "new", or a word of the row), and a button whose press added no field is not tried
+  again. It stops at a refusal, when nothing waits, at twenty presses, offline, or while anything else is
+  in flight. Every press is a block action to the app on the RocketChat server, as it would be from
+  RocketChat's client; it is the person's opening of the form that starts them. (First left out as a
+  push on the person's behalf; the user wanted the drafted form whole, and any non-submit button fair
+  game.)
 
 ### Testing
 
@@ -139,4 +144,5 @@ fresh load, submit, and an agent-drafted form.
   stuff"): `rocketchat.checkForm` and `rocketchat.draftForm`, and `command`/`answers` leave the draft's
   `agentSchema`.
 - 2026-11-07 — opening an agent-drafted form presses its one button for answers waiting on a numbered
-  row, so a four-option poll opens with four options.
+  row, so a four-option poll opens with four options; then any button of the form, likeliest first, and
+  the menus the agent set are pressed too.

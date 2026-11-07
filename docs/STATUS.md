@@ -15,6 +15,13 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   own (`command-complete.ts`). Host completion sources now run first in `slash.ts`, since with
   `filter: false` CodeMirror ranks by source order and ignores `boost` — which also puts a server's
   custom `:emoji:` above the standard ones, as `custom-emoji-complete.ts` always meant to.
+- Tried end to end with the real model (`qwen-38-27B` through the university LiteLLM; settings in
+  `~/.config/note/litellm.env`, the repo `.env` stays on mock): asked from a room, the agent calls
+  `rocketchat.commands`, drafts `/poll …` with `answers` keyed `poll/option-N`, `config/mode`,
+  `config/visibility`, and the form opens with all of it. Two fixes came out of it: a press no longer
+  strips "Drafted by the assistant" from fields still holding the answer (`matchAnswers`), and the
+  agent chat loads pending approvals on activation — after a reload the turn said "Waiting for you to
+  answer" with no Yes/No anywhere, because `shell.reconnected` had fired before the plugin listened.
 - Agent: `rocketchat-draft.agentSchema` has `answers`; capability `rocketchat.commands` (🟢 on a room)
   lists commands and the fields of forms opened before (`forms` on the server container). Drafted
   answers are marked in the form; ones without a field yet wait for "Add a choice".

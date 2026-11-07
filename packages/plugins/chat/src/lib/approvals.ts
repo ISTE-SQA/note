@@ -105,8 +105,12 @@ export function listenForApprovals(ctx: PluginContext): () => void {
             settle(String(message.requestId));
         }
     });
-    // `shell.reconnected` fires on the first connect too, so this is also the initial load.
+    // `shell.reconnected` fires on the first connect too — but only to whoever is listening then, and
+    // this plugin is usually activated after the socket is already up (a reload, opening a
+    // conversation). Without a load of its own a turn parked on a question said "Waiting for you to
+    // answer" with no question to answer anywhere in the window.
     const stopReconnect = ctx.events.on("shell.reconnected", () => void refresh());
+    void refresh();
     return () => {
         stopChannel();
         stopReconnect();

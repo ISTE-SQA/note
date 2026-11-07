@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-07 — `/poll` and other slash commands in the chat composer; the agent can draft a poll
+(ADR 0231).** Not tagged, not released; nothing pushed. Shell + service only, no desktop release needed.
+
+- A draft starting with a command the server has (`commands.list`, mirrored onto the server container
+  as `commands`) runs it on Enter (`runCommand`); an app's form (UIKit modal, arriving on
+  `<uid>/uiInteraction`) is stored on the draft as `form` and drawn by `CommandForm.vue`. Closing keeps
+  it ("Create a Poll — not submitted yet · Open" above the box); typed values are `formValues`;
+  `formAction`/`submitForm` go through the service against the stored view. A form opened by a button
+  in a message becomes a draft too.
+- Agent: `rocketchat-draft.agentSchema` has `answers`; capability `rocketchat.commands` (🟢 on a room)
+  lists commands and the fields of forms opened before (`forms` on the server container). Drafted
+  answers are marked in the form; ones without a field yet wait for "Add a choice".
+- **The local test RocketChat now runs the official Poll Plus app**. Room `#poll-probe`.
+  Probed end to end with `.measure/rc-poll-form.mjs`: type → form → Add a choice → keep → fresh load →
+  reopen → submit (poll posted); agent-drafted draft with 4 options; `/topic` and `/kick` paths.
+  A draft "Retro poll (probe)" is left in `#poll-probe` for the user to try.
+- Not done: auto-pressing "Add a choice" for drafted options; a drafted menu value (poll mode) is not
+  pressed, so a mode that changes the form's shape is applied only when the person touches it; date
+  pickers, contextual bars, banners, command previews.
+
 **2026-11-06 (night) — mail is sent by its service too; files drop anywhere in a chat room.** Not tagged,
 not released; nothing pushed. Everything here reaches users with the next tag (service + shell); none of
 it needs a desktop release.

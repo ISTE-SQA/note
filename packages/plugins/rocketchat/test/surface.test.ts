@@ -174,6 +174,29 @@ describe("what the agent drafted", () => {
         });
     });
 
+    it("spreads a list over a numbered row of fields, waiting ones included", () => {
+        for (const name of ["options", "option", "poll/option", "poll/options"]) {
+            const { values, unmatched } = matchAnswers(view, {
+                question: "Lunch?",
+                mode: "single",
+                [name]: ["Pizza", "Sushi", "Thai", "Burgers"]
+            });
+            expect(values["poll/question"]).toBe("Lunch?");
+            expect(values["poll/option-0"]).toBe("Pizza");
+            expect(values["poll/option-1"]).toBe("Sushi");
+            expect(unmatched).toEqual([
+                { field: "poll/option-2", value: "Thai", reason: "no-field" },
+                { field: "poll/option-3", value: "Burgers", reason: "no-field" }
+            ]);
+        }
+        const grown = matchAnswers(readView(recorded.addChoice.view)!, { options: ["Pizza", "Sushi", "Thai"] });
+        expect(grown.values["poll/option-2"]).toBe("Thai");
+        // A list for something that is not a row stays what it was.
+        expect(matchAnswers(view, { toppings: ["a", "b"] }).unmatched).toEqual([
+            { field: "toppings", value: "a, b", reason: "no-field" }
+        ]);
+    });
+
     it("takes a choice by its value, its words, or both as the agent was once told them", () => {
         for (const said of ["single", "Single choice", "single (Single choice)"]) {
             const { values, unmatched } = matchAnswers(view, { "config/mode": said });

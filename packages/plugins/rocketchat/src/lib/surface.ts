@@ -362,6 +362,70 @@ function asStrings(value: unknown): string[] {
     return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? [String(value)] : [];
 }
 
+/** Fields numbered in a row — `poll/option-0`, `poll/option-1` — that a button adds more of. */
+interface Series {
+    blockId: string;
+    /** The actionId before the number, with its separator: `option-`. */
+    stem: string;
+    first: number;
+    /** The words the series answers to: its stem, its block, and what its fields are called. */
+    names: string[];
+}
+
+function seriesOf(fields: FormField[]): Series[] {
+    const found = new Map<string, Series>();
+    for (const field of fields) {
+        const numbered = /^(.*?[^\d])(\d+)$/.exec(field.actionId);
+        if (!numbered || field.kind !== "text") {
+            continue;
+        }
+        const stem = numbered[1]!;
+        const at = Number(numbered[2]);
+        const id = `${field.blockId}/${stem}`;
+        const known = found.get(id);
+        if (known) {
+            known.first = Math.min(known.first, at);
+            continue;
+        }
+        const word = stem.replace(/[-_.]+$/, "");
+        found.set(id, {
+            blockId: field.blockId,
+            stem,
+            first: at,
+            names: [word, `${field.blockId}/${word}`, field.label].filter(Boolean).map(normal)
+        });
+    }
+    return [...found.values()];
+}
+
+/**
+ * A list given for a numbered row of fields goes into them in order — `options: [A, B, C, D]` is
+ * `poll/option-0: A` … `poll/option-3: D` — including the ones the form does not draw yet, which wait
+ * for the button that adds them like any other answer. Found by the name of the row, singular or
+ * plural (`option`, `options`, `poll/options`), or what its fields are called ("Insert an option").
+ * Anything else is passed through untouched.
+ */
+function spreadOverSeries(fields: FormField[], pairs: [string, unknown][]): [string, unknown][] {
+    const series = seriesOf(fields);
+    if (series.length === 0) {
+        return pairs;
+    }
+    return pairs.flatMap(([name, value]): [string, unknown][] => {
+        const items = asStrings(value);
+        if (!Array.isArray(value) || items.length === 0 || fields.some((field) => field.key === name)) {
+            return [[name, value]];
+        }
+        const wanted = normal(name);
+        const singular = wanted.replace(/s$/, "");
+        const row = series.find((candidate) =>
+            candidate.names.some((known) => known === wanted || known === singular || known.endsWith(` ${singular}`))
+        );
+        return row
+            ? items.map((item, index): [string, unknown] => [`${row.blockId}/${row.stem}${row.first + index}`, item])
+            : [[name, value]];
+    });
+}
+
 /** An option by its value or its words — the agent may say "single" or "Single choice". */
 function optionFor(field: FormField, said: string): string | undefined {
     const find = (text: string): string | undefined => {
@@ -401,7 +465,7 @@ export function matchAnswers(
               return name ? [[name, raw?.value] as [string, unknown]] : [];
           })
         : Object.entries(record(answers) ?? {});
-    for (const [name, value] of pairs) {
+    for (const [name, value] of spreadOverSeries(fields, pairs)) {
         const said = asStrings(value);
         const wanted = normal(name);
         const byId = fields.filter((field) => field.actionId === name);

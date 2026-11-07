@@ -77,6 +77,14 @@ const waiting = computed(() =>
 );
 /** Drafted choices a field does not offer. */
 const refusedChoices = computed(() => filled.value.unmatched.filter((entry) => entry.reason === "no-option"));
+/** "— press “Add a choice” once for each." after what is still to add, or just the full stop. */
+const addHint = computed(() => {
+    if (adders.value.length === 0) {
+        return ".";
+    }
+    const press = adders.value.map((label) => `“${label}”`).join(" or ");
+    return ` — press ${press}${waiting.value.length > 1 ? " once for each" : ""}.`;
+});
 /** The form's buttons, which are what adds a field when one does ("Add a choice"). */
 const adders = computed(() =>
     (view.value?.blocks ?? []).flatMap((block) =>
@@ -363,10 +371,7 @@ function onOpen(open: boolean): void {
                         >
                             <p v-if="waiting.length > 0">
                                 Still to add: <span class="text-foreground">{{ waiting.join(", ") }}</span
-                                ><template v-if="adders.length > 0">
-                                    — press {{ adders.map((label) => `“${label}”`).join(" or ") }}
-                                    {{ waiting.length > 1 ? "once for each" : "" }}</template
-                                >.
+                                >{{ addHint }}
                             </p>
                             <p v-for="(entry, index) in refusedChoices" :key="index">
                                 “{{ entry.value }}” is not a choice{{ entry.label ? ` for ${entry.label}` : "" }}.

@@ -491,7 +491,9 @@ export function formHandlers(deps: FormDeps) {
                 howTo:
                     "To draft a form (a command with opensForm), create a rocketchat-draft with `command` " +
                     "set to its line (e.g. '/poll Lunch on Friday?'), `answers` for its form as " +
-                    "{ field: value } — a field named as listed (blockId/actionId) or by its label — and no " +
+                    "{ field: value } — a field named as listed (blockId/actionId) or by its label; a numbered " +
+                    "row (poll/option-0, poll/option-1, …) may take one list under its name, e.g. " +
+                    '{ "poll/option": ["A", "B", "C"] }, more items than it shows included — and no ' +
                     "content: the draft is the form, one per draft, and the person sees it as a card to " +
                     "open, check and submit. Nothing runs until they open it. A form that grows with a " +
                     "button (the poll app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills " +

@@ -158,6 +158,17 @@ describe("what the agent drafted", () => {
         expect(values["config/mode"]).toBeUndefined();
     });
 
+    it("still marks a field as drafted when what is stored is the assistant's answer", () => {
+        // A press stores every value on screen, the drafted ones included; they are still unreviewed.
+        const { values, drafted } = matchAnswers(
+            view,
+            { "poll/option-0": "Pizza", "poll/option-1": "Sushi", "config/mode": "Single choice" },
+            { "poll/option-0": "Pizza", "poll/option-1": "Thai", "config/mode": "single" }
+        );
+        expect(values["poll/option-1"]).toBe("Thai");
+        expect(drafted.sort()).toEqual(["config/mode", "poll/option-0"]);
+    });
+
     it("describes the form the way answers name its fields", () => {
         const described = describeForm(view);
         expect(described.title).toBe("Create a Poll");

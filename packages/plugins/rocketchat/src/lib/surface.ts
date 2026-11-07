@@ -404,28 +404,44 @@ export function matchAnswers(
             }
             continue;
         }
-        if (field.key in typed) {
-            continue;
-        }
+        let answer: string | string[];
         if (field.kind === "text" || field.kind === "multiline") {
-            values[field.key] = said.join(field.kind === "multiline" ? "\n" : ", ");
-            drafted.push(field.key);
-            continue;
-        }
-        const chosen = said.map((entry) => optionFor(field, entry));
-        const known = chosen.filter((entry): entry is string => entry !== undefined);
-        said.forEach((entry, index) => {
-            if (chosen[index] === undefined) {
-                unmatched.push({ field: name, value: entry });
+            answer = said.join(field.kind === "multiline" ? "\n" : ", ");
+        } else {
+            const chosen = said.map((entry) => optionFor(field, entry));
+            const known = chosen.filter((entry): entry is string => entry !== undefined);
+            // A choice the field does not offer is worth saying — unless somebody already chose.
+            if (!(field.key in typed)) {
+                said.forEach((entry, index) => {
+                    if (chosen[index] === undefined) {
+                        unmatched.push({ field: name, value: entry });
+                    }
+                });
             }
-        });
-        if (known.length === 0) {
+            if (known.length === 0) {
+                continue;
+            }
+            answer = field.kind === "choices" ? known : known[0]!;
+        }
+        // What a person typed wins. A field that still holds the assistant's answer is still the
+        // assistant's, though: a press saves every value on screen as typed — the app needs them back
+        // (see `CommandForm.vue`, `shown`) — and that is not somebody having reviewed them.
+        if (field.key in typed) {
+            if (sameValue(typed[field.key], answer)) {
+                drafted.push(field.key);
+            }
             continue;
         }
-        values[field.key] = field.kind === "choices" ? known : known[0]!;
+        values[field.key] = answer;
         drafted.push(field.key);
     }
     return { values, unmatched, drafted };
+}
+
+function sameValue(a: unknown, b: string | string[]): boolean {
+    const left = Array.isArray(a) ? a.map(String) : [String(a ?? "")];
+    const right = Array.isArray(b) ? b : [b];
+    return left.length === right.length && left.every((entry, index) => entry === right[index]);
 }
 
 /** A form's fields as the agent is told about them: enough to name each and to fill it. */

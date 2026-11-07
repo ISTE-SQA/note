@@ -8,7 +8,8 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 - A draft starting with a command the server has (`commands.list`, mirrored onto the server container
   as `commands`) runs it on Enter (`runCommand`); an app's form (UIKit modal, arriving on
   `<uid>/uiInteraction`) is stored on the draft as `form` and drawn by `CommandForm.vue`. Closing keeps
-  it ("Create a Poll — not submitted yet · Open" above the box); typed values are `formValues`;
+  it; a form is the whole of a draft, drawn in the box as a card with Open and delete — a command
+  with lines after it puts its form in a new draft and leaves the lines; typed values are `formValues`;
   `formAction`/`submitForm` go through the service against the stored view. A form opened by a button
   in a message becomes a draft too.
 - `/` at the start of a message lists the server's commands in the completion menu, above the editor's

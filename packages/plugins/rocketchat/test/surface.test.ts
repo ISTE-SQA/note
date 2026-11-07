@@ -215,10 +215,13 @@ describe("slash commands", () => {
         expect(commandIn("  /POLL", commands)?.args).toBe("");
         expect(commandIn("/etc/hosts is a file", commands)).toBeUndefined();
         expect(commandIn("/unknown thing", commands)).toBeUndefined();
-        // RocketChat runs the first line and drops the rest; so does this, and it says so.
-        expect(commandIn("/poll First?\n/poll Second?", commands)).toMatchObject({ args: "First?", dropped: true });
-        expect(commandIn("/poll\nLunch?", commands)).toMatchObject({ args: "", dropped: true });
-        expect(commandIn("/poll Lunch?\n\n", commands)?.dropped).toBe(false);
+        // Only the first line is the command; the rest is a message of its own.
+        expect(commandIn("/poll First?\n/poll Second?", commands)).toMatchObject({
+            args: "First?",
+            rest: "/poll Second?"
+        });
+        expect(commandIn("/poll\nLunch?", commands)).toMatchObject({ args: "", rest: "Lunch?" });
+        expect(commandIn("/poll Lunch?\n\n", commands)?.rest).toBe("");
         expect(commandIn("say /poll", commands)).toBeUndefined();
     });
 

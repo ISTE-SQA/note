@@ -23,11 +23,14 @@ import type { SurfaceEvent } from "./surfaces.js";
  * Three gestures, each a person's press and none of them the agent's — they are RPC actions the
  * manifest does not declare, so the platform asks for `edit` on the room and no tool reaches them:
  *
- * - **`runCommand`** runs the command a draft's text starts with. An app's command usually answers by
- *   opening a form; the form is written onto the draft (`form`), and the draft stays — half-filled,
- *   reopened later, or filled in by the agent's `answers` — until it is submitted or thrown away. A
- *   command that opens nothing has done what it does, and its draft goes, unless the server answered
- *   with something to read ("User not found"), in which case the draft stays to be corrected.
+ * - **`runCommand`** runs the command on the first line of a draft. An app's command usually answers
+ *   by opening a form, and **a form is the whole of a draft, never a part of one**: when the command
+ *   was all the draft said, the form takes its place (`form`, and the browser empties the text); when
+ *   more was written after it, the form goes into a draft of its own and the rest stays where it was,
+ *   a message. Either way the form's draft stays — half-filled, reopened later, or filled in by the
+ *   agent's `answers` — until it is submitted or thrown away. A command that opens nothing has done
+ *   what it does, and its draft goes — unless the server answered with something to read ("User not
+ *   found"), when it stays to be corrected, or more was written after it, which stays as a message.
  * - **`formAction`** presses something inside the form ("Add a choice"), checked against the stored
  *   view as a press in a message is checked against its stored blocks.
  * - **`submitForm`** submits it. The values come from the window that showed them, and only fields the
@@ -92,8 +95,10 @@ export interface FormDeps {
 
 /** What every answer to the browser is made of. */
 export type FormAnswer =
-    | { form: true; said?: string[] }
-    | { ran: true; kept?: boolean; said?: string[]; surface?: string }
+    /** `draftId`: the draft that holds the form — the one that ran it, or a new one beside it (`rest`). */
+    | { form: true; draftId?: string; rest?: true; said?: string[] }
+    /** `rest`: the draft stays, holding what was written after the command. */
+    | { ran: true; kept?: boolean; rest?: true; said?: string[]; surface?: string }
     | { done: true; said?: string[] }
     | { closed: true }
     | { refused: string; fields?: Record<string, string> };
@@ -179,6 +184,21 @@ export function formHandlers(deps: FormDeps) {
             delete forms[name];
         }
         await deps.client.updateContainer(server.id, { config: { ...config, forms } });
+    }
+
+    /** A draft holding nothing but a form: one an app opened beside a message, or from a press. */
+    async function formDraft(
+        room: Container,
+        threadId: string,
+        form: StoredForm,
+        extra: Record<string, unknown> = {}
+    ): Promise<Container> {
+        return deps.client.createContainer({
+            type: "rocketchat-draft",
+            parentId: room.id,
+            title: form.view.title?.text.slice(0, 120) || "Form",
+            config: { threadId, draft: true, form, ...extra }
+        });
     }
 
     /** A view the app sent, if it is a modal this can hold. */
@@ -285,19 +305,34 @@ export function formHandlers(deps: FormDeps) {
                         ...(call.args ? { args: call.args } : {}),
                         openedAt: new Date().toISOString()
                     };
-                    await storeForm(draft.id, form);
                     await remember(server, call.command.command, view).catch((error: unknown) =>
                         deps.logger.warn("could not remember a command's form", error)
                     );
-                    return { form: true, ...(said.length > 0 ? { said } : {}) };
+                    const told = said.length > 0 ? { said } : {};
+                    if (!call.rest) {
+                        await storeForm(draft.id, form);
+                        return { form: true, draftId: draft.id, ...told };
+                    }
+                    // More was written after the command: that is a message, and the form is a draft
+                    // of its own. The agent's answers were for the form, so they go with it.
+                    const { answers, ...left } = configOf(draft);
+                    const held = await formDraft(room, threadId, form, answers ? { answers } : {});
+                    if (answers) {
+                        await deps.client.updateContainer(draft.id, { config: left });
+                    }
+                    return { form: true, draftId: held.id, rest: true, ...told };
                 }
                 if (said.length > 0) {
                     // The server answered with words and opened nothing: usually "that did not work".
                     // The draft stays, so the command can be corrected rather than typed again.
                     return { ran: true, kept: true, said };
                 }
+                const surface = event ? { surface: event.type.split(".")[0] } : {};
+                if (call.rest) {
+                    return { ran: true, rest: true, ...surface };
+                }
                 await deps.client.deleteContainer(draft.id).catch(() => undefined);
-                return { ran: true, ...(event ? { surface: event.type.split(".")[0] } : {}) };
+                return { ran: true, ...surface };
             });
             if ("ran" in answer || "form" in answer) {
                 await deps
@@ -427,16 +462,7 @@ export function formHandlers(deps: FormDeps) {
             if (!view) {
                 return undefined;
             }
-            const draft = await deps.client.createContainer({
-                type: "rocketchat-draft",
-                parentId: room.id,
-                title: view.title?.text.slice(0, 120) || "Form",
-                config: {
-                    threadId,
-                    draft: true,
-                    form: { view, openedAt: new Date().toISOString() } satisfies StoredForm
-                }
-            });
+            const draft = await formDraft(room, threadId, { view, openedAt: new Date().toISOString() });
             return { draftId: draft.id };
         },
 
@@ -462,8 +488,9 @@ export function formHandlers(deps: FormDeps) {
                     "named as listed (blockId/actionId) or by its label. Nothing runs until a person " +
                     "presses Enter and then submits the form. A form that grows with a button (the poll " +
                     "app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills answers for the " +
-                    "new fields in as they appear. A command with no form is just its text. Only the first " +
-                    "line runs, as in RocketChat — one command per draft, on one line."
+                    "new fields in as they appear. A command with no form is just its text. One command per " +
+                    "draft, on the first line, and nothing else in it: the form it opens becomes the " +
+                    "whole draft."
             };
         }
     };

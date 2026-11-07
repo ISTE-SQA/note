@@ -68,9 +68,7 @@ const view = computed(() => form.value?.view);
 const stored = computed(() => readFormValues(config.value));
 const typed = computed<FormValues>(() => ({ ...stored.value, ...edits.value }));
 const filled = computed(() =>
-    view.value
-        ? matchAnswers(view.value, config.value.answers, typed.value)
-        : { values: {}, unmatched: [] }
+    view.value ? matchAnswers(view.value, config.value.answers, typed.value) : { values: {}, unmatched: [] }
 );
 const values = computed(() => filled.value.values);
 /**

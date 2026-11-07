@@ -114,12 +114,41 @@ describe("running a command", () => {
     it("holds the form the app opened on the draft, and remembers its fields for the agent", async () => {
         const { store, calls, handlers, envelope } = world({ opens: true });
         const answer = await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
-        expect(answer).toEqual({ form: true });
+        expect(answer).toEqual({ form: true, draftId: "draft" });
         expect(calls[0]).toMatchObject({ kind: "run", request: { command: "poll", params: "Lunch?", roomId: "R1" } });
         const form = readForm(store.get("draft")!.config as Record<string, unknown>);
         expect(form).toMatchObject({ command: "poll", args: "Lunch?", view: { title: { text: "Create a Poll" } } });
         const forms = (store.get("server")!.config as { forms: Record<string, { fields: { field: string }[] }> }).forms;
         expect(forms.poll?.fields[0]?.field).toBe("poll/question");
+    });
+
+    it("puts the form in a draft of its own when more was written after the command", async () => {
+        const { store, calls, handlers, envelope } = world({ opens: true });
+        const before = store.get("draft")!;
+        store.set("draft", { ...before, config: { ...(before.config as object), answers: { "poll/option-0": "A" } } });
+        const answer = await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?\nSee you there" }));
+        expect(answer).toMatchObject({ form: true, rest: true });
+        const held = store.get((answer as { draftId: string }).draftId)!;
+        expect(held.id).not.toBe("draft");
+        expect(held).toMatchObject({ type: "rocketchat-draft", parentId: "room", title: "Create a Poll" });
+        // The form, and the answers that were drafted for it, are the new draft's alone.
+        const config = held.config as Record<string, unknown>;
+        expect(readForm(config)?.args).toBe("Lunch?");
+        expect(config.answers).toEqual({ "poll/option-0": "A" });
+        const left = store.get("draft")!.config as Record<string, unknown>;
+        expect(readForm(left)).toBeUndefined();
+        expect(left.answers).toBeUndefined();
+        // Only the first line went to RocketChat.
+        expect(calls[0]).toMatchObject({ request: { params: "Lunch?" } });
+    });
+
+    it("keeps the draft for what was written after a command that opened nothing", async () => {
+        const { deleted, handlers, envelope } = world({});
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/topic Friday\nand hi" }))).toEqual({
+            ran: true,
+            rest: true
+        });
+        expect(deleted).toEqual([]);
     });
 
     it("lets a command that opened nothing be done, and its draft go", async () => {

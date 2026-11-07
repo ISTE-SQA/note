@@ -7,7 +7,7 @@ import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import { commandIn, type ChatCommand } from "../lib/commands";
 import { chatCommandCompletions } from "../lib/command-complete";
 import { askForm, useFormHost } from "../lib/forms";
-import { readForm } from "../lib/surface";
+import { formFields, matchAnswers, readForm, readFormValues, valueOf } from "../lib/surface";
 import {
     CONTENT,
     NoteEditor,
@@ -172,8 +172,28 @@ const call = computed(() => {
     void revision.value;
     return correcting.value ? undefined : commandIn(text(), props.commands ?? []);
 });
-/** The app form this draft holds, unsubmitted. */
+/**
+ * The app form this draft holds, unsubmitted — and then **the form is the draft** (ADR 0231). The box
+ * draws it as one card instead of an editor, so there is nowhere to write beside it, and a draft holds
+ * at most one form because `form` is one value. What a command line opens either replaces the draft it
+ * was the whole of, or goes into a draft of its own beside the message it was written above.
+ */
 const heldForm = computed(() => readForm(draftSettings.value));
+/** What the card says about the form after its title: the first thing written into it. */
+const formSummary = computed(() => {
+    const form = heldForm.value;
+    if (!form) {
+        return "";
+    }
+    const { values } = matchAnswers(form.view, draftSettings.value.answers, readFormValues(draftSettings.value));
+    for (const field of formFields(form.view)) {
+        const value = valueOf(field, values);
+        if ((field.kind === "text" || field.kind === "multiline") && typeof value === "string" && value.trim()) {
+            return value.trim().split("\n")[0]!;
+        }
+    }
+    return form.args ?? "";
+});
 let unwatch: (() => void) | undefined;
 /** The current room's look for a draft, so `focus` knows whether it is aiming at an editor or at the stand-in. */
 let settled: Promise<void> = Promise.resolve();
@@ -540,7 +560,7 @@ defineExpose({ accept, acceptFiles, startCorrection, focus, take });
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
     void revision.value;
-    return text().trim().length > 0 && !sending.value;
+    return (!!heldForm.value || text().trim().length > 0) && !sending.value;
 });
 
 /** Whether anything has been written. Same reading of the CRDT, without the send's own guard. */
@@ -559,6 +579,17 @@ const hasText = computed(() => {
  * corner it costs nothing until it is in the way — which is the whole of the arrangement below.
  */
 const strip = useTemplateRef<HTMLElement>("strip");
+
+/** How wide the strip is: the form card keeps its buttons clear of it, as text does with `reserve`. */
+const stripWidth = ref(0);
+watch(
+    [() => strip.value, () => drafts.value.length, heldForm, hasText],
+    async () => {
+        await nextTick();
+        stripWidth.value = strip.value?.offsetWidth ?? 0;
+    },
+    { immediate: true }
+);
 
 /** The air kept between the last thing written and the controls, in pixels. */
 const CONTROL_GAP = 6;
@@ -901,6 +932,12 @@ async function another(): Promise<void> {
  * goes to the document instead of to this box.
  */
 function focusWhenReady(attempts = 40): void {
+    // A form is a card, not an editor: its Open button is where the keyboard goes.
+    const card = host.value?.querySelector<HTMLElement>("[data-testid=composer-open-form]");
+    if (heldForm.value && card) {
+        card.focus();
+        return;
+    }
     const target = host.value?.querySelector<HTMLElement>('[contenteditable="true"]');
     // **At the end**, not wherever the editor's state happens to hold the caret. A box that has just
     // been opened, filled or quoted into holds position 0 until somebody clicks, and when the draft
@@ -1105,6 +1142,11 @@ onBeforeUnmount(() => {
  * outbound helper, which also renders the embeds and stores the pictures against this room.
  */
 async function send(typed?: string): Promise<void> {
+    // A draft holding a form is the form: sending it is opening it, to be looked at and submitted.
+    if (heldForm.value && !correcting.value) {
+        openForm();
+        return;
+    }
     const body = text(typed);
     if (!body.trim() || sending.value) {
         return;
@@ -1117,12 +1159,8 @@ async function send(typed?: string): Promise<void> {
     if (!current) {
         return;
     }
-    // A form this draft already holds is opened again, not opened twice; a command is run (ADR 0231).
+    // A command is run (ADR 0231).
     const command = commandIn(body, props.commands ?? []);
-    if (heldForm.value && (!command || command.command.command === heldForm.value.command)) {
-        askForm(props.roomId, current.id, formHost);
-        return;
-    }
     if (command) {
         await runCommand(current, body);
         return;
@@ -1159,10 +1197,12 @@ async function send(typed?: string): Promise<void> {
 }
 
 /**
- * Runs the command the draft starts with (ADR 0231). The service runs it as this account and answers
- * with what happened: a **form**, which it has put on this draft and which opens over the room; a
- * command that **ran** and is done, whose draft the service has removed; or one that ran and only
- * answered with words ("User not found"), whose draft stays here to be corrected.
+ * Runs the command on the draft's first line (ADR 0231). The service runs it as this account and
+ * answers with what happened: a **form**, which opens over the room and is the whole of a draft — this
+ * one, emptied, when the command was all it said, or a new one beside it, with the lines after the
+ * command left here as a message (`rest`); a command that **ran** and is done, whose draft the service
+ * has removed unless there were lines after it; or one that ran and only answered with words ("User
+ * not found"), whose draft stays here to be corrected.
  */
 async function runCommand(current: Container, body: string): Promise<void> {
     sending.value = true;
@@ -1175,6 +1215,8 @@ async function runCommand(current: Container, body: string): Promise<void> {
             payload: { draftId: current.id, text: body, threadId: props.threadId ?? "" }
         })) as {
             form?: boolean;
+            draftId?: string;
+            rest?: boolean;
             ran?: boolean;
             kept?: boolean;
             said?: string[];
@@ -1189,8 +1231,19 @@ async function runCommand(current: Container, body: string): Promise<void> {
             props.ctx.ui.toast(answer.said.join("\n"), { kind: answer.kept ? "error" : "info" });
         }
         if (answer?.form) {
-            draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
-            askForm(props.roomId, current.id, formHost);
+            const holder = answer.draftId ?? current.id;
+            // The command line is used up: what was written after it stays, and a draft that was only
+            // the command is now only the form.
+            setText(answer.rest ? (commandIn(body, props.commands ?? [])?.rest ?? "") : "");
+            if (holder === current.id) {
+                draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
+            } else {
+                const made = await props.ctx.containers.get(holder).catch(() => undefined);
+                if (made && !drafts.value.some((candidate) => candidate.id === made.id)) {
+                    drafts.value = [...drafts.value, made];
+                }
+            }
+            askForm(props.roomId, holder, formHost);
             return;
         }
         if (answer?.surface) {
@@ -1198,6 +1251,11 @@ async function runCommand(current: Container, body: string): Promise<void> {
                 description: "Continue in RocketChat to finish what you started.",
                 kind: "info"
             });
+        }
+        if (answer?.ran && answer.rest) {
+            setText(commandIn(body, props.commands ?? [])?.rest ?? "");
+            focusWhenReady();
+            return;
         }
         if (answer?.ran && !answer.kept) {
             // Done, like a sent message: the draft is gone and the box is ready for the next thing.
@@ -1213,11 +1271,31 @@ async function runCommand(current: Container, body: string): Promise<void> {
     }
 }
 
-/** Opens the form this draft holds — the row above the box. */
+/** Opens the form this draft holds — the card in the box, Enter, or Send. */
 function openForm(): void {
     if (draft.value && heldForm.value) {
         askForm(props.roomId, draft.value.id, formHost);
     }
+}
+
+/** Throws the form away, and its draft with it: the card's delete button. */
+async function deleteForm(): Promise<void> {
+    const current = draft.value;
+    if (!current || !heldForm.value || sending.value) {
+        return;
+    }
+    failure.value = "";
+    try {
+        await props.ctx.containers.remove(current.id);
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : "Could not throw that form away.";
+        return;
+    }
+    detach();
+    drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
+    // The next draft in the room, if there is one; otherwise the empty box.
+    await load();
+    focusWhenReady();
 }
 
 function phoneShell(): boolean {
@@ -1380,35 +1458,16 @@ const outbound = computed(() => ({
                 </svg>
                 <span class="select-none">Correcting<span class="note-key-hint"> · Esc to cancel</span></span>
             </p>
-            <!-- A form this draft holds, not yet submitted (ADR 0231): what it is, and the way back in.
-                 And a command in the box: that Enter runs it rather than posting it, and what it is. -->
+            <!-- A command in the box (ADR 0231): that Enter runs it rather than posting it, and what it is. -->
             <p
-                v-else-if="heldForm"
-                class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
-                data-slot="composer-form"
-            >
-                <span class="truncate select-none"
-                    >{{ heldForm.view.title?.text || "A form" }} — not submitted yet</span
-                >
-                <button
-                    type="button"
-                    class="cursor-pointer rounded px-1 text-primary hover:underline"
-                    data-testid="composer-open-form"
-                    @click="openForm"
-                >
-                    Open
-                </button>
-            </p>
-            <p
-                v-else-if="call"
+                v-else-if="call && !heldForm"
                 class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
                 data-slot="composer-command"
             >
                 <span class="truncate select-none"
                     ><span class="font-medium text-foreground">/{{ call.command.command }}</span
                     ><template v-if="call.command.description"> — {{ call.command.description }}</template
-                    ><template v-if="call.dropped">
-                        · only the first line is used, as in RocketChat</template
+                    ><template v-if="call.rest"> · the lines after it stay a message</template
                     ><span class="note-key-hint">
                         · Enter {{ call.command.appId ? "opens its form" : "runs it" }}</span
                     ></span
@@ -1422,8 +1481,71 @@ const outbound = computed(() => ({
                 >
                     <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
+                    <!-- A draft holding a form **is** the form (ADR 0231): one card, never text beside it.
+                         Open is what Enter and Send do too; delete throws the draft away. Padded on the
+                         right for the strip of draft arrows that floats in this corner. -->
+                    <div
+                        v-if="heldForm"
+                        class="flex items-center gap-2 py-[0.3rem] pl-[0.65rem] [min-block-size:calc(var(--chat-line)-2px)]"
+                        :style="{ paddingRight: `${stripWidth + 8}px` }"
+                        data-slot="composer-form"
+                    >
+                        <svg
+                            class="flex-none text-muted-foreground"
+                            viewBox="0 0 24 24"
+                            width="16"
+                            height="16"
+                            aria-hidden="true"
+                        >
+                            <path
+                                d="M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                        <button
+                            type="button"
+                            class="min-w-0 flex-1 cursor-pointer truncate rounded text-start text-[0.9rem] select-none"
+                            data-testid="composer-open-form"
+                            :title="`Open ${heldForm.view.title?.text || 'the form'}`"
+                            @click="openForm"
+                        >
+                            <span class="font-medium">{{ heldForm.view.title?.text || "A form" }}</span
+                            ><span v-if="formSummary" class="text-muted-foreground"> · {{ formSummary }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="flex-none cursor-pointer rounded-md px-2 py-[0.15rem] text-[0.8125rem] text-primary hover:bg-accent"
+                            :disabled="sending"
+                            @click="openForm"
+                        >
+                            Open
+                        </button>
+                        <button
+                            type="button"
+                            class="flex flex-none cursor-pointer items-center justify-center rounded-md p-[0.3rem] text-muted-foreground hover:bg-accent hover:text-destructive disabled:cursor-default disabled:opacity-40"
+                            :disabled="sending || ctx.permission.value === 'view'"
+                            aria-label="Delete this form"
+                            data-tip="Delete this form"
+                            data-testid="composer-delete-form"
+                            @click="deleteForm"
+                        >
+                            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                                <path
+                                    d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                        </button>
+                    </div>
                     <NoteEditor
-                        v-if="handle"
+                        v-else-if="handle"
                         ref="editor"
                         :key="editorKey"
                         :doc="handle.doc"
@@ -1547,7 +1669,7 @@ const outbound = computed(() => ({
                             </button>
                         </template>
                         <button
-                            v-if="hasText && ctx.permission.value !== 'view'"
+                            v-if="(hasText || heldForm) && ctx.permission.value !== 'view'"
                             class="pointer-events-auto ml-[0.2rem] flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
                             type="button"
                             :disabled="starting || sending"

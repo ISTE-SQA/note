@@ -52,11 +52,13 @@ export interface CommandCall {
     /** The rest of the first line, as RocketChat passes it: one string, trimmed. */
     args: string;
     /**
-     * Whether there is more after the first line. RocketChat's client runs the first line and throws
-     * the rest away without a word (measured on 8.9.0: `/poll A?` ⏎ `/poll B?` runs one poll, "A?", and
-     * clears the box), so the same text runs the same way here — and the composer says so first.
+     * What follows the first line — a message of its own, not the command's. RocketChat's client runs
+     * the first line and throws the rest away without a word (measured on 8.9.0: `/poll A?` ⏎ `/poll B?`
+     * runs one poll, "A?", and clears the box). Here the rest stays as a message, and a form the
+     * command opens becomes a draft of its own beside it (ADR 0231): a form is the whole of a draft,
+     * never a part of one.
      */
-    dropped: boolean;
+    rest: string;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface CommandCall {
  *
  * Only at the very start, and only a word the server has: RocketChat's client reads `^/(\S+)` the same
  * way. The comparison ignores case because RocketChat's does. Only the first line is the command's —
- * see {@link CommandCall.dropped}.
+ * see {@link CommandCall.rest}.
  */
 export function commandIn(text: string, commands: readonly ChatCommand[]): CommandCall | undefined {
     const trimmed = text.trim();
@@ -77,7 +79,17 @@ export function commandIn(text: string, commands: readonly ChatCommand[]): Comma
     const name = match[1]!.toLowerCase();
     const command = commands.find((candidate) => candidate.command.toLowerCase() === name);
     return command
-        ? { command, args: (match[2] ?? "").trim(), dropped: newline >= 0 && trimmed.slice(newline).trim() !== "" }
+        ? {
+              command,
+              args: (match[2] ?? "").trim(),
+              rest:
+                  newline < 0
+                      ? ""
+                      : trimmed
+                            .slice(newline + 1)
+                            .replace(/^\s*\n/, "")
+                            .trimEnd()
+          }
         : undefined;
 }
 

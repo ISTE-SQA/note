@@ -22,17 +22,17 @@ all — there was nothing to draft.
 
 ## Decision
 
-**A draft that starts with a command the server has is a command, and the form its app opens is held by
-that draft until it is submitted or thrown away.**
+**A draft that starts with a command the server has is a command, and the form its app opens is a draft
+of its own — the whole of one, never a part — until it is submitted or thrown away.**
 
 - **The commands are mirrored.** `commands.list` (minus `clientOnly` ones such as `/shrug`) is written
   onto the server container as `commands` with the settings pass. An app's description and parameter
   hint are resolved from `api/apps/languages`; a built-in's translation key is turned into words where
   it is words (`Ban_user_from_room`) and dropped where it is not (`Slash_Topic_Description`).
   `src/lib/commands.ts` reads the list and finds a command at the start of a text (`commandIn`); a word
-  the server does not have stays text, as in RocketChat. **Only the first line is the command**, also
-  as in RocketChat — measured on 8.9.0, `/poll A?` ⏎ `/poll B?` runs one poll, "A?", and its client
-  clears the rest without a word. Here the hint line says "only the first line is used" first.
+  the server does not have stays text, as in RocketChat. **Only the first line is the command**, as in
+  RocketChat — measured on 8.9.0, `/poll A?` ⏎ `/poll B?` runs one poll, "A?", and its client clears the
+  rest without a word. Here the rest is kept as a message (`rest`), and the hint line says so.
 - **`/` offers them.** At the very start of a message, `/` opens the composer's completion menu with the
   server's commands — name, what it takes, description — above the editor's own (`/table`, `/embed`),
   narrowing as the name is typed (`src/lib/command-complete.ts`). Picking one writes `/poll ` and the
@@ -43,15 +43,21 @@ that draft until it is submitted or thrown away.**
   session and subscribed to `uiInteraction` and the account's ephemeral `message` stream **before** the
   REST call, because a stream event is not replayed — then runs the command and waits for its trigger.
   - A **modal** is read (`src/lib/surface.ts`, `readView`, same closed-vocabulary rules as ADR 0230) and
-    written onto the draft as `form`; the draft stays.
+    becomes a draft's `form`. **A form is the whole of a draft:** when the command was all the draft
+    said, the form takes its place (the composer empties its text); when more was written after it, the
+    form goes into a new draft beside it — with the agent's `answers`, which were the form's — and the
+    lines after the command stay where they were, a message.
   - **Nothing opened and nothing said**: the command did what it does; the draft is removed, as a sent
-    message's is.
+    message's is — or keeps the lines written after the command.
   - **Nothing opened, but the server said something** ("The username `x` doesn't exist"): the words are
     shown and the draft stays to be corrected.
 - **The form is drawn over the room** (`CommandForm.vue`) and **closing it keeps it.** What is typed is
   written to the draft as `formValues`, once a pause. "Keep as draft", Escape or a click outside close
-  the window; the composer then says "Create a Poll — not submitted yet · Open", which survives a reload,
-  another window and another day. **Discard** is the only way to throw it away. Inputs: plain text
+  the window. **In the box, a draft holding a form is drawn as that form**: one card — "Create a Poll ·
+  Lunch?", Open, delete — instead of an editor, so there is nowhere to write beside it; Enter and Send
+  open it. A draft holds at most one form because `form` is one value, and a draft that has both (from
+  before this rule) is drawn as its form. It survives a reload, another window and another day. Discard
+  in the window and delete on the card are the only ways to throw it away. Inputs: plain text
   (one line or several), single choice, radio, multi-choice and checkboxes; anything else is a marker
   saying "only in RocketChat".
 - **Presses and the submit go through the service** (`formAction`, `submitForm`), checked against the
@@ -109,3 +115,7 @@ fresh load, submit, and an agent-drafted form.
 - 2026-11-07 — no "Drafted by the assistant" marks on fields and no "N answers drafted" in the
   composer: the user found them noise. The answers are filled in; what has no field yet is still listed.
 - 2026-11-07 — only the first line runs, measured against RocketChat's own client.
+- 2026-11-07 — a form is the whole of a draft (the user: "a poll is the only part of the message"). A
+  command that was the whole draft turns it into the form; one with more after it makes a new draft for
+  the form and leaves the rest a message. The box draws a form draft as a card with Open and delete,
+  replacing the row above the box.

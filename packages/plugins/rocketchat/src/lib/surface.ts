@@ -337,6 +337,12 @@ export function findViewAction(view: UiView, press: UiPress): ReturnType<typeof 
 export interface Unmatched {
     field: string;
     value: string;
+    /**
+     * Why it is not in the form: the form has no such field (yet — a button may add it), or the field
+     * has no such choice. `label` is the field's own name in the second case, for saying so in words.
+     */
+    reason: "no-field" | "no-option";
+    label?: string;
 }
 
 function normal(text: string): string {
@@ -358,8 +364,14 @@ function asStrings(value: unknown): string[] {
 
 /** An option by its value or its words — the agent may say "single" or "Single choice". */
 function optionFor(field: FormField, said: string): string | undefined {
-    const wanted = normal(said);
-    return field.options?.find((option) => option.value === said || normal(option.text.text) === wanted)?.value;
+    const find = (text: string): string | undefined => {
+        const wanted = normal(text);
+        return field.options?.find((option) => option.value === text || normal(option.text.text) === wanted)?.value;
+    };
+    // The value, the words, or both as `value (words)` — how the agent was once told the choices, and
+    // what it copies back.
+    const both = /^(.+?)\s*\((.+)\)$/.exec(said.trim());
+    return find(said) ?? (both ? (find(both[1]!) ?? find(both[2]!)) : undefined);
 }
 
 /**
@@ -399,7 +411,7 @@ export function matchAnswers(
             fields.find((candidate) => candidate.label && normal(candidate.label) === wanted);
         if (!field || said.length === 0) {
             if (said.length > 0) {
-                unmatched.push({ field: name, value: said.join(", ") });
+                unmatched.push({ field: name, value: said.join(", "), reason: "no-field" });
             }
             continue;
         }
@@ -414,7 +426,7 @@ export function matchAnswers(
         const known = chosen.filter((entry): entry is string => entry !== undefined);
         said.forEach((entry, index) => {
             if (chosen[index] === undefined) {
-                unmatched.push({ field: name, value: entry });
+                unmatched.push({ field: name, value: entry, reason: "no-option", label: field.label });
             }
         });
         if (known.length > 0) {
@@ -427,7 +439,13 @@ export function matchAnswers(
 /** A form's fields as the agent is told about them: enough to name each and to fill it. */
 export function describeForm(view: UiView): {
     title: string;
-    fields: { field: string; label: string; kind: FormField["kind"]; required: boolean; options?: string[] }[];
+    fields: {
+        field: string;
+        label: string;
+        kind: FormField["kind"];
+        required: boolean;
+        options?: { value: string; label: string }[];
+    }[];
     buttons?: string[];
 } {
     const buttons = view.blocks.flatMap((block) =>
@@ -444,7 +462,7 @@ export function describeForm(view: UiView): {
             kind: field.kind,
             required: !field.optional,
             ...(field.options
-                ? { options: field.options.map((option) => `${option.value} (${option.text.text})`) }
+                ? { options: field.options.map((option) => ({ value: option.value, label: option.text.text })) }
                 : {})
         }))
     };

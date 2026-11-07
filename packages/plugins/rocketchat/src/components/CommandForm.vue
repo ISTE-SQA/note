@@ -71,6 +71,20 @@ const filled = computed(() =>
     view.value ? matchAnswers(view.value, config.value.answers, typed.value) : { values: {}, unmatched: [] }
 );
 const values = computed(() => filled.value.values);
+/** Drafted values for fields the form does not have yet — the poll's third and fourth option. */
+const waiting = computed(() =>
+    filled.value.unmatched.filter((entry) => entry.reason === "no-field").map((entry) => entry.value)
+);
+/** Drafted choices a field does not offer. */
+const refusedChoices = computed(() => filled.value.unmatched.filter((entry) => entry.reason === "no-option"));
+/** The form's buttons, which are what adds a field when one does ("Add a choice"). */
+const adders = computed(() =>
+    (view.value?.blocks ?? []).flatMap((block) =>
+        block.type === "actions"
+            ? block.elements.flatMap((element) => (element.type === "button" ? [element.text.text] : []))
+            : []
+    )
+);
 /**
  * Every field's value as it is on screen, the app's own initial values included — what goes with a
  * press and a submit. RocketChat's client keeps the form's state across a redraw, and an app relies
@@ -340,19 +354,23 @@ function onOpen(open: boolean): void {
                 <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[calc(85vh-12rem)]">
                     <!-- `pl-[3px]`: room for the outset focus ring, as in the other dialogs. -->
                     <div class="flex flex-col gap-3 pr-1 pl-[3px]" data-slot="command-form-fields">
+                        <!-- What the assistant drafted that the form has no place for, in words: values
+                             waiting for a field a button adds, and choices the form does not offer. -->
                         <div
-                            v-if="filled.unmatched.length > 0"
-                            class="rounded-md border border-dashed border-border bg-muted/40 px-2.5 py-2 text-[0.8125rem] text-muted-foreground"
+                            v-if="waiting.length > 0 || refusedChoices.length > 0"
+                            class="flex flex-col gap-1 rounded-md bg-muted/50 px-2.5 py-2 text-[0.8125rem] text-muted-foreground"
                             data-testid="command-form-unmatched"
                         >
-                            <p class="mb-1">Not in the form yet:</p>
-                            <ul class="list-disc pl-5">
-                                <li v-for="(entry, index) in filled.unmatched" :key="index">
-                                    <span class="font-mono text-[0.75rem]">{{ entry.field }}</span
-                                    >: {{ entry.value }}
-                                </li>
-                            </ul>
-                            <p class="mt-1">A button such as “Add a choice” makes room for them.</p>
+                            <p v-if="waiting.length > 0">
+                                Still to add: <span class="text-foreground">{{ waiting.join(", ") }}</span
+                                ><template v-if="adders.length > 0">
+                                    — press {{ adders.map((label) => `“${label}”`).join(" or ") }}
+                                    {{ waiting.length > 1 ? "once for each" : "" }}</template
+                                >.
+                            </p>
+                            <p v-for="(entry, index) in refusedChoices" :key="index">
+                                “{{ entry.value }}” is not a choice{{ entry.label ? ` for ${entry.label}` : "" }}.
+                            </p>
                         </div>
 
                         <template v-for="(block, index) in view?.blocks ?? []" :key="index">

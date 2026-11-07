@@ -136,7 +136,9 @@ describe("what the agent drafted", () => {
 
     it("keeps what has no field yet aside, and fills it once Add a choice made one", () => {
         const answers = { "poll/option-0": "A", "poll/option-1": "B", "poll/option-2": "C" };
-        expect(matchAnswers(view, answers).unmatched).toEqual([{ field: "poll/option-2", value: "C" }]);
+        expect(matchAnswers(view, answers).unmatched).toEqual([
+            { field: "poll/option-2", value: "C", reason: "no-field" }
+        ]);
         const after = readView(recorded.addChoice.view)!;
         const later = matchAnswers(after, answers);
         expect(later.values["poll/option-2"]).toBe("C");
@@ -166,9 +168,21 @@ describe("what the agent drafted", () => {
             kind: "text",
             required: true
         });
-        expect(described.fields.find((field) => field.field === "config/mode")?.options).toContain(
-            "single (Single choice)"
-        );
+        expect(described.fields.find((field) => field.field === "config/mode")?.options).toContainEqual({
+            value: "single",
+            label: "Single choice"
+        });
+    });
+
+    it("takes a choice by its value, its words, or both as the agent was once told them", () => {
+        for (const said of ["single", "Single choice", "single (Single choice)"]) {
+            const { values, unmatched } = matchAnswers(view, { "config/mode": said });
+            expect(values["config/mode"]).toBe("single");
+            expect(unmatched).toEqual([]);
+        }
+        expect(matchAnswers(view, { "config/mode": "ranked" }).unmatched).toEqual([
+            { field: "config/mode", value: "ranked", reason: "no-option", label: expect.any(String) }
+        ]);
     });
 
     it("reads a stored form back off a draft, and words it for the row", () => {

@@ -22,6 +22,8 @@ export interface ChatCommand {
     description?: string;
     /** The app behind it, when an app registered it. Its commands are the ones that open forms. */
     appId?: string;
+    /** The title of its form, once somebody has opened it on this server (`forms`). */
+    formTitle?: string;
 }
 
 /** The commands mirrored onto a server container, read leniently. */
@@ -35,15 +37,32 @@ export function readCommands(config: Record<string, unknown> | null | undefined)
         const params = str(raw?.params);
         const description = str(raw?.description);
         const appId = str(raw?.appId);
+        const formTitle = str(record(record(config?.forms)?.[command])?.title);
         return [
             {
                 command,
                 ...(params ? { params } : {}),
                 ...(description ? { description } : {}),
-                ...(appId ? { appId } : {})
+                ...(appId ? { appId } : {}),
+                ...(formTitle ? { formTitle } : {})
             }
         ];
     });
+}
+
+/**
+ * The form the agent drafted on a draft (ADR 0231), not opened yet: its `command`, or — as drafts made
+ * before that field said it — a text that is nothing but an app's command line, with `answers`. Such a
+ * draft is the form, as one opened is: the composer draws it as a card, and opening it runs the line.
+ */
+export function draftedCommand(
+    config: Record<string, unknown> | null | undefined,
+    text: string,
+    commands: readonly ChatCommand[]
+): CommandCall | undefined {
+    const line = typeof config?.command === "string" ? config.command : config?.answers ? text : "";
+    const call = line ? commandIn(line, commands) : undefined;
+    return call?.command.appId && !call.rest ? call : undefined;
 }
 
 /** A draft that is a command: which one, and everything after it. */

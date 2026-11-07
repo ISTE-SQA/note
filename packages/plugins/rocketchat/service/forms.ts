@@ -310,14 +310,20 @@ export function formHandlers(deps: FormDeps) {
                     );
                     const told = said.length > 0 ? { said } : {};
                     if (!call.rest) {
-                        await storeForm(draft.id, form);
+                        // The form takes the draft's place, and the line the agent drafted it as with it.
+                        const config: Record<string, unknown> = { ...configOf(draft), form };
+                        delete config.command;
+                        await deps.client.updateContainer(draft.id, { config });
                         return { form: true, draftId: draft.id, ...told };
                     }
                     // More was written after the command: that is a message, and the form is a draft
                     // of its own. The agent's answers were for the form, so they go with it.
-                    const { answers, ...left } = configOf(draft);
+                    const left = { ...configOf(draft) };
+                    const { answers } = left;
                     const held = await formDraft(room, threadId, form, answers ? { answers } : {});
-                    if (answers) {
+                    if (answers || left.command) {
+                        delete left.answers;
+                        delete left.command;
                         await deps.client.updateContainer(draft.id, { config: left });
                     }
                     return { form: true, draftId: held.id, rest: true, ...told };
@@ -483,14 +489,14 @@ export function formHandlers(deps: FormDeps) {
                     ...(forms[command.command] ? { form: forms[command.command] } : {})
                 })),
                 howTo:
-                    "To draft one, create a rocketchat-draft whose content is the command line (e.g. " +
-                    "'/poll Lunch on Friday?') and give `answers` for its form as { field: value }, a field " +
-                    "named as listed (blockId/actionId) or by its label. Nothing runs until a person " +
-                    "presses Enter and then submits the form. A form that grows with a button (the poll " +
-                    "app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills answers for the " +
-                    "new fields in as they appear. A command with no form is just its text. One command per " +
-                    "draft, on the first line, and nothing else in it: the form it opens becomes the " +
-                    "whole draft."
+                    "To draft a form (a command with opensForm), create a rocketchat-draft with `command` " +
+                    "set to its line (e.g. '/poll Lunch on Friday?'), `answers` for its form as " +
+                    "{ field: value } — a field named as listed (blockId/actionId) or by its label — and no " +
+                    "content: the draft is the form, one per draft, and the person sees it as a card to " +
+                    "open, check and submit. Nothing runs until they open it. A form that grows with a " +
+                    "button (the poll app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills " +
+                    "answers for the new fields in as they appear. A command with no form is a message " +
+                    "whose content is the command line."
             };
         }
     };

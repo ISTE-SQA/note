@@ -4,7 +4,7 @@ import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/dra
 import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
 import { editAnswered, intendEdit } from "../lib/pending-edits";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
-import { commandIn, type ChatCommand } from "../lib/commands";
+import { commandIn, draftedCommand, type ChatCommand } from "../lib/commands";
 import { chatCommandCompletions } from "../lib/command-complete";
 import { askForm, useFormHost } from "../lib/forms";
 import { formFields, matchAnswers, readForm, readFormValues, valueOf } from "../lib/surface";
@@ -179,7 +179,32 @@ const call = computed(() => {
  * was the whole of, or goes into a draft of its own beside the message it was written above.
  */
 const heldForm = computed(() => readForm(draftSettings.value));
-/** What the card says about the form after its title: the first thing written into it. */
+/**
+ * A form the agent drafted (`command` and `answers`) and nobody has opened yet. It is the form as much
+ * as an opened one is — the same card — and opening it runs the command, so the app's own form comes
+ * up with the answers in it.
+ */
+const draftedForm = computed(() => {
+    void revision.value;
+    return heldForm.value ? undefined : draftedCommand(draftSettings.value, text(), props.commands ?? []);
+});
+/** The card the box draws instead of an editor, for a draft that is a form — opened or drafted. */
+const card = computed(() => {
+    const form = heldForm.value;
+    if (form) {
+        return { title: form.view.title?.text || "A form", summary: formSummary.value };
+    }
+    const drafted = draftedForm.value;
+    if (drafted) {
+        const command = drafted.command;
+        return {
+            title: command.formTitle || command.description || `/${command.command}`,
+            summary: drafted.args
+        };
+    }
+    return undefined;
+});
+/** What the card says about an opened form after its title: the first thing written into it. */
 const formSummary = computed(() => {
     const form = heldForm.value;
     if (!form) {
@@ -560,7 +585,7 @@ defineExpose({ accept, acceptFiles, startCorrection, focus, take });
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
     void revision.value;
-    return (!!heldForm.value || text().trim().length > 0) && !sending.value;
+    return (!!card.value || text().trim().length > 0) && !sending.value;
 });
 
 /** Whether anything has been written. Same reading of the CRDT, without the send's own guard. */
@@ -583,7 +608,7 @@ const strip = useTemplateRef<HTMLElement>("strip");
 /** How wide the strip is: the form card keeps its buttons clear of it, as text does with `reserve`. */
 const stripWidth = ref(0);
 watch(
-    [() => strip.value, () => drafts.value.length, heldForm, hasText],
+    [() => strip.value, () => drafts.value.length, card, hasText],
     async () => {
         await nextTick();
         stripWidth.value = strip.value?.offsetWidth ?? 0;
@@ -759,16 +784,46 @@ async function load(): Promise<void> {
         // `begin`, or a switch, may have made or taken one while the listing was in flight; the box
         // has a draft either way, and attaching a second would leave the editor bound to a document
         // nobody is writing into.
-        if (draft.value || starting.value) {
+        if (starting.value) {
             return;
         }
-        const wanted = found.find((candidate) => candidate.id === props.draftId) ?? found[0];
+        if (draft.value) {
+            await giveWayToNewer(found);
+            return;
+        }
+        const asked = found.find((candidate) => candidate.id === props.draftId);
+        const wanted = asked ?? found[0];
         if (wanted) {
             await attach(wanted);
+            if (!asked) {
+                await giveWayToNewer(found);
+            }
         }
     } catch (error) {
         props.ctx.log.debug("could not look for a draft", { error: String(error) });
     }
+}
+
+/**
+ * **An empty box gives way to a draft that arrived after it** — the agent's, or one from another
+ * window. Otherwise the agent's poll sat behind a blank draft as "2/2" while the box showed nothing,
+ * and the blank one was only ever there because somebody once clicked the box. Only a box with nothing
+ * in it, and only for a newer draft: a box somebody has written in is theirs, and an empty one they
+ * just made with **+** is the newest there is. The blank draft is let go the usual way, which removes
+ * it (`releaseDraft`). The focus is not moved: the agent finishing is not a reason to take it.
+ */
+async function giveWayToNewer(found: Container[]): Promise<void> {
+    const current = draft.value;
+    if (!current || correcting.value || sending.value || card.value || text().trim()) {
+        return;
+    }
+    const newer = found.filter((candidate) => candidate.id !== current.id && candidate.createdAt > current.createdAt);
+    const target = newer[newer.length - 1];
+    if (!target) {
+        return;
+    }
+    await releaseDraft();
+    await attach(target);
 }
 
 /**
@@ -933,9 +988,9 @@ async function another(): Promise<void> {
  */
 function focusWhenReady(attempts = 40): void {
     // A form is a card, not an editor: its Open button is where the keyboard goes.
-    const card = host.value?.querySelector<HTMLElement>("[data-testid=composer-open-form]");
-    if (heldForm.value && card) {
-        card.focus();
+    const opener = host.value?.querySelector<HTMLElement>("[data-testid=composer-open-form]");
+    if (card.value && opener) {
+        opener.focus();
         return;
     }
     const target = host.value?.querySelector<HTMLElement>('[contenteditable="true"]');
@@ -1143,8 +1198,8 @@ onBeforeUnmount(() => {
  */
 async function send(typed?: string): Promise<void> {
     // A draft holding a form is the form: sending it is opening it, to be looked at and submitted.
-    if (heldForm.value && !correcting.value) {
-        openForm();
+    if (card.value && !correcting.value) {
+        await openForm();
         return;
     }
     const body = text(typed);
@@ -1271,17 +1326,29 @@ async function runCommand(current: Container, body: string): Promise<void> {
     }
 }
 
-/** Opens the form this draft holds — the card in the box, Enter, or Send. */
-function openForm(): void {
-    if (draft.value && heldForm.value) {
-        askForm(props.roomId, draft.value.id, formHost);
+/**
+ * Opens the form this draft is — the card in the box, Enter, or Send. One the agent drafted is opened
+ * by running its command, which is this person's gesture and not the agent's (ADR 0035).
+ */
+async function openForm(): Promise<void> {
+    const current = draft.value;
+    if (!current) {
+        return;
+    }
+    if (heldForm.value) {
+        askForm(props.roomId, current.id, formHost);
+        return;
+    }
+    const drafted = draftedForm.value;
+    if (drafted && !sending.value) {
+        await runCommand(current, `/${drafted.command.command}${drafted.args ? ` ${drafted.args}` : ""}`);
     }
 }
 
 /** Throws the form away, and its draft with it: the card's delete button. */
 async function deleteForm(): Promise<void> {
     const current = draft.value;
-    if (!current || !heldForm.value || sending.value) {
+    if (!current || !card.value || sending.value) {
         return;
     }
     failure.value = "";
@@ -1460,7 +1527,7 @@ const outbound = computed(() => ({
             </p>
             <!-- A command in the box (ADR 0231): that Enter runs it rather than posting it, and what it is. -->
             <p
-                v-else-if="call && !heldForm"
+                v-else-if="call && !card"
                 class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
                 data-slot="composer-command"
             >
@@ -1485,7 +1552,7 @@ const outbound = computed(() => ({
                          Open is what Enter and Send do too; delete throws the draft away. Padded on the
                          right for the strip of draft arrows that floats in this corner. -->
                     <div
-                        v-if="heldForm"
+                        v-if="card"
                         class="flex items-center gap-2 py-[0.3rem] pl-[0.65rem] [min-block-size:calc(var(--chat-line)-2px)]"
                         :style="{ paddingRight: `${stripWidth + 8}px` }"
                         data-slot="composer-form"
@@ -1509,11 +1576,11 @@ const outbound = computed(() => ({
                             type="button"
                             class="min-w-0 flex-1 cursor-pointer truncate rounded text-start text-[0.9rem] select-none"
                             data-testid="composer-open-form"
-                            :title="`Open ${heldForm.view.title?.text || 'the form'}`"
+                            :title="`Open ${card.title}`"
                             @click="openForm"
                         >
-                            <span class="font-medium">{{ heldForm.view.title?.text || "A form" }}</span
-                            ><span v-if="formSummary" class="text-muted-foreground"> · {{ formSummary }}</span>
+                            <span class="font-medium">{{ card.title }}</span
+                            ><span v-if="card.summary" class="text-muted-foreground"> · {{ card.summary }}</span>
                         </button>
                         <button
                             type="button"
@@ -1669,7 +1736,7 @@ const outbound = computed(() => ({
                             </button>
                         </template>
                         <button
-                            v-if="(hasText || heldForm) && ctx.permission.value !== 'view'"
+                            v-if="(hasText || card) && ctx.permission.value !== 'view'"
                             class="pointer-events-auto ml-[0.2rem] flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
                             type="button"
                             :disabled="starting || sending"
@@ -1700,7 +1767,7 @@ const outbound = computed(() => ({
                     :aria-label="
                         correcting
                             ? 'Save the correction'
-                            : heldForm
+                            : card
                               ? 'Open the form'
                               : call
                                 ? `Run /${call.command.command}`

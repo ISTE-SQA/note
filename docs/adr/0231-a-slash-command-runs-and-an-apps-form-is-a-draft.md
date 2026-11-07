@@ -69,8 +69,13 @@ of its own — the whole of one, never a part — until it is submitted or throw
   (shown against the field, draft kept), or acceptance (draft removed, room read back).
 - **A form opened from a button in a message** (ADR 0230's `view`) becomes a new draft in the room the
   same way, so it is filled in and kept like any other.
-- **The agent drafts; a person runs and submits.** A `rocketchat-draft`'s `agentSchema` gains `answers`
-  (`{ field: value }`), and the draft's content is the command line. `rocketchat.commands` (🟢, on a room)
+- **The agent drafts; a person runs and submits.** A `rocketchat-draft`'s `agentSchema` gains `command`
+  (the line, `/poll Lunch?`) and `answers` (`{ field: value }`), and no content: the draft **is** the
+  form, drawn as the same card as an opened one — "Create a Poll · Lunch?", Open, delete — and Open runs
+  the command, so the app's form comes up with the answers in it. A draft from before `command`, whose
+  text is nothing but an app's command line and which has `answers`, is read the same way
+  (`draftedCommand`). And an **empty** box gives way to a draft that arrives after it, so the agent's
+  form is what the box shows rather than a "2/2" behind a blank draft somebody once clicked into. `rocketchat.commands` (🟢, on a room)
   lists the server's commands and — for a command whose form somebody has opened — its fields, named
   `blockId/actionId` (`poll/option-0`), with their labels and options, and the form's buttons. The fields,
   not the view: `forms` on the server container is rewritten only when a form's shape changes. When the
@@ -119,3 +124,6 @@ fresh load, submit, and an agent-drafted form.
   command that was the whole draft turns it into the form; one with more after it makes a new draft for
   the form and leaves the rest a message. The box draws a form draft as a card with Open and delete,
   replacing the row above the box.
+- 2026-11-07 — the agent drafts a form as `command` + `answers` with no text, and it is drawn as the
+  card before it is opened; an empty box gives way to a newer draft. Found by the user: the agent's poll
+  showed as a text line, behind an empty draft.

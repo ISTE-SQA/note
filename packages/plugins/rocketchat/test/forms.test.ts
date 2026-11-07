@@ -122,6 +122,23 @@ describe("running a command", () => {
         expect(forms.poll?.fields[0]?.field).toBe("poll/question");
     });
 
+    it("takes the line the agent drafted the form as off the draft once it is the form", async () => {
+        const { store, handlers, envelope } = world({ opens: true });
+        const before = store.get("draft")!;
+        store.set("draft", {
+            ...before,
+            config: { ...(before.config as object), command: "/poll Lunch?", answers: { "poll/option-0": "A" } }
+        });
+        expect(await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }))).toMatchObject({
+            form: true,
+            draftId: "draft"
+        });
+        const config = store.get("draft")!.config as Record<string, unknown>;
+        expect(config.command).toBeUndefined();
+        expect(config.answers).toEqual({ "poll/option-0": "A" });
+        expect(readForm(config)?.command).toBe("poll");
+    });
+
     it("puts the form in a draft of its own when more was written after the command", async () => {
         const { store, calls, handlers, envelope } = world({ opens: true });
         const before = store.get("draft")!;

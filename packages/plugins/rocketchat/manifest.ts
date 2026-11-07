@@ -26,9 +26,17 @@ import type { PluginManifestInput } from "@note/protocol";
 const answersSchema = {
     type: "object",
     description:
-        "For a draft that is a slash command whose app opens a form: what to fill in, as { field: value } " +
-        "with fields from rocketchat.commands. Nothing is run or submitted; a person does that.",
+        "With `command`: what to fill into the form, as { field: value } with fields from " +
+        "rocketchat.commands. Nothing is run or submitted; a person does that.",
     additionalProperties: true
+};
+
+const commandSchema = {
+    type: "string",
+    description:
+        "A slash command whose app opens a form, as its line — e.g. '/poll Lunch on Friday?' (see " +
+        "rocketchat.commands). Such a draft IS that form, shown to the person as one card to open: leave " +
+        "`content` empty, give `answers`, one command per draft. A message to go with it is a draft of its own."
 };
 
 export const manifest = {
@@ -527,9 +535,10 @@ export const manifest = {
                             description:
                                 "The message, as markdown. Reference another container with " +
                                 "!embed[<containerId>] on a line of its own; it is rendered and " +
-                                "attached when a person sends this. A slash command is its line, " +
-                                "e.g. '/poll Lunch on Friday?' — see rocketchat.commands."
+                                "attached when a person sends this. Empty for a draft that is a " +
+                                "form (`command`)."
                         },
+                        command: commandSchema,
                         answers: answersSchema
                     }
                 },
@@ -539,6 +548,7 @@ export const manifest = {
                         title: { type: "string" },
                         content: { type: "string", description: "Replacement message text." },
                         append: { type: "string", description: "Markdown added to the end." },
+                        command: commandSchema,
                         answers: answersSchema
                     }
                 }

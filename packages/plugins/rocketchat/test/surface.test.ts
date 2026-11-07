@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { commandIn, readCommands, readableDescription } from "../src/lib/commands.js";
+import { commandIn, draftedCommand, readCommands, readableDescription } from "../src/lib/commands.js";
 import {
     describeForm,
     findViewAction,
@@ -223,6 +223,25 @@ describe("slash commands", () => {
         expect(commandIn("/poll\nLunch?", commands)).toMatchObject({ args: "", rest: "Lunch?" });
         expect(commandIn("/poll Lunch?\n\n", commands)?.rest).toBe("");
         expect(commandIn("say /poll", commands)).toBeUndefined();
+    });
+
+    it("knows a form the agent drafted, by its command or by a lone command line with answers", () => {
+        const app = [{ command: "poll", appId: "app" }, { command: "topic" }];
+        expect(draftedCommand({ command: "/poll Lunch?" }, "", app)).toMatchObject({ args: "Lunch?" });
+        expect(draftedCommand({ answers: { a: "b" } }, "/poll Lunch?", app)?.command.command).toBe("poll");
+        // Typed by a person, no answers: a message being written, not a drafted form.
+        expect(draftedCommand({}, "/poll Lunch?", app)).toBeUndefined();
+        // Not an app's command, or more than its line: not a form.
+        expect(draftedCommand({ command: "/topic Friday" }, "", app)).toBeUndefined();
+        expect(draftedCommand({ answers: {} }, "/poll Lunch?\nhi", app)).toBeUndefined();
+    });
+
+    it("reads a form's title for its command from the forms somebody opened", () => {
+        const read = readCommands({
+            commands: [{ command: "poll", appId: "app" }],
+            forms: { poll: { title: "Create a Poll", fields: [] } }
+        });
+        expect(read[0]?.formTitle).toBe("Create a Poll");
     });
 
     it("turns RocketChat's translation keys into words where they are words", () => {

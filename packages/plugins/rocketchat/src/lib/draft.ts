@@ -151,11 +151,12 @@ export async function dropEmptyDraft(ctx: ContainerContext, draft: Container, te
         return false;
     }
     try {
-        // An app's form, or answers drafted for one, are something somebody wrote (ADR 0231), text or
-        // not — read fresh, because the service and the agent write them after the box attached.
+        // An app's form, or one the agent drafted (`command`, `answers`), is something somebody wrote
+        // (ADR 0231), text or not — read fresh, because the service and the agent write them after the
+        // box attached.
         const fresh = await ctx.containers.get(draft.id);
         const config = (fresh.config as Record<string, unknown> | null) ?? {};
-        if (config.form || config.answers) {
+        if (config.form || config.command || config.answers) {
             return false;
         }
         const children = await ctx.containers.children(draft.id, { limit: 1 });

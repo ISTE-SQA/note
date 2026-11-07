@@ -11,6 +11,10 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   it ("Create a Poll — not submitted yet · Open" above the box); typed values are `formValues`;
   `formAction`/`submitForm` go through the service against the stored view. A form opened by a button
   in a message becomes a draft too.
+- `/` at the start of a message lists the server's commands in the completion menu, above the editor's
+  own (`command-complete.ts`). Host completion sources now run first in `slash.ts`, since with
+  `filter: false` CodeMirror ranks by source order and ignores `boost` — which also puts a server's
+  custom `:emoji:` above the standard ones, as `custom-emoji-complete.ts` always meant to.
 - Agent: `rocketchat-draft.agentSchema` has `answers`; capability `rocketchat.commands` (🟢 on a room)
   lists commands and the fields of forms opened before (`forms` on the server container). Drafted
   answers are marked in the form; ones without a field yet wait for "Add a choice".

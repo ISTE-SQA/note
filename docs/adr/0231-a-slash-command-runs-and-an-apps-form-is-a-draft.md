@@ -31,6 +31,10 @@ that draft until it is submitted or thrown away.**
   it is words (`Ban_user_from_room`) and dropped where it is not (`Slash_Topic_Description`).
   `src/lib/commands.ts` reads the list and finds a command at the start of a text (`commandIn`); a word
   the server does not have stays text, as in RocketChat.
+- **`/` offers them.** At the very start of a message, `/` opens the composer's completion menu with the
+  server's commands — name, what it takes, description — above the editor's own (`/table`, `/embed`),
+  narrowing as the name is typed (`src/lib/command-complete.ts`). Picking one writes `/poll ` and the
+  hint line below takes over. Nowhere else in the text: there it would be offering words, not a command.
 - **Enter runs it.** The composer shows a line above the box naming the command and saying Enter opens
   its form or runs it; Send's label says "Run /poll". The `runCommand` RPC (on the room, so the platform
   asks for `edit`) opens a short-lived socket of its own (`service/surfaces.ts`) — signed in with the REST
@@ -99,3 +103,5 @@ fresh load, submit, and an agent-drafted form.
 ## History
 
 - 2026-11-07 — written.
+- 2026-11-07 — `/` at the start of a message lists the server's commands (the user asked for it on first
+  use: typing `/poll` from memory is not discoverable).

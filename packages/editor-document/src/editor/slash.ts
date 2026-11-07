@@ -204,7 +204,11 @@ function fromHosts(context: CompletionContext): CompletionResult | Promise<Compl
 export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): Extension {
     return [
         autocompletion({
-            override: [(context) => complete(context, commands), emojiCompletions, fromHosts],
+            // The host's first. With `filter: false` — which every source here uses — CodeMirror orders
+            // options by the order of the sources that produced them and ignores `boost`, so this
+            // order is the ranking: a server's own `:emoji:` above the standard ones a name also
+            // matches, and a chat server's `/poll` above `/table` at the start of a message.
+            override: [fromHosts, (context) => complete(context, commands), emojiCompletions],
             // The list is short and known; showing it the moment `/` is typed is the point.
             activateOnTyping: true,
             icons: false,

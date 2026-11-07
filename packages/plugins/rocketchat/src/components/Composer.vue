@@ -5,6 +5,7 @@ import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../
 import { editAnswered, intendEdit } from "../lib/pending-edits";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import { commandIn, type ChatCommand } from "../lib/commands";
+import { chatCommandCompletions } from "../lib/command-complete";
 import { askForm, useFormHost } from "../lib/forms";
 import { readForm } from "../lib/surface";
 import {
@@ -289,6 +290,8 @@ const extensions = computed(() => [
     mentions(() => props.mentionable?.() ?? []),
     // The server's own emoji after a colon, read each time so a list that arrives later is offered.
     completionSources.of(customEmojiCompletions(() => customEmoji.value.list)),
+    // The server's slash commands after a `/` at the start of the message (ADR 0231).
+    completionSources.of(chatCommandCompletions(() => (correcting.value ? [] : (props.commands ?? [])))),
     // And in the phone's emoji panel, which the shell draws and so cannot look them up itself.
     keyboardEmoji.of((query) =>
         searchCustomEmoji(customEmoji.value.list, query).flatMap((emoji) => {

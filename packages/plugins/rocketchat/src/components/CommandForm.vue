@@ -35,10 +35,10 @@ import { pressKey, type UiElement, type UiSelect, type UiText } from "../lib/uik
  * it says it holds an unsubmitted form and opens it again. Nothing reaches RocketChat until Submit, and
  * Discard is the only way to throw it away.
  *
- * **What the assistant drafted is shown as drafted.** A draft's `answers` are put into the fields they
- * name (`matchAnswers`), each marked until it is changed, and an answer with no field to go in — the
- * poll app draws two options until "Add a choice" is pressed — is listed above the form rather than
- * dropped or sent. What is submitted is what is on screen.
+ * **What the assistant drafted is filled in.** A draft's `answers` are put into the fields they name
+ * (`matchAnswers`), and an answer with no field to go in — the poll app draws two options until
+ * "Add a choice" is pressed — is listed above the form rather than dropped or sent. What is submitted
+ * is what is on screen.
  *
  * Presses inside the form ("Add a choice", the poll's mode menu) and the submit go to the service,
  * which checks them against the view it stored and redraws the form from the app's answer.
@@ -70,7 +70,7 @@ const typed = computed<FormValues>(() => ({ ...stored.value, ...edits.value }));
 const filled = computed(() =>
     view.value
         ? matchAnswers(view.value, config.value.answers, typed.value)
-        : { values: {}, unmatched: [], drafted: [] }
+        : { values: {}, unmatched: [] }
 );
 const values = computed(() => filled.value.values);
 /**
@@ -89,7 +89,6 @@ const shown = computed<FormValues>(() => {
     }
     return all;
 });
-const drafted = computed(() => new Set(filled.value.drafted));
 const fields = computed(() => (view.value ? formFields(view.value) : []));
 const fieldsByKey = computed(() => new Map(fields.value.map((field) => [field.key, field])));
 const offline = computed(() => props.ctx.core.reachability.value === "offline");
@@ -348,7 +347,7 @@ function onOpen(open: boolean): void {
                             class="rounded-md border border-dashed border-border bg-muted/40 px-2.5 py-2 text-[0.8125rem] text-muted-foreground"
                             data-testid="command-form-unmatched"
                         >
-                            <p class="mb-1">The assistant drafted these, and the form has no field for them yet:</p>
+                            <p class="mb-1">Not in the form yet:</p>
                             <ul class="list-disc pl-5">
                                 <li v-for="(entry, index) in filled.unmatched" :key="index">
                                     <span class="font-mono text-[0.75rem]">{{ entry.field }}</span
@@ -363,23 +362,12 @@ function onOpen(open: boolean): void {
                             <div
                                 v-if="block.type === 'input'"
                                 class="flex flex-col gap-1.5"
-                                :data-drafted="drafted.has(keyOfInput(block)) || undefined"
                                 data-slot="command-form-field"
                             >
-                                <div
-                                    v-if="block.label?.text || drafted.has(keyOfInput(block))"
-                                    class="flex items-center gap-2"
-                                >
-                                    <Label v-if="block.label?.text" :for="`form-${keyOfInput(block)}`">
-                                        {{ block.label.text
-                                        }}<span v-if="!block.optional" class="text-muted-foreground"> *</span>
-                                    </Label>
-                                    <span
-                                        v-if="drafted.has(keyOfInput(block))"
-                                        class="rounded bg-primary/10 px-1.5 py-px text-[0.6875rem] text-primary"
-                                        >Drafted by the assistant</span
-                                    >
-                                </div>
+                                <Label v-if="block.label?.text" :for="`form-${keyOfInput(block)}`">
+                                    {{ block.label.text
+                                    }}<span v-if="!block.optional" class="text-muted-foreground"> *</span>
+                                </Label>
                                 <template v-if="block.element.type === 'plain_text_input'">
                                     <Textarea
                                         v-if="block.element.multiline"

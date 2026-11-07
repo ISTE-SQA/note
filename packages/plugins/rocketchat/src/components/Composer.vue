@@ -174,14 +174,6 @@ const call = computed(() => {
 });
 /** The app form this draft holds, unsubmitted. */
 const heldForm = computed(() => readForm(draftSettings.value));
-/** How many answers the assistant drafted for the command's form. */
-const draftedAnswers = computed(() => {
-    const answers = draftSettings.value.answers;
-    if (Array.isArray(answers)) {
-        return answers.length;
-    }
-    return answers && typeof answers === "object" ? Object.keys(answers).length : 0;
-});
 let unwatch: (() => void) | undefined;
 /** The current room's look for a draft, so `focus` knows whether it is aiming at an editor or at the stand-in. */
 let settled: Promise<void> = Promise.resolve();
@@ -1396,9 +1388,7 @@ const outbound = computed(() => ({
                 data-slot="composer-form"
             >
                 <span class="truncate select-none"
-                    >{{ heldForm.view.title?.text || "A form" }} — not submitted yet<template v-if="draftedAnswers">
-                        · {{ draftedAnswers }} answer{{ draftedAnswers === 1 ? "" : "s" }} drafted</template
-                    ></span
+                    >{{ heldForm.view.title?.text || "A form" }} — not submitted yet</span
                 >
                 <button
                     type="button"
@@ -1417,9 +1407,6 @@ const outbound = computed(() => ({
                 <span class="truncate select-none"
                     ><span class="font-medium text-foreground">/{{ call.command.command }}</span
                     ><template v-if="call.command.description"> — {{ call.command.description }}</template
-                    ><template v-if="draftedAnswers">
-                        · {{ draftedAnswers }} answer{{ draftedAnswers === 1 ? "" : "s" }} drafted for its
-                        form</template
                     ><span class="note-key-hint">
                         · Enter {{ call.command.appId ? "opens its form" : "runs it" }}</span
                     ></span

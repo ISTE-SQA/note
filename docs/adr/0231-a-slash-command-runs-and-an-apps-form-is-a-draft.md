@@ -67,8 +67,7 @@ that draft until it is submitted or thrown away.**
   `blockId/actionId` (`poll/option-0`), with their labels and options, and the form's buttons. The fields,
   not the view: `forms` on the server container is rewritten only when a form's shape changes. When the
   form opens, `matchAnswers` puts each answer into the field it names (by key, by `actionId`, by label or
-  placeholder; a choice by its value or its words), marks it "Drafted by the assistant", and lists what
-  matched nothing above the form. An answer for a field the form does not have yet is kept and filled in
+  placeholder; a choice by its value or its words) and lists what matched nothing above the form. An answer for a field the form does not have yet is kept and filled in
   when it appears — the poll app's "Add a choice" adds `poll/option-2`, `poll/option-3`. Nothing a person
   typed is overridden. Running, pressing and submitting are RPC actions the manifest does not declare:
   no tool and no capability reaches them.
@@ -105,3 +104,5 @@ fresh load, submit, and an agent-drafted form.
 - 2026-11-07 — written.
 - 2026-11-07 — `/` at the start of a message lists the server's commands (the user asked for it on first
   use: typing `/poll` from memory is not discoverable).
+- 2026-11-07 — no "Drafted by the assistant" marks on fields and no "N answers drafted" in the
+  composer: the user found them noise. The answers are filled in; what has no field yet is still listed.

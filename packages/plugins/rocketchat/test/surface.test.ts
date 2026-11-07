@@ -119,7 +119,7 @@ describe("filling it in", () => {
 
 describe("what the agent drafted", () => {
     it("puts answers into the fields they name — by key, by label, by placeholder, by option words", () => {
-        const { values, unmatched, drafted } = matchAnswers(view, {
+        const { values, unmatched } = matchAnswers(view, {
             "Insert your question": "Where do we eat?",
             "poll/option-0": "Pizza",
             "option-1": "Sushi",
@@ -131,7 +131,6 @@ describe("what the agent drafted", () => {
             "poll/option-1": "Sushi",
             "config/mode": "single"
         });
-        expect(drafted.sort()).toEqual(["config/mode", "poll/option-0", "poll/option-1", "poll/question"]);
         expect(unmatched).toEqual([]);
     });
 
@@ -145,7 +144,7 @@ describe("what the agent drafted", () => {
     });
 
     it("never overrides what a person typed, and takes a list of pairs too", () => {
-        const { values, drafted } = matchAnswers(
+        const { values } = matchAnswers(
             view,
             [
                 { field: "poll/option-0", value: "Agent" },
@@ -154,19 +153,7 @@ describe("what the agent drafted", () => {
             { "poll/option-0": "Mine" }
         );
         expect(values["poll/option-0"]).toBe("Mine");
-        expect(drafted).toEqual([]);
         expect(values["config/mode"]).toBeUndefined();
-    });
-
-    it("still marks a field as drafted when what is stored is the assistant's answer", () => {
-        // A press stores every value on screen, the drafted ones included; they are still unreviewed.
-        const { values, drafted } = matchAnswers(
-            view,
-            { "poll/option-0": "Pizza", "poll/option-1": "Sushi", "config/mode": "Single choice" },
-            { "poll/option-0": "Pizza", "poll/option-1": "Thai", "config/mode": "single" }
-        );
-        expect(values["poll/option-1"]).toBe("Thai");
-        expect(drafted.sort()).toEqual(["config/mode", "poll/option-0"]);
     });
 
     it("describes the form the way answers name its fields", () => {

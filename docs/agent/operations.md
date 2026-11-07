@@ -604,11 +604,11 @@ why writing one is not a push.
 - **Text:** the draft body as markdown.
 - **Assistant may create:** **yes** — the drafting half of the same promise mail's drafts carry.
 
-| Operation          | Class | What it does                                                                                                                                                                                                                                                                                  |
-| ------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_container` | 🔵    | Makes a draft with a body and, through `agentSchema`, the room it is bound to — and `answers` for a slash command's form (ADR 0231): the body `/poll Lunch?`, the answers `{ "poll/option-0": "Pizza" }`. A person runs it, reviews the form with the answers marked as drafted, and submits. |
-| `edit_container`   | 🔵    | Rewrites or appends the body; patches the binding and the `answers`.                                                                                                                                                                                                                          |
-| `send` (action)    | 🔴    | Posts it to the room, under your name. The same hard limit as a mail's `send`: no dialog, no mode and no argument reaches it, because a person presses send.                                                                                                                                  |
+| Operation          | Class | What it does                                                                                                                                                                                                                                                                          |
+| ------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_container` | 🔵    | Makes a draft with a body and, through `agentSchema`, the room it is bound to — and `answers` for a slash command's form (ADR 0231): the body `/poll Lunch?`, the answers `{ "poll/option-0": "Pizza" }`. A person runs it, reviews the form with the answers filled in, and submits. |
+| `edit_container`   | 🔵    | Rewrites or appends the body; patches the binding and the `answers`.                                                                                                                                                                                                                  |
+| `send` (action)    | 🔴    | Posts it to the room, under your name. The same hard limit as a mail's `send`: no dialog, no mode and no argument reaches it, because a person presses send.                                                                                                                          |
 
 ### `rocketchat-user` — a person
 

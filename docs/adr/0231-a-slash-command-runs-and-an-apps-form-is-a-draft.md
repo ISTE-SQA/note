@@ -69,9 +69,14 @@ of its own — the whole of one, never a part — until it is submitted or throw
   (shown against the field, draft kept), or acceptance (draft removed, room read back).
 - **A form opened from a button in a message** (ADR 0230's `view`) becomes a new draft in the room the
   same way, so it is filled in and kept like any other.
-- **The agent drafts; a person runs and submits.** A `rocketchat-draft`'s `agentSchema` gains `command`
-  (the line, `/poll Lunch?`) and `answers` (`{ field: value }`), and no content: the draft **is** the
-  form, drawn as the same card as an opened one — "Create a Poll · Lunch?", Open, delete — and Open runs
+- **The agent drafts; a person runs and submits.** The agent drafts a form with `rocketchat.draftForm`
+  (🟡, asks first) — never through `create_container`, whose `agentSchema` has no field for it — after
+  `rocketchat.checkForm` (🟢), the same check without the write. Both check the command (one of the
+  server's, an app's, one line) and the `answers` against the form as the server remembers it
+  (`checkAnswers`): a field the form does not have, a choice it does not offer, a list for one text, or
+  answers for a form nobody has opened here are refused with the reason and the form's fields; what fits
+  is written **cleaned** — the fields' own keys, the options' own values. The draft is `command` (the
+  line, `/poll Lunch?`) and `answers` (`{ field: value }`), and no content: the draft **is** the form, drawn as the same card as an opened one — "Create a Poll · Lunch?", Open, delete — and Open runs
   the command, so the app's form comes up with the answers in it. A draft from before `command`, whose
   text is nothing but an app's command line and which has `answers`, is read the same way
   (`draftedCommand`). And an **empty** box gives way to a draft that arrives after it, so the agent's
@@ -127,3 +132,6 @@ fresh load, submit, and an agent-drafted form.
 - 2026-11-07 — the agent drafts a form as `command` + `answers` with no text, and it is drawn as the
   card before it is opened; an empty box gives way to a newer draft. Found by the user: the agent's poll
   showed as a text line, behind an empty draft.
+- 2026-11-07 — the agent's answers are checked (the user: "an agent can't just specify incorrect
+  stuff"): `rocketchat.checkForm` and `rocketchat.draftForm`, and `command`/`answers` leave the draft's
+  `agentSchema`.

@@ -197,9 +197,16 @@ const card = computed(() => {
     const drafted = draftedForm.value;
     if (drafted) {
         const command = drafted.command;
+        // The line's own words, else the first text the agent drafted — the question, as answers are
+        // kept in the form's order.
+        const answers = draftSettings.value.answers;
+        const first =
+            answers && typeof answers === "object" && !Array.isArray(answers)
+                ? Object.values(answers as Record<string, unknown>).find((value) => typeof value === "string")
+                : undefined;
         return {
             title: command.formTitle || command.description || `/${command.command}`,
-            summary: drafted.args
+            summary: drafted.args || (typeof first === "string" ? first : "")
         };
     }
     return undefined;

@@ -3,7 +3,9 @@ import type { Container, PluginRpcEnvelope, UpdateContainerRequest } from "@note
 import type { CreateContainerInput, Logger } from "@note/plugin-sdk-server";
 import { commandIn, readCommands } from "../src/lib/commands.js";
 import {
+    checkAnswers,
     describeForm,
+    readKnownForm,
     findViewAction,
     readForm,
     readFormValues,
@@ -14,7 +16,7 @@ import {
     type StoredForm,
     type UiView
 } from "../src/lib/surface.js";
-import type { UiAnswer } from "../src/lib/uikit.js";
+import { record, type UiAnswer } from "../src/lib/uikit.js";
 import type { SurfaceEvent } from "./surfaces.js";
 
 /**
@@ -268,6 +270,63 @@ export function formHandlers(deps: FormDeps) {
         return "stored";
     }
 
+    /**
+     * What the agent asked for, checked (ADR 0231): the command a form draft is, and its answers
+     * cleaned against the form as this server knows it — or the reason it cannot be drafted, in words
+     * the agent can act on. Shared by `rocketchat.checkForm`, which only answers, and
+     * `rocketchat.draftForm`, which then writes the draft; so a person is asked to approve only a draft
+     * that will be made, and no draft holds answers its form cannot take.
+     */
+    async function checked(
+        envelope: PluginRpcEnvelope
+    ): Promise<{ line: string; title: string; answers: Record<string, string | string[]> } | { refused: string }> {
+        const payload = (envelope.payload ?? {}) as { command?: unknown; answers?: unknown };
+        const { server } = await placeOf(envelope);
+        const config = configOf(server);
+        const commands = readCommands(config);
+        const withForms = commands.filter((command) => command.appId).map((command) => `/${command.command}`);
+        const typed = typeof payload.command === "string" ? payload.command.trim() : "";
+        const call = commandIn(typed.startsWith("/") ? typed : `/${typed}`, commands);
+        if (!call) {
+            return {
+                refused:
+                    `"${typed}" is not a command on this server. ` +
+                    (withForms.length > 0
+                        ? `Commands that open a form: ${withForms.join(", ")}.`
+                        : "No command here opens a form.")
+            };
+        }
+        const name = call.command.command;
+        if (!call.command.appId) {
+            return {
+                refused: `/${name} opens no form. Draft it as a message whose content is the command line (create_container).`
+            };
+        }
+        if (call.rest) {
+            return { refused: "The command is one line: the command and what follows it on that line." };
+        }
+        const line = `/${name}${call.args ? ` ${call.args}` : ""}`;
+        const answers = payload.answers;
+        const given = Array.isArray(answers) ? answers.length > 0 : Object.keys(record(answers) ?? {}).length > 0;
+        const known = readKnownForm(record(config.forms)?.[name]);
+        if (!given) {
+            return { line, title: known?.title || `/${name}`, answers: {} };
+        }
+        if (!known) {
+            return {
+                refused:
+                    `The form /${name} opens is not known on this server yet — nobody has opened it in Note. Draft ` +
+                    "it without answers (the arguments on the command line are passed to the app), and the " +
+                    "person fills the form in."
+            };
+        }
+        const result = checkAnswers(known, answers);
+        if ("problems" in result) {
+            return { refused: `These answers do not fit the form /${name} opens:\n- ${result.problems.join("\n- ")}` };
+        }
+        return { line, title: known.title || `/${name}`, answers: result.answers };
+    }
+
     return {
         /** Runs the command the draft's text starts with (ADR 0231). */
         async runCommand(envelope: PluginRpcEnvelope): Promise<FormAnswer> {
@@ -489,17 +548,63 @@ export function formHandlers(deps: FormDeps) {
                     ...(forms[command.command] ? { form: forms[command.command] } : {})
                 })),
                 howTo:
-                    "To draft a form (a command with opensForm), create a rocketchat-draft with `command` " +
-                    "set to its line (e.g. '/poll Lunch on Friday?'), `answers` for its form as " +
-                    "{ field: value } — a field named as listed (blockId/actionId) or by its label; a numbered " +
-                    "row (poll/option-0, poll/option-1, …) may take one list under its name, e.g. " +
-                    '{ "poll/option": ["A", "B", "C"] }, more items than it shows included — and no ' +
-                    "content: the draft is the form, one per draft, and the person sees it as a card to " +
-                    "open, check and submit. Nothing runs until they open it. A form that grows with a " +
-                    "button (the poll app's 'Add a choice' adds poll/option-2, poll/option-3, …) fills " +
-                    "answers for the new fields in as they appear. A command with no form is a message " +
+                    "To draft a form (a command with opensForm), call rocketchat.checkForm with the command " +
+                    "line and `answers`, fix what it says does not fit, then rocketchat.draftForm with the " +
+                    "same. Name fields as listed (blockId/actionId) or by label; a numbered row " +
+                    "(poll/option-0, poll/option-1, …) takes one list under its name, more items than it " +
+                    "shows included — they fill in as the person adds the fields. The draft is the form: " +
+                    "the person opens it, checks it and submits. A command with no form is a message " +
                     "whose content is the command line."
             };
+        },
+
+        /** The agent's answers for a form, checked and cleaned; nothing is written (`rocketchat.checkForm`). */
+        async checkForm(envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
+            const result = await checked(envelope);
+            return "refused" in result ? result : { ok: true, command: result.line, answers: result.answers };
+        },
+
+        /**
+         * A draft that is a form, from the agent (`rocketchat.draftForm`): checked as `checkForm` checks
+         * it, then written as `command` and `answers` and no text, so the box draws it as the form's card.
+         * With `draftId`, replaces what an earlier one of this room's drafts said instead.
+         */
+        async draftForm(envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
+            const result = await checked(envelope);
+            if ("refused" in result) {
+                return result;
+            }
+            const payload = (envelope.payload ?? {}) as { title?: unknown; draftId?: unknown };
+            const title = (typeof payload.title === "string" && payload.title.trim()) || result.title;
+            const config = {
+                ...(Object.keys(result.answers).length > 0 ? { answers: result.answers } : {}),
+                command: result.line
+            };
+            if (payload.draftId !== undefined) {
+                const draft = await draftIn(envelope, payload.draftId);
+                if (typeof draft === "string") {
+                    return { refused: draft };
+                }
+                // What it said before is replaced whole: an opened form, and what was typed into it, are
+                // for the old answers.
+                const kept = { ...configOf(draft) };
+                for (const key of ["answers", "command", "form", "formValues"]) {
+                    delete kept[key];
+                }
+                await deps.client.updateContainer(draft.id, {
+                    title: title.slice(0, 200),
+                    config: { ...kept, ...config }
+                });
+                return { draftId: draft.id, ...config };
+            }
+            const room = await deps.client.getContainer(envelope.containerId);
+            const made = await deps.client.createContainer({
+                type: "rocketchat-draft",
+                parentId: room.id,
+                title: title.slice(0, 200),
+                config: { threadId: "", draft: true, ...config }
+            });
+            return { draftId: made.id, ...config };
         }
     };
 }

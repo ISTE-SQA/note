@@ -1124,6 +1124,8 @@ const rpc = serveRpc({
         submitForm: (envelope: PluginRpcEnvelope) => forms.submitForm(envelope),
         /** The server's commands and the fields of their forms, for the agent to draft one (🟢). */
         "rocketchat.commands": (envelope: PluginRpcEnvelope) => forms.commands(envelope),
+        "rocketchat.checkForm": (envelope: PluginRpcEnvelope) => forms.checkForm(envelope),
+        "rocketchat.draftForm": (envelope: PluginRpcEnvelope) => forms.draftForm(envelope),
 
         /**
          * Rewrites a message that has already been sent — what ↑ in an empty box starts.

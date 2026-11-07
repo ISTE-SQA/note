@@ -23,20 +23,20 @@ import type { PluginManifestInput } from "@note/protocol";
  * `rocketchat.commands` lists it (`poll/option-0`) or by its label. Kept on the draft and put into the
  * form when a person runs the command; the person reads it there and submits, or does not.
  */
-const answersSchema = {
-    type: "object",
-    description:
-        "With `command`: what to fill into the form, as { field: value } with fields from " +
-        "rocketchat.commands. Nothing is run or submitted; a person does that.",
-    additionalProperties: true
-};
-
-const commandSchema = {
-    type: "string",
-    description:
-        "A slash command whose app opens a form, as its line — e.g. '/poll Lunch on Friday?' (see " +
-        "rocketchat.commands). Such a draft IS that form, shown to the person as one card to open: leave " +
-        "`content` empty, give `answers`, one command per draft. A message to go with it is a draft of its own."
+/** What `rocketchat.checkForm` and `rocketchat.draftForm` take (ADR 0231). */
+const formArgs = {
+    command: {
+        type: "string",
+        description: "The command line, e.g. '/poll Lunch on Friday?' — one of the commands that open a form."
+    },
+    answers: {
+        type: "object",
+        description:
+            "What to fill in, as { field: value }, fields as rocketchat.commands lists them (blockId/actionId " +
+            "or label); a numbered row takes one list under its name. Checked against the form: a field it " +
+            "does not have, or a choice it does not offer, is refused with the reason.",
+        additionalProperties: true
+    }
 };
 
 export const manifest = {
@@ -372,6 +372,37 @@ export const manifest = {
                         "The slash commands this room's server has, and the fields of the forms their apps " +
                         "open — what a draft's `answers` fill in. Runs nothing.",
                     argsSchema: { type: "object", properties: {} }
+                },
+                {
+                    name: "rocketchat.checkForm",
+                    /** Checks answers against a remembered form. Writes nothing (ADR 0231). */
+                    risk: "read",
+                    description:
+                        "Checks a form draft before it is made: answers with the answers cleaned to the form's " +
+                        "own fields and choices, or with what does not fit and why. Writes nothing.",
+                    argsSchema: { type: "object", properties: formArgs, required: ["command"] }
+                },
+                {
+                    name: "rocketchat.draftForm",
+                    /**
+                     * Writes a draft into a mirrored room, as `create_container` there does: always asks.
+                     * Only after the same check `checkForm` makes, so what is approved is what is made.
+                     */
+                    risk: "confirm",
+                    description:
+                        "Drafts the form an app's command opens (e.g. /poll) in this room, for the person to " +
+                        "open, check and submit — the only way to draft one. Checks the answers first and makes " +
+                        "nothing if they do not fit; call rocketchat.checkForm before, so the person is not " +
+                        "asked to approve a draft that is then refused. `draftId` replaces an earlier one.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            ...formArgs,
+                            title: { type: "string", description: "A short label; the form's title when left out." },
+                            draftId: { type: "string", description: "A form draft of this room's to replace." }
+                        },
+                        required: ["command"]
+                    }
                 }
             ],
             actions: [
@@ -535,11 +566,9 @@ export const manifest = {
                             description:
                                 "The message, as markdown. Reference another container with " +
                                 "!embed[<containerId>] on a line of its own; it is rendered and " +
-                                "attached when a person sends this. Empty for a draft that is a " +
-                                "form (`command`)."
-                        },
-                        command: commandSchema,
-                        answers: answersSchema
+                                "attached when a person sends this. A form an app opens (/poll) is " +
+                                "drafted with rocketchat.draftForm, not here."
+                        }
                     }
                 },
                 edit: {
@@ -547,9 +576,7 @@ export const manifest = {
                     properties: {
                         title: { type: "string" },
                         content: { type: "string", description: "Replacement message text." },
-                        append: { type: "string", description: "Markdown added to the end." },
-                        command: commandSchema,
-                        answers: answersSchema
+                        append: { type: "string", description: "Markdown added to the end." }
                     }
                 }
             }

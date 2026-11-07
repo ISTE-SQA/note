@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { commandIn, draftedCommand, readCommands, readableDescription } from "../src/lib/commands.js";
 import {
+    checkAnswers,
     describeForm,
     findViewAction,
     formFields,
@@ -8,6 +9,7 @@ import {
     matchAnswers,
     missingFields,
     readForm,
+    readKnownForm,
     readView,
     viewState
 } from "../src/lib/surface.js";
@@ -286,5 +288,68 @@ describe("slash commands", () => {
         expect(readableDescription("Slash_Topic_Description")).toBeUndefined();
         expect(readableDescription("Send attachment as email")).toBe("Send attachment as email");
         expect(readableDescription("")).toBeUndefined();
+    });
+});
+
+describe("checking the agent's answers against a known form", () => {
+    const known = readKnownForm(describeForm(view))!;
+
+    it("cleans names and choices to the form's own", () => {
+        expect(
+            checkAnswers(known, {
+                question: "Lunch?",
+                "config/mode": "Single choice",
+                visibility: "confidential (Confidential vote)",
+                options: ["Pizza", "Sushi", "Thai", "Burgers"]
+            })
+        ).toEqual({
+            answers: {
+                "poll/question": "Lunch?",
+                "config/mode": "single",
+                "config/visibility": "confidential",
+                "poll/option-0": "Pizza",
+                "poll/option-1": "Sushi",
+                "poll/option-2": "Thai",
+                "poll/option-3": "Burgers"
+            }
+        });
+        // In the form's own order, whatever order they were given in.
+        const given = checkAnswers(known, {
+            "poll/option-1": "B",
+            "config/mode": "single",
+            question: "Q",
+            options: ["A"]
+        });
+        expect(Object.keys((given as { answers: object }).answers)).toEqual([
+            "poll/question",
+            "poll/option-0",
+            "poll/option-1",
+            "config/mode"
+        ]);
+        // A numbered field past those drawn is fine: the form has a button that adds them.
+        expect(checkAnswers(known, { "poll/option-4": "Tacos" })).toEqual({ answers: { "poll/option-4": "Tacos" } });
+    });
+
+    it("refuses a field it does not have and a choice it does not offer, and lists what it has", () => {
+        const result = checkAnswers(known, { toppings: "cheese", "config/mode": "ranked", question: ["a", "b"] });
+        expect("problems" in result).toBe(true);
+        const problems = (result as { problems: string[] }).problems;
+        expect(problems[0]).toBe('"toppings" is not a field of this form.');
+        expect(
+            problems.some((line) => line.startsWith('"ranked" is not a choice for "config/mode". Its choices:'))
+        ).toBe(true);
+        expect(problems.some((line) => line === '"question" takes one text, not a list.')).toBe(true);
+        expect(problems.at(-1)).toContain("poll/option-0, poll/option-1, … (a numbered row");
+        expect(problems.at(-1)).toContain("config/mode (");
+    });
+
+    it("reads a form remembered before options were values and labels", () => {
+        const old = readKnownForm({
+            title: "Create a Poll",
+            fields: [
+                { field: "config/mode", label: "Multiple choices", kind: "choice", options: ["single (Single choice)"] }
+            ]
+        })!;
+        expect(checkAnswers(old, { mode: "Single choice" })).toEqual({ answers: { "config/mode": "single" } });
     });
 });

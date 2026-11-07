@@ -308,3 +308,76 @@ describe("what the agent is told", () => {
         expect(answer.commands[1]).toEqual({ command: "/topic" });
     });
 });
+
+describe("the agent drafting a form", () => {
+    async function withKnownForm() {
+        const made = world({ opens: true });
+        // Somebody opened /poll once, so its fields are known on the server.
+        await made.handlers.runCommand(made.envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        return made;
+    }
+
+    it("checks first and writes nothing", async () => {
+        const { store, handlers, envelope } = await withKnownForm();
+        const before = store.size;
+        expect(
+            await handlers.checkForm(envelope({ command: "/poll Friday?", answers: { options: ["A", "B", "C"] } }))
+        ).toEqual({
+            ok: true,
+            command: "/poll Friday?",
+            answers: { "poll/option-0": "A", "poll/option-1": "B", "poll/option-2": "C" }
+        });
+        expect(store.size).toBe(before);
+    });
+
+    it("drafts the form as its command and cleaned answers, and no text", async () => {
+        const { store, handlers, envelope } = await withKnownForm();
+        const answer = (await handlers.draftForm(
+            envelope({ command: "poll Friday?", answers: { "config/mode": "Single choice" } })
+        )) as { draftId: string };
+        const made = store.get(answer.draftId)!;
+        expect(made).toMatchObject({ type: "rocketchat-draft", parentId: "room", title: "Create a Poll" });
+        expect(made.config).toEqual({
+            threadId: "",
+            draft: true,
+            command: "/poll Friday?",
+            answers: { "config/mode": "single" }
+        });
+    });
+
+    it("makes nothing from answers that do not fit, and says why", async () => {
+        const { store, handlers, envelope } = await withKnownForm();
+        const before = store.size;
+        const answer = (await handlers.draftForm(envelope({ command: "/poll X", answers: { mood: "great" } }))) as {
+            refused: string;
+        };
+        expect(answer.refused).toContain('"mood" is not a field of this form.');
+        expect(store.size).toBe(before);
+    });
+
+    it("refuses answers for a form nobody has opened, a command with no form, and an unknown one", async () => {
+        const { handlers, envelope } = world({});
+        expect(
+            ((await handlers.draftForm(envelope({ command: "/poll X", answers: { a: "b" } }))) as { refused: string })
+                .refused
+        ).toContain("not known on this server yet");
+        expect(
+            ((await handlers.draftForm(envelope({ command: "/topic X" }))) as { refused: string }).refused
+        ).toContain("opens no form");
+        expect(((await handlers.draftForm(envelope({ command: "/nope" }))) as { refused: string }).refused).toContain(
+            "Commands that open a form: /poll"
+        );
+        // Without answers a form nobody has opened can still be drafted: the person fills it in.
+        expect(await handlers.draftForm(envelope({ command: "/poll X" }))).toMatchObject({ command: "/poll X" });
+    });
+
+    it("replaces an earlier form draft of the room's", async () => {
+        const { store, handlers, envelope } = await withKnownForm();
+        await handlers.draftForm(
+            envelope({ draftId: "draft", command: "/poll Other?", answers: { question: "Other?" } })
+        );
+        const config = store.get("draft")!.config as Record<string, unknown>;
+        expect(config.form).toBeUndefined();
+        expect(config).toMatchObject({ command: "/poll Other?", answers: { "poll/question": "Other?" } });
+    });
+});

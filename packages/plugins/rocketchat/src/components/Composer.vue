@@ -811,11 +811,11 @@ async function load(): Promise<void> {
 
 /**
  * **An empty box gives way to a draft that arrived after it** — the agent's, or one from another
- * window. Otherwise the agent's poll sat behind a blank draft as "2/2" while the box showed nothing,
- * and the blank one was only ever there because somebody once clicked the box. Only a box with nothing
- * in it, and only for a newer draft: a box somebody has written in is theirs, and an empty one they
- * just made with **+** is the newest there is. The blank draft is let go the usual way, which removes
- * it (`releaseDraft`). The focus is not moved: the agent finishing is not a reason to take it.
+ * window. Otherwise the agent's poll sat behind a blank draft while the box showed nothing, and the
+ * blank one was only ever there because somebody once clicked the box. Only a box with nothing in it,
+ * and only for a newer draft: a box somebody has written in is theirs, and an empty one they just made
+ * with **+** is the newest there is. The focus is not moved: the agent finishing is not a reason to
+ * take it.
  */
 async function giveWayToNewer(found: Container[]): Promise<void> {
     const current = draft.value;
@@ -827,7 +827,11 @@ async function giveWayToNewer(found: Container[]): Promise<void> {
     if (!target) {
         return;
     }
-    await releaseDraft();
+    // Shown, not swapped: the blank draft is left as it is. This runs in every window that has the
+    // room open, prompted by somebody else's draft rather than by anything done here, and a window
+    // whose copy of the text is a beat behind would delete a draft another window is typing into.
+    // The blank one goes the ordinary way, when somebody leaves it (`releaseDraft`).
+    detach();
     await attach(target);
 }
 
@@ -1292,9 +1296,8 @@ async function runCommand(current: Container, body: string): Promise<void> {
         }
         if (answer?.form) {
             const holder = answer.draftId ?? current.id;
-            // The command line is used up: what was written after it stays, and a draft that was only
-            // the command is now only the form.
-            setText(answer.rest ? (commandIn(body, props.commands ?? [])?.rest ?? "") : "");
+            // The command line is used up — the service has taken it off the draft (`leaveText`), and
+            // the editor follows the document. Not done here: this window may be gone by then.
             if (holder === current.id) {
                 draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
             } else {
@@ -1313,7 +1316,7 @@ async function runCommand(current: Container, body: string): Promise<void> {
             });
         }
         if (answer?.ran && answer.rest) {
-            setText(commandIn(body, props.commands ?? [])?.rest ?? "");
+            // The lines after the command stay; the service took the command off (`leaveText`).
             focusWhenReady();
             return;
         }

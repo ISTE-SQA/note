@@ -83,6 +83,8 @@ export interface SurfaceWatch {
 
 export interface FormClient {
     getContainer(id: string): Promise<Container>;
+    getContainerText(id: string): Promise<{ text: string }>;
+    writeContent(id: string, text: string, mode?: "replace" | "append"): Promise<number>;
     updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container>;
     createContainer(request: CreateContainerInput): Promise<Container>;
     deleteContainer(id: string): Promise<void>;
@@ -191,6 +193,25 @@ export function formHandlers(deps: FormDeps) {
             delete forms[name];
         }
         await deps.client.updateContainer(server.id, { config: { ...config, forms } });
+    }
+
+    /**
+     * The draft's text once its command has run: empty when the form took the draft's place, the lines
+     * after the command when there were some. Written here, as a full peer, and not by the window that
+     * pressed Enter — a window can close between the service's answer and its own edit, and a command
+     * line left behind runs again on the next Enter (the class of fault ADR 0164 is about). Only when
+     * the text is still what was run, so nothing typed meanwhile is overwritten.
+     */
+    async function leaveText(draftId: string, ran: string, rest: string): Promise<void> {
+        try {
+            const { text } = await deps.client.getContainerText(draftId);
+            if (text.trim() !== ran.trim()) {
+                return;
+            }
+            await deps.client.writeContent(draftId, rest, "replace");
+        } catch (error) {
+            deps.logger.warn("could not take a command line off its draft", error);
+        }
     }
 
     /** A draft holding nothing but a form: one an app opened beside a message, or from a press. */
@@ -428,6 +449,7 @@ export function formHandlers(deps: FormDeps) {
                         const config: Record<string, unknown> = { ...configOf(draft), form };
                         delete config.command;
                         await deps.client.updateContainer(draft.id, { config });
+                        await leaveText(draft.id, text, "");
                         return { form: true, draftId: draft.id, ...told };
                     }
                     // More was written after the command: that is a message, and the form is a draft
@@ -435,6 +457,7 @@ export function formHandlers(deps: FormDeps) {
                     const left = { ...configOf(draft) };
                     const { answers } = left;
                     const held = await formDraft(room, threadId, form, answers ? { answers } : {});
+                    await leaveText(draft.id, text, call.rest);
                     if (answers || left.command) {
                         delete left.answers;
                         delete left.command;
@@ -449,6 +472,7 @@ export function formHandlers(deps: FormDeps) {
                 }
                 const surface = event ? { surface: event.type.split(".")[0] } : {};
                 if (call.rest) {
+                    await leaveText(draft.id, text, call.rest);
                     return { ran: true, rest: true, ...surface };
                 }
                 await deps.client.deleteContainer(draft.id).catch(() => undefined);

@@ -44,7 +44,7 @@ of its own — the whole of one, never a part — until it is submitted or throw
   REST call, because a stream event is not replayed — then runs the command and waits for its trigger.
   - A **modal** is read (`src/lib/surface.ts`, `readView`, same closed-vocabulary rules as ADR 0230) and
     becomes a draft's `form`. **A form is the whole of a draft:** when the command was all the draft
-    said, the form takes its place (the composer empties its text); when more was written after it, the
+    said, the form takes its place (the service empties its text); when more was written after it, the
     form goes into a new draft beside it — with the agent's `answers`, which were the form's — and the
     lines after the command stay where they were, a message.
   - **Nothing opened and nothing said**: the command did what it does; the draft is removed, as a sent
@@ -154,3 +154,7 @@ fresh load, submit, and an agent-drafted form.
   agent, and a capability's approval question shows its arguments. `checkForm` says which presses are
   needed and `draftForm` takes them, so a complete poll is one approval; a press may be plain words, and
   an argument the action does not take is refused rather than ignored.
+- 2026-11-07 — the window decides nothing that outlives it (the user, of the mail mark-read fault): the
+  service takes the command line off the draft once it ran (`leaveText`, only if the text is still what
+  ran), and an empty box giving way to a newer draft only shows it, deleting nothing — it runs in every
+  window with the room open, prompted by somebody else's draft.

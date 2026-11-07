@@ -40,6 +40,8 @@ function world(options: {
         ["draft", container("draft", "rocketchat-draft", "room", { threadId: "", draft: true })]
     ]);
     const deleted: string[] = [];
+    /** Each draft's text, as the platform would project it; set by a test, written by the service. */
+    const texts = new Map<string, string>();
     const calls: { kind: string; request: unknown }[] = [];
     const echoes: string[] = [];
     let trigger = "";
@@ -72,6 +74,13 @@ function world(options: {
     };
     const handlers = formHandlers({
         client: {
+            async getContainerText(id) {
+                return { text: texts.get(id) ?? "" };
+            },
+            async writeContent(id, text) {
+                texts.set(id, text);
+                return text.length;
+            },
             async getContainer(id) {
                 const found = store.get(id);
                 if (!found) {
@@ -107,7 +116,7 @@ function world(options: {
     });
     const envelope = (payload: Record<string, unknown>): PluginRpcEnvelope =>
         ({ containerId: "room", action: "x", payload, userId: "u" }) as unknown as PluginRpcEnvelope;
-    return { store, deleted, calls, echoes, handlers, envelope };
+    return { store, deleted, calls, echoes, handlers, envelope, texts };
 }
 
 describe("running a command", () => {
@@ -465,5 +474,32 @@ describe("the agent's steps, as it actually writes them", () => {
         const { handlers, envelope } = await known();
         const answer = (await handlers.formSteps(envelope({ draftId: "draft" }))) as { refused: string };
         expect(answer.refused).toContain("nothing to do");
+    });
+});
+
+describe("the draft's text after its command ran, written by the service", () => {
+    it("empties a draft the form took the place of", async () => {
+        const { handlers, envelope, texts } = world({ opens: true });
+        texts.set("draft", "/poll Lunch?");
+        await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        expect(texts.get("draft")).toBe("");
+    });
+
+    it("leaves the lines after the command, whether a form opened or not", async () => {
+        const opened = world({ opens: true });
+        opened.texts.set("draft", "/poll Lunch?\nSee you there");
+        await opened.handlers.runCommand(opened.envelope({ draftId: "draft", text: "/poll Lunch?\nSee you there" }));
+        expect(opened.texts.get("draft")).toBe("See you there");
+        const ran = world({});
+        ran.texts.set("draft", "/topic Friday\nand hi");
+        await ran.handlers.runCommand(ran.envelope({ draftId: "draft", text: "/topic Friday\nand hi" }));
+        expect(ran.texts.get("draft")).toBe("and hi");
+    });
+
+    it("does not overwrite what was typed while the command ran", async () => {
+        const { handlers, envelope, texts } = world({ opens: true });
+        texts.set("draft", "/poll Lunch? and more typed since");
+        await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        expect(texts.get("draft")).toBe("/poll Lunch? and more typed since");
     });
 });

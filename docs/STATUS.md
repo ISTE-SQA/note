@@ -34,6 +34,58 @@ built (not published).** Nothing tagged or pushed. Merged from `main2` onto the 
   on touch, Ctrl+wheel touchpad pinch 1:1, left-drag pan. Verified with emulated touch and Playwright
   wheel only — not on a device or a Windows touchpad.
 
+**2026-11-09 — `v1.0.49` is deployed; no app rebuild was needed, and that was checked rather than
+assumed.** The tag was already cut and built before this session, like `v1.0.48` was: all twelve
+`v1.0.49` images were on the registry, labelled
+`org.opencontainers.image.revision=8d7e16d6…`, which is `origin/main` — so again nothing was tagged
+or pushed, and `terraform.tfvars` now says `image_tag = "v1.0.49"`.
+
+**Neither app half changed**, which is the thing to establish before deciding not to build. The
+sixteen commits between the last deploy and `origin/main` touch nothing in `packages/desktop`,
+`packages/android`, `packages/client/src/lib/native-contract.ts` or `packages/desktop/preload.cjs` —
+`git diff --stat` over exactly those four paths is empty — so desktop 1.0.35 and Android 1.0.17 stay
+current, and the shell half reaches every installed app on its next launch (ADR 0002). The guess
+going in was "probably no desktop builds needed"; it was right, and the diff is why, not the guess.
+
+**The apply was again run by the user**, the plan reviewed and saved first: `5 to add, 12 to change,
+0 to destroy` — twelve `kubernetes_deployment` updates and five `kubernetes_job_v1` creates, with
+**no `kubectl_manifest` change this time**, because the CNPG `17.6 → 17.11` went in with `v1.0.48`.
+
+**It landed.** `native-contract.json` went `568ee162ad74a8d3` → `e652ec5c0f56ce77`, still contract 3;
+`note-server` is `sha256:c5e66fa7…bb2a41e9f40ee77a01e`, the `v1.0.49` digest, against the `…f076fa22`
+that was running. Twenty pods 1/1 Running at **0 restarts**, health `ok`, and this time the five
+`*-v1-0-49` Jobs were seen `Complete` before their `ttlSecondsAfterFinished: 3600` reaped them —
+`plugins-sync` said `all 13 installed plugins are in step with their origins`.
+
+**The error sweep was not clean, and the reason it is fine is worth writing down.** Six `level: 50`
+lines, all of them `The dev.note.rocketchat service did not answer: ECONNREFUSED 10.233.52.99:4312`,
+inside a 34-second window — and `v1.0.49` is itself the rocketchat commit, so this looked exactly like
+the regression you would expect to find. It is the rollout gap: the server pod came up **ten seconds
+before** the rocketchat pod (`7m2s` against `6m52s`), and the errors stop at the second one's
+readiness and never recur. Probed from inside the server pod afterwards, all eight plugin backends
+answer `/health` `200` on their own ports (`4311`–`4318`, from `main.tf`) — `curl` is not in the
+server image, so that probe is `node -e` with `fetch`.
+
+A ten-second window in which a live server 500s one container type is a real, if small, user-visible
+cost of every deploy, and nothing in the rollout ordering prevents it. Not fixed; noted as the
+reason a post-deploy log sweep will show rocketchat errors on any deploy and they should be read by
+their **timestamps**, not their presence.
+
+**Three commits are on `main` and unpushed**: `e103f38a desktop: 1.0.35`, `abcc58f0 android: 1.0.17,
+and zlib 1.4 because 1.3.2 is gone`, `8764b1f0 docs: status …`. They were rebased onto `origin/main`
+this session (backup ref `backup/pre-rebase-8612f788`), and the STATUS conflict was resolved by
+keeping both entries with the `/poll` one on top as the later work.
+
+**The container gate could not run on the rebased tree**: Docker Desktop was down. Two things came
+out of that worth keeping. `scripts/check-in-docker.sh` **exits 0 when the daemon is unreachable** —
+it prints the `npipe:////./pipe/dockerDesktopLinuxEngine` error and succeeds, so a dead daemon reads
+as a passing gate, which is the one failure mode a gate must not have. And the fallback confirmed
+`oxlint` and `oxfmt` are **not in `node_modules/.bin`** on this workstation (only prettier, tsc,
+vue-tsc), which is the npm-11.7.0 symptom CLAUDE.md describes. What was actually verified instead:
+`prettier --check` over the repo is clean, and the three commits touch no TypeScript at all — two
+version strings, a JSON pin and markdown — while the rest of the tree is byte-identical to the
+`origin/main` that CI built all twelve `v1.0.49` images from.
+
 **2026-11-07 — `/poll` and other slash commands in the chat composer; the agent can draft a poll
 (ADR 0231).** Not tagged, not released; nothing pushed. Shell + service only, no desktop release needed.
 

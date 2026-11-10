@@ -68,3 +68,63 @@ describe("a connection being welcomed", () => {
         expect(calls).toEqual({ shares: 0, verified: [] });
     });
 });
+
+/**
+ * This account's own rows (2026-11-10). A hard delete before the server wrote tombstones was never
+ * announced to a machine that was closed, so a sent chat draft stayed in one app's copy as "Sending…"
+ * for seven weeks. Own rows are asked about too — rarely, with the time kept across launches, and
+ * never one the outbox still owes the server.
+ */
+describe("this account's own rows", () => {
+    function ownSweeper(options: { checkedAt?: number; owed?: string[]; answered?: boolean; now: () => number }) {
+        const stored: { at: number | undefined } = { at: options.checkedAt };
+        const verified: string[][] = [];
+        const sweep = new AccessSweep({
+            wanted: () => true,
+            shares: async () => undefined,
+            held: async () => ["shared"],
+            verify: async (ids) => {
+                verified.push([...ids]);
+                return ids.includes("shared") ? true : (options.answered ?? true);
+            },
+            owned: async () => ["mine-1", "draft-made-offline", "mine-2"],
+            owed: () => new Set(options.owed ?? []),
+            ownCheckedAt: { read: () => stored.at, write: (at) => (stored.at = at) },
+            log,
+            intervalMs: 60_000,
+            ownIntervalMs: 7 * 86_400_000,
+            now: options.now
+        });
+        return { sweep, verified, stored };
+    }
+
+    it("are asked about on the first connection of a copy that has never checked them", async () => {
+        const { sweep, verified, stored } = ownSweeper({ now: () => 5_000 });
+        await sweep.connected();
+        expect(verified).toEqual([["shared"], ["mine-1", "draft-made-offline", "mine-2"]]);
+        expect(stored.at).toBe(5_000);
+    });
+
+    it("leave out anything the outbox still has for them", async () => {
+        const { sweep, verified } = ownSweeper({ owed: ["draft-made-offline"], now: () => 5_000 });
+        await sweep.connected();
+        expect(verified[1]).toEqual(["mine-1", "mine-2"]);
+    });
+
+    it("are not asked about again until the interval has passed, across launches", async () => {
+        let clock = 10 * 86_400_000;
+        const { sweep, verified } = ownSweeper({ checkedAt: clock - 86_400_000, now: () => clock });
+        await sweep.connected();
+        expect(verified).toEqual([["shared"]]);
+
+        clock += 7 * 86_400_000;
+        await sweep.connected();
+        expect(verified.at(-1)).toEqual(["mine-1", "draft-made-offline", "mine-2"]);
+    });
+
+    it("keep no time when the server could not be reached, so the next connection asks again", async () => {
+        const { sweep, stored } = ownSweeper({ answered: false, now: () => 5_000 });
+        await sweep.connected();
+        expect(stored.at).toBeUndefined();
+    });
+});

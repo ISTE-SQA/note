@@ -29,10 +29,33 @@ import type { Logger } from "../logger.js";
  * sweep, not one per reconnect. That is the price of a revoke made while this machine was away not
  * staying readable on it indefinitely, and it is paid only when the machine comes back, which is
  * exactly when such a revoke can have happened unseen.
+ *
+ * ### And, rarely, this account's own rows
+ *
+ * A deletion is announced — pushed while listening, and since 2026-10-02 a tombstone on the change
+ * feed for a machine that was not. Before that date a hard delete left nothing behind, so an own row
+ * the server destroyed while this machine was closed stayed in the copy for good: nothing would ever
+ * mention it again, and the windows read the copy. That is what kept a RocketChat draft drawn as
+ * "Sending…" in one desktop app for seven weeks (2026-11-10) — the message had gone, the service had
+ * deleted the draft, and the server answered 404 for it while the copy went on listing it.
+ *
+ * So own rows are asked about too, through the same read, but **at most every
+ * {@link defaultOwnIntervalMs}** and with the time kept across launches: they are most of a copy, and
+ * the feed is right about them nearly always. The first connection after this shipped runs it at
+ * once, which is what clears what the tombstone-less weeks left behind. A container the outbox still
+ * has anything for is not asked about: a create made here that has not gone, or one the server
+ * refused, is answered "not there" and is the only copy of what somebody wrote. A delete that failed
+ * does not shield one — it was meant to go, and a "not there" agrees with it.
  */
 
 /** The least time between two sweeps, whatever the socket does. */
 export const defaultIntervalMs = 5 * 60_000;
+
+/** The least time between two checks of this account's own rows. Kept across launches. */
+export const defaultOwnIntervalMs = 7 * 24 * 60 * 60_000;
+
+/** The `meta` key that time is kept under. */
+export const ownCheckedKey = "accessSweep.ownCheckedAt";
 
 export interface AccessSweepOptions {
     /** Whether this copy keeps rows at all. "Nothing" has nothing to sweep. */
@@ -43,8 +66,15 @@ export interface AccessSweepOptions {
     held(): Promise<string[]>;
     /** Asks about them; answers whether every batch was answered. `PermissionRefresh.verify`. */
     verify(ids: readonly string[]): Promise<boolean>;
+    /** Held rows this account owns. `ContainerModel.ownedBy`. Without it, own rows are never asked about. */
+    owned?(): Promise<string[]>;
+    /** The containers the outbox has anything for, failed items included. Asked once per check. */
+    owed?(): ReadonlySet<string>;
+    /** When own rows were last answered for, kept across launches (`meta`, {@link ownCheckedKey}). */
+    ownCheckedAt?: { read(): number | undefined; write(at: number): void };
     log: Logger;
     intervalMs?: number;
+    ownIntervalMs?: number;
     now?: () => number;
 }
 
@@ -97,5 +127,33 @@ export class AccessSweep {
             this.sweptAt = startedAt;
         }
         this.options.log.info({ rows: ids.length, answered }, "asked again about rows this account does not own");
+        await this.sweepOwn(startedAt);
+    }
+
+    private async sweepOwn(startedAt: number): Promise<void> {
+        const { owned, owed, ownCheckedAt, log } = this.options;
+        if (!owned || !ownCheckedAt) {
+            return;
+        }
+        const last = ownCheckedAt.read();
+        if (last !== undefined && startedAt - last < (this.options.ownIntervalMs ?? defaultOwnIntervalMs)) {
+            return;
+        }
+        let ids: string[];
+        try {
+            const waiting = owed?.() ?? new Set<string>();
+            ids = (await owned()).filter((id) => !waiting.has(id));
+        } catch (error) {
+            log.warn({ err: error }, "could not list this account's own rows to verify");
+            return;
+        }
+        const answered = await this.options.verify(ids).catch((error: unknown) => {
+            log.debug({ err: error }, "could not verify this account's own rows");
+            return false;
+        });
+        if (answered) {
+            ownCheckedAt.write(startedAt);
+        }
+        log.info({ rows: ids.length, answered }, "asked again about rows this account owns");
     }
 }

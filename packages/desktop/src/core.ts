@@ -20,7 +20,7 @@ import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { ContainerModel, filterFieldsIn } from "./store/model.js";
 import { PermissionRefresh } from "./store/permission-refresh.js";
-import { AccessSweep } from "./store/access-sweep.js";
+import { AccessSweep, ownCheckedKey } from "./store/access-sweep.js";
 import { BlobCopy } from "./store/blob-copy.js";
 import { Projection } from "./store/projection.js";
 import { excerptTypesIn, LocalSearch } from "./store/search.js";
@@ -864,6 +864,22 @@ function openCopy(account: { id: string; email: string }): void {
         shares: async () => backfill?.reconcileSharesNow(),
         held: async () => (copyAccount ? ((await model?.notOwnedBy(copyAccount.id)) ?? []) : []),
         verify: async (ids) => (await permissionRefresh.verify(ids)) ?? false,
+        owned: async () => (copyAccount ? ((await model?.ownedBy(copyAccount.id)) ?? []) : []),
+        // Failed items too: a create the server refused is still the only copy of what was written.
+        // Except a failed delete — it was meant to go, and the server saying it is not there agrees.
+        owed: () =>
+            new Set(
+                (outbox?.all() ?? [])
+                    .filter((item) => !(item.state === "failed" && item.method === "DELETE"))
+                    .map((item) => item.containerId)
+            ),
+        ownCheckedAt: {
+            read: () => {
+                const at = Number(openedStore.meta(ownCheckedKey));
+                return Number.isFinite(at) && at > 0 ? at : undefined;
+            },
+            write: (at) => openedStore.setMeta(ownCheckedKey, String(at))
+        },
         log
     });
     const consider = (): void => {

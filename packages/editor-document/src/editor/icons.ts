@@ -65,6 +65,8 @@ export const iconPaths = {
         "M6.5 6C4.6 6 3 7.6 3 9.5S4.6 13 6.5 13H7c0 2.2-1.3 3.6-3 4.2l.7 1.7C7.4 18 10 15.4 10 11V9.5C10 7.6 8.4 6 6.5 6Z",
         "M17.5 6C15.6 6 14 7.6 14 9.5S15.6 13 17.5 13h.5c0 2.2-1.3 3.6-3 4.2l.7 1.7c2.7-.9 5.3-3.5 5.3-7.9V9.5C21 7.6 19.4 6 17.5 6Z"
     ],
+    /** Lucide `forward`: an arrow bending away — this message, sent on to another conversation. */
+    forward: ["m15 17 5-5-5-5", "M4 18v-2a4 4 0 0 1 4-4h12"],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"],
     /**

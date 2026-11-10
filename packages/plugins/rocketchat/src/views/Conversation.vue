@@ -7,6 +7,7 @@ import MessageRow from "../components/MessageRow.vue";
 import { provideCustomEmoji } from "../lib/custom-emoji";
 import DiscussionList from "../components/DiscussionList.vue";
 import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
+import ForwardDialog from "../components/ForwardDialog.vue";
 import PersonCard from "../components/PersonCard.vue";
 import CommandForm from "../components/CommandForm.vue";
 import { askedForm, isFor, provideFormHost } from "../lib/forms";
@@ -232,6 +233,9 @@ const siblings = shallowRef<Container[]>([]);
 /** The "new discussion" dialog, and the message it is being started from when it is being started from one. */
 const startingDiscussion = ref(false);
 const discussionFrom = ref<{ messageId: string; preview: string }>();
+
+/** The message being forwarded (`ForwardDialog`), while the dialog for it is up. */
+const forwarding = ref<{ messageId: string; preview: string; author: string }>();
 
 /**
  * How wide the thread panel is — in the view, like the room rail's width, so that it is remembered
@@ -2313,6 +2317,15 @@ function startDiscussion(from?: Entry): void {
     startingDiscussion.value = true;
 }
 
+/** Opens the forward dialog for a message. */
+function startForward(entry: Entry): void {
+    forwarding.value = {
+        messageId: entry.info.messageId,
+        preview: oneLine(bodyOf(entry.container) || entry.container.title),
+        author: speakerName(entry.info)
+    };
+}
+
 /**
  * A discussion that has just been made: into the panel's list, and then into the room itself.
  *
@@ -2777,6 +2790,12 @@ function openMessageMenu(
                 run: () => startDiscussion(entry)
             });
         }
+    }
+    // To another room on this server, as RocketChat's own "Forward message" does. Not for a row that
+    // has no upstream id yet: there is nothing for the quote to point at until it has been posted. Nor
+    // before the server has said what it calls itself, without which the quote posts as a bare link.
+    if (entry.info.messageId && siteUrl.value) {
+        items.push({ label: "Forward", icon: "forward", run: () => startForward(entry) });
     }
     items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
     /**
@@ -3515,6 +3534,19 @@ defineExpose({
             :from-message-id="discussionFrom?.messageId"
             :from-preview="discussionFrom?.preview"
             @created="discussionCreated"
+        />
+
+        <ForwardDialog
+            v-if="server && forwarding"
+            :open="true"
+            :ctx="ctx"
+            :server-id="server.id"
+            :site-url="siteUrl"
+            :message-id="forwarding.messageId"
+            :preview="forwarding.preview"
+            :author="forwarding.author"
+            :self="self"
+            @update:open="!$event && (forwarding = undefined)"
         />
 
         <!--

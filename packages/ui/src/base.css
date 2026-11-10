@@ -392,6 +392,31 @@
 }
 
 /**
+ * **A floating surface is never part of the window's drag region**, in the shell and in every plugin.
+ *
+ * In the desktop app the tab strip along the top of the window is `-webkit-app-region: drag`, and
+ * Chromium works drag regions out from the CSS alone — it never asks what is painted on top. So any
+ * popover, menu or dialog tall enough to reach the top forty pixels lost them to the window: the
+ * notification centre, opened from the bell at the bottom of the rail with a long list, put its whole
+ * header there, and "Clear all" and "Mark all read" took no click and showed no pointer (reported
+ * 2026-11-10, Windows). A `no-drag` box anywhere in the document cuts a hole in the region, which is
+ * what the full-window image viewer and `DownloadsButton` each did for themselves; this does it once,
+ * for every floating thing reka draws (`data-reka-popper-content-wrapper` is the wrapper of every
+ * popover, menu, select, tooltip and hover card) and for the modal surfaces and their backdrops.
+ *
+ * Only floating surfaces, on purpose: a no-drag element inside a pane that scrolls up under the strip
+ * would punch a hole in it too, so nothing laid out in the page is matched. In a browser the property
+ * does nothing at all.
+ */
+[data-reka-popper-content-wrapper],
+[role="dialog"],
+[role="alertdialog"],
+[data-slot="dialog-overlay"],
+[data-slot="alert-dialog-overlay"] {
+    -webkit-app-region: no-drag;
+}
+
+/**
  * **Chrome is not text**, in the shell *and* in every plugin.
  *
  * A button's label, a tab's name, a menu item, the word above a group of settings, the count beside a

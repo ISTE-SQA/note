@@ -4,6 +4,21 @@ import { closePreview, pendingPreview, stepPreview } from "@/state/lightbox";
 import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, Scan, X } from "@lucide/vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { ImageMenu } from "@note/ui/image-menu";
+import {
+    clampPan,
+    clampScale,
+    distance,
+    fitScale,
+    midpoint,
+    panAbout,
+    pinchPan,
+    TAP_SLOP,
+    wheelZoomFactor,
+    zoomInTarget,
+    type Point,
+    type Size
+} from "@/lib/image-zoom";
+import { useResizeObserver } from "@vueuse/core";
 import { toast } from "vue-sonner";
 import { computed, ref, watch } from "vue";
 
@@ -18,12 +33,15 @@ import { computed, ref, watch } from "vue";
  *
  * ## What it does, and what it deliberately does not
  *
- * **Two zoom states, not a slider.** Fit, and actual size; a click toggles between them, and the
- * buttons step by a quarter in between for the cases where neither is right. Everything a person does
+ * **Two zoom states, not a slider.** Fit, and closer (actual size, or twice the fit for a picture
+ * smaller than the window); a click — a double tap on a phone — toggles between them about the point
+ * clicked, and the buttons, Ctrl+wheel and a pinch go anywhere in between for the cases where neither
+ * is right. Everything a person does
  * to a photograph in a viewer is one of those two — see the whole thing, or look closely at part of it
  * — and a control that offers 37% offers a decision nobody wanted to make.
  *
- * **Panning is a drag**, and only while the picture is bigger than the window. The cursor says which
+ * **Panning is a drag** — the left button or one finger — and only while the picture is bigger than
+ * the window. The cursor says which
  * of the two it is (`zoom-in`, `grab`, `grabbing`), because a picture that can be dragged and one that
  * cannot look identical.
  *
@@ -105,49 +123,34 @@ const at = computed(() => (pendingPreview.value?.index ?? 0) + 1);
 /** 1 is actual size; `fit` is the picture scaled down to the window, which is where it opens. */
 const zoom = ref(1);
 const fitting = ref(true);
-const pan = ref({ x: 0, y: 0 });
+const pan = ref<Point>({ x: 0, y: 0 });
 const dragging = ref(false);
-let from = { x: 0, y: 0, panX: 0, panY: 0 };
 
 /** Natural size, once the browser knows it: what decides whether zooming in is even possible. */
-const natural = ref<{ width: number; height: number }>();
+const natural = ref<Size>();
 const frame = ref<HTMLElement>();
 
-/** Whether the picture at its current zoom is larger than the space it is shown in. */
-const overflowing = computed(() => {
-    const size = natural.value;
-    const box = frame.value?.getBoundingClientRect();
-    if (!size || !box) {
-        return false;
-    }
-    return size.width * zoom.value > box.width || size.height * zoom.value > box.height;
-});
+/**
+ * The frame's content box — what a fitted picture fills — kept current by an observer rather than
+ * read once, so a window resized with the viewer open fits the picture to the new size.
+ */
+const box = ref<Size>({ width: 0, height: 0 });
+const FRAME_PADDING = 16;
+useResizeObserver(frame, () => measure());
 
-function reset(): void {
-    zoom.value = 1;
-    fitting.value = true;
-    pan.value = { x: 0, y: 0 };
-    natural.value = undefined;
+function measure(): void {
+    const element = frame.value;
+    if (element) {
+        box.value = {
+            width: Math.max(0, element.clientWidth - 2 * FRAME_PADDING),
+            height: Math.max(0, element.clientHeight - 2 * FRAME_PADDING)
+        };
+    }
 }
 
-// A new picture always opens fitted: carrying a zoom from the last one lands somebody in the middle
-// of an image they have not seen yet.
-watch(current, reset);
-
-function onLoad(event: Event): void {
-    const image = event.target as HTMLImageElement;
-    natural.value = { width: image.naturalWidth, height: image.naturalHeight };
-}
-
-function toggleZoom(): void {
-    if (fitting.value) {
-        fitting.value = false;
-        zoom.value = 1;
-    } else {
-        fitting.value = true;
-        zoom.value = 1;
-        pan.value = { x: 0, y: 0 };
-    }
+function centre(): Point {
+    const rect = frame.value?.getBoundingClientRect();
+    return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : { x: 0, y: 0 };
 }
 
 /**
@@ -156,16 +159,48 @@ function toggleZoom(): void {
  * Leaving fit has to start from here rather than from 1, or the first notch of a zoom is a jump from
  * "the whole of a 4000px screenshot" to a quarter of one corner of it.
  */
-const fittedScale = computed(() => {
+const fittedScale = computed(() => (natural.value ? fitScale(natural.value, box.value) : 1));
+
+/** The scale on screen, fitted or not. */
+const shown = (): number => (fitting.value ? fittedScale.value : zoom.value);
+
+/** Whether the picture at its current zoom is larger than the space it is shown in. */
+const overflowing = computed(() => {
     const size = natural.value;
-    const box = frame.value?.getBoundingClientRect();
-    if (!size || !box || size.width === 0 || size.height === 0) {
-        return 1;
+    if (!size || fitting.value) {
+        return false;
     }
-    return Math.min(1, box.width / size.width, box.height / size.height);
+    return size.width * zoom.value > box.value.width + 1 || size.height * zoom.value > box.value.height + 1;
 });
 
-const clamp = (value: number): number => Math.min(Math.max(value, 0.25), 8);
+function reset(): void {
+    zoom.value = 1;
+    fitting.value = true;
+    pan.value = { x: 0, y: 0 };
+    natural.value = undefined;
+    endGesture();
+}
+
+// A new picture always opens fitted: carrying a zoom from the last one lands somebody in the middle
+// of an image they have not seen yet.
+watch(current, reset);
+
+function onLoad(event: Event): void {
+    const image = event.target as HTMLImageElement;
+    measure();
+    natural.value = { width: image.naturalWidth, height: image.naturalHeight };
+}
+
+function toFit(): void {
+    fitting.value = true;
+    zoom.value = 1;
+    pan.value = { x: 0, y: 0 };
+}
+
+/** Pan, kept over the frame (`clampPan`). */
+function setPan(next: Point): void {
+    pan.value = natural.value ? clampPan(next, natural.value, zoom.value, box.value) : next;
+}
 
 /**
  * Zooms to a scale, keeping a point of the picture under a point of the window.
@@ -173,29 +208,33 @@ const clamp = (value: number): number => Math.min(Math.max(value, 0.25), 8);
  * Without the anchor, zooming always grows from the centre — so looking closely at the top left corner
  * of a screenshot means zoom, drag, zoom, drag. With it, Ctrl-scroll over a detail keeps that detail
  * under the pointer, which is what every map and every image viewer does.
+ *
+ * Fit is the floor: zooming out past it lands on fit, which is the one smaller size anybody wants.
  */
-function applyZoom(next: number, anchor?: { x: number; y: number }): void {
-    const box = frame.value?.getBoundingClientRect();
-    const previous = fitting.value ? fittedScale.value : zoom.value;
-    const scale = clamp(next);
-    if (box && anchor) {
-        const offsetX = anchor.x - (box.x + box.width / 2);
-        const offsetY = anchor.y - (box.y + box.height / 2);
-        // Where in the picture the pointer is, in units of the picture's own pixels…
-        const pointX = (offsetX - (fitting.value ? 0 : pan.value.x)) / previous;
-        const pointY = (offsetY - (fitting.value ? 0 : pan.value.y)) / previous;
-        // …and where the pan has to be for that same point to stay there at the new scale.
-        pan.value = { x: offsetX - pointX * scale, y: offsetY - pointY * scale };
+function applyZoom(next: number, anchor?: Point): void {
+    const previous = shown();
+    const scale = clampScale(next);
+    if (scale <= fittedScale.value + 1e-3) {
+        toFit();
+        return;
     }
+    const from = fitting.value ? { x: 0, y: 0 } : pan.value;
     fitting.value = false;
     zoom.value = scale;
-    if (!overflowing.value) {
-        pan.value = { x: 0, y: 0 };
+    setPan(anchor ? panAbout(anchor, centre(), from, previous, scale) : from);
+}
+
+/** Fit ↔ closer, about a point when there is one: the click toggles, as the cursor says. */
+function toggleZoom(anchor?: Point): void {
+    if (fitting.value || zoom.value <= fittedScale.value + 1e-3) {
+        applyZoom(zoomInTarget(fittedScale.value), anchor);
+    } else {
+        toFit();
     }
 }
 
 function step(by: number): void {
-    applyZoom((fitting.value ? fittedScale.value : zoom.value) + by);
+    applyZoom(shown() + by);
 }
 
 /** One picture per gesture: a trackpad's inertia is thirty events, not thirty pictures. */
@@ -205,9 +244,10 @@ let scrolled = 0;
 /**
  * The wheel, which means three different things and says which by what is under it.
  *
- * - **Ctrl (or ⌘) held: zoom**, around the pointer. That gesture is the browser's page zoom
- *   everywhere else, so the event is taken rather than shared — a viewer that zoomed the application
- *   underneath itself would be worse than not handling the wheel at all.
+ * - **Ctrl (or ⌘) held: zoom**, around the pointer — and a trackpad pinch is this too, which is how
+ *   Chromium delivers one. The factor is the pinch's own (`wheelZoomFactor`), so the picture follows
+ *   the fingers. That gesture is the browser's page zoom everywhere else, so the event is taken
+ *   rather than shared.
  * - **A picture larger than the window: pan.** Scrolling something that does not fit means moving it,
  *   and stepping to the next picture there would throw away the zoom somebody just set up.
  * - **Otherwise: the next picture, or the previous one.** Which is what a wheel does in a gallery.
@@ -215,13 +255,11 @@ let scrolled = 0;
 function onWheel(event: WheelEvent): void {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
-        // Exponential rather than additive: a notch should be the same *proportion* at 40% as at 400%.
-        const previous = fitting.value ? fittedScale.value : zoom.value;
-        applyZoom(previous * Math.exp(-event.deltaY / 400), { x: event.clientX, y: event.clientY });
+        applyZoom(shown() * wheelZoomFactor(event.deltaY, event.deltaMode), { x: event.clientX, y: event.clientY });
         return;
     }
-    if (!fitting.value && overflowing.value) {
-        pan.value = { x: pan.value.x - event.deltaX, y: pan.value.y - event.deltaY };
+    if (overflowing.value) {
+        setPan({ x: pan.value.x - event.deltaX, y: pan.value.y - event.deltaY });
         return;
     }
     if (count.value < 2) {
@@ -240,36 +278,212 @@ function onWheel(event: WheelEvent): void {
     lastStep = event.timeStamp;
 }
 
-function onPointerDown(event: PointerEvent): void {
-    if (fitting.value || !overflowing.value) {
+// --- pointers: click, drag, tap, double tap, pinch -----------------------------------------------
+
+/**
+ * Every pointer on the frame, mouse and fingers alike, handled here rather than by `click`.
+ *
+ * `click` could not tell the two apart and did not work: the movement check compared the click with
+ * where the last *drag* began, which was never set while the picture was fitted, so every click on a
+ * fitted picture measured as a drag from the corner of the window and zoomed nothing. And on a phone
+ * the picture had no `touch-action`, so one finger was the browser's scroll — cancelled before it was
+ * a drag — and a pinch was two separate one-finger drags overwriting each other's start, which is the
+ * "only moves with two fingers, badly" that was reported.
+ *
+ * - **One pointer that does not move** is a click: on the picture it toggles the zoom about that point
+ *   (with a mouse at once; with a finger on the second tap, because a single tap on a phone is too
+ *   easily a touch that meant nothing), and on the backdrop it closes.
+ * - **One pointer that moves** pans a zoomed picture — left button or one finger. On a phone, a
+ *   sideways swipe across a fitted picture steps the gallery.
+ * - **Two fingers** pinch: the scale follows the distance between them and the picture point under
+ *   their midpoint follows the midpoint, so they pan as they zoom.
+ *
+ * The frame is `touch-action: none`, which is what hands every one of these to the page instead of to
+ * the browser; `index.html` already forbids the page zoom a pinch would otherwise be.
+ */
+const pointers = new Map<number, Point>();
+
+interface Single {
+    id: number;
+    start: Point;
+    startPan: Point;
+    onImage: boolean;
+    touch: boolean;
+    /** Moved past the slop, or was part of a pinch: no longer a tap. */
+    moved: boolean;
+}
+
+interface Pinch {
+    distance: number;
+    mid: Point;
+    scale: number;
+    pan: Point;
+}
+
+let single: Single | undefined;
+let pinch: Pinch | undefined;
+let lastTap: { at: number; point: Point } | undefined;
+
+function startPinch(): void {
+    const [a, b] = [...pointers.values()];
+    if (!a || !b) {
         return;
     }
-    dragging.value = true;
-    from = { x: event.clientX, y: event.clientY, panX: pan.value.x, panY: pan.value.y };
-    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    pinch = {
+        distance: Math.max(1, distance(a, b)),
+        mid: midpoint(a, b),
+        scale: shown(),
+        pan: fitting.value ? { x: 0, y: 0 } : { ...pan.value }
+    };
+    if (single) {
+        single.moved = true;
+    }
+    dragging.value = false;
+}
+
+function endGesture(): void {
+    pointers.clear();
+    single = undefined;
+    pinch = undefined;
+    dragging.value = false;
+}
+
+function onPointerDown(event: PointerEvent): void {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+        return;
+    }
+    if (pointers.size >= 2) {
+        return;
+    }
+    const point = { x: event.clientX, y: event.clientY };
+    pointers.set(event.pointerId, point);
+    // A finger is captured to what it went down on by the browser already, and the picture's long-press
+    // menu has to go on seeing its moves; a mouse is captured here so a drag survives leaving the frame.
+    if (event.pointerType === "mouse") {
+        frame.value?.setPointerCapture(event.pointerId);
+    }
+    if (pointers.size === 2) {
+        startPinch();
+        return;
+    }
+    single = {
+        id: event.pointerId,
+        start: point,
+        startPan: { ...pan.value },
+        onImage: event.target instanceof HTMLImageElement,
+        touch: event.pointerType !== "mouse",
+        moved: false
+    };
 }
 
 function onPointerMove(event: PointerEvent): void {
-    if (!dragging.value) {
+    if (!pointers.has(event.pointerId)) {
         return;
     }
-    pan.value = { x: from.panX + (event.clientX - from.x), y: from.panY + (event.clientY - from.y) };
+    const point = { x: event.clientX, y: event.clientY };
+    pointers.set(event.pointerId, point);
+
+    if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        if (!a || !b) {
+            return;
+        }
+        // Below fit is allowed while the fingers are down, so the gesture does not stick at the floor;
+        // letting go there settles back to fit.
+        const scale = Math.max(clampScale((pinch.scale * distance(a, b)) / pinch.distance), fittedScale.value * 0.5);
+        fitting.value = false;
+        zoom.value = scale;
+        pan.value = pinchPan(pinch.mid, pinch.pan, pinch.scale, midpoint(a, b), scale, centre());
+        return;
+    }
+
+    if (!single || single.id !== event.pointerId) {
+        return;
+    }
+    const dx = point.x - single.start.x;
+    const dy = point.y - single.start.y;
+    if (!single.moved && Math.hypot(dx, dy) > TAP_SLOP) {
+        single.moved = true;
+    }
+    if (single.moved && overflowing.value) {
+        dragging.value = true;
+        setPan({ x: single.startPan.x + dx, y: single.startPan.y + dy });
+    }
 }
 
 function onPointerUp(event: PointerEvent): void {
-    if (!dragging.value) {
+    if (!pointers.delete(event.pointerId)) {
         return;
     }
+    if (frame.value?.hasPointerCapture(event.pointerId)) {
+        frame.value.releasePointerCapture(event.pointerId);
+    }
+
+    if (pinch) {
+        pinch = undefined;
+        settle();
+        // The finger still down carries on as a drag from where it is now, and is not a tap.
+        const [id, rest] = [...pointers.entries()][0] ?? [];
+        single =
+            id !== undefined && rest
+                ? { id, start: rest, startPan: { ...pan.value }, onImage: false, touch: true, moved: true }
+                : undefined;
+        return;
+    }
+
+    const gesture = single;
+    single = undefined;
     dragging.value = false;
-    (event.target as HTMLElement).releasePointerCapture?.(event.pointerId);
+    if (!gesture || gesture.id !== event.pointerId || event.type === "pointercancel") {
+        return;
+    }
+    const point = { x: event.clientX, y: event.clientY };
+
+    if (gesture.moved) {
+        // A swipe across a fitted picture on a phone is the gallery's: the arrows are small targets there.
+        const dx = point.x - gesture.start.x;
+        const dy = point.y - gesture.start.y;
+        if (
+            gesture.touch &&
+            fitting.value &&
+            count.value > 1 &&
+            Math.abs(dx) > 60 &&
+            Math.abs(dx) > 1.5 * Math.abs(dy)
+        ) {
+            stepPreview(dx < 0 ? 1 : -1);
+        }
+        return;
+    }
+
+    if (!gesture.onImage) {
+        // The backdrop closes. The picture does not: a click on it zooms, and a viewer that shuts when
+        // somebody clicks what they are looking at is a viewer that shuts by accident.
+        closePreview();
+        return;
+    }
+    if (!gesture.touch) {
+        toggleZoom(point);
+        return;
+    }
+    const now = event.timeStamp;
+    if (lastTap && now - lastTap.at < 350 && distance(lastTap.point, point) < 40) {
+        lastTap = undefined;
+        toggleZoom(point);
+    } else {
+        lastTap = { at: now, point };
+    }
 }
 
-/** A click that did not move is a click; one that moved was a drag, and must not also toggle zoom. */
-function onImageClick(event: MouseEvent): void {
-    if (Math.abs(event.clientX - from.x) > 4 || Math.abs(event.clientY - from.y) > 4) {
+/** Where a pinch is let go: back to fit if it ended below it, and the picture kept over the frame. */
+function settle(): void {
+    if (fitting.value) {
         return;
     }
-    toggleZoom();
+    if (zoom.value <= fittedScale.value + 1e-3) {
+        toFit();
+    } else {
+        setPan(pan.value);
+    }
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -431,14 +645,17 @@ function copied(ok: boolean): void {
                     </div>
                 </div>
 
-                <!-- The backdrop closes. The picture does not: a click on it zooms, and a viewer that
-                     shuts when somebody clicks what they are looking at is a viewer that shuts by
-                     accident. -->
+                <!-- Every pointer is the frame's (`onPointerDown` and below): the backdrop closes, the
+                     picture zooms, and drags and pinches move it. -->
                 <div
                     ref="frame"
-                    class="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4"
-                    @click.self="closePreview"
+                    class="flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-4"
+                    data-testid="image-preview-frame"
                     @wheel="onWheel"
+                    @pointerdown="onPointerDown"
+                    @pointermove="onPointerMove"
+                    @pointerup="onPointerUp"
+                    @pointercancel="onPointerUp"
                 >
                     <!-- Above the viewer's own layer (`z-[80]`), or the menu opens under the dim. -->
                     <ImageMenu v-if="current" content-class="z-[90]" @copied="copied">
@@ -453,11 +670,6 @@ function copied(ok: boolean): void {
                             draggable="false"
                             data-testid="image-preview-image"
                             @load="onLoad"
-                            @click="onImageClick"
-                            @pointerdown="onPointerDown"
-                            @pointermove="onPointerMove"
-                            @pointerup="onPointerUp"
-                            @pointercancel="onPointerUp"
                         />
                     </ImageMenu>
                 </div>

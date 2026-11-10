@@ -35,6 +35,21 @@ export function quoteLink(siteUrl: string, messageId: string, path = ""): string
     return `[ ](${base}/${path.replace(/^\/+/, "")}?msg=${encodeURIComponent(messageId)})`;
 }
 
+/**
+ * A **forward**: the message, quoted on a line of its own, and whatever was written to go with it.
+ *
+ * RocketChat has no forward object either — its own "Forward message" dialog posts exactly this into
+ * each room it was asked to, and the server hangs the quoted message off it as a `message_link`
+ * attachment, which every client draws as the card. So a forward from here is indistinguishable from
+ * one made in RocketChat, and coming back in it is drawn the way any quote is (`embedQuotes`).
+ *
+ * `comment` is already in RocketChat's dialect (`outbound.ts`). An empty one sends the quote alone.
+ */
+export function forwardText(siteUrl: string, messageId: string, comment = ""): string {
+    const words = comment.trim();
+    return words ? `${quoteLink(siteUrl, messageId)}\n${words}` : quoteLink(siteUrl, messageId);
+}
+
 /** Every message id quoted by `text`, in the order they appear. */
 export function quotedIds(text: string): string[] {
     const found: string[] = [];

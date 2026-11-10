@@ -354,12 +354,24 @@ export class ContainerModel {
     }
 
     /**
+     * Every container this copy holds that this account owns, for the sweep's rarer half
+     * (`access-sweep.ts`): an own row the server destroyed while this machine was not listening, before
+     * the server wrote tombstones (2026-10-02), was never announced and is held for good otherwise.
+     */
+    async ownedBy(ownerId: string): Promise<string[]> {
+        const rows = await this.db.query<{ id: string }>("select id from container where owner_id = $1 order by id", [
+            ownerId
+        ]);
+        return rows.map((row) => row.id);
+    }
+
+    /**
      * Every container this copy holds that this account does not own, for the reconnect sweep (ADR 0103).
      *
      * Rows held only as a mention are included: a search hit on a withdrawn share is a title this
      * account may no longer read, and offline search would go on offering it. Rows this account owns
      * are left out, because nothing but a transfer of ownership — which does not exist — takes an
-     * owner's own container out of what it reads.
+     * owner's own container out of what it reads. (A *deletion* can, and that is {@link ownedBy}'s.)
      */
     async notOwnedBy(ownerId: string): Promise<string[]> {
         const rows = await this.db.query<{ id: string }>(

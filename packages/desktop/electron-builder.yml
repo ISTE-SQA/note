@@ -7,7 +7,7 @@
 # Pinned, not a range: electron-builder downloads the platform binaries for one exact release and
 # refuses to guess which. `package.json` carries the same number and is the one that matters for
 # `npm install`; this is here so a build in a container with no `node_modules` still knows.
-electronVersion: 44.2.0
+electronVersion: 45.2.3
 
 appId: org.note.desktop
 productName: Note

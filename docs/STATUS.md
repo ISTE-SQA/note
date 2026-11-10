@@ -2,6 +2,38 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-10 — forward in RocketChat, the agent knows the date, viewer gestures, and desktop 1.0.36
+built (not published).** Nothing tagged or pushed. Merged from `main2` onto the 1.0.35 / 1.0.17 work.
+
+- **The installers have never carried the Electron the tree named.** `packages/desktop/electron-builder.yml`
+  pinned `electronVersion: 44.2.0`, and electron-builder packages that, not what `package.json`
+  installs — so **1.0.35 shipped Electron 44.2.0**, not 45.2.2 as the entry below says, and the Brotli
+  fix (CVE-2026-111497) has never reached an installed app. The user's 1.0.35 reports 44.2.0 in
+  `note.info()`. Fixed in `f1cb73c942` (pin 45.2.3; `test/electron-version.test.ts` fails when the
+  two differ). Checking the asar, as the 1.0.35 round did, cannot catch this: grep `win-unpacked/Note.exe`
+  for `Electron/45.` — it is ASCII in the binary.
+- **Desktop 1.0.36** (`dist/desktop/Note Setup 1.0.36.exe`, 140,547,920 bytes) is built from the merged
+  desktop sources and verified in the binary: `Electron/45.2.3`, Node `v24.22.2`, `1.0.36` in the
+  version resource. **Not published** — that needs a `releases:write` token from the user. It also
+  carries `4955c404` and `9dab92795e`.
+- **A sent RocketChat draft stuck as "Sending…" in one desktop app since 2026-09-24**: the server 404s
+  it; the delete predates tombstones (2026-10-02), so a closed copy was never told, and the reconnect
+  sweep re-read only rows this account does not own. `9dab92795e` re-reads own rows too, weekly, the
+  time kept in the copy's meta (first connection after the update runs it), skipping anything the
+  outbox has for a container except a failed delete. Diagnosed with `../capture-stuck-send.js`
+  (console paste). **The APK carries the desktop core**, so Android needs a build for this too; 1.0.17
+  does not have it.
+- **Forward** (`2347f143b5`): message menu → room picker + comment → `[ ](<site>/?msg=<id>)` per room
+  through `send`, as RocketChat's own forward does. A probe forward was left in
+  `#note-upgrade-probe-members` on the test RocketChat.
+- **The agent is told the date and time** (`cec4903816`) in `UserSettings.timeZone`, which the shell
+  reports on sign-in; chat turns and workflow agent steps both.
+- **Notification centre "Clear all" on Windows** (`51a06c5eab`): popovers, menus and dialogs are
+  `-webkit-app-region: no-drag` in `@note/ui/base.css`; a tall popover reached the tab strip's drag region.
+- **Image viewer** (`f1cf584c68`): click-to-zoom (never worked), pinch / one-finger pan / double tap
+  on touch, Ctrl+wheel touchpad pinch 1:1, left-drag pan. Verified with emulated touch and Playwright
+  wheel only — not on a device or a Windows touchpad.
+
 **2026-11-07 — `/poll` and other slash commands in the chat composer; the agent can draft a poll
 (ADR 0231).** Not tagged, not released; nothing pushed. Shell + service only, no desktop release needed.
 
@@ -34,7 +66,7 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   pressed, so a mode that changes the form's shape is applied only when the person touches it; date
   pickers, contextual bars, banners, command previews.
 
-**2026-11-07 — desktop 1.0.35 and Android 1.0.17 are published, and `v1.0.48` is deployed.** The tag was already cut and built before this session: all twelve `v1.0.48` images were on
+**2026-11-07 — desktop 1.0.35 and Android 1.0.17 are published, and `v1.0.48` is deployed.** _(Corrected 2026-11-10: 1.0.35 was packaged with Electron **44.2.0** — see above.)_ The tag was already cut and built before this session: all twelve `v1.0.48` images were on
 the registry, labelled `org.opencontainers.image.revision=db041a7cbb6365e4161f055070692eb65565755c`,
 which is this checkout's HEAD — so nothing was tagged or pushed here, and `terraform.tfvars` now says
 `image_tag = "v1.0.48"`.

@@ -89,10 +89,42 @@ export async function updateUserSettings(patch: UserSettingsUpdate): Promise<voi
 
 let restoring: Promise<void> | undefined;
 
-function adopt(result: AuthResult): void {
+function adopt(result: AuthResult, report = true): void {
     api.setSession(result);
     user.value = result.user;
     status.value = "authenticated";
+    if (report) {
+        reportTimeZone();
+    }
+}
+
+/**
+ * Tells the server which time zone this device is in, when it differs from what it last heard.
+ *
+ * The assistant's prompt states the date and time in it (`agent/clock.ts`); the server has no other
+ * way to know, and its own clock is UTC. Following the device rather than a setting is the point: a
+ * laptop taken to another zone should be answered in that one, without anybody remembering to say.
+ * Best effort — a failure here is a turn told the time in the previous zone, not an error worth a
+ * toast — and skipped for the export page's render token, which cannot write settings.
+ */
+function reportTimeZone(): void {
+    let zone: string | undefined;
+    try {
+        zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+        return;
+    }
+    if (!zone || zone.length > 64 || user.value?.settings?.timeZone === zone) {
+        return;
+    }
+    void api
+        .updateUserSettings({ timeZone: zone })
+        .then((updated) => {
+            if (user.value?.id === updated.id) {
+                user.value = updated;
+            }
+        })
+        .catch((error: unknown) => logger.debug("could not report the time zone", error));
 }
 
 /**
@@ -110,7 +142,7 @@ function adopt(result: AuthResult): void {
  * in and this is not a second one.
  */
 export function adoptSession(result: AuthResult): void {
-    adopt(result);
+    adopt(result, false);
 }
 
 /**
@@ -139,7 +171,7 @@ export async function restoreSession(): Promise<void> {
          */
         const early = await fromThisMachine();
         if (early) {
-            adopt(early.session);
+            adopt(early.session, !early.local);
             bootMark("session", { from: early.local ? "this machine" : "server" });
             if (early.local) {
                 void chaseTheRealSession();

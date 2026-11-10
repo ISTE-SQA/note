@@ -78,7 +78,17 @@ export const userSettingsSchema = z.object({
      *
      * Bounded, because this is one jsonb column read on every `/api/auth/me`.
      */
-    favouriteContainerIds: z.array(idSchema).max(50).optional()
+    favouriteContainerIds: z.array(idSchema).max(50).optional(),
+    /**
+     * The IANA time zone the person's shell last reported (`Europe/Berlin`), so the assistant can
+     * tell them the date and time where they are rather than where the server is.
+     *
+     * Written by the shell, not chosen in a dialog: it follows the device. A plain bounded string and
+     * not a validated zone, on purpose — this schema also *encodes* every `/api/auth/me` reply, and a
+     * zone one runtime's ICU knows and another's does not would turn that into a 500. Whoever reads it
+     * checks that it can format in it (`usableTimeZone`).
+     */
+    timeZone: z.string().min(1).max(64).optional()
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;

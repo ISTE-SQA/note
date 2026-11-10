@@ -32,6 +32,7 @@ import {
 } from "./model-step.js";
 import { scopeCheck, scopedOperations, type AgentScope, type ScopeCheck } from "./scope.js";
 import { skillsBlock } from "../agent/prompt.js";
+import { clockBlock, timeZoneOf } from "../agent/clock.js";
 import { allSkills } from "../agent/skills/index.js";
 import {
     buildRegistry,
@@ -114,7 +115,7 @@ const agentRounds = 4;
  * reports success having done nothing, because "I have finished" is a fluent answer to every
  * instruction; asking for what it *did* makes the empty case visible on the canvas.
  */
-function agentSystemPrompt(task: string, scope: AgentScope, skills: string): string {
+function agentSystemPrompt(task: string, scope: AgentScope, skills: string, clock: string): string {
     const authority =
         scope.authority === "write"
             ? "You may read, and you may make changes that do not need anybody's approval. Anything that would need a person to approve it is not available to you — do not plan around it, and say so if the task needs it."
@@ -125,6 +126,9 @@ function agentSystemPrompt(task: string, scope: AgentScope, skills: string): str
             : "You may work anywhere the owner can.";
     return [
         "You are a step in an automated workflow. Nobody is watching it run, and there is no one to ask.",
+        // A scheduled step is where "today" matters most and is least checkable: nobody reads the
+        // prompt, and a digest dated from the model's training year is wrong without any error.
+        clock,
         authority,
         reach,
         "Do the task with the tools you have, then answer in one short paragraph.",
@@ -790,7 +794,12 @@ export class WorkflowRunner {
         const opening: LlmMessage[] = [
             {
                 role: "system",
-                content: agentSystemPrompt(task, scope, skillsBlock(await allSkills(this.deps.operations.plugins)))
+                content: agentSystemPrompt(
+                    task,
+                    scope,
+                    skillsBlock(await allSkills(this.deps.operations.plugins)),
+                    clockBlock(new Date(), await timeZoneOf(this.deps.db, context.operationContext.userId))
+                )
             },
             {
                 role: "user",

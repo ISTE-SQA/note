@@ -78,9 +78,9 @@ const renames = {
     "libsqlite3.so": "libnote_sqlite3.so",
     "libcrypto.so.3": "libnote_crypto.so",
     "libssl.so.3": "libnote_ssl.so",
-    "libicui18n.so.78": "libnote_icui18n.so",
-    "libicuuc.so.78": "libnote_icuuc.so",
-    "libicudata.so.78": "libnote_icudata.so",
+    "libicui18n.so.79": "libnote_icui18n.so",
+    "libicuuc.so.79": "libnote_icuuc.so",
+    "libicudata.so.79": "libnote_icudata.so",
     // Not a system library an app may link, so its own name cannot collide with anything.
     "libc++_shared.so": "libc++_shared.so"
 };

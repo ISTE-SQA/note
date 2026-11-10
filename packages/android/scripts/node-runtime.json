@@ -5,9 +5,9 @@
         "arm64-v8a": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.2",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2_aarch64.deb",
-                "sha256": "150d7dd382e92587808d96813b9538fe5c6c41fa33f1a1033daa4e30c6ff2695"
+                "version": "24.22.2-1",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2-1_aarch64.deb",
+                "sha256": "837bbc7e422ef44583d590b7735c8736916183a185fc6f8c547c42b44cabfd01"
             },
             {
                 "package": "zlib",
@@ -23,9 +23,9 @@
             },
             {
                 "package": "libicu",
-                "version": "78.3",
-                "file": "pool/main/libi/libicu/libicu_78.3_aarch64.deb",
-                "sha256": "f536403f65a08fe0df6e7304184e902d54def77d5c3bd5edfd9109d57601d276"
+                "version": "79.1",
+                "file": "pool/main/libi/libicu/libicu_79.1_aarch64.deb",
+                "sha256": "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"
             },
             {
                 "package": "libc++",
@@ -49,9 +49,9 @@
         "x86_64": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.2",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2_x86_64.deb",
-                "sha256": "0dbbc99d03af8093ce2b8029930fcf80b201372ed2cf2275722decdb8f974fbe"
+                "version": "24.22.2-1",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2-1_x86_64.deb",
+                "sha256": "7c9a48bae81d469e87b7e9c162acaf2360e70a7e0530fd9d42e47e83d892592d"
             },
             {
                 "package": "zlib",
@@ -67,9 +67,9 @@
             },
             {
                 "package": "libicu",
-                "version": "78.3",
-                "file": "pool/main/libi/libicu/libicu_78.3_x86_64.deb",
-                "sha256": "19fa8c4d828719f465d523983b1e0d833e4130bb22790104638965d97e27fe60"
+                "version": "79.1",
+                "file": "pool/main/libi/libicu/libicu_79.1_x86_64.deb",
+                "sha256": "541410d7b425ebde5d4027c86218081925b15dc1e5cffaa45449bdc4b2256251"
             },
             {
                 "package": "libc++",

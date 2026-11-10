@@ -2,6 +2,82 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-10 — `v1.0.50` is deployed, desktop 1.0.36 and Android 1.0.18 are published, and the APK
+needed two Termux pins bumped before it would build at all.** Nothing was tagged or pushed to GitLab
+by this session; `terraform.tfvars` now says `image_tag = "v1.0.50"`.
+
+**The tag was already built.** All twelve `v1.0.50` images were on the registry, labelled
+`org.opencontainers.image.revision=2bc299101cc53205e91dca97b6049321b872035a` and created
+`13:30 UTC` — `2bc29910` is the `main2` merge, which is `origin/main` apart from the one
+`docs/STATUS.md` commit this session rebased on top of it. The image names are the pipeline's job
+names, so the twelve are `server`, `client`, `plugin-origin`, `render` and `plugin-<name>` for
+`calendar excalidraw hylimo literature mail mediawiki rocketchat table` — not the plugin names a
+reader of the client would guess, which cost three "NO MANIFEST" lines before the list in
+`.gitlab-ci.yml` was read.
+
+**The plan failed before it planned anything, and it was the kubeconfig rather than the tree**:
+`context "cluster6-context" does not exist`. `~/.kube/config` now names its contexts `cluster4`,
+`cluster6`, `cluster7`, `docker-desktop` — renamed since the `v1.0.49` apply on 2026-11-09, which ran
+from this checkout. `cluster6` is `https://192.0.2.13:6443`, which is the address `terraform.tfvars`
+itself calls the API server, so the fix is one line in that file: `kube_context = "cluster6"`. It is
+gitignored, so nothing records it but this entry.
+
+**The apply ran in this session** — `terraform apply` was not refused this time, where the last two
+rounds had to hand it to the user. `5 to add, 12 to change, 0 to destroy`, enumerated rather than read
+off the summary: twelve `kubernetes_deployment` updates (eight plugin services, server, render,
+plugin-origin, client) and five `kubernetes_job_v1` creates, with **no `kubectl_manifest` change** —
+the CNPG `Cluster` is untouched.
+
+**It landed.** `note-server` is `sha256:d46929d5…`, the `v1.0.50` digest, against the `…bb2a41e9f40ee77a01e`
+that was running; `native-contract.json` went `e652ec5c0f56ce77` → `1607c724da04300d`, still contract 3;
+health `ok`; all five `*-v1-0-50` Jobs were seen `Complete` before their TTL reaped them, with
+`plugins-sync` saying `all 13 installed plugins are in step with their origins` and `migrate` saying
+`Migrations applied.` Every app pod 1/1 Running at **0 restarts**. The error sweep is **zero**
+`level: 50` or `60` lines across the server, render, plugin-origin and all eight plugin services — the
+rocketchat `ECONNREFUSED` window the `v1.0.49` entry below describes did not recur, because the
+rocketchat pod came up with the server rather than ten seconds after it.
+
+**Desktop 1.0.36 was built again, here.** The entry below says it was built — on the devbox, and
+`dist/desktop` on this box had nothing past 1.0.35, which is the half of "built (not published)" that
+is easy to misread. Rebuilt with `node scripts/build-desktop.mjs --server https://note.example.org`:
+140,548,127 bytes, against the devbox's 140,547,920 — two independent NSIS builds of the same sources
+are not byte-identical, so the published artefact is this box's and the sha512 below is the only one
+that matters. `Electron/45.2.3` and `Chrome/156.0.8078.80` are ASCII in `win-unpacked/Note.exe`, which
+is the check the 1.0.35 round could not do from the asar.
+
+**Android 1.0.18 (`versionCode 19`), and the build failed twice before it was right.**
+`nodejs-lts_24.22.2_*.deb` is a 404 — Termux keeps only current versions — and the replacement is the
+same Node rebuilt as `24.22.2-1`. **The reason for that rebuild is the one that mattered**: the new
+binary needs `libicui18n.so.79` where the old needed 78, so `libicu` goes 78.3 → 79.1 and the three
+ICU keys in `prepare.mjs`'s `renames` map go with it (`95fb8689`). The other five pins were checked
+against Termux's `Packages` index in the same pass and are all current, which is why the second build
+was the last one. All four new debs were downloaded and hashed before the pin was written.
+
+**Both publishes verified by bytes, three ways each, and `cmp` rather than a matching hash**: the file
+on disk, the sha512 the instance stored, and a full download through
+`https://note.example.org` all agree — `+3iOWrbs…` at 140,548,127 for win-x64,
+`HwGG64TJ…` at 98,508,220 for android. The APK carries signing certificate
+`3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`, equal to 1.0.17's, so installed
+copies upgrade in place; 22 native files, 11 per ABI, the same names as 1.0.17; `DT_NEEDED` of
+`libnode.so` in **both** ABIs names `libnote_icui18n.so` and `libnote_icuuc.so` with the ICU chain
+resolving inside the APK and `$ORIGIN` on every lib — read out of the ELF rather than grepped, because
+patchelf leaves the old soname in `.dynstr` and a string scan therefore shows 79 as "still present"
+when the rewrite is correct. `assets/payload.zip` holds `app/dist/store/access-sweep.js`, which is the
+whole reason the APK needed a build, and the manifest says `1.0.18` in UTF-16 with no trace of 1.0.17.
+
+**The one-day `releases:write` token is revoked (204) and `0` tokens are live.** The list route returns
+**38 rows**, every one of them expired — earlier entries saying "0 tokens are live" are about live, not
+rows, and a session reading that count will think the revoke failed. `POST /api/tokens` still needs a
+`name`, and the read-back needed a second login, the session token being 900 s.
+
+**`origin` on this box is now `https://github.com/nk-coding/note`**, and the GitLab remote is not in
+`git config` at all. Both are in use: the images and the release tags live on GitLab — GitHub has only
+`v1.0.18` and `v1.0.19` — and a release is still a tag pushed there, which this checkout cannot do.
+The four local-only commits were pushed to GitHub at the user's ask.
+
+**The container gate is green** on the tree as committed: typecheck, lint, format, all three in
+`scripts/check-in-docker.sh`. `npm test` was not run — §5 says why it cannot pass in that container.
+
 **2026-11-10 — forward in RocketChat, the agent knows the date, viewer gestures, and desktop 1.0.36
 built (not published).** Nothing tagged or pushed. Merged from `main2` onto the 1.0.35 / 1.0.17 work.
 

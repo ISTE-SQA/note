@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-16 — a chaos harness found and fixed six convergence faults,
+one of them data loss.** Two real instances, Postgres and Redis behind Toxiproxy, headless tabs that
+follow the shell's sync rules, twelve fault scenarios. The worst fault: compaction deleted another
+instance's update rows that the bus had dropped, and lost them for good. The others: a bus gap was
+never repaired; a concurrent subscriber got an empty snapshot; a subscriber could miss an update
+between its relay and its import; a failed update was never re-sent. ADR 0232 has the rule, and
+the harness's README has the table. After the fixes, 36 of 36 runs converge with nothing lost.
+**Nothing is deployed or tagged.** The server half (`4dc47230b9`) reaches instances with the next
+platform release. The client half (`06d9988eed`) reaches browsers and installed apps with the
+shell, and no desktop or Android build is needed for it. The harness's stack is its own compose project
+(`note-chaos`, ports 25432/26379/28474), apart from the dev stack. A silent blackhole on an open Redis link is still repaired only by compaction or
+`catchUp`. Real networks do not drop data that way, but the README says so.
+
 **2026-11-10 — `v1.0.50` is deployed, desktop 1.0.36 and Android 1.0.18 are published, and the APK
 needed two Termux pins bumped before it would build at all.** Nothing was tagged or pushed to GitLab
 by this session; `terraform.tfvars` now says `image_tag = "v1.0.50"`.

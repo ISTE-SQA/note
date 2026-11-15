@@ -94,6 +94,9 @@ export class SyncHub {
      */
     private readonly presenceStates = new Map<string, Map<string, { frame: PresenceFrame; at: number }>>();
     private unsubscribeBus: (() => void) | undefined;
+    private unsubscribeGap: (() => void) | undefined;
+    private unsubscribeRepaired: (() => void) | undefined;
+    private resyncTimer: ReturnType<typeof setTimeout> | undefined;
     /**
      * Called when another instance reports a registry change, so this one's caches (the container-type
      * map above all) drop what they were holding. Set by the app; the hub itself owns no caches.
@@ -129,6 +132,12 @@ export class SyncHub {
     ) {}
 
     start(): void {
+        this.unsubscribeGap ??= this.bus.onGap(() => {
+            void this.resyncResident();
+        });
+        this.unsubscribeRepaired ??= this.crdt.onRepaired((containerId, kind, payload) => {
+            this.fanOutUpdate(containerId, kind, payload, this.bus.instanceId, undefined);
+        });
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
             // Registry changes carry no container, so they are handled before the guard below.
             if (message.topic === topics.plugin) {
@@ -235,6 +244,12 @@ export class SyncHub {
     stop(): void {
         this.unsubscribeBus?.();
         this.unsubscribeBus = undefined;
+        this.unsubscribeGap?.();
+        this.unsubscribeGap = undefined;
+        this.unsubscribeRepaired?.();
+        this.unsubscribeRepaired = undefined;
+        clearTimeout(this.resyncTimer);
+        this.resyncTimer = undefined;
         this.subscribers.clear();
     }
 
@@ -259,7 +274,23 @@ export class SyncHub {
             return;
         }
 
-        const permission = await this.acl.resolve(connection.principal.userId, message.containerId);
+        let permission: Awaited<ReturnType<AclService["resolve"]>>;
+        try {
+            permission = await this.acl.resolve(connection.principal.userId, message.containerId);
+        } catch (error) {
+            // The database did not answer, which is not a verdict. A subscribe nobody answers leaves
+            // the client waiting for ever with its edits held back, so it is told, and retries.
+            this.log.error({ err: error, containerId: message.containerId }, "failed to resolve a subscribe");
+            connection.send({
+                channel: "sync",
+                type: "syncError",
+                containerId: message.containerId,
+                kind: message.kind,
+                code: "internal",
+                message: "Could not load this container"
+            });
+            return;
+        }
         if (!permission) {
             connection.send({
                 channel: "sync",
@@ -273,12 +304,21 @@ export class SyncHub {
         }
 
         const from = message.version ? decodeVersion(message.version) : undefined;
+        // Registered before the export, not after: an update relayed while the export is being taken
+        // must reach this socket, because the export may not hold it (`exportForSubscriber`). Frames
+        // that arrive before the snapshot are imported like any other, and anything in both is
+        // imported twice, which Loro ignores.
+        const subscription = docKey(message.containerId, message.kind);
+        const wasSubscribed = connection.subscriptions.has(subscription);
+        this.add(subscription, connection);
         let payload: Uint8Array;
         let version: Uint8Array;
         try {
-            payload = await this.crdt.exportFrom(message.containerId, message.kind, from);
-            version = await this.crdt.version(message.containerId, message.kind);
+            ({ payload, version } = await this.crdt.exportForSubscriber(message.containerId, message.kind, from));
         } catch (error) {
+            if (!wasSubscribed) {
+                this.remove(subscription, connection);
+            }
             this.log.error({ err: error, containerId: message.containerId }, "failed to load a document");
             connection.send({
                 channel: "sync",
@@ -291,8 +331,7 @@ export class SyncHub {
             return;
         }
 
-        this.add(docKey(message.containerId, message.kind), connection);
-        connection.subscriptions.add(docKey(message.containerId, message.kind));
+        connection.subscriptions.add(subscription);
 
         // The initial payload rides a binary frame like every other one, so the client has a single
         // code path for "apply these bytes".
@@ -383,7 +422,14 @@ export class SyncHub {
             return;
         }
 
-        if (kind === "content" && (await this.types.serverAuthored(containerId))) {
+        let serverAuthored: boolean;
+        try {
+            serverAuthored = kind === "content" && (await this.types.serverAuthored(containerId));
+        } catch (error) {
+            this.rejectUpdate(connection, containerId, kind, error);
+            return;
+        }
+        if (serverAuthored) {
             // A transcript is a record of what was said, and since it became an ordinary content
             // document `edit` on the container would otherwise be a licence to rewrite it — on a
             // *shared* chat, somebody else's questions included. The platform writes this document
@@ -402,6 +448,11 @@ export class SyncHub {
         try {
             await this.acl.require(connection.principal.userId, containerId, "edit");
         } catch (error) {
+            if (!(error instanceof AppError)) {
+                // Not a verdict on the person — the database did not answer.
+                this.rejectUpdate(connection, containerId, kind, error);
+                return;
+            }
             connection.send({
                 channel: "sync",
                 type: "syncError",
@@ -418,15 +469,61 @@ export class SyncHub {
             this.fanOutUpdate(containerId, kind, applied.payload, this.bus.instanceId, connection);
             this.bus.publish(topics.update, { containerId, kind, origin: connection.clientId }, applied.payload);
         } catch (error) {
-            this.log.error({ err: error, containerId }, "rejected a CRDT update");
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId,
-                kind,
-                code: "rejected",
-                message: "This update could not be applied"
-            });
+            this.rejectUpdate(connection, containerId, kind, error);
+        }
+    }
+
+    /**
+     * Tells a client its update was not taken. It always gets an answer: the client advances what it
+     * has sent the moment it sends, so an update dropped in silence is one it never offers again, and
+     * `rejected` is what makes it re-subscribe and reconcile (`DocumentStore`, chaos harness
+     * `db-down`). An update that failed before reaching the document used to be logged by the
+     * gateway and answered with nothing.
+     */
+    private rejectUpdate(connection: Connection, containerId: string, kind: DocKind, error: unknown): void {
+        this.log.error({ err: error, containerId }, "rejected a CRDT update");
+        connection.send({
+            channel: "sync",
+            type: "syncError",
+            containerId,
+            kind,
+            code: "rejected",
+            message: "This update could not be applied"
+        });
+    }
+
+    /**
+     * After the bus may have dropped messages: every resident document is brought up to what the
+     * database holds, and whatever that added goes to its subscribers here. See
+     * {@link CrdtService.resync} and `Bus.onGap`.
+     *
+     * Retried until every document has made it, from 1 s doubling to 30 s: the fault that cut the bus
+     * may well have cut the database too, and a resync that fails is the one thing that will not
+     * come round again by itself (chaos harness, `nemesis`: the bus came back while the database was
+     * still down, and that instance served a stale replica until it was restarted).
+     */
+    private async resyncResident(delayMs = 1_000): Promise<void> {
+        clearTimeout(this.resyncTimer);
+        this.resyncTimer = undefined;
+        const documents = this.crdt.resident();
+        let repaired = 0;
+        let failed = 0;
+        for (const { containerId, kind } of documents) {
+            try {
+                const delta = await this.crdt.resync(containerId, kind);
+                if (delta) {
+                    repaired += 1;
+                    this.fanOutUpdate(containerId, kind, delta, this.bus.instanceId, undefined);
+                }
+            } catch (error) {
+                failed += 1;
+                this.log.error({ err: error, containerId }, "failed to resync a document after a bus gap");
+            }
+        }
+        this.log.info({ resident: documents.length, repaired, failed }, "resynced resident documents after a bus gap");
+        if (failed > 0 && this.unsubscribeGap) {
+            this.resyncTimer = setTimeout(() => void this.resyncResident(Math.min(delayMs * 2, 30_000)), delayMs);
+            this.resyncTimer.unref?.();
         }
     }
 

@@ -33,6 +33,10 @@ class RemoteBus {
         return () => this.listeners.delete(listener);
     }
 
+    onGap(): () => void {
+        return () => undefined;
+    }
+
     async close(): Promise<void> {
         this.listeners.clear();
     }
@@ -45,7 +49,7 @@ const log = { warn: () => {}, error: () => {}, info: () => {}, debug: () => {} }
 function hub(bus: RemoteBus): SyncHub {
     return new SyncHub(
         registry,
-        {} as unknown as CrdtService,
+        { onRepaired: () => () => undefined } as unknown as CrdtService,
         { resolve: async () => undefined } as unknown as AclService,
         {} as unknown as ContainerTypeRegistry,
         bus,

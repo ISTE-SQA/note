@@ -1,5 +1,5 @@
 import { decodeBinaryFrame, encodeBinaryFrame, encodeVersion } from "@note/protocol";
-import { LoroDoc } from "loro-crdt";
+import { LoroDoc, VersionVector } from "loro-crdt";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -244,6 +244,207 @@ describe("CRDT persistence", () => {
         const viaSnapshot = new LoroDoc();
         viaSnapshot.import(await service.exportFrom(containerId, "content", undefined));
         expect(viaSnapshot.getText("body").toString()).toBe(forwards);
+    });
+
+    /**
+     * **A second reader of a document that is still loading waits for the load.**
+     *
+     * The entry is registered before the load so two callers share one query — and the second used
+     * to be handed it straight away, half-built. `exportFrom` and `version` take no lock, so two tabs
+     * on one instance subscribing to a document that instance had not loaded got one full snapshot
+     * and one **empty** snapshot with an empty version vector. The empty one never received what the
+     * load brought in, and every later update that built on it waited in Loro as pending, for good:
+     * the tab showed none of anybody else's edits until it reconnected. Found by the chaos harness
+     * (scenario `baseline`) on its first run, with no fault injected at all.
+     */
+    it("hands a concurrent reader the loaded document, not the one still loading", async () => {
+        const containerId = await newContainer("Loaded twice");
+        const writer = new CrdtService(db, app.server.log);
+        await writer.applyUpdate(containerId, "content", clientDoc(51).update("already here"), "peer-51");
+
+        const cold = new CrdtService(db, app.server.log);
+        const [first, second, version] = await Promise.all([
+            cold.exportFrom(containerId, "content", undefined),
+            cold.exportFrom(containerId, "content", undefined),
+            cold.version(containerId, "content")
+        ]);
+        for (const snapshot of [first, second]) {
+            const mirror = new LoroDoc();
+            mirror.import(snapshot);
+            expect(mirror.getText("body").toString()).toBe("already here");
+        }
+        expect(VersionVector.decode(version).length()).toBe(1);
+    });
+
+    /**
+     * A load that fails is not a document. The entry it registered used to stay, blank, and every
+     * later caller took it for the loaded document — an instance that missed one query while the
+     * database was unreachable then served an empty replica, and built new updates on top of it, until
+     * the document was evicted.
+     */
+    it("forgets a load that failed, so the next caller loads again", async () => {
+        const containerId = await newContainer("Load failed once");
+        const writer = new CrdtService(db, app.server.log);
+        await writer.applyUpdate(containerId, "content", clientDoc(52).update("still here"), "peer-52");
+
+        let failNext = true;
+        const flaky = new Proxy(db, {
+            get(target, property, receiver) {
+                if (property === "select" && failNext) {
+                    failNext = false;
+                    return () => {
+                        throw new Error("the database went away");
+                    };
+                }
+                return Reflect.get(target, property, receiver);
+            }
+        });
+        const service = new CrdtService(flaky as Database, app.server.log);
+        await expect(service.document(containerId, "content")).rejects.toThrow("the database went away");
+        const loaded = await service.document(containerId, "content");
+        expect(loaded.getText("body").toString()).toBe("still here");
+    });
+
+    /**
+     * **A snapshot holds every row it deletes.** Two instances, and the bus between them dropped one
+     * message: `b`'s update never reached `a`'s replica. `a` then wrote an update of its own, so its
+     * watermark is above `b`'s row, and compacted. It used to export its replica and delete every row
+     * up to that watermark — `b`'s included, with nothing holding it. Found by the chaos harness
+     * (`bus-down` and `redis-restart`), where it lost 66 and 112 edits for good.
+     */
+    it("keeps another instance's update that this replica never saw through compaction", async () => {
+        const containerId = await newContainer("Compacted past a gap");
+        const a = new CrdtService(db, app.server.log);
+        const b = new CrdtService(db, app.server.log);
+        const alice = clientDoc(61);
+        const bob = clientDoc(62);
+        await a.applyUpdate(containerId, "content", alice.update("alice "), "peer-61");
+        // `b` takes Bob's update; the bus message that would have reached `a` is lost.
+        await b.applyUpdate(containerId, "content", bob.update("bob "), "peer-62");
+        await a.applyUpdate(containerId, "content", alice.update("again "), "peer-61");
+        // `a`'s tabs never got Bob's update either; the compaction that folds it in says so.
+        const relayed = new LoroDoc();
+        relayed.import(await a.exportFrom(containerId, "content", undefined));
+        a.onRepaired((id, _kind, payload) => {
+            if (id === containerId) {
+                relayed.import(payload);
+            }
+        });
+        await a.stop();
+        expect(relayed.getText("body").toString()).toContain("bob");
+
+        const reloaded = (await new CrdtService(db, app.server.log).document(containerId, "content"))
+            .getText("body")
+            .toString();
+        expect(reloaded).toContain("bob");
+        expect(reloaded).toContain("again");
+    });
+
+    /**
+     * Nor does it delete a snapshot it has not read. `b` compacted Bob's rows into its snapshot and
+     * deleted them; `a`, which never saw them, compacted after it with a higher watermark, and used to
+     * delete every snapshot below its own — `b`'s, and the only copy of Bob's text with it.
+     */
+    it("keeps another instance's snapshot that this replica never saw through compaction", async () => {
+        const containerId = await newContainer("Compacted over a snapshot");
+        const a = new CrdtService(db, app.server.log);
+        const b = new CrdtService(db, app.server.log);
+        const alice = clientDoc(63);
+        await a.applyUpdate(containerId, "content", alice.update("alice "), "peer-63");
+        await b.applyUpdate(containerId, "content", clientDoc(64).update("bob "), "peer-64");
+        await b.stop();
+        await a.applyUpdate(containerId, "content", alice.update("again "), "peer-63");
+        await a.stop();
+
+        const reloaded = (await new CrdtService(db, app.server.log).document(containerId, "content"))
+            .getText("body")
+            .toString();
+        expect(reloaded).toContain("bob");
+        expect(reloaded).toContain("again");
+        const snapshots = await db
+            .select({ id: crdtSnapshots.id })
+            .from(crdtSnapshots)
+            .where(sql`${crdtSnapshots.containerId} = ${containerId}`);
+        expect(snapshots).toHaveLength(1);
+    });
+
+    /**
+     * An update the replica imported but the log refused leaves the replica holding ops nobody else
+     * has, and a version vector that says so — which is exactly what the client's reconcile reads to
+     * decide what to re-send. So the replica is dropped, and the next caller loads what was persisted.
+     */
+    it("drops a replica whose update could not be persisted", async () => {
+        const containerId = await newContainer("Insert failed once");
+        let failInsert = false;
+        const flaky = new Proxy(db, {
+            get(target, property, receiver) {
+                if (property === "insert" && failInsert) {
+                    failInsert = false;
+                    return () => {
+                        throw new Error("the database went away");
+                    };
+                }
+                return Reflect.get(target, property, receiver);
+            }
+        });
+        const service = new CrdtService(flaky as Database, app.server.log);
+        const client = clientDoc(65);
+        await service.applyUpdate(containerId, "content", client.update("kept "), "peer-65");
+        failInsert = true;
+        await expect(service.applyUpdate(containerId, "content", client.update("refused"), "peer-65")).rejects.toThrow(
+            "the database went away"
+        );
+        const after = await service.document(containerId, "content");
+        expect(after.getText("body").toString()).toBe("kept ");
+    });
+
+    /**
+     * What the bus calls for after it reconnects: the replica catches up from the log, and the
+     * answer is the bytes its subscribers missed — below the replica's own watermark included.
+     */
+    it("resyncs a replica from the log and answers what it added", async () => {
+        const containerId = await newContainer("Resynced");
+        const a = new CrdtService(db, app.server.log);
+        const b = new CrdtService(db, app.server.log);
+        const alice = clientDoc(66);
+        await a.applyUpdate(containerId, "content", alice.update("alice "), "peer-66");
+        await b.applyUpdate(containerId, "content", clientDoc(67).update("bob "), "peer-67");
+        await a.applyUpdate(containerId, "content", alice.update("again "), "peer-66");
+
+        const tab = new LoroDoc();
+        tab.import(await a.exportFrom(containerId, "content", undefined));
+        expect(tab.getText("body").toString()).not.toContain("bob");
+
+        const delta = await a.resync(containerId, "content");
+        expect(delta).toBeDefined();
+        tab.import(delta!);
+        expect(tab.getText("body").toString()).toContain("bob");
+        expect(await a.resync(containerId, "content")).toBeUndefined();
+    });
+
+    /**
+     * A catch-up — the text projection's way of making sure it derives from the whole log — takes
+     * in rows the bus never brought. Once the replica holds them a resync cannot see them as
+     * missing, so the subscribers are told now (chaos harness, `bus-down`).
+     */
+    it("relays what a catch-up took in from the log", async () => {
+        const containerId = await newContainer("Caught up");
+        const a = new CrdtService(db, app.server.log);
+        const b = new CrdtService(db, app.server.log);
+        await a.applyUpdate(containerId, "content", clientDoc(68).update("alice "), "peer-68");
+        await b.applyUpdate(containerId, "content", clientDoc(69).update("bob "), "peer-69");
+
+        const relayed: Uint8Array[] = [];
+        a.onRepaired((id, _kind, payload) => {
+            if (id === containerId) {
+                relayed.push(payload);
+            }
+        });
+        await a.catchUp(containerId, "content");
+        expect(relayed).toHaveLength(1);
+        const tab = new LoroDoc();
+        tab.import(relayed[0]!);
+        expect(tab.getText("body").toString()).toContain("bob");
     });
 });
 

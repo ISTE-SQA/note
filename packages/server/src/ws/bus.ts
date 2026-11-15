@@ -24,9 +24,24 @@ export interface BusMessage {
 
 export type BusListener = (message: BusMessage) => void;
 
+/**
+ * Called when this instance may have missed messages, or may have failed to deliver its own.
+ *
+ * Redis pub/sub delivers **at most once**: a message published while a subscriber's connection is
+ * down is not queued for it, and one this instance published while its own connection was down is
+ * gone. Neither shows up anywhere — the bus is a cache invalidator and nothing acknowledges it — so
+ * the listener's job is to go back to the source of truth: `SyncHub` re-reads every resident
+ * document from the log. The chaos harness (`bus-down`, `redis-restart`) is where its
+ * absence showed: an instance whose Redis link was reset for eight seconds served its tabs a replica
+ * missing those seconds until it was restarted.
+ */
+export type GapListener = () => void;
+
 export interface Bus {
     publish(topic: string, header: Record<string, unknown>, payload?: Uint8Array): void;
     subscribe(listener: BusListener): () => void;
+    /** See {@link GapListener}. Fired on this instance's reconnect and on any other instance's. */
+    onGap(listener: GapListener): () => void;
     close(): Promise<void>;
     readonly instanceId: string;
 }
@@ -51,14 +66,26 @@ export class LocalBus implements Bus {
         return () => this.listeners.delete(listener);
     }
 
+    /** There is nobody to miss anything from. */
+    onGap(): () => void {
+        return () => undefined;
+    }
+
     async close(): Promise<void> {
         this.listeners.clear();
     }
 }
 
+/** The bus's own topic: "I was cut off; anything I published meanwhile may not have reached you". */
+const gapTopic = "bus.gap";
+/** Both connections come back within moments of each other; one resync covers both. */
+const gapDebounceMs = 250;
+
 export class RedisBus implements Bus {
     readonly instanceId: string;
     private readonly listeners = new Set<BusListener>();
+    private readonly gapListeners = new Set<GapListener>();
+    private gapTimer: ReturnType<typeof setTimeout> | undefined;
 
     private constructor(
         private readonly publisher: Redis,
@@ -73,10 +100,33 @@ export class RedisBus implements Bus {
             if (!decoded || decoded.origin === this.instanceId) {
                 return;
             }
+            if (decoded.topic === gapTopic) {
+                this.gap();
+                return;
+            }
             for (const listener of this.listeners) {
                 listener(decoded);
             }
         });
+        // `ready` fires again after every reconnect (and ioredis re-subscribes before it does).
+        // The first one happened inside `connect`, before these were attached.
+        for (const connection of [publisher, subscriber]) {
+            connection.on("ready", () => {
+                this.log.warn("the bus reconnected; resyncing what it may have dropped");
+                this.gap();
+                this.publish(gapTopic, {});
+            });
+        }
+    }
+
+    private gap(): void {
+        clearTimeout(this.gapTimer);
+        this.gapTimer = setTimeout(() => {
+            this.gapTimer = undefined;
+            for (const listener of this.gapListeners) {
+                listener();
+            }
+        }, gapDebounceMs);
     }
 
     static async connect(config: Config, log: Logger, instanceId: string): Promise<Bus> {
@@ -118,8 +168,15 @@ export class RedisBus implements Bus {
         return () => this.listeners.delete(listener);
     }
 
+    onGap(listener: GapListener): () => void {
+        this.gapListeners.add(listener);
+        return () => this.gapListeners.delete(listener);
+    }
+
     async close(): Promise<void> {
         this.listeners.clear();
+        this.gapListeners.clear();
+        clearTimeout(this.gapTimer);
         await Promise.allSettled([this.publisher.quit(), this.subscriber.quit()]);
     }
 }

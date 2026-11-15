@@ -58,6 +58,9 @@ const presenceThrottleMs = 50;
  * that replaced it, and long enough for a remount, which is immediate.
  */
 const holdAfterReleaseMs = 5_000;
+/** The wait before re-subscribing after the server could not take an update or load a document. */
+const retryFloorMs = 1_000;
+const retryCeilingMs = 30_000;
 
 export type DocumentStatus = "opening" | "open" | "forbidden" | "deleted";
 
@@ -115,6 +118,10 @@ interface Entry {
     /** There may be local ops beyond {@link sent} that no flush has managed to ship yet. */
     dirty: boolean;
     flushTimer: ReturnType<typeof setTimeout> | undefined;
+    /** A re-subscribe after a `rejected` or `internal`, waiting out {@link Entry.retryDelay}. */
+    retryTimer: ReturnType<typeof setTimeout> | undefined;
+    /** How long the next such wait is; doubles up to a ceiling, back to the floor on `subscribed`. */
+    retryDelay: number;
     /** Counting down to {@link DocumentStore.close}, or absent while somebody holds this. */
     closing: ReturnType<typeof setTimeout> | undefined;
     /** Wall clock by which a pending flush must happen regardless of further keystrokes. */
@@ -243,6 +250,8 @@ export class DocumentStore {
             sent: doc.oplogVersion(),
             dirty: false,
             flushTimer: undefined,
+            retryTimer: undefined,
+            retryDelay: retryFloorMs,
             closing: undefined,
             flushDeadline: undefined,
             stopLocalUpdates: () => {},
@@ -288,6 +297,7 @@ export class DocumentStore {
         }
         entry.stopLocalUpdates();
         clearTimeout(entry.flushTimer);
+        clearTimeout(entry.retryTimer);
         clearTimeout(entry.presenceTimer);
         entry.remoteListeners.clear();
         this.entries.delete(entry.containerId);
@@ -322,6 +332,20 @@ export class DocumentStore {
     }
 
     // --- sending ------------------------------------------------------------------------------------
+
+    private retrySubscribe(entry: Entry): void {
+        entry.requested = false;
+        entry.subscribed = false;
+        if (entry.retryTimer !== undefined) {
+            return;
+        }
+        const delay = entry.retryDelay * (0.5 + Math.random() / 2);
+        entry.retryDelay = Math.min(entry.retryDelay * 2, retryCeilingMs);
+        entry.retryTimer = setTimeout(() => {
+            entry.retryTimer = undefined;
+            this.sendSubscribe(entry);
+        }, delay);
+    }
 
     private scheduleFlush(entry: Entry): void {
         const now = Date.now();
@@ -417,6 +441,7 @@ export class DocumentStore {
 
         switch (message.type) {
             case "subscribed":
+                entry.retryDelay = retryFloorMs;
                 entry.subscribed = true;
                 entry.synced = true;
                 entry.status.value = "open";
@@ -442,9 +467,15 @@ export class DocumentStore {
                     this.kill(entry, message.code === "forbidden" ? "forbidden" : "deleted", message.message);
                     return;
                 }
-                // `rejected` and `internal` are transient by construction: the document is unchanged
-                // and the next flush — or the next reconnect — presents the same ops again.
+                // `rejected` and `internal` are transient — the server could not reach its database — but
+                // they are not repaired by waiting. A flush ships from `sent`, which moved past the
+                // rejected ops the moment they went out, so the next flush does not carry them; and a
+                // failed subscribe is simply never answered. Asking again is the repair: `subscribed`
+                // carries the server's version vector and `reconcile` sends whatever it lacks. Found by
+                // the chaos harness (`db-down`), where the edits a tab made while the server
+                // could not write reached nobody until the tab was reloaded.
                 logger.warn(`sync error on ${message.containerId}: ${message.code}`, message.message);
+                this.retrySubscribe(entry);
                 return;
             case "state": {
                 if (message.clientId === this.transport.clientId) {

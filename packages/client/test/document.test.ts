@@ -542,4 +542,39 @@ describe("access", () => {
         await expect(lease.handle.ready).resolves.toBeUndefined();
         expect(lease.status.value).toBe("open");
     });
+
+    /**
+     * A rejected update is not re-sent by the next flush — `sent` moved past it when it went out — so
+     * the store asks again, and the reconcile on the answer re-sends what the server lacks. Without
+     * it, the edits a tab made while the server could not write reached nobody until a reload
+     * (chaos harness, `db-down`).
+     */
+    it("re-subscribes after a rejected update and re-sends what the server lacks", async () => {
+        const lease = store.open(containerId);
+        transport.acknowledge(containerId);
+        await lease.handle.ready;
+
+        lease.handle.doc.getText("body").insert(0, "refused");
+        lease.handle.doc.commit();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(transport.updates()).toHaveLength(1);
+        transport.deliver({
+            channel: "sync",
+            type: "syncError",
+            containerId,
+            kind: "content",
+            code: "rejected",
+            message: "This update could not be applied"
+        });
+        expect(transport.subscribes(containerId)).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(transport.subscribes(containerId)).toHaveLength(2);
+        // The server never took it, so its version vector is still empty.
+        transport.acknowledge(containerId);
+        expect(transport.updates()).toHaveLength(2);
+        const receiver = new LoroDoc();
+        receiver.import(transport.updates()[1]!.payload);
+        expect(receiver.getText("body").toString()).toBe("refused");
+    });
 });

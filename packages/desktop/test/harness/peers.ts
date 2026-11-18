@@ -514,7 +514,9 @@ export class Win {
                 return;
             }
             const frame = decodeBinaryFrame(new Uint8Array(data));
-            if (!frame) {
+            // A blob piece is file bytes for the app's copy, never something a window folds into a
+            // document (and it has no `kind`).
+            if (!frame || frame.header.type === "blob") {
                 return;
             }
             const { containerId, kind } = frame.header;

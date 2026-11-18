@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-15
+- **Revised:** 2026-11-18
 - **Related:** [0110](0110-a-growing-value-is-never-the-unit-of-a-repeated-write.md), [0111](0111-an-offline-peers-ancestor-is-not-ours-to-delete.md)
 
 ## Context
@@ -11,7 +12,8 @@ step through the Redis pub/sub bus (`ws/bus.ts`), and each instance persists wha
 `crdt_update` log. Nothing ever tested what happens when one of those links fails while people are
 editing.
 
-The chaos harness (2026-11-15) was built to test exactly that. It runs two real instances,
+The chaos harness (2026-11-15; in the companion repository of the ICSA 2027 paper,
+`note-companion`, `chaos/`) was built to test exactly that. It runs two real instances,
 real Postgres and Redis behind Toxiproxy, and headless tabs that follow the shell's sync rules. Its
 first full run found four faults. They share one root cause: the code treated the bus and the
 replica as authoritative, but neither is.
@@ -80,9 +82,12 @@ replicas are caches of it, and every path that could have missed something goes 
     repaired until the replica is evicted or compacted. The harness's `bus-partition` models it with
     a blackhole that discards data on an open connection. A real partition would make TCP retransmit
     or Redis drop the subscriber, and either of those becomes a reconnect.
-- The chaos harness is how this ADR is checked. It is not part of this repository: it is applied to a
-  checkout of this one.
+- The chaos harness is how this ADR is checked. It is not part of this repository: it lives in
+  `note-companion` and is applied to a checkout of this one (`make note`, `make chaos`; see its
+  `chaos/README.md`).
 
 ## History
 
 - 2026-11-15 — written, from the harness's first full run.
+- 2026-11-18 — names where the harness lives: `note-companion`, the companion repository of the
+  ICSA 2027 paper, which applies it to a checkout of this one.

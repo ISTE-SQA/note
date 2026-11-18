@@ -2,6 +2,15 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-18 — the chaos harness lives in `note-companion` and loads the desktop core from here.**
+`note-companion` (next to this checkout in the workspace) is the companion repository of the ICSA 2027
+paper. Its harness is applied to a Note checkout it links (`make note NOTE=../note`, `make chaos`): the
+paper reports chaos engineering _applied_ to Note, not a part of it. Its desktop peers are the
+desktop's own sync core, built by `packages/desktop/test/harness/peers.ts`, which the companion loads
+from this checkout, so **that file is used from outside**: keep `App` and `Win` working. Four desktop
+scenarios (offline, power cut online and offline, quit offline) were smoke-tested once and converged;
+their campaign has not been run.
+
 **2026-11-16 — a chaos harness found and fixed six convergence faults,
 one of them data loss.** Two real instances, Postgres and Redis behind Toxiproxy, headless tabs that
 follow the shell's sync rules, twelve fault scenarios. The worst fault: compaction deleted another

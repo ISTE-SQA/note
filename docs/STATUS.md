@@ -33,8 +33,10 @@ which the server still answers, because plugin services and scripts use the same
 Start-up measured the same within noise (A/B in `.measure/ws-baseline.mjs`, with `DIST=` serving a
 build). **Open:** the copy walk's reads (`warm`) and the batched copy routes are still HTTP. One
 probe run in ten did not show the mail account's tree within 60 s, and it did not happen again.
-`packages/client/test/session-from-this-machine.test.ts` fails two cases on `HEAD` without this
-change, which is unrelated. `test:offline`: 27/27 since the follow-up below. Browser e2e
+`packages/client/test/session-from-this-machine.test.ts` failed two cases, from before this change:
+its fetch mock counted every request as a refresh, and since the time-zone report (`cec4903816`)
+adopting a server session also sends a settings `PATCH`. It now counts only `/api/auth/refresh`.
+`test:offline`: 27/27 since the follow-up below. Browser e2e
 (`containers`, `files`, `documents`) at two workers: everything passes except four `documents` editor
 tests, which fail identically on the old shell. At eight workers both shells fail about 5 of 24, a
 different set each run.

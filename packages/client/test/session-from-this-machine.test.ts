@@ -39,14 +39,27 @@ afterEach(() => {
 
 /** Answers the refresh with the remembered session when asked copy-first, and the real one when not. */
 function serveBoth(): void {
-    fetchMock.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) => {
-        const early = init.headers["x-note-copy-first"] === "1";
-        refreshes.push(early);
-        return answer(early ? remembered : real);
-    });
+    fetchMock.mockImplementation(
+        onlyRefreshes((init) => {
+            const early = init.headers["x-note-copy-first"] === "1";
+            refreshes.push(early);
+            return answer(early ? remembered : real);
+        })
+    );
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Only the refresh is the subject. Adopting a server's session also tells it the device's time zone
+ * (`reportTimeZone`), which is a `fetch` too; counted as a refresh, it read as a chase nobody made.
+ */
+function onlyRefreshes(
+    handle: (init: { headers: Record<string, string> }) => Response
+): (url: string, init: { headers: Record<string, string> }) => Promise<Response> {
+    return async (url, init) =>
+        String(url).endsWith("/api/auth/refresh") ? handle(init) : answer({ ...real.user, settings: {} });
+}
 
 describe("restoring a session on a desktop app", () => {
     it("opens on the session this machine remembers, and chases the real one behind it", async () => {
@@ -68,10 +81,12 @@ describe("restoring a session on a desktop app", () => {
     });
 
     it("asks once and stops when the answer was the server's — a browser, or an older app", async () => {
-        fetchMock.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) => {
-            refreshes.push(init.headers["x-note-copy-first"] === "1");
-            return answer(real);
-        });
+        fetchMock.mockImplementation(
+            onlyRefreshes((init) => {
+                refreshes.push(init.headers["x-note-copy-first"] === "1");
+                return answer(real);
+            })
+        );
         const { restoreSession, authStatus } = await import("@/state/auth");
 
         await restoreSession();

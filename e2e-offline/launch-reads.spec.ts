@@ -15,7 +15,11 @@ import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type 
 let harness: Harness;
 
 test.beforeAll(async () => {
+    // The first copy of the plugins' code, here rather than inside the spec's own budget: `goOffline`
+    // waits for a copy pass to finish, and the first one is twelve hundred files (see `offline.spec`).
+    test.setTimeout(240_000);
     harness = await startHarness();
+    await harness.copyPlugins();
 });
 
 test.afterAll(async () => {

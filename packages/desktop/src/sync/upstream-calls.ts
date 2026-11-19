@@ -1,4 +1,4 @@
-import { isSocketOp, match, paramsOf } from "@note/protocol";
+import { isSocketOp, match, paramsOf, type SocketRate } from "@note/protocol";
 import { UpstreamRefusal, type SyncGateway } from "./gateway.js";
 
 /**
@@ -17,13 +17,18 @@ import { UpstreamRefusal, type SyncGateway } from "./gateway.js";
  * sign-in — or when there is no socket to send it on, and the caller then makes the `fetch` it always
  * made. A failure to reach the server throws, as `fetch` throws, so the caller's offline path is the
  * one it already has.
+ *
+ * The `Response` carries what the walk reads off an HTTP one: `etag`, and the account's budget as
+ * `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`. `progress` is called as each
+ * piece of a large answer arrives, which is the socket's form of a body still streaming.
  */
 export type UpstreamCaller = (
     method: string,
     url: URL,
     headers: Headers,
     body: Uint8Array | undefined,
-    signal: AbortSignal
+    signal: AbortSignal,
+    progress?: () => void
 ) => Promise<Response | undefined>;
 
 /** Whether `method` and `path` name an operation the socket carries — decided before a body is read. */
@@ -62,13 +67,23 @@ function accountOf(token: string | undefined | null): string | undefined {
     }
 }
 
+/** The budget as the headers `@fastify/rate-limit` sends with every HTTP answer. */
+function rateHeaders(headers: Headers, rate: SocketRate | undefined): Headers {
+    if (rate) {
+        headers.set("x-ratelimit-limit", String(rate.limit));
+        headers.set("x-ratelimit-remaining", String(rate.remaining));
+        headers.set("x-ratelimit-reset", String(rate.resetSeconds));
+    }
+    return headers;
+}
+
 /** A status that carries no body; `new Response` refuses one with a body. */
 function bodiless(status: number): boolean {
     return status === 204 || status === 304 || (status >= 100 && status < 200);
 }
 
 export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCaller {
-    return async (method, url, headers, body, signal) => {
+    return async (method, url, headers, body, signal, progress) => {
         const socket = gateway();
         const route = match(method, url.pathname);
         if (!socket || route === undefined || !isSocketOp(route)) {
@@ -107,9 +122,10 @@ export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCa
                     ifNoneMatch: headers.get("if-none-match") ?? undefined,
                     idempotencyKey: headers.get("idempotency-key") ?? undefined
                 },
-                signal
+                signal,
+                progress
             );
-            const answered = new Headers();
+            const answered = rateHeaders(new Headers(), answer.rate);
             if (answer.etag) {
                 answered.set("etag", answer.etag);
             }
@@ -126,7 +142,7 @@ export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCa
                 // so the window reads the same status and the same body either way.
                 return new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
                     status: statusOfRefusal(error.code),
-                    headers: { "content-type": "application/json; charset=utf-8" }
+                    headers: rateHeaders(new Headers({ "content-type": "application/json; charset=utf-8" }), error.rate)
                 });
             }
             throw error;

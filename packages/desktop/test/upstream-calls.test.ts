@@ -108,6 +108,42 @@ describe("a container operation from a window", () => {
     });
 });
 
+describe("the copy's walk", () => {
+    /**
+     * The walk reads through the origin's `warm` and paces itself by the budget the answer states.
+     * Over HTTP that is three headers; on the socket it is the frame's `rate`, handed back as the same
+     * three headers so the walk cannot tell which it was.
+     */
+    it("reads on the socket, and hears what is left of the budget", async () => {
+        // A window's request is what hands the origin a bearer to walk with.
+        await ask("GET", `/api/containers/${containerId}`);
+
+        const answer = await app.origin.warm("/api/containers/all?limit=10");
+
+        expect(answer?.status).toBe(200);
+        expect(answer?.rate).toEqual(server.rate);
+        expect(server.reads.at(-1)).toMatchObject({ path: "/api/containers/all?limit=10", via: "socket" });
+    });
+
+    it("takes a refusal for the budget as the 429 it waits out, with when to ask again", async () => {
+        await ask("GET", `/api/containers/${containerId}`);
+        server.refuseOperationsWith = "rate_limited";
+
+        const answer = await app.origin.peek(`/api/containers/changes?since=5&limit=500`);
+
+        expect(answer?.status).toBe(429);
+        expect(answer?.rate).toEqual(server.rate);
+    });
+
+    it("still fetches a file's bytes", async () => {
+        await ask("GET", `/api/containers/${containerId}`);
+
+        await app.origin.peek(`/api/blobs/${containerId}/content?containerId=${containerId}`);
+
+        expect(server.reads.at(-1)).toMatchObject({ via: "http" });
+    });
+});
+
 describe("the outbox", () => {
     it("delivers a queued container operation on the socket, with its key", async () => {
         const queued = app.outbox.add({

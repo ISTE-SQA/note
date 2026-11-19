@@ -254,7 +254,7 @@ indefinitely.
 - **A browser forgets an unreadable id** exactly as it forgets a destroyed one, taking descendants and
   closing panes.
 
-### 12. The desktop's two lines, and the HTTP walk
+### 12. The desktop's two lines, and the walk
 
 **The push keeps its own watermark, `push.watermark`**, and reads the walk's `backfill.watermark` only
 as a floor (`pushSince`). The walk's line means "every container up to here is here _in full_" —
@@ -265,8 +265,11 @@ written per batch, after the rows, so a dropped connection costs a repeat rather
 **The walk (`store/backfill.ts`) fills what the push does not carry** — text projections, and bodies
 for a server too old to push files — under "Everything", at each launch and then at most every six
 hours. It pages `/api/containers/all` once per copy, reads the feed thereafter, and falls back to a
-descent from roots and shares against a server with no `/all`. It spends the budget the server states
-in `x-ratelimit-*` (capped at 500 a second), down to a reserve of a tenth of the limit (at least
+descent from roots and shares against a server with no `/all`. **Its reads go on the app's socket**
+since 2026-11-19 ([0138](0138-container-operations-are-frames-on-the-socket.md)), under the socket's
+one answer window, so a dozen batched reads in flight cannot put more than 256 KiB ahead of a live
+frame; files' bytes are still fetched. It spends the budget the server states — in `x-ratelimit-*`,
+or in the socket answer's `rate`, handed back as the same headers — (capped at 500 a second), down to a reserve of a tenth of the limit (at least
 20), and obeys `429`; the first copy's own concurrency is in [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md). It carries the window's
 bearer, so it shares the window's budget: **`API_READ_RATE_LIMIT` (30,000 a minute by default) is the
 operator's knob**. `walkVersion` (now 4) invalidates watermarks written by a walk whose copies cannot
@@ -310,3 +313,4 @@ be trusted.
 - 2026-09-15 — A first copy sends the top of every tree first; the desktop-window half was withdrawn the same day (was ADR 0169).
 - 2026-09-17 — Revokes are pushed as `unreadable`; live frames marked; access sweep at every welcome; catch-ups budgeted per account (was ADR 0195).
 - 2026-10-02 — Tombstones are written by a trigger on every hard delete, not by `purgeSubtree` alone.
+- 2026-11-19 — The walk reads on the app's socket (ADR 0138); the budget it spends comes in the answer's `rate`.

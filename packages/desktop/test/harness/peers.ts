@@ -133,6 +133,12 @@ export class FakeServer {
      * nothing ran (ADR 0138). Such a call is not recorded, because it never happened.
      */
     refuseOperationsWith: string | undefined;
+    /**
+     * What is left of the budget, as the platform says it on every socket answer and on a
+     * `rate_limited` refusal (ADR 0138). Fixed, because the tests ask whether it arrives, not how a
+     * budget is counted — `ws/requests.ts` has its own tests for that.
+     */
+    readonly rate = { limit: 600, remaining: 599, resetSeconds: 42 };
 
     constructor(readonly port: number) {}
 
@@ -321,7 +327,8 @@ export class FakeServer {
                         type: "error",
                         code: this.refuseOperationsWith,
                         message: "Refused",
-                        replyTo: call.id
+                        replyTo: call.id,
+                        ...(this.refuseOperationsWith === "rate_limited" && { rate: this.rate })
                     })
                 );
                 return;
@@ -337,7 +344,8 @@ export class FakeServer {
                     type: "response",
                     replyTo: call.id,
                     status: answer.status,
-                    body: answer.body
+                    body: answer.body,
+                    rate: this.rate
                 })
             );
             return;
@@ -497,6 +505,10 @@ export class App {
     get documents(): LocalDocuments {
         return this.parts.documents;
     }
+    get origin(): LocalOrigin {
+        return this.parts.origin;
+    }
+
     get gateway(): SyncGateway {
         return this.parts.gateway;
     }

@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-19 (evening) — the desktop copy's walk reads on the socket (ADR 0138, ADR 0103).** Six
+batched reads (`containerFirstCopy`, `containerChanges`, `containerChildrenBatch`, `containerTexts`,
+`containerBlobsBatch`, `containerCrdtBatch`) moved into `http/operations.ts` and `socketOps`. The
+origin's `readUpstream`, which every `warm` and `peek` uses (the walk, the launch reads, the permission
+refresh), asks the app's socket first. The answer comes back as a `Response` with `etag` and
+`x-ratelimit-*`, so the walk is unchanged. Two server changes make that safe:
+
+- **One answer window per socket** (`ws/requests.ts`): every answer frame over 8 KiB counts against
+  256 KiB unacknowledged per socket. It was four pieces per answer, which a dozen walk reads in flight
+  multiplied, and frames under 64 KiB were not counted at all.
+- **`rate` on every `response`** and on a `rate_limited` refusal: limit, remaining, seconds to reset.
+
+Tests: server `socket-requests` (batched reads equal HTTP byte for byte; `rate` counts down; one
+window across three answers with acknowledgements withheld) and `socket-requests-budget`; desktop
+`upstream-calls` (walk reads on the socket with its budget, 429 with `rate`, file bytes still
+fetched); full desktop suite 634/634. **Trap:** `tsx watch` missed a save of `ws/requests.ts` during a
+protocol rebuild and ran the old dispatcher for an hour; a `touch` does not wake it, a content change
+does. Check a `rate` on a socket answer before trusting an e2e run. **Not built:** snapshots are still
+base64 in JSON. Reaches people only with a desktop and Android release.
+
 **2026-11-19 (later still) — the four `documents` editor failures were three product bugs and a
 stale locator.**
 

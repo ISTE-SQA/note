@@ -37,12 +37,14 @@ feasible". There is only one deployment, so no older client or server has to kee
 
 ### 1. The socket carries every container operation, and HTTP carries the rest
 
-`socketOps` in `@note/protocol` (`ws.ts`) is the list: **12 reads and 14 writes**, named exactly as
+`socketOps` in `@note/protocol` (`ws.ts`) is the list: **18 reads and 14 writes**, named exactly as
 the route catalogue names them (`routes.ts`).
 
 - **Reads:** `container`, `containerBatch`, `containerBlobs`, `containerCanEmbed`,
   `containerChildren`, `containerContent`, `containerContents`, `containerRoots`,
   `containerSecretsStatus`, `containerShares`, `containerSharing`, `containerTrash`.
+- **The desktop copy's walk** (ADR 0103): `containerFirstCopy`, `containerChanges`,
+  `containerChildrenBatch`, `containerTexts`, `containerBlobsBatch`, `containerCrdtBatch`.
 - **Writes:** `containerAclLeave`, `containerAclSet`, `containerCopyCreate`, `containerCreate`,
   `containerDelete`, `containerExportCreate`, `containerMirrorCreate`, `containerMoveCreate`,
   `containerPurgeCreate`, `containerRestoreCreate`, `containerSearchCreate`, `containerTrashEmpty`,
@@ -58,7 +60,7 @@ registry and in the list.
 
 `packages/server/src/http/operations.ts` holds each operation **once**: its params, query and body
 schemas (the route's own objects), its response schemas by status, and a `run` that calls the service.
-The HTTP routes for these 26 are registered from that table (`registerOperationRoutes`), and the socket
+The HTTP routes for these 32 are registered from that table (`registerOperationRoutes`), and the socket
 dispatcher (`ws/requests.ts`) calls the same `run`. Neither transport can accept what the other refuses.
 
 - **The ACL is in the services, never in `run`.** A handler there that checked nothing would be
@@ -88,14 +90,18 @@ and `query` are strings, exactly as a URL carries them, so the route's schema co
 - **A budget per account, not per connection,** with HTTP's sizes and split: reads spend
   `API_READ_RATE_LIMIT`, everything else `API_RATE_LIMIT`. It is kept per instance, so at more than one
   replica an account whose tabs land on two instances can spend twice — the same bound HTTP has with a
-  local store.
+  local store. **Every `response` says what is left** (`rate`: limit, remaining, seconds to reset), and
+  so does a `rate_limited` refusal: the socket's `x-ratelimit-*` headers, which the walk paces by.
 - **Entity tags (ADR 0216).** A read's answer carries the same weak tag HTTP would give it, and
   `ifNoneMatch` naming it is answered `304` with no body. The browser keeps the last 100 read answers
   per tab (`api.ts`, `answers`) because its HTTP cache does nothing for a socket.
-- **Pieces.** An answer over 64 KiB of JSON goes as `responsePart` frames and a closing `response`.
-  At most four pieces are unacknowledged at once, paced by the peer's pong to a ping carrying random
-  bytes (`ws/pacing.ts`). So no more than 256 KiB can sit ahead of a keystroke's update — the bound ADR
-  0103 found for the container push.
+- **Pieces, and one window per socket.** An answer over 64 KiB of JSON goes as `responsePart` frames
+  and a closing `response`. Every answer frame over 8 KiB, whole or piece, counts against **one window
+  of 256 KiB per socket**, released by the peer's pong to a ping carrying random bytes
+  (`ws/pacing.ts`). So no more than that can sit ahead of a keystroke's update however many answers
+  are open — the bound ADR 0103 found for the container push. It was four pieces per answer until the
+  walk moved here, which bounded one answer and not the dozen the walk keeps in flight. An answer of
+  8 KiB or less is what a person is waiting for and goes at once.
 - **A read may ride behind the hello.** The server holds a frame that arrives while the hello is still
   being verified, rather than refusing it. The browser sends its first reads in the same flight as its
   hello, so the tree's listing is not a round trip behind the welcome. Writes wait for `welcome`:
@@ -123,6 +129,11 @@ exhaustive per-route decisions (ADR 0042, 0107). **What changes is the leg behin
   (structural writes and plugin calls) — it sends a frame on the gateway's own upstream socket
   (`sync/upstream-calls.ts`, `SyncGateway.request`). It no longer makes a `fetch`.
 - So does the courier replaying the outbox, with the item's key as `idempotencyKey`.
+- So does the **copy's walk** (`backfill.ts`) and everything else that reads through the origin's
+  `warm` and `peek`: the launch reads, the permission refresh. The answer comes back as the
+  `Response` a fetch gives, with `etag` and `x-ratelimit-*` from the frame's `rate`, so the walk's
+  pacing, its `304`s and its size ceiling are unchanged. Each arriving piece resets the walk's
+  silence deadline, as a streaming body did. Files' bytes and plugin code are still fetched.
 - A call for an account other than the socket's, or one the socket does not carry, is fetched as before.
 - A socket that cannot be had throws, as `fetch` throws, so the origin's offline path is the one it
   already had.
@@ -141,8 +152,8 @@ process, and the gateway still refuses a window's `request` frame.
   | HTTP requests in a reload                    | ~21    | ~13   |
 
   On the desktop core, `packages/desktop/test/upstream-calls.test.ts` shows a window's writes, its reads
-  the copy cannot answer, and the outbox's replay all arriving as frames. A different account's call,
-  and a file's call, arrive over HTTP.
+  the copy cannot answer, the outbox's replay and the walk's reads all arriving as frames, the walk
+  hearing its budget. A different account's call, and a file's call, arrive over HTTP.
 
 - **Start-up is unchanged within this machine's noise.** Reload to first tree row, with 100 ms added to
   every HTTP request and every socket round trip, as an A/B pair on one stack: 1043–1778 ms before and
@@ -155,12 +166,13 @@ process, and the gateway still refuses a window's `request` frame.
 - **Reloads re-read bodies the browser's HTTP cache used to answer with a `304`.** The tab's tag
   cache lives in memory. A reload's container reads came to about 4.4 KB over the compressed socket on
   the development account.
+- **The walk is paced by acknowledgement now, not by a connection of its own.** One window per socket
+  is 256 KiB per round trip, which on a 100 ms link is about 2.5 MB/s for a first copy — slower than a
+  TCP connection could go, and a background copy is the thing that should give way.
 - **Not built:**
-  - The desktop copy's background walk (`warm` in `origin.ts`) still fetches the catalogued reads it
-    makes. It would need the same pacing check against live frames before it shares the socket.
-  - The batched copy routes (`containerTexts`, `containerCrdtBatch`, `containerChildrenBatch`,
-    `containerBlobsBatch`, `containerChanges`, `containerFirstCopy`) stay HTTP's, and so does
-    `sync/restore.ts`, which seeds a different, new server.
+  - Snapshots still travel as base64 inside JSON, a third larger than the bytes; the socket's binary
+    frames could carry them as they are.
+  - `sync/restore.ts` stays on HTTP: it seeds a different, new server.
   - The per-account budget is per instance.
   - Cancellation does not stop work already started.
 - **Found once, not reproduced:** in one of ten probe runs, opening the mail account did not show the
@@ -176,3 +188,5 @@ process, and the gateway still refuses a window's `request` frame.
   and a render scope on the socket; the desktop and Android core send the origin's and the outbox's
   container calls on the app's socket. Was "Four container writes travel as frames on the socket, and
   an error frame means nothing ran".
+- 2026-11-19 — The desktop copy's walk reads on the socket too: six batched reads join the list, one
+  answer window per socket replaces one per answer, and answers carry the account's `rate`.

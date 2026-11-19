@@ -2962,7 +2962,16 @@ export class LocalOrigin {
         if (revalidate) {
             headers.set("if-none-match", revalidate);
         }
-        const upstream = await fetch(target, { headers, redirect: "manual", signal });
+        /*
+         * **On the app's socket when it carries this read** (ADR 0138), and fetched when it does not —
+         * a file's bytes, a plugin's code, a setting — or when the socket is somebody else's. The
+         * answer comes back as the `Response` a fetch would have given, with the ETag and the
+         * `x-ratelimit-*` budget the walk paces itself by, so nothing below knows which it was. Each
+         * piece of a large answer is `quiet()`: the deadline is on silence, as it is for a body.
+         */
+        const upstream =
+            (await this.options.upstream?.("GET", target, headers, undefined, signal, quiet)) ??
+            (await fetch(target, { headers, redirect: "manual", signal }));
         quiet();
         if (held && revalidate && upstream.status === 304) {
             await upstream.body?.cancel();

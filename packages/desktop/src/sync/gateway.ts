@@ -16,6 +16,7 @@ import {
     type SyncBlobs,
     type SyncContainers,
     type SocketOp,
+    type SocketRate,
     wsCloseCodes
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
@@ -258,6 +259,8 @@ export interface UpstreamAnswer {
     status: number;
     text?: string | undefined;
     etag?: string | undefined;
+    /** What is left of the account's budget, as HTTP's `x-ratelimit-*` headers say it. */
+    rate?: SocketRate | undefined;
 }
 
 /**
@@ -275,7 +278,9 @@ export class UpstreamUnavailable extends Error {
 export class UpstreamRefusal extends Error {
     constructor(
         readonly code: string,
-        message: string
+        message: string,
+        /** On a `rate_limited` refusal: the budget that refused it, and so when to ask again. */
+        readonly rate?: SocketRate
     ) {
         super(message);
         this.name = "UpstreamRefusal";
@@ -285,6 +290,8 @@ export class UpstreamRefusal extends Error {
 interface UpstreamPending {
     readonly frame: Record<string, unknown> & { id: string };
     sent: boolean;
+    /** Told each time a piece of the answer arrives, so a caller's deadline can be on silence. */
+    progress?: (() => void) | undefined;
     resolve(answer: UpstreamAnswer): void;
     reject(error: Error): void;
 }
@@ -1401,7 +1408,7 @@ export class SyncGateway {
      * no network does; so does one whose attempt fails, whose socket goes with the call on it, or
      * whose `signal` ends the wait. {@link UpstreamRefusal} is the server having run nothing.
      */
-    request(call: UpstreamCall, signal?: AbortSignal): Promise<UpstreamAnswer> {
+    request(call: UpstreamCall, signal?: AbortSignal, progress?: () => void): Promise<UpstreamAnswer> {
         if (signal?.aborted) {
             return Promise.reject(new DOMException("Aborted", "AbortError"));
         }
@@ -1436,6 +1443,7 @@ export class SyncGateway {
             this.calls.set(id, {
                 frame,
                 sent: false,
+                progress,
                 resolve: (answer) => settle(() => resolve(answer)),
                 reject: (error) => settle(() => reject(error))
             });
@@ -1489,6 +1497,7 @@ export class SyncGateway {
         etag?: string;
         code?: string;
         message?: string;
+        rate?: SocketRate;
     }): boolean {
         const pending = parsed.replyTo ? this.calls.get(parsed.replyTo) : undefined;
         if (!pending || !parsed.replyTo) {
@@ -1498,10 +1507,11 @@ export class SyncGateway {
             const held = this.callPieces.get(parsed.replyTo) ?? [];
             held.push(parsed.text ?? "");
             this.callPieces.set(parsed.replyTo, held);
+            pending.progress?.();
             return true;
         }
         if (parsed.type === "error") {
-            pending.reject(new UpstreamRefusal(parsed.code ?? "internal", parsed.message ?? "Refused"));
+            pending.reject(new UpstreamRefusal(parsed.code ?? "internal", parsed.message ?? "Refused", parsed.rate));
             return true;
         }
         const text =
@@ -1510,7 +1520,7 @@ export class SyncGateway {
                 : parsed.body === undefined
                   ? undefined
                   : JSON.stringify(parsed.body);
-        pending.resolve({ status: parsed.status ?? 500, text, etag: parsed.etag });
+        pending.resolve({ status: parsed.status ?? 500, text, etag: parsed.etag, rate: parsed.rate });
         return true;
     }
 

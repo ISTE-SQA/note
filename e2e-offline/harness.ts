@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger, type Level } from "../packages/desktop/src/logger.js";
-import { LocalOrigin, type RunningOrigin } from "../packages/desktop/src/origin.js";
+import { LocalOrigin, launchHeader, type RunningOrigin } from "../packages/desktop/src/origin.js";
 import { Session } from "../packages/desktop/src/session.js";
 import { ShellSource } from "../packages/desktop/src/shell-source.js";
 import { Backfill } from "../packages/desktop/src/store/backfill.js";
@@ -210,6 +210,18 @@ export interface Harness {
      * browser uncopied and blank offline until the copy aged out a day later.
      */
     copyEverything: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
+    /**
+     * **Every enabled plugin's code, copied before the first spec runs** (ADR 0102).
+     *
+     * A machine that is about to be offline has run this long before, on its own timer. A harness
+     * that left it to the first spec made that spec pay a whole first copy — twelve hundred files,
+     * fifteen seconds on a quiet machine and seventy on a busy one — inside its own budget, and fail
+     * on a timeout that had nothing to do with what it tests.
+     *
+     * The pass needs a credential, which in the product is the last bearer a window used. This signs
+     * in over the API and hands the origin one the same way: by asking it something with it.
+     */
+    copyPlugins: () => Promise<void>;
     /** A pass that keeps its watermark and reads the change feed. See the implementation. */
     catchUp: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
     /**
@@ -995,6 +1007,22 @@ export async function startHarness(): Promise<Harness> {
         },
         gateway,
         forget: (containerId: string) => forgetContainer(containerId, store, projection),
+        copyPlugins: async () => {
+            const login = await fetch(`${serverUrl}/api/auth/login`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ email: adminEmail, password: adminPassword })
+            });
+            const { accessToken } = (await login.json()) as { accessToken: string };
+            await fetch(`http://127.0.0.1:${running.port}/api/plugins/runtime`, {
+                headers: { [launchHeader]: running.secret, authorization: `Bearer ${accessToken}` }
+            });
+            await plugins.run();
+            const progress = plugins.progress();
+            if (progress.state !== "complete") {
+                throw new Error(`the plugin copy did not finish: ${JSON.stringify(progress)}`);
+            }
+        },
         copyEverything: async (from) => {
             /*
              * **A first copy, every time**, which is what this method has always meant.

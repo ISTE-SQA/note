@@ -184,7 +184,8 @@ export class PluginAssets {
         undeclared: 0,
         bytes: 0
     };
-    private running = false;
+    /** The passes in progress, and any follow-up asked for during them. See {@link run}. */
+    private current: Promise<void> | undefined;
     /** Asked to run while a pass was running. See {@link run}. */
     private again = false;
 
@@ -207,12 +208,37 @@ export class PluginAssets {
      * and wrote the new registry version down beside them — so every later pass was "settled", and a
      * plugin rebuilt during a copy never reached this machine until something else about the plugins
      * changed. Several asks during one pass are one follow-up: it reads the registry as it is by then.
+     *
+     * **And it settles when the copying does**, including that follow-up. It used to resolve at once
+     * for a caller who asked mid-pass, so `await run()` meant "finished" only when nothing else had
+     * started one first. The gateway starts one on every welcome, so a caller about to go offline —
+     * the offline suite's `goOffline` — was told the copy was done while the document plugin's files
+     * were still on their way, and opened a document whose code was not on the machine.
      */
-    async run(): Promise<void> {
-        if (this.running) {
+    run(): Promise<void> {
+        if (this.current) {
             this.again = true;
-            return;
+            return this.current;
         }
+        this.current = this.passes();
+        return this.current;
+    }
+
+    /** Passes until nobody asked for another while the last one ran. */
+    private async passes(): Promise<void> {
+        try {
+            do {
+                this.again = false;
+                await this.once();
+            } while (this.again);
+        } finally {
+            // Cleared in the same turn as the last `again` was read, so an ask that comes after it
+            // starts a pass of its own rather than joining one that has already decided to stop.
+            this.current = undefined;
+        }
+    }
+
+    private async once(): Promise<void> {
         const verify = this.options.verify?.() === true;
         // The cheapest check, and the only one most passes make. A registry that has not moved cannot
         // have changed what the plugins are made of, and the last pass wrote down that it had all of
@@ -233,7 +259,6 @@ export class PluginAssets {
             };
             return;
         }
-        this.running = true;
         try {
             await this.pass(verify);
         } catch (error) {
@@ -243,12 +268,6 @@ export class PluginAssets {
                 state: "incomplete",
                 message: "Something went wrong copying the plugins. It tries again later."
             };
-        } finally {
-            this.running = false;
-        }
-        if (this.again) {
-            this.again = false;
-            await this.run();
         }
     }
 

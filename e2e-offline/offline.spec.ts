@@ -13,7 +13,11 @@ import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type 
 let harness: Harness;
 
 test.beforeAll(async () => {
+    // A whole first copy of the plugins' code is minutes on a busy machine, and it is this hook's
+    // to pay rather than whichever spec happens to run first in a fresh worker.
+    test.setTimeout(240_000);
     harness = await startHarness();
+    await harness.copyPlugins();
 });
 
 test.afterAll(async () => {

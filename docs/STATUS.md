@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-19 (later) — `PluginAssets.run()` settles when the copying does; the offline flake is
+closed.** "opens a document it has never opened" failed 2 of 6 alone, and it was not the socket
+change. Two faults, one cause:
+
+- `run()` asked while a pass was copying queued a follow-up and **resolved at once**. The gateway
+  starts a pass on every welcome, so the harness's `await plugins.run()` before going offline came
+  back with 139 of 1239 files held and 0 of the document plugin's 121. It passed when the shell had
+  loaded that bundle itself, and showed "Document could not be loaded" with a 503 when it had not.
+  `run()` now returns the in-flight chain (`plugin-assets.ts`, `passes`), with a unit test that fails
+  without it. Product callers all `void` it, so the app's behaviour changes only for an awaiting
+  caller.
+- The first spec in a fresh worker paid the **whole first copy** (1239 files, 15–70 s) inside its
+  own 90 s budget. That was the timeout. `harness.copyPlugins()` now does it in `offline.spec.ts`'s
+  `beforeAll`, which has 240 s, signing in over the API to give the origin a bearer. Each repeat now
+  takes about 6 s instead of 14–39 s.
+
+Verified: 6 of 6 repeats, then the full `test:offline` 27 of 27.
+
 **2026-11-19 — every container operation travels over the socket; nothing is deployed or released.**
 ADR 0138 is revised. 26 operations (12 reads, 14 writes, plugin `rpc` included) are frames on the
 socket. Their HTTP routes are registered from the same table (`server/src/http/operations.ts`), so the
@@ -16,8 +34,7 @@ Start-up measured the same within noise (A/B in `.measure/ws-baseline.mjs`, with
 build). **Open:** the copy walk's reads (`warm`) and the batched copy routes are still HTTP. One
 probe run in ten did not show the mail account's tree within 60 s, and it did not happen again.
 `packages/client/test/session-from-this-machine.test.ts` fails two cases on `HEAD` without this
-change, which is unrelated. `test:offline`: 26/27. "opens a document it has never opened" passed 7 of
-9 runs, failing two different ways, and passed 3 of 3 on `HEAD`; not explained. Browser e2e
+change, which is unrelated. `test:offline`: 27/27 since the follow-up below. Browser e2e
 (`containers`, `files`, `documents`) at two workers: everything passes except four `documents` editor
 tests, which fail identically on the old shell. At eight workers both shells fail about 5 of 24, a
 different set each run.

@@ -346,6 +346,28 @@ describe("copying the plugins' code", () => {
     });
 
     /**
+     * **Asked while a pass is copying, it settles when the copying does.** The gateway starts a pass
+     * on every welcome, so somebody else's `await run()` — the one made just before the network goes —
+     * used to come back at once, and the machine went offline holding part of a bundle.
+     */
+    it("does not answer a run asked mid-pass until the files are here", async () => {
+        let joined: Promise<void> | undefined;
+        onAsset = () => {
+            joined ??= plugins.run();
+        };
+        const first = plugins.run();
+        while (joined === undefined) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        await joined;
+        expect(origin.holds("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+        expect(origin.holds("/api/plugins/dev.note.probe/assets/assets/probe-dddd4444.js")).toBe(true);
+        expect(plugins.progress().state).toBe("complete");
+        await first;
+    });
+
+    /**
      * A plugin that names no files cannot be promised, and saying so is the difference between a
      * panel that is honest and one that says "complete" over a bundle it knows nothing about.
      */

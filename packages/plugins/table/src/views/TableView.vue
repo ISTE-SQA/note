@@ -2,6 +2,8 @@
 import { Button } from "@note/ui/button";
 import { Checkbox } from "@note/ui/checkbox";
 import { Label } from "@note/ui/label";
+import { anchorAt } from "@note/ui/lib/anchor";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import TableCell, { type Step } from "../components/TableCell.vue";
 import {
@@ -86,13 +88,21 @@ const gripRow = ref<string | null>(null);
 const gripColumn = ref<string | null>(null);
 
 /**
- * The open menu, with the screen coordinates to draw it at.
+ * The open menu: which row or column it is for.
  *
- * Fixed rather than absolute: the grid scrolls horizontally, and a menu positioned inside the scroll
- * container is clipped by it — the bottom of the list, "Delete column" included, is simply not there.
- * Anchoring to the grip's rect in viewport space escapes the clip.
+ * Drawn by `@note/ui`'s `Popover` against the grip that opened it, which is read on every reposition
+ * so the menu follows the page when it scrolls. It used to be a `fixed` box at the grip's left edge
+ * with no collision pass, and a row's grip is at the table's right edge: on a table as wide as the
+ * page the menu hung off the side of the window and under the document's scrollbar, which took the
+ * click meant for "Delete row" (2026-11-19).
  */
-const menu = ref<{ kind: "row" | "column"; id: string; index: number; x: number; y: number } | null>(null);
+const menu = ref<{ kind: "row" | "column"; id: string; index: number } | null>(null);
+/** The grip the open menu belongs to. Not reactive: only the anchor reads it, and only on demand. */
+let menuGrip: HTMLElement | undefined;
+const menuAnchor = anchorAt(() => {
+    const rect = menuGrip?.getBoundingClientRect();
+    return rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : { x: 0, y: 0 };
+});
 
 /**
  * The row and column drawn as the subject of the controls: the one whose grip is hovered, and the one
@@ -382,34 +392,21 @@ function openMenu(kind: "row" | "column", id: string, index: number, event: Mous
         menu.value = null;
         return;
     }
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    menu.value = { kind, id, index, x: rect.left, y: rect.bottom + 2 };
+    menuGrip = event.currentTarget as HTMLElement;
+    menu.value = { kind, id, index };
 }
-
-const menuElement = ref<HTMLElement>();
 
 /**
- * Any click outside closes it, which is what every other menu on the page does.
+ * A press anywhere else closes it — reka's dismiss layer, which sees through the shadow roots.
  *
- * **Asked of `composedPath()`, never of `event.target`.** The listener is on the document and the
- * table is in a shadow root, so the target it sees has been retargeted to the outermost shadow host —
- * a `closest()` from there finds neither the menu nor a grip, whatever was pressed. Every mousedown
- * closed the menu, including one on its own items: it was gone before the `click`, and the click
- * landed on the grip or cell that had been underneath.
+ * Except on the grip that opened it: that press is the start of a click `openMenu` reads as "close",
+ * and dismissing on the press would have the click open the menu again.
  */
-function onPointerDown(event: MouseEvent): void {
-    const inside = event
-        .composedPath()
-        .some(
-            (entry) =>
-                entry === menuElement.value || (entry instanceof Element && entry.classList.contains("note-table-grip"))
-        );
-    if (!inside) {
-        menu.value = null;
+function onOutside(event: CustomEvent<{ originalEvent: Event }>): void {
+    if (menuGrip && event.detail.originalEvent.composedPath().includes(menuGrip)) {
+        event.preventDefault();
     }
 }
-document.addEventListener("mousedown", onPointerDown, true);
-onBeforeUnmount(() => document.removeEventListener("mousedown", onPointerDown, true));
 
 type OpenMenu = NonNullable<typeof menu.value>;
 
@@ -1064,137 +1061,144 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                 </div>
 
                 <!-- One menu for both axes; the labels are the only difference. -->
-                <div
-                    v-if="menu"
-                    ref="menuElement"
-                    class="fixed z-40 flex min-w-36 flex-col rounded-lg border border-border bg-popover p-1 text-left text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
-                    :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
-                >
-                    <template v-if="menu.kind === 'row'">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            @click="run((open) => addRow(doc(), open.index))"
-                            >Insert above</Button
-                        >
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            @click="run((open) => addRow(doc(), open.index + 1))"
-                            >Insert below</Button
-                        >
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            :disabled="menu.index === 0"
-                            @click="run((open) => moveRow(doc(), open.index, open.index - 1))"
-                        >
-                            Move up
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            :disabled="menu.index === rows.length - 1"
-                            @click="run((open) => moveRow(doc(), open.index, open.index + 1))"
-                        >
-                            Move down
-                        </Button>
-                        <div class="my-1 h-px bg-border"></div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start text-destructive"
-                            type="button"
-                            @click="run((open) => confirmRemoveRow(open.id, open.index))"
-                        >
-                            Delete row
-                        </Button>
-                    </template>
-
-                    <template v-else>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            @click="run((open) => addColumn(doc(), open.index))"
-                            >Insert left</Button
-                        >
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            @click="run((open) => addColumn(doc(), open.index + 1))"
-                            >Insert right</Button
-                        >
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            :disabled="menu.index === 0"
-                            @click="run((open) => moveColumn(doc(), open.index, open.index - 1))"
-                        >
-                            Move left
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start"
-                            type="button"
-                            :disabled="menu.index === columns.length - 1"
-                            @click="run((open) => moveColumn(doc(), open.index, open.index + 1))"
-                        >
-                            Move right
-                        </Button>
-                        <div class="my-1 h-px bg-border"></div>
-                        <Button
-                            v-for="option in ALIGNMENTS"
-                            :key="option.value"
-                            variant="ghost"
-                            size="sm"
-                            type="button"
-                            class="justify-start"
-                            :class="{ 'note-table-menu-on': (menuColumn?.align ?? 'left') === option.value }"
-                            @click="run((open) => setAlign(doc(), open.id, option.value))"
-                        >
-                            {{ option.label }}
-                        </Button>
-                        <!-- A width is set by dragging an edge, and no drag gets back to "however wide the
-                     text needs" — that is not a position the handle has. So the menu says it. -->
-                        <template v-if="sized">
-                            <div class="my-1 h-px bg-border"></div>
+                <Popover :open="menu !== null" @update:open="(open: boolean) => !open && (menu = null)">
+                    <PopoverAnchor :reference="menuAnchor" />
+                    <PopoverContent
+                        v-if="menu"
+                        class="flex w-auto min-w-36 flex-col rounded-lg p-1 text-left shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+                        side="bottom"
+                        align="start"
+                        :side-offset="2"
+                        :collision-padding="16"
+                        @open-auto-focus.prevent
+                        @interact-outside="onOutside"
+                    >
+                        <template v-if="menu.kind === 'row'">
                             <Button
                                 variant="ghost"
                                 size="sm"
                                 class="justify-start"
                                 type="button"
-                                @click="run(() => clearColumnWidths(doc()))"
+                                @click="run((open) => addRow(doc(), open.index))"
+                                >Insert above</Button
                             >
-                                Fit columns to content
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                @click="run((open) => addRow(doc(), open.index + 1))"
+                                >Insert below</Button
+                            >
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                :disabled="menu.index === 0"
+                                @click="run((open) => moveRow(doc(), open.index, open.index - 1))"
+                            >
+                                Move up
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                :disabled="menu.index === rows.length - 1"
+                                @click="run((open) => moveRow(doc(), open.index, open.index + 1))"
+                            >
+                                Move down
+                            </Button>
+                            <div class="my-1 h-px bg-border"></div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start text-destructive"
+                                type="button"
+                                @click="run((open) => confirmRemoveRow(open.id, open.index))"
+                            >
+                                Delete row
                             </Button>
                         </template>
-                        <div class="my-1 h-px bg-border"></div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="justify-start text-destructive"
-                            type="button"
-                            @click="run((open) => removeColumn(doc(), open.id))"
-                        >
-                            Delete column
-                        </Button>
-                    </template>
-                </div>
+
+                        <template v-else>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                @click="run((open) => addColumn(doc(), open.index))"
+                                >Insert left</Button
+                            >
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                @click="run((open) => addColumn(doc(), open.index + 1))"
+                                >Insert right</Button
+                            >
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                :disabled="menu.index === 0"
+                                @click="run((open) => moveColumn(doc(), open.index, open.index - 1))"
+                            >
+                                Move left
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                :disabled="menu.index === columns.length - 1"
+                                @click="run((open) => moveColumn(doc(), open.index, open.index + 1))"
+                            >
+                                Move right
+                            </Button>
+                            <div class="my-1 h-px bg-border"></div>
+                            <Button
+                                v-for="option in ALIGNMENTS"
+                                :key="option.value"
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                class="justify-start"
+                                :class="{ 'note-table-menu-on': (menuColumn?.align ?? 'left') === option.value }"
+                                @click="run((open) => setAlign(doc(), open.id, option.value))"
+                            >
+                                {{ option.label }}
+                            </Button>
+                            <!-- A width is set by dragging an edge, and no drag gets back to "however wide the
+                     text needs" — that is not a position the handle has. So the menu says it. -->
+                            <template v-if="sized">
+                                <div class="my-1 h-px bg-border"></div>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    class="justify-start"
+                                    type="button"
+                                    @click="run(() => clearColumnWidths(doc()))"
+                                >
+                                    Fit columns to content
+                                </Button>
+                            </template>
+                            <div class="my-1 h-px bg-border"></div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start text-destructive"
+                                type="button"
+                                @click="run((open) => removeColumn(doc(), open.id))"
+                            >
+                                Delete column
+                            </Button>
+                        </template>
+                    </PopoverContent>
+                </Popover>
             </div>
         </ScrollArea>
     </div>

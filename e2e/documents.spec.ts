@@ -369,7 +369,9 @@ test.describe("the document editor", () => {
             await page.keyboard.press("Shift+ArrowRight");
         }
 
-        const bar = shown(page).locator(".cm-note-format-bar");
+        // By its name: the link bar wears the same class for its look, hidden until a link is under the
+        // caret, so the class alone is two toolbars.
+        const bar = shown(page).getByRole("toolbar", { name: "Formatting" });
         await expect(bar).toBeVisible();
         await bar.getByLabel("Bold").click();
         // The markers are in the source, and the source is what the line shows while the caret is on
@@ -985,7 +987,14 @@ test.describe("the document editor", () => {
         await upper.locator("tbody tr").last().hover();
         await upper.locator(".note-table-rowgrip .note-table-grip").last().click();
 
-        const remove = upper.getByRole("button", { name: "Delete row" });
+        // In the pane rather than in the table: the menu is a popover, portalled out of the grid.
+        const remove = shown(page).getByRole("button", { name: "Delete row" });
+        await expect(remove).toBeVisible();
+        // Its own grip closes it, rather than the press dismissing it and the click opening it again.
+        const grip = upper.locator(".note-table-rowgrip .note-table-grip").last();
+        await grip.click();
+        await expect(remove).toHaveCount(0);
+        await grip.click();
         await expect(remove).toBeVisible();
         const box = (await remove.boundingBox())!;
         const below = (await shown(page).locator(".note-table").last().boundingBox())!;

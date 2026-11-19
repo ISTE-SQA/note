@@ -3,7 +3,7 @@
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
 **2026-11-19 (later still) — the four `documents` editor failures were three product bugs and a
-stale locator.** `documents.spec.ts` at two workers: 40 of 41.
+stale locator.**
 
 - **A multi-line `insertText` was quadratic** (`9ae982af2b`): 400 lines took 18 s. Native editing splits
   the empty page's placeholder line, every new line copies `cm-placeholder-line`, and
@@ -16,9 +16,10 @@ stale locator.** `documents.spec.ts` at two workers: 40 of 41.
   "Delete row" click. It is now `@note/ui`'s `Popover` on the grip.
 - The format-bar test matched the link bar too (same class); it now finds the bar by its name.
 
-The remaining failure, "shows raw markdown on the cursor's line", is the first test of a worker: the
-shell's start-up import of every plugin bundle (about 250 requests) holds the main thread for 10–20 s
-on this loaded machine, and the 30 s budget runs out in `createDocument`. Alone it passes in about 20 s.
+"shows raw markdown on the cursor's line" timed out once more in that run, and it was the run, not the
+test: an edit to `@note/editor-document` rebuilds every plugin that depends on it, and those builds
+and the platform re-adopting them were loading the machine. On a quiet stack it passes in 7–9 s, and
+`documents.spec.ts` at two workers is **41 of 41**. Run e2e only after the `[builds]` lines settle.
 
 **2026-11-19 (later) — `PluginAssets.run()` settles when the copying does; the offline flake is
 closed.** "opens a document it has never opened" failed 2 of 6 alone, and it was not the socket

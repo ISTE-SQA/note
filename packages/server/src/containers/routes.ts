@@ -3,31 +3,16 @@ import {
     containerAclSchema,
     containerActionSchema,
     containerCrdtQuerySchema,
-    containerIdsQuerySchema,
-    childrenBatchQuerySchema,
-    crdtBatchQuerySchema,
-    readContainerTextsResponseSchema,
-    readChildrenBatchResponseSchema,
-    readCrdtBatchResponseSchema,
-    CRDT_BATCH_BYTES,
-    type ContainerText,
-    type ContainerPage,
-    type ContainerCrdt,
     containerCrdtSchema,
     containerPageSchema,
     containerTextQuerySchema,
     containerTextSchema,
-    CONTENTS_LIMIT,
     discardChildrenRequestSchema,
     discardResultSchema,
     idSchema,
     secretStatusSchema,
     secretValuesSchema,
     setSecretsRequestSchema,
-    changesQuerySchema,
-    firstCopyQuerySchema,
-    firstCopySchema,
-    changesSchema,
     writeContainerCrdtRequestSchema,
     writeContainerCrdtResponseSchema,
     writeContentRequestSchema,
@@ -36,7 +21,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import type { Actor, ServicePrincipal } from "../auth/principal.js";
+import type { Actor } from "../auth/principal.js";
 import { badRequest, notFound } from "../http/errors.js";
 
 const paramsSchema = z.object({ id: idSchema });
@@ -54,51 +39,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const containers = app.containerService;
     const acl = app.aclService;
-
-    /**
-     * What has changed since a watermark (ADR 0103).
-     *
-     * Beside `roots`, `shares` and `trash` because it is a static path under `/api/containers/` and
-     * has to be declared where fastify will not read `changes` as an `:id`.
-     *
-     * **It is the answer to a question the desktop copy could not ask.** Its walk re-fetched every
-     * container's document on every pass — 80,000 requests on the development instance to find the
-     * 563 containers that have a document at all — because nothing let it say what it already held.
-     * One number now does: `container.rev` and `crdt_update.seq` draw from the same sequence, so a
-     * reader remembers one watermark and asks one question.
-     *
-     * A reader with no watermark is not served by this and should ask `/api/containers/all` instead:
-     * a feed reports what changed, and "everything there is" is a different question — asked of the
-     * ACL rather than of the clock. See the route below.
-     */
-    routes.get(
-        "/api/containers/changes",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], querystring: changesQuerySchema, response: { 200: changesSchema } }
-        },
-        async (request) => app.changes.since(request.principal!.userId, request.query.since, request.query.limit)
-    );
-
-    /**
-     * Everything this account can read, for a copy that is starting from nothing (ADR 0103).
-     *
-     * The other half of the feed above, and the reason `since=0` is documented as not being a first
-     * copy: that scan is over the instance's clock, so a reader holding nothing pages through
-     * everybody else's churn to reach its own — about 1,250 pages on the development instance. This
-     * one is scoped by the ACL before it is paged, so the cost is a fact about the reader.
-     *
-     * Static path, before `:id`, for the reason `/roots` establishes. `all` rather than `sync`
-     * because it says what it answers: this is not a protocol, it is a listing with no parent.
-     */
-    routes.get(
-        "/api/containers/all",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], querystring: firstCopyQuerySchema, response: { 200: firstCopySchema } }
-        },
-        async (request) => app.changes.firstCopy(request.principal!.userId, request.query.after, request.query.limit)
-    );
 
     /**
      * The §5 text projection of a container — **the one door** (ADR 0036). What the agent reads, what
@@ -379,199 +319,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
      * ---------------------------------------------------------------------------------------------
      */
 
-    /**
-     * The §5 text projection for many containers at once.
-     *
-     * The one whose per-item cost is not the platform's: a type the platform does not own answers this
-     * from its plugin's service (ADR 0036). Batching the wire does not batch those — there are still a
-     * hundred service calls — but they stop each carrying a round trip from the machine copying.
-     *
-     * **The work is batched too, since 2026-09-10.** This was a `for` loop calling `project` once per
-     * container, and the loop was deliberate: a hundred concurrent plugin-service calls out of one
-     * request is a burst this route would be inflicting on a service that has no say in it. What that
-     * reasoning missed is that the plugins were never the cost. Every container, whoever owns it, paid
-     * an ACL walk, a row read and a CRDT log position — three round trips, in series, before a
-     * character was produced, and a warm cache saved none of them because its key is made of two.
-     * Measured: 2.91 queries and 3.3ms per container, `document` and `rocketchat-message` alike, and
-     * 40% of the wall clock of a desktop first copy. `projectMany` does those three once for the
-     * batch and derives eight at a time, which is a bound a service can live with and a hundred was
-     * not.
-     */
-    routes.get(
-        "/api/containers/texts",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                querystring: containerIdsQuerySchema,
-                response: { 200: readContainerTextsResponseSchema, 400: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const asked = askedFor(request.query.ids);
-            const found = request.service
-                ? await projectOwn(request.service, asked)
-                : await app.textProjection.projectMany(request.principal!.userId, asked);
-            // In the order asked, and short where a container was refused or could not be projected —
-            // the same answer the per-container `catch` this replaced produced.
-            const items: (ContainerText & { id: string })[] = [];
-            for (const id of asked) {
-                const text = found.get(id);
-                if (text) {
-                    items.push({ id, ...text });
-                }
-            }
-            return { items };
-        }
-    );
-
-    /**
-     * The batch for a **service**: its own containers only, one guard per id, the rule the single
-     * route applies (ADR 0010). Refused ids are left out rather than failing the batch, which is what
-     * the user form does with an id the user may not read.
-     *
-     * This route read `principal!.userId` for every caller, and a service has no principal — so a
-     * service asking the batch got a 500, where the single route it batches answers it. Nothing ran,
-     * so nothing was exposed; it was a door the catalogue said was open and was not.
-     */
-    async function projectOwn(
-        service: ServicePrincipal,
-        asked: readonly string[]
-    ): Promise<Map<string, ContainerText>> {
-        const found = new Map<string, ContainerText>();
-        for (const id of asked) {
-            const text = await acl
-                .requireService(service, id)
-                .then(() => app.textProjection.projectForOwnService(id))
-                .catch(() => undefined);
-            if (text) {
-                found.set(id, text);
-            }
-        }
-        return found;
-    }
-
-    /**
-     * A page of children for many parents at once.
-     *
-     * `limit` is per parent, and each parent gets its own `nextCursor`: a parent with more children
-     * than fit is paged individually by the caller afterwards. A cursor shared across parents would
-     * make the answer's size depend on which parents were listed together, which is the property this
-     * route exists to remove.
-     */
-    routes.get(
-        "/api/containers/children",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                querystring: childrenBatchQuerySchema,
-                response: { 200: readChildrenBatchResponseSchema, 400: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const actor = actorOf(request);
-            const parents = askedFor(request.query.parents);
-            const items: (ContainerPage & { id: string })[] = [];
-            // In batches, as the batched body read does and for the same reason: a hundred keyset
-            // queries starting together would hold the database pool for the length of the read.
-            for (let index = 0; index < parents.length; index += 16) {
-                const found = await Promise.all(
-                    parents.slice(index, index + 16).map(async (id) => {
-                        const page = await containers
-                            .children(actor, id, {
-                                limit: request.query.limit,
-                                includeDeleted: false
-                            })
-                            .catch(() => undefined);
-                        return page ? { id, ...page } : undefined;
-                    })
-                );
-                items.push(...found.filter((entry) => entry !== undefined));
-            }
-            return { items };
-        }
-    );
-
-    /**
-     * Snapshots for many containers at once, **as many as fit in {@link CRDT_BATCH_BYTES}**.
-     *
-     * The one batched read that can be large: a snapshot is the bulk of what a copy weighs, and a
-     * hundred of them in one body is how a batch route becomes the enormous response it was meant to
-     * prevent. So this answers what fits and names the rest in `remaining` — most batches are a
-     * hundred empty or tiny documents in a few kilobytes, and a folder of long documents degrades
-     * towards one-per-request instead of producing a body nothing can hold.
-     *
-     * `remaining` is **not** a refusal, and a caller that ignores it copies part of a workspace while
-     * believing it copied all of it.
-     */
-    routes.get(
-        "/api/containers/crdt",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                querystring: crdtBatchQuerySchema,
-                response: { 200: readCrdtBatchResponseSchema, 400: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const actor = actorOf(request);
-            const asked = askedFor(request.query.ids);
-            /*
-             * **The guard and the rows once, for the batch.**
-             *
-             * This was inside the loop below — an ACL walk to the root and a row read per container,
-             * in series, before the export that is the actual work. Measured on the development
-             * instance: 2.47 queries and 2.4ms per container, of which the export is a fraction. The
-             * same fault `GET /api/containers/texts` had, and the same fix: a route that batches its
-             * wire and not its lookups has not batched anything.
-             *
-             * The **export** stays one at a time, because the budget below decides how far down the
-             * list to go and a concurrent read cannot be un-spent.
-             */
-            const levels = await acl.resolveActorMany(actor, asked);
-            const rows = await containers.rows(asked.filter((id) => levels.has(id)));
-            const types = await app.containerTypes.knownTypes();
-            const schemas = new Map(types.map((descriptor) => [descriptor.type, descriptor.crdtSchema ?? null]));
-
-            const items: (ContainerCrdt & { id: string })[] = [];
-            let spent = 0;
-            for (let at = 0; at < asked.length; at += 1) {
-                const id = asked[at]!;
-                /*
-                 * The budget is checked **before** each read after the first, so one enormous document
-                 * is always answered rather than being the id that can never be asked for on its own.
-                 * A caller that gets `{ items: [], remaining: [it] }` for a single id would loop.
-                 */
-                if (items.length > 0 && spent >= CRDT_BATCH_BYTES) {
-                    return { items, remaining: asked.slice(at) };
-                }
-                const snapshot = await readSnapshot(id).catch(() => undefined);
-                if (!snapshot) {
-                    continue;
-                }
-                spent += snapshot.snapshot.length;
-                items.push({ id, ...snapshot });
-            }
-            return { items, remaining: [] };
-
-            async function readSnapshot(id: string): Promise<ContainerCrdt | undefined> {
-                const row = rows.get(id);
-                // Absent means refused above, gone, or of a type this instance does not know — the
-                // three the per-container reads answered by throwing, and the loop by skipping.
-                if (!row || !schemas.has(row.type)) {
-                    return undefined;
-                }
-                const bytes = await app.crdtService.exportFrom(id, request.query.kind, undefined);
-                return {
-                    snapshot: Buffer.from(bytes).toString("base64"),
-                    schema: schemas.get(row.type) ?? null
-                };
-            }
-        }
-    );
-
     // --- secrets (ADR 0010) -------------------------------------------------------------------------
 
     /**
@@ -745,16 +492,4 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }));
         }
     );
-}
-
-/**
- * The `?ids=` / `?parents=` of a batched read, as every one of them means it.
- *
- * Deduplicated — asking for the same container twice must not cost twice — and capped at
- * {@link CONTENTS_LIMIT} rather than refused, so a caller that asks for too many gets the first
- * hundred rather than a 400 it has to learn to avoid. Ordered as asked, which is what lets the CRDT
- * batch's `remaining` be a suffix the caller can pass straight back.
- */
-function askedFor(list: string): string[] {
-    return [...new Set(list.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
 }

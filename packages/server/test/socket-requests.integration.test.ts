@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket as Ws } from "ws";
 import { hashPassword } from "../src/auth/passwords.js";
 import { signRenderToken } from "../src/auth/tokens.js";
 import { loadConfig, type Config } from "../src/config.js";
@@ -98,6 +99,7 @@ interface Frame {
     body?: unknown;
     text?: string;
     etag?: string;
+    rate?: { limit: number; remaining: number; resetSeconds: number };
 }
 
 interface Client {
@@ -541,6 +543,133 @@ describe("reads over the socket", () => {
             socket.close();
         }
     });
+});
+
+describe("the desktop copy's walk over the socket", () => {
+    it("answers each batched read exactly as its route does", async () => {
+        const folder = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Walked" });
+        const child = await containers.create(owner.id, { type: "directory", parentId: folder.id, title: "Below" });
+        const ids = [rootId, folder.id, child.id].join(",");
+        const client = await connect(owner.token);
+        try {
+            for (const [op, query, url] of [
+                [
+                    "containerChildrenBatch",
+                    { parents: ids, limit: "200" },
+                    `/api/containers/children?parents=${ids}&limit=200`
+                ],
+                ["containerFirstCopy", { limit: "50" }, "/api/containers/all?limit=50"],
+                ["containerChanges", { since: "0", limit: "5" }, "/api/containers/changes?since=0&limit=5"],
+                ["containerTexts", { ids }, `/api/containers/texts?ids=${ids}`],
+                ["containerBlobsBatch", { ids }, `/api/containers/blobs?ids=${ids}`],
+                ["containerCrdtBatch", { ids, kind: "tree" }, `/api/containers/crdt?ids=${ids}&kind=tree`]
+            ] as const) {
+                const answer = await client.ask({ channel: "system", type: "request", id: id(), op, query });
+                const overHttp = await app.server.inject({
+                    method: "GET",
+                    url,
+                    headers: { authorization: `Bearer ${owner.token}`, "user-agent": "Mozilla/5.0 (X11; Linux x86_64)" }
+                });
+                expect([op, answer.status]).toEqual([op, overHttp.statusCode]);
+                expect([op, JSON.stringify(jsonOf(client, answer))]).toEqual([op, overHttp.body]);
+                expect([op, answer.etag]).toEqual([op, overHttp.headers.etag]);
+            }
+        } finally {
+            client.close();
+        }
+    });
+
+    /** What HTTP says in `x-ratelimit-*`, which the walk paces itself by. */
+    it("says what is left of the account's budget on every answer", async () => {
+        const client = await connect(owner.token);
+        try {
+            const ask = () =>
+                client.ask({ channel: "system", type: "request", id: id(), op: "container", params: { id: rootId } });
+            const first = await ask();
+            const second = await ask();
+            expect(first.rate?.limit).toBe(config.API_READ_RATE_LIMIT);
+            expect(second.rate!.remaining).toBe(first.rate!.remaining - 1);
+            expect(second.rate!.resetSeconds).toBeGreaterThan(0);
+            expect(second.rate!.resetSeconds).toBeLessThanOrEqual(60);
+        } finally {
+            client.close();
+        }
+    });
+
+    /**
+     * **One window for the socket, however many answers are open.** The walk asks a dozen batched
+     * reads at once; each used to have a window of its own, so together they could put megabytes
+     * ahead of a keystroke. Here the client reads but does not acknowledge — `autoPong: false` — and
+     * the server must stop at one window's worth of the three answers until it does.
+     */
+    it("keeps one window of answer text in flight for the whole socket", async () => {
+        const folder = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Window" });
+        // About 120 KiB of listing: two pieces each, three answers, more than one window together.
+        const padding = "w".repeat(990);
+        for (let at = 0; at < 120; at += 1) {
+            await containers.create(owner.id, { type: "directory", parentId: folder.id, title: `${at} ${padding}` });
+        }
+
+        const socket = new Ws(`ws://127.0.0.1:${port}/api/ws`, { autoPong: false });
+        const frames: Frame[] = [];
+        const pings: Buffer[] = [];
+        socket.on("ping", (data: Buffer) => pings.push(data));
+        socket.on("message", (data: Buffer) => frames.push(JSON.parse(data.toString("utf8")) as Frame));
+        await new Promise<void>((resolve) => socket.on("open", () => resolve()));
+        socket.send(
+            JSON.stringify({ channel: "system", type: "hello", accessToken: owner.token, clientId: "window-test" })
+        );
+        const until = async (condition: () => boolean, ms: number) => {
+            for (const deadline = Date.now() + ms; !condition() && Date.now() < deadline;) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+        };
+        await until(() => frames.some((frame) => frame.type === "welcome"), 5000);
+
+        try {
+            const asked = [id(), id(), id()];
+            for (const call of asked) {
+                socket.send(
+                    JSON.stringify({
+                        channel: "system",
+                        type: "request",
+                        id: call,
+                        op: "containerChildren",
+                        params: { id: folder.id },
+                        query: { limit: "500" }
+                    })
+                );
+            }
+            const textSent = () =>
+                frames
+                    .filter((frame) => frame.replyTo && asked.includes(frame.replyTo))
+                    .reduce((total, frame) => total + (frame.text?.length ?? 0), 0);
+            const settled = () =>
+                frames.filter((frame) => frame.type === "response" && asked.includes(frame.replyTo ?? "")).length;
+
+            await until(() => textSent() > 0, 10_000);
+            // Long enough for everything to arrive if nothing were holding it back.
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            expect(textSent()).toBeLessThanOrEqual(256 * 1024);
+            expect(settled()).toBeLessThan(3);
+
+            // Acknowledged — every ping so far, and every one after — and the rest arrives.
+            const pong = setInterval(() => {
+                for (const data of pings.splice(0)) {
+                    socket.pong(data);
+                }
+            }, 20);
+            try {
+                await until(() => settled() === 3, 20_000);
+            } finally {
+                clearInterval(pong);
+            }
+            expect(settled()).toBe(3);
+            expect(textSent()).toBeGreaterThan(256 * 1024);
+        } finally {
+            socket.close();
+        }
+    }, 120_000);
 });
 
 describe("a render token over the socket", () => {

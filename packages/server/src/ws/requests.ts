@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isSocketRead, type ClientRequest, type ServerMessage } from "@note/protocol";
+import { isSocketRead, type ClientRequest, type ServerMessage, type SocketRate } from "@note/protocol";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
@@ -39,8 +39,11 @@ import { pingsOf } from "./pacing.js";
  *   `304` with no body.
  * - **The response schema.** A successful answer is encoded through the route's own schema, which is
  *   what `fastify-type-provider-zod` does for HTTP, so a field the schema drops is dropped here too.
- * - **Pieces.** A large answer goes in pieces, paced by the peer's acknowledgement, so that a live
- *   frame never waits behind more than {@link window} of them.
+ * - **Pieces, and one window for the socket.** A large answer goes in pieces, and every answer frame
+ *   of any size counts against one window per socket ({@link windowChars}), paced by the peer's
+ *   acknowledgement. So a live frame never waits behind more than that window of answers, however
+ *   many are being answered at once — which matters since the desktop copy's walk (ADR 0103) asks
+ *   a dozen batched reads at a time on the same socket as somebody's keystrokes.
  */
 
 /** How many calls one socket may have open at once. Beyond it the answer is `busy`, not a queue. */
@@ -56,14 +59,27 @@ const inFlightLimit = 64;
 const pieceChars = 64 * 1024;
 
 /**
- * How many pieces may be in flight before the next waits for the peer to have read the first.
+ * How much answer text may be unacknowledged on one socket before the next frame waits.
  *
- * The bound ADR 0137 found for the container push, applied to answers: what can sit ahead of a live
- * frame is `window × pieceChars` (256 KiB) rather than a whole answer. A peer's acknowledgement is a
+ * The bound ADR 0103 found for the container push, applied to answers: what can sit ahead of a live
+ * frame is four pieces' worth (256 KiB) rather than a whole answer. A peer's acknowledgement is a
  * WebSocket pong carrying a ping's random payload (`pacing.ts`), which it can only send once it has
  * read everything before it.
+ *
+ * **Per socket, not per answer.** It was four pieces per answer, which bounded one answer and not
+ * twelve: the desktop walk's dozen batched reads in flight could put three megabytes ahead of a
+ * keystroke, and a frame under 64 KiB was not counted at all.
  */
-const window = 4;
+const windowChars = 4 * pieceChars;
+
+/**
+ * An answer this small is sent at once, outside the window.
+ *
+ * It is what a person is waiting on — a container, a level of the tree, a refusal — and it is no
+ * bigger than the live frames the window exists to protect. Queueing it behind a walk's pieces would
+ * be the opposite of the point.
+ */
+const immediateChars = 8 * 1024;
 
 /** How long a piece waits for an acknowledgement before carrying on; a slow peer still gets its answer. */
 const ackTimeoutMs = 10_000;
@@ -91,7 +107,8 @@ export interface Budget {
 class Spending {
     private readonly byAccount = new Map<string, { startedAt: number; reads: number; writes: number }>();
 
-    spend(userId: string, read: boolean, budget: Budget): boolean {
+    /** Spends one call, answering whether it was within the budget and what is left of it. */
+    spend(userId: string, read: boolean, budget: Budget): { allowed: boolean; rate: SocketRate } {
         const now = Date.now();
         if (this.byAccount.size > 10_000) {
             for (const [key, entry] of this.byAccount) {
@@ -105,12 +122,16 @@ class Spending {
             entry = { startedAt: now, reads: 0, writes: 0 };
             this.byAccount.set(userId, entry);
         }
-        if (read) {
-            entry.reads += 1;
-            return entry.reads <= budget.readsPerMinute;
-        }
-        entry.writes += 1;
-        return entry.writes <= budget.writesPerMinute;
+        const limit = read ? budget.readsPerMinute : budget.writesPerMinute;
+        const used = read ? (entry.reads += 1) : (entry.writes += 1);
+        return {
+            allowed: used <= limit,
+            rate: {
+                limit,
+                remaining: Math.max(0, limit - used),
+                resetSeconds: Math.max(0, Math.ceil((entry.startedAt + windowMs - now) / 1000))
+            }
+        };
     }
 }
 
@@ -143,6 +164,10 @@ export class SocketRequests {
      */
     private readonly cancelled = new Set<string>();
     private inFlight = 0;
+    /** Answer text sent on this socket that the peer has not yet acknowledged. See {@link windowChars}. */
+    private unacknowledged = 0;
+    /** Frames waiting for room in the window, oldest first. */
+    private readonly waiting: (() => void)[] = [];
 
     constructor(
         private readonly app: FastifyInstance,
@@ -176,6 +201,7 @@ export class SocketRequests {
     /** Everything this socket was waiting on is now nobody's business. Called when it closes. */
     forget(): void {
         this.cancelled.clear();
+        this.wake();
     }
 
     async run(message: ClientRequest): Promise<void> {
@@ -198,8 +224,9 @@ export class SocketRequests {
             this.refuse(message.id, "forbidden", "This session is scoped to a single container");
             return;
         }
-        if (!spendingOf(this.app).spend(who.userId, read, this.budget)) {
-            this.refuse(message.id, "rate_limited", "Too many requests on this account");
+        const spent = spendingOf(this.app).spend(who.userId, read, this.budget);
+        if (!spent.allowed) {
+            this.refuse(message.id, "rate_limited", "Too many requests on this account", spent.rate);
             return;
         }
 
@@ -243,7 +270,7 @@ export class SocketRequests {
             if (this.cancelled.delete(message.id)) {
                 return;
             }
-            await this.answer(message, answer, read);
+            await this.answer(message, answer, read, spent.rate);
         } finally {
             this.cancelled.delete(message.id);
             // The line Fastify writes for every request, so a socket call shows up where an HTTP one
@@ -308,64 +335,103 @@ export class SocketRequests {
         return { status: answer.status, body: encoded.data };
     }
 
-    private async answer(message: ClientRequest, answer: Answer, read: boolean): Promise<void> {
+    private async answer(message: ClientRequest, answer: Answer, read: boolean, rate: SocketRate): Promise<void> {
         const replyTo = message.id;
         if (answer.body === undefined || answer.body === null) {
-            this.sink.send({ channel: "system", type: "response", replyTo, status: answer.status });
+            this.sink.send({ channel: "system", type: "response", replyTo, status: answer.status, rate });
             return;
         }
         const text = JSON.stringify(answer.body);
         const etag = read && answer.status === 200 ? etagOf(text) : undefined;
         if (etag && message.ifNoneMatch && matchesEtag(message.ifNoneMatch, etag)) {
-            this.sink.send({ channel: "system", type: "response", replyTo, status: 304, etag });
+            this.sink.send({ channel: "system", type: "response", replyTo, status: 304, etag, rate });
             return;
         }
-        if (text.length <= pieceChars) {
+        if (text.length <= immediateChars) {
             this.sink.send({
                 channel: "system",
                 type: "response",
                 replyTo,
                 status: answer.status,
                 body: answer.body,
+                rate,
                 ...(etag && { etag })
             });
             return;
         }
 
-        const socket = this.sink.socket;
-        const unread: Promise<void>[] = [];
         let at = 0;
         while (text.length - at > pieceChars) {
-            if (unread.length >= window) {
-                await unread.shift();
-            }
-            if (socket.readyState !== socket.OPEN) {
+            const piece = text.slice(at, at + pieceChars);
+            if (!(await this.room(piece.length))) {
                 return;
             }
-            this.sink.send({ channel: "system", type: "responsePart", replyTo, text: text.slice(at, at + pieceChars) });
+            this.sink.send({ channel: "system", type: "responsePart", replyTo, text: piece });
+            this.sent(piece.length);
             at += pieceChars;
-            unread.push(
-                new Promise<void>((resolve) => {
-                    const timer = setTimeout(resolve, ackTimeoutMs);
-                    pingsOf(socket).send(() => {
-                        clearTimeout(timer);
-                        resolve();
-                    });
-                })
-            );
+        }
+        const last = text.slice(at);
+        if (!(await this.room(last.length))) {
+            return;
         }
         this.sink.send({
             channel: "system",
             type: "response",
             replyTo,
             status: answer.status,
-            text: text.slice(at),
+            // A single frame keeps the body as JSON, as it always has; only an answer that was cut
+            // ends with the text of its last piece.
+            ...(at === 0 ? { body: answer.body } : { text: last }),
+            rate,
             ...(etag && { etag })
         });
+        this.sent(last.length);
+    }
+
+    /**
+     * Waits until `chars` more fits in the socket's window, answering false if the socket went.
+     *
+     * A frame always fits an empty window, so one larger than the window still goes — on its own.
+     */
+    private async room(chars: number): Promise<boolean> {
+        const socket = this.sink.socket;
+        while (
+            socket.readyState === socket.OPEN &&
+            this.unacknowledged > 0 &&
+            this.unacknowledged + chars > windowChars
+        ) {
+            await new Promise<void>((resolve) => this.waiting.push(resolve));
+        }
+        return socket.readyState === socket.OPEN;
+    }
+
+    /** Counts a frame into the window and asks the peer to say when it has read it. */
+    private sent(chars: number): void {
+        this.unacknowledged += chars;
+        let released = false;
+        const release = () => {
+            if (released) {
+                return;
+            }
+            released = true;
+            clearTimeout(timer);
+            this.unacknowledged -= chars;
+            this.wake();
+        };
+        // A slow peer still gets its answers, one window per timeout; a closed one wakes everybody.
+        const timer = setTimeout(release, ackTimeoutMs);
+        pingsOf(this.sink.socket).send(release);
+    }
+
+    /** Lets every waiting frame look again, in the order they started waiting. */
+    private wake(): void {
+        for (const resolve of this.waiting.splice(0)) {
+            resolve();
+        }
     }
 
     /** Says that nothing ran. The only frame type allowed to mean that. */
-    private refuse(id: string, code: string, message: string): void {
-        this.sink.send({ channel: "system", type: "error", code, message, replyTo: id });
+    private refuse(id: string, code: string, message: string, rate?: SocketRate): void {
+        this.sink.send({ channel: "system", type: "error", code, message, replyTo: id, ...(rate && { rate }) });
     }
 }

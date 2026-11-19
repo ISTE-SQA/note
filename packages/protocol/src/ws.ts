@@ -90,13 +90,29 @@ export const clientReauthSchema = z.object({
     accessToken: z.string()
 });
 
+/**
+ * What is left of the account's budget for this kind of call (ADR 0138): the socket's form of the
+ * `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers HTTP sends on every
+ * answer. A caller that paces itself — the desktop copy's walk — spends it rather than guessing.
+ */
+export const socketRateSchema = z.object({
+    limit: z.number().int().nonnegative(),
+    remaining: z.number().int().nonnegative(),
+    /** Seconds until the window turns over and `remaining` is `limit` again. */
+    resetSeconds: z.number().nonnegative()
+});
+
+export type SocketRate = z.infer<typeof socketRateSchema>;
+
 export const serverErrorSchema = z.object({
     channel: z.literal("system"),
     type: z.literal("error"),
     code: z.string(),
     message: z.string(),
     /** Echoes the id of the client message that caused it, when there was one. */
-    replyTo: z.string().optional()
+    replyTo: z.string().optional(),
+    /** On a `rate_limited` refusal: the budget that refused it, and so when to ask again. */
+    rate: socketRateSchema.optional()
 });
 
 export const clientPingSchema = z.object({
@@ -121,7 +137,7 @@ export const serverPongSchema = z.object({
  * The first version of this list carried four writes, and before that the frame carried a method and a
  * path dispatched through the router, which made every route on the instance reachable over a second
  * transport. Adding an operation here is still a deliberate act: it needs an entry in the server's
- * registry (`ws/operations.ts`), which is where its schemas and its handler come from.
+ * registry (`http/operations.ts`), which is where its schemas and its handler come from.
  */
 export const socketOps = [
     // Reads.
@@ -137,6 +153,14 @@ export const socketOps = [
     "containerShares",
     "containerSharing",
     "containerTrash",
+    // The desktop copy's walk (ADR 0138, 2026-11-19): batched reads, large, and paced on the socket by
+    // the server's answer budget rather than by HTTP's connection.
+    "containerBlobsBatch",
+    "containerChanges",
+    "containerChildrenBatch",
+    "containerCrdtBatch",
+    "containerFirstCopy",
+    "containerTexts",
     // Writes.
     "containerAclLeave",
     "containerAclSet",
@@ -237,7 +261,9 @@ export const serverResponseSchema = z.object({
     /** The last piece of an answer sent in pieces: the JSON text, to be joined to the parts before it. */
     text: z.string().optional(),
     /** The weak entity tag of a read's answer, to be sent back as `ifNoneMatch` (ADR 0216). */
-    etag: z.string().optional()
+    etag: z.string().optional(),
+    /** What is left of the budget this call spent. */
+    rate: socketRateSchema.optional()
 });
 
 /** One piece of a large answer, ahead of the {@link serverResponseSchema} that ends it. */

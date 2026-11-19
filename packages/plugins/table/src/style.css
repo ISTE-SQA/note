@@ -384,8 +384,17 @@
     position: relative;
 }
 
+/*
+ * **Follows the frame's width and never sets it.** The strip's table is given the grid's measured
+ * width, and the grid is `width: 100%` of a card that is `fit-content` of what is in it — the strip
+ * included. Without the containment those two held each other up: a card drawn page-wide once (which
+ * every new card is, until its shape is known) gave the grid the page, the strip copied it, and the
+ * card could never fit the table again. A new three-column table spanned the page with three wide
+ * empty columns, and its ring was a page-wide rectangle (2026-11-19).
+ */
 .note-table .note-table-strip-scroll {
     overflow: hidden;
+    contain: inline-size;
 }
 
 .note-table .note-table-strip table {

@@ -36,6 +36,7 @@ import { taskDrag } from "./task-drag.js";
 import { textDrag } from "./text-drag.js";
 import { toggleTask } from "./tasks.js";
 import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
+import { placeholderHeld } from "./placeholder-hold.js";
 
 /**
  * The extension set that makes a CodeMirror view a Note document editor.
@@ -127,11 +128,6 @@ export const placeholderTheme = EditorView.theme({
         padding: "inherit",
         color: "var(--muted-foreground, #888)",
         pointerEvents: "none"
-    },
-    // A paste still uploading into an empty page is drawn above this line (`UploadingWidget`), and the
-    // hint under the picture of it would say the page is empty when it is not.
-    ".cm-content:has(.cm-note-uploading) .cm-placeholder-line::before": {
-        content: "none"
     }
 });
 
@@ -150,7 +146,10 @@ export function placeholderLine(text: string): Extension {
         Decoration.line({ class: "cm-placeholder-line", attributes: { "data-placeholder": text } }).range(0)
     ]);
     return [
-        EditorView.decorations.of((view) => (view.state.doc.length > 0 ? Decoration.none : shown)),
+        // Not under a paste still uploading into the empty page, either (`placeholderHeld`).
+        EditorView.decorations.of((view) =>
+            view.state.doc.length > 0 || view.state.facet(placeholderHeld) ? Decoration.none : shown
+        ),
         EditorView.contentAttributes.of({ "aria-placeholder": text }),
         placeholderTheme
     ];

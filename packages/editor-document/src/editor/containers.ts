@@ -10,6 +10,7 @@ import {
     type TransactionSpec
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
+import { placeholderHeld } from "./placeholder-hold.js";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
@@ -1068,7 +1069,9 @@ const pendingPastes: StateField<ReadonlyMap<number, number>> = StateField.define
     // A block widget, so it is computed from the state and not only the field: it stands **before
     // the line the embed will be written on** (`pasteLine`), or after the last line when that is past
     // the end — exactly where `placeEmbed` puts the card that replaces it.
-    provide: (field) =>
+    provide: (field) => [
+        // The empty page's hint is not drawn under a paste that is about to fill it.
+        placeholderHeld.from(field, (held) => held.size > 0),
         EditorView.decorations.compute([field], (state) => {
             const held = state.field(field);
             if (held.size === 0) {
@@ -1085,6 +1088,7 @@ const pendingPastes: StateField<ReadonlyMap<number, number>> = StateField.define
                 true
             );
         })
+    ]
 });
 
 /**

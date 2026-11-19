@@ -34,6 +34,7 @@ import { TextProjectionService } from "../containers/text.js";
 import { UpstreamSearchService } from "../containers/upstream.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
+import { registerOperationRoutes } from "./operations.js";
 import { SharingService } from "../containers/sharing.js";
 import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
@@ -795,6 +796,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     await registerAuthRoutes(server);
     await registerContainerRoutes(server);
+    // The container operations both transports share (ADR 0138): their HTTP half.
+    await registerOperationRoutes(server);
     await registerBlobRoutes(server);
     await registerSearchRoutes(server);
     await registerExportRoutes(server);

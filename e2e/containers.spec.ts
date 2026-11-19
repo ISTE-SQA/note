@@ -171,12 +171,18 @@ test.describe("the container tree", () => {
         const leafId = await createContainer(admin, branchId, "directory", leaf);
         await admin.api.dispose();
 
+        // Listings are socket frames, not requests (ADR 0138): each `containerChildren` names its level.
         const listed: string[] = [];
-        page.on("request", (request) => {
-            const match = /\/api\/containers\/([^/]+)\/children/.exec(request.url());
-            if (match) {
-                listed.push(match[1]!);
-            }
+        page.on("websocket", (socket) => {
+            socket.on("framesent", (frame) => {
+                if (typeof frame.payload !== "string") {
+                    return;
+                }
+                const sent = JSON.parse(frame.payload) as { op?: string; params?: { id?: string } };
+                if (sent.op === "containerChildren" && sent.params?.id) {
+                    listed.push(sent.params.id);
+                }
+            });
         });
 
         await signIn(page);

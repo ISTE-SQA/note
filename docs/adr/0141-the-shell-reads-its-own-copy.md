@@ -4,7 +4,7 @@
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0135](0135-a-container-read-is-a-query.md),
   [ADR 0136](0136-a-first-copy-is-asked-of-the-acl.md), [ADR 0137](0137-containers-are-pushed.md),
-  [ADR 0138](0138-a-write-is-a-frame.md)
+  [ADR 0138](0138-container-operations-are-frames-on-the-socket.md)
 - **Supersedes in part:** ADR 0137's lazy application — a pushed row is no longer dropped for
   belonging to a level nobody has expanded
 

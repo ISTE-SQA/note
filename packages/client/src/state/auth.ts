@@ -20,26 +20,23 @@ const user = shallowRef<User | undefined>(undefined);
 
 export const api = new ApiClient({
     /*
-     * Writes over the socket, in a browser (ADR 0138).
+     * Every container operation over the socket, in a browser (ADR 0138).
      *
-     * **Not in the desktop app**, and the reason is not caution. There, a window's `/api` request
-     * already ends at this machine's `LocalOrigin` — which is what applies a write to the copy and
-     * queues it in the outbox when there is no server (ADR 0042). Routing the same write over
-     * a socket that ends in the same process, to be handed back to that origin, is a longer path to
-     * the same place, and one that would have to grow its own copy of the offline write path to get
-     * there. The origin *is* the desktop's local write transport; the socket is for the case where a
-     * write really does cross a network.
+     * **Not in the desktop or Android app**, and the reason is not caution. There, a window's `/api`
+     * request ends at this machine's `LocalOrigin`, on loopback — which answers it from the copy, or
+     * queues a write in the outbox when there is no server (ADR 0042), or sends it to the server over
+     * the app's own socket. The origin *is* the window's transport, and the network leg behind it is
+     * the socket already. Routing the window's call over a second socket into the same process would be
+     * a longer path to the same place, with its own copy of the offline path to grow.
      *
-     * Imported lazily so `lib/connection` is not pulled into the export view or any test that only
-     * wants an API client, and so this module does not close an import cycle with it.
+     * Decided once, here, rather than per call: the window is the desktop's for its whole life.
+     * Imported lazily so `lib/connection` is not pulled into a test that only wants an API client, and
+     * so this module does not close an import cycle with it.
      */
-    socket: (op, containerId, body, signal) => {
-        if (runningInDesktop()) {
-            // Falls through to `fetch`, which in that app is this machine's own origin.
-            return Promise.reject(new Error("the desktop writes through its local origin"));
-        }
-        return import("@/lib/connection").then(({ connection }) => connection.request(op, containerId, body, signal));
-    },
+    ...(!runningInDesktop() && {
+        socket: (op, call, signal) =>
+            import("@/lib/connection").then(({ connection }) => connection.request(op, call, signal))
+    }),
     onSessionLost() {
         // Something invalidated the session out from under us (revoked device, expired refresh
         // family). Drop straight to anonymous; the router sends the user to the login view.

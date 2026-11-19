@@ -598,6 +598,10 @@ test("takes it off the server too, once there is one again", async ({ page }) =>
         expect(queued.find((item) => item.method === "DELETE")?.payload).toBeNull();
 
         await harness.goOnline();
+        // The queue goes on the app's socket (ADR 0138), so it goes once the socket is back — which is
+        // when the app itself drains it, on the welcome. Draining before that finds no connection and
+        // leaves the queue as it is, as a drain with no network always has.
+        await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(true);
         await harness.courier.drain();
         expect(harness.outbox.pending()).toEqual([]);
 
@@ -635,6 +639,10 @@ test("makes the row on the server once there is one again", async ({ page }) => 
         expect(harness.outbox.pending().length).toBeGreaterThan(0);
 
         await harness.goOnline();
+        // The queue goes on the app's socket (ADR 0138), so it goes once the socket is back — which is
+        // when the app itself drains it, on the welcome. Draining before that finds no connection and
+        // leaves the queue as it is, as a drain with no network always has.
+        await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(true);
         await harness.courier.drain();
 
         // The server now has it, under the id this machine chose while it was alone (ADR 0045).

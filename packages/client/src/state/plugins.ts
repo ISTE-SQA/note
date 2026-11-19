@@ -5,19 +5,11 @@ import {
     unregisterCapabilitiesOf,
     type ContainerContextFactory
 } from "@/lib/capabilities";
-import {
-    blobContentUrl,
-    blobSource,
-    fetchBlobBytes,
-    getBlob,
-    listContainerBlobs,
-    setBlobSafety,
-    uploadBlob
-} from "@/lib/blobs";
+import { blobContentUrl, blobSource, fetchBlobBytes, getBlob, setBlobSafety, uploadBlob } from "@/lib/blobs";
 import { catchUpNudges, contentNudges } from "@/lib/catch-up-nudges";
 import { connection } from "@/lib/connection";
 import { sharedRead } from "@/lib/shared-read";
-import type { ClientMessage } from "@note/protocol";
+import type { Blob as BlobRecord, ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
 // Importing the runtime module here is load-bearing, not decorative: evaluating it publishes
@@ -811,7 +803,7 @@ const containerApi: ContainerApi = {
  */
 const blobApi: BlobApi = {
     upload: (containerId, file, options) => uploadBlob(api, file, { ...options, containerId }),
-    list: (containerId) => listContainerBlobs(api, containerId),
+    list: (containerId) => api.listContainerBlobs<BlobRecord[]>(containerId),
     get: (blobId, containerId) => getBlob(api, blobId, containerId),
     contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
     bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),

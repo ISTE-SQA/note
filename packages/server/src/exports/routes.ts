@@ -1,4 +1,4 @@
-import { apiErrorSchema, createExportRequestSchema, exportJobSchema, idSchema, mimeTypeSchema } from "@note/protocol";
+import { apiErrorSchema, exportJobSchema, idSchema, mimeTypeSchema } from "@note/protocol";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -31,27 +31,6 @@ const renderFailureSchema = z.object({
 export async function registerExportRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const exports = app.exportService;
-
-    /**
-     * 202, not 201: the response describes work that has been accepted and not yet done. The client
-     * polls `GET /api/exports/:id`; a workflow awaits it.
-     */
-    routes.post(
-        "/api/containers/:id/export",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["exports"],
-                params: paramsSchema,
-                body: createExportRequestSchema,
-                response: { 202: exportJobSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            const job = await exports.create(request.principal!.userId, request.params.id, request.body.mimeType);
-            return reply.status(202).send(job);
-        }
-    );
 
     routes.get(
         "/api/exports/:id",

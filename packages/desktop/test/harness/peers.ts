@@ -3,7 +3,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { WebSocket, WebSocketServer } from "ws";
-import { clientMessageSchema, decodeBinaryFrame, encodeBinaryFrame, encodeVersion, type DocKind } from "@note/protocol";
+import {
+    clientMessageSchema,
+    decodeBinaryFrame,
+    encodeBinaryFrame,
+    encodeVersion,
+    routes,
+    type ClientRequest,
+    type DocKind
+} from "@note/protocol";
 import { createLogger } from "../../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../../src/origin.js";
 import { Session } from "../../src/session.js";
@@ -15,6 +23,7 @@ import { LocalStore } from "../../src/store/store.js";
 import { Courier } from "../../src/sync/courier.js";
 import { LocalDocuments } from "../../src/sync/documents.js";
 import { SyncGateway } from "../../src/sync/gateway.js";
+import { socketCaller } from "../../src/sync/upstream-calls.js";
 
 /**
  * The three peers, built for tests that pull the middle one apart.
@@ -87,6 +96,8 @@ export interface ReceivedCall {
     path: string;
     key: string | null;
     body: unknown;
+    /** How it arrived: as an HTTP request, or as a container operation on a socket (ADR 0138). */
+    via: "http" | "socket";
 }
 
 /**
@@ -103,7 +114,10 @@ export interface ReceivedCall {
 export class FakeServer {
     readonly docs = new Map<string, LoroDoc>();
     readonly updates: ReceivedUpdate[] = [];
+    /** Every write that reached it, however it came. */
     readonly calls: ReceivedCall[] = [];
+    /** Every read that reached it — kept apart so a test counting writes is not counting these. */
+    readonly reads: ReceivedCall[] = [];
     /** Answers already given for an `Idempotency-Key`, which is what makes a replay a replay. */
     private readonly answered = new Map<string, unknown>();
     readonly rejected: string[] = [];
@@ -114,6 +128,11 @@ export class FakeServer {
     documentsToAnnounce: { containerId: string; kind: DocKind }[] = [];
     /** Status to answer every write with, for the tests about a refusal. */
     answerWritesWith = 200;
+    /**
+     * A code to refuse every socket operation with before running it — an `error` frame, which says
+     * nothing ran (ADR 0138). Such a call is not recorded, because it never happened.
+     */
+    refuseOperationsWith: string | undefined;
 
     constructor(readonly port: number) {}
 
@@ -158,36 +177,9 @@ export class FakeServer {
             request.on("end", () => {
                 const raw = Buffer.concat(chunks).toString("utf8");
                 const key = (request.headers["idempotency-key"] as string | undefined) ?? null;
-                const path = request.url ?? "";
-                if (request.method === "GET") {
-                    response.writeHead(200, { "content-type": "application/json" });
-                    response.end("{}");
-                    return;
-                }
-                this.calls.push({
-                    method: request.method ?? "",
-                    path,
-                    key,
-                    body: raw ? (JSON.parse(raw) as unknown) : null
-                });
-                if (key && this.answered.has(key)) {
-                    // The memo ADR 0042 asked the platform for: answered from the record, and the
-                    // service never hears about it a second time.
-                    response.writeHead(200, { "content-type": "application/json" });
-                    response.end(JSON.stringify(this.answered.get(key)));
-                    return;
-                }
-                if (this.answerWritesWith !== 200) {
-                    response.writeHead(this.answerWritesWith, { "content-type": "application/json" });
-                    response.end(JSON.stringify({ code: "rejected", message: "no" }));
-                    return;
-                }
-                const answer = { id: "answered" };
-                if (key) {
-                    this.answered.set(key, answer);
-                }
-                response.writeHead(200, { "content-type": "application/json" });
-                response.end(JSON.stringify(answer));
+                const answer = this.answer(request.method ?? "", request.url ?? "", key, raw, "http");
+                response.writeHead(answer.status, { "content-type": "application/json" });
+                response.end(JSON.stringify(answer.body));
             });
         });
         this.sockets = new WebSocketServer({ server: this.http });
@@ -200,6 +192,34 @@ export class FakeServer {
             socket.on("message", (data: Buffer, isBinary: boolean) => this.receive(subscriber, data, isBinary));
         });
         await new Promise<void>((resolve) => this.http!.listen(this.port, "127.0.0.1", resolve));
+    }
+
+    /** One call, however it arrived — the same answer over HTTP and on the socket, as the platform's is. */
+    private answer(
+        method: string,
+        path: string,
+        key: string | null,
+        raw: string,
+        via: "http" | "socket"
+    ): { status: number; body: unknown } {
+        if (method === "GET") {
+            this.reads.push({ method, path, key, body: null, via });
+            return { status: 200, body: {} };
+        }
+        this.calls.push({ method, path, key, body: raw ? (JSON.parse(raw) as unknown) : null, via });
+        if (key && this.answered.has(key)) {
+            // The memo ADR 0042 asked the platform for: answered from the record, and the service
+            // never hears about it a second time.
+            return { status: 200, body: this.answered.get(key) };
+        }
+        if (this.answerWritesWith !== 200) {
+            return { status: this.answerWritesWith, body: { code: "rejected", message: "no" } };
+        }
+        const answer = { id: "answered" };
+        if (key) {
+            this.answered.set(key, answer);
+        }
+        return { status: 200, body: answer };
     }
 
     /** The server going away: every socket dies where it stands, and the port stops answering. */
@@ -289,6 +309,37 @@ export class FakeServer {
         }
         if (message.type === "ping") {
             subscriber.socket.send(JSON.stringify({ channel: "system", type: "pong" }));
+            return;
+        }
+        if (message.type === "request") {
+            // A container operation (ADR 0138), answered as its HTTP route would answer it here.
+            const call = parsed.data as ClientRequest;
+            if (this.refuseOperationsWith) {
+                subscriber.socket.send(
+                    JSON.stringify({
+                        channel: "system",
+                        type: "error",
+                        code: this.refuseOperationsWith,
+                        message: "Refused",
+                        replyTo: call.id
+                    })
+                );
+                return;
+            }
+            const route = routes[call.op];
+            const query = call.query ? `?${new URLSearchParams(call.query).toString()}` : "";
+            const path = route.pattern.replace(":id", encodeURIComponent(call.params?.id ?? "")) + query;
+            const raw = call.body === undefined ? "" : JSON.stringify(call.body);
+            const answer = this.answer(route.method, path, call.idempotencyKey ?? null, raw, "socket");
+            subscriber.socket.send(
+                JSON.stringify({
+                    channel: "system",
+                    type: "response",
+                    replyTo: call.id,
+                    status: answer.status,
+                    body: answer.body
+                })
+            );
             return;
         }
         if (message.type === "containersSince") {
@@ -420,10 +471,19 @@ export class App {
                 }
             })
         });
-        const courier = new Courier({ session, outbox, log, token: () => gateway.token ?? "token", store });
+        // The app's socket for container operations, wired as `core.ts` wires it (ADR 0138).
+        const upstream = socketCaller(() => gateway);
+        const courier = new Courier({
+            session,
+            outbox,
+            log,
+            token: () => gateway.token ?? "token",
+            store,
+            upstream
+        });
         const containers = new OfflineContainers(store, documents, outbox, log);
         const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
-        const origin = new LocalOrigin({ session, shell, log, store, gateway, containers });
+        const origin = new LocalOrigin({ session, shell, log, store, gateway, containers, upstream });
         const running = await origin.start();
         return { session, store, documents, gateway, outbox, courier, containers, origin, running };
     }

@@ -4,6 +4,7 @@ import type { Session } from "../session.js";
 import type { Outbox, OutboxItem } from "../store/outbox.js";
 import type { LocalStore } from "../store/store.js";
 import { isStoredBody } from "../store/uploads.js";
+import type { UpstreamCaller } from "./upstream-calls.js";
 
 /**
  * Sends what the outbox is holding, once there is somewhere to send it (ADR 0042).
@@ -28,6 +29,11 @@ export interface CourierOptions {
     session: Session;
     outbox: Outbox;
     log: Logger;
+    /**
+     * The app's socket (ADR 0138). A queued container operation — a container made offline, a send —
+     * is delivered on it like any other; a queued file's bytes are not one, and go over `fetch`.
+     */
+    upstream?: UpstreamCaller;
     /** Where the access token comes from: the socket's hello is the only place one appears. */
     token: () => string | undefined;
     /** Told when something has been sent or has failed, so the window can be updated. */
@@ -150,18 +156,24 @@ export class Courier {
         }
         let response: Response;
         try {
-            response = await fetch(new URL(item.path, server), {
-                method: item.method,
-                headers: {
-                    authorization: `Bearer ${token}`,
-                    ...(outgoing.contentType && { "content-type": outgoing.contentType }),
-                    // The same key on every attempt, which is what makes a replay interrupted halfway
-                    // a replay rather than a second send.
-                    "idempotency-key": item.key
-                },
-                ...(outgoing.body !== undefined && { body: outgoing.body }),
-                signal: AbortSignal.timeout(deadlineFor(outgoing.body?.length ?? 0))
+            const target = new URL(item.path, server);
+            const headers = new Headers({
+                authorization: `Bearer ${token}`,
+                ...(outgoing.contentType && { "content-type": outgoing.contentType }),
+                // The same key on every attempt, which is what makes a replay interrupted halfway
+                // a replay rather than a second send.
+                "idempotency-key": item.key
             });
+            const signal = AbortSignal.timeout(deadlineFor(outgoing.body?.length ?? 0));
+            const bytes = typeof outgoing.body === "string" ? new TextEncoder().encode(outgoing.body) : outgoing.body;
+            response =
+                (await this.options.upstream?.(item.method, target, headers, bytes, signal)) ??
+                (await fetch(target, {
+                    method: item.method,
+                    headers,
+                    ...(outgoing.body !== undefined && { body: outgoing.body }),
+                    signal
+                }));
         } catch {
             // Still no network. Nothing is said and nothing is marked: this is the ordinary state of
             // an outbox on a train.

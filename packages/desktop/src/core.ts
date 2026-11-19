@@ -30,6 +30,7 @@ import { Courier } from "./sync/courier.js";
 import { LocalUploads } from "./store/uploads.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
+import { socketCaller } from "./sync/upstream-calls.js";
 import { forgetContainer as forgetOne, forgetUntracedSources } from "./store/forget.js";
 
 /**
@@ -236,6 +237,8 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         session,
         shell: shellSource,
         log,
+        // The app's socket, once there is one (ADR 0138): the gateway is made at sign-in, after this.
+        upstream: socketCaller(() => gateway),
         setup: setupDefaults(session),
         ...(host.native && { native: host.native })
     });
@@ -765,6 +768,7 @@ function openCopy(account: { id: string; email: string }): void {
         session: held,
         outbox,
         log,
+        upstream: socketCaller(() => gateway),
         // The only place an access token ever appears in this process is the socket's hello, and
         // the gateway is what sees it. A courier with no token waits, which is the same thing it
         // does with no network.

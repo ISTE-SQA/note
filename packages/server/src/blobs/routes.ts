@@ -282,17 +282,4 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             return { items };
         }
     );
-
-    routes.get(
-        "/api/containers/:id/blobs",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["blobs"],
-                params: paramsSchema,
-                response: { 200: z.array(blobSchema), 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => blobs.listForContainer(actorOf(request), request.params.id)
-    );
 }

@@ -1,6 +1,5 @@
 import {
     apiErrorSchema,
-    childrenQuerySchema,
     containerAclSchema,
     containerActionSchema,
     containerCrdtQuerySchema,
@@ -15,42 +14,20 @@ import {
     type ContainerPage,
     type ContainerCrdt,
     containerCrdtSchema,
-    containerMirrorRequestSchema,
-    containerMirrorResponseSchema,
     containerPageSchema,
-    containerSchema,
-    containerSearchQuerySchema,
-    containerSearchResponseSchema,
-    containerSharingSchema,
     containerTextQuerySchema,
     containerTextSchema,
-    containersQuerySchema,
-    contentsQuerySchema,
     CONTENTS_LIMIT,
-    copyContainerRequestSchema,
-    createContainerRequestSchema,
     discardChildrenRequestSchema,
     discardResultSchema,
-    embedCheckQuerySchema,
-    embedCheckSchema,
     idSchema,
-    moveContainerRequestSchema,
-    readContainersResponseSchema,
-    readContentResponseSchema,
-    readContentsResponseSchema,
     secretStatusSchema,
     secretValuesSchema,
-    setAclRequestSchema,
-    shareOverviewSchema,
     setSecretsRequestSchema,
     changesQuerySchema,
     firstCopyQuerySchema,
     firstCopySchema,
     changesSchema,
-    purgeResultSchema,
-    trashPageSchema,
-    trashQuerySchema,
-    updateContainerRequestSchema,
     writeContainerCrdtRequestSchema,
     writeContainerCrdtResponseSchema,
     writeContentRequestSchema,
@@ -77,33 +54,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const containers = app.containerService;
     const acl = app.aclService;
-    const sharing = app.sharing;
-    const trash = app.trash;
-
-    routes.get(
-        "/api/containers/roots",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], response: { 200: z.array(containerSchema) } }
-        },
-        async (request) => containers.roots(request.principal!.userId)
-    );
-
-    /**
-     * What this account has shared and what has been shared with it (ADR 0112).
-     *
-     * Beside the roots deliberately: together they are everything the sidebar draws that it cannot
-     * reach by descending from somewhere. A shared *root* is in `roots` because it is one; a shared
-     * folder six levels inside somebody else's tree is here, because nothing else would ever list it.
-     */
-    routes.get(
-        "/api/containers/shares",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], response: { 200: shareOverviewSchema } }
-        },
-        async (request) => sharing.overview(request.principal!.userId)
-    );
 
     /**
      * What has changed since a watermark (ADR 0103).
@@ -151,78 +101,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * The trash: what this account deleted, newest first (ADR 0123).
-     *
-     * Registered beside `roots` and `shares` because it is the third listing that cannot be reached by
-     * descending from anywhere — and, more prosaically, because a static path under
-     * `/api/containers/` has to be declared where fastify will not read `trash` as an `:id`.
-     *
-     * **One entry per delete.** A folder of five hundred things is one row here, with the count beside
-     * it, because a list of five hundred rows is not something anybody restores from.
-     */
-    routes.get(
-        "/api/containers/trash",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], querystring: trashQuerySchema, response: { 200: trashPageSchema } }
-        },
-        async (request) =>
-            trash.list(request.principal!.userId, { after: request.query.after, limit: request.query.limit })
-    );
-
-    /**
-     * Empties it. Everything this account deleted, gone, now.
-     *
-     * `POST` rather than `DELETE /api/containers/trash`: it is not the deletion of a resource called
-     * "trash", it is an operation over a set — and giving it a verb of its own is what stops it from
-     * ever being reached by a client that meant to delete one container and got the URL wrong.
-     */
-    routes.post(
-        "/api/containers/trash/empty",
-        {
-            preHandler: app.requireUser,
-            schema: { tags: ["containers"], response: { 200: purgeResultSchema } }
-        },
-        async (request) => trash.empty(request.principal!.userId)
-    );
-
-    routes.get(
-        "/api/containers/:id",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: containerSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => containers.get(actorOf(request), request.params.id)
-    );
-
-    routes.get(
-        "/api/containers/:id/children",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                querystring: childrenQuerySchema,
-                response: { 200: containerPageSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) =>
-            containers.children(actorOf(request), request.params.id, {
-                after: request.query.after,
-                limit: request.query.limit,
-                includeDeleted: request.query.includeDeleted,
-                query: request.query.query,
-                sort: request.query.sort,
-                dir: request.query.dir,
-                type: request.query.type
-            })
-    );
-
-    /**
      * The §5 text projection of a container — **the one door** (ADR 0036). What the agent reads, what
      * search tokenises, what an export flattens. `view` is enough: it is the same content the
      * container itself discloses, in a plainer shape.
@@ -260,74 +138,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 return app.textProjection.projectForOwnService(request.params.id);
             }
             return app.textProjection.project(request.principal!.userId, request.params.id);
-        }
-    );
-
-    /**
-     * What the **upstream** behind this container has, past what has been mirrored (ADR 0062).
-     *
-     * A different question from `/api/search`, deliberately. That one asks the platform's index — this
-     * instance, ranked, ACL-checked, instant — and for a mirror the index is a bounded subset by
-     * design (§7.7). This asks somebody else's server, through the plugin that holds its credentials,
-     * and answers with descriptions rather than containers: a hit here may never have been mirrored,
-     * so it has no id in this instance until {@link mirror} is asked for one.
-     *
-     * A `POST` for a read, which is the one thing here worth explaining: the query is a person's
-     * search terms, and putting them in a URL puts them in every access log between here and the
-     * plugin's service. The mirrors' own search endpoints take a body for the same reason.
-     */
-    routes.post(
-        "/api/containers/:id/search",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: containerSearchQuerySchema,
-                response: {
-                    200: containerSearchResponseSchema,
-                    400: apiErrorSchema,
-                    403: apiErrorSchema,
-                    404: apiErrorSchema
-                }
-            }
-        },
-        async (request) => {
-            const { q, limit } = containerSearchQuerySchema.parse(request.body);
-            return app.upstreamSearch.search(request.principal!.userId, request.params.id, { q, limit });
-        }
-    );
-
-    /**
-     * Mirror-on-demand: make one upstream thing a real container, and say what to open (ADR 0062).
-     *
-     * **`edit`, checked in the service, not `view`.** Searching reads; this writes into somebody's
-     * mailbox subtree, and a person who may read a mailbox but not change it may not cause a mail to
-     * be filed in it. That asymmetry is the whole reason searching and mirroring are two calls rather
-     * than one that quietly does both.
-     */
-    routes.post(
-        "/api/containers/:id/mirror",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: containerMirrorRequestSchema,
-                response: {
-                    200: containerMirrorResponseSchema,
-                    400: apiErrorSchema,
-                    403: apiErrorSchema,
-                    404: apiErrorSchema
-                }
-            }
-        },
-        async (request) => {
-            const body = containerMirrorRequestSchema.parse(request.body);
-            return app.upstreamSearch.mirror(request.principal!.userId, request.params.id, {
-                locator: body.locator,
-                ...(body.upstreamId && { upstreamId: body.upstreamId })
-            });
         }
     );
 
@@ -445,106 +255,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * Whether `:id` may embed `?target` without closing a loop of embeds — asked *before* the embed is
-     * written, by whatever is about to write it (a drop, a slash command, the agent). See
-     * `DocumentProjection.canEmbed` for why this cannot be answered by the client alone: the embed
-     * graph is a DAG spanning containers it may not have loaded, and half of it may not be readable
-     * by this user at all.
-     */
-    routes.get(
-        "/api/containers/:id/can-embed",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                querystring: embedCheckQuerySchema,
-                response: { 200: embedCheckSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => ({
-            allowed: await app.documentProjection.canEmbed(actorOf(request), request.params.id, request.query.target)
-        })
-    );
-
-    routes.post(
-        "/api/containers",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                body: createContainerRequestSchema,
-                response: { 201: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            const container = await containers.create(actorOf(request), request.body);
-            return reply.status(201).send(container);
-        }
-    );
-
-    routes.patch(
-        "/api/containers/:id",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: updateContainerRequestSchema,
-                response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => containers.update(actorOf(request), request.params.id, request.body)
-    );
-
-    routes.post(
-        "/api/containers/:id/move",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: moveContainerRequestSchema,
-                response: { 200: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => containers.move(actorOf(request), request.params.id, request.body)
-    );
-
-    routes.post(
-        "/api/containers/:id/copy",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: copyContainerRequestSchema,
-                response: { 201: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            const created = await containers.copy(actorOf(request), request.params.id, request.body);
-            return reply.code(201).send(created);
-        }
-    );
-
-    routes.delete(
-        "/api/containers/:id",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            await containers.remove(actorOf(request), request.params.id);
-            return reply.status(204).send(null);
-        }
-    );
-
-    /**
      * Drops what a mirror put under a container, so it can put it there again (ADR 0069).
      *
      * **Its own route, for the reason the purge below has its own route.** The offline map answers per
@@ -574,46 +284,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             );
             return { discarded };
         }
-    );
-
-    /**
-     * Deletes one trash entry for good.
-     *
-     * **A route of its own rather than `DELETE /api/containers/:id?permanent=true`**, and the reason
-     * is the desktop rather than REST taste. The offline map is a `Record<RouteName, OfflineAnswer>`,
-     * so the answer to "what does this app do with no server" is per **route name**: `containerDelete`
-     * is `outbox`, written into the local copy and sent when there is a server again. A flag on that
-     * route would inherit it, and a permanent delete that replays off a queue is unrecoverable — the
-     * idempotency ledger that would stop it being applied twice is in the same database a restore
-     * rewinds (ADR 0122). This one is `server`, and cannot be pressed on a plane.
-     *
-     * `user` only: a plugin service has no business emptying somebody's trash, and the agent is not
-     * given an operation for it at all.
-     */
-    routes.post(
-        "/api/containers/:id/purge",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: purgeResultSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => trash.purge(request.principal!.userId, request.params.id)
-    );
-
-    routes.post(
-        "/api/containers/:id/restore",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => containers.restore(actorOf(request), request.params.id)
     );
 
     /**
@@ -685,60 +355,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 request.body.mode
             );
             return { written };
-        }
-    );
-
-    /**
-     * The markdown back out again, for a reader that will not edit it.
-     *
-     * The alternative is the CRDT socket, and for a mirrored transcript that is the wrong instrument:
-     * a chat room with fifty messages would open fifty live documents to read text that only ever
-     * changes when somebody else's server says it did. `/text` is not the same thing — that is the §5
-     * plain-text projection, with the marks stripped out.
-     */
-    routes.get(
-        "/api/containers/:id/content",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: readContentResponseSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const row = await containers.row(request.params.id);
-            return { text: await app.contentWriter.read(actorOf(request), request.params.id, row.type) };
-        }
-    );
-
-    /**
-     * A page of **containers** by id, for a caller that has a list of ids and needs the rows.
-     *
-     * The counterpart of the batched body read below, and the same argument (ADR 0059): a search
-     * panel draws twenty rows, and a plugin drawing its own — a chat message as a face and a time —
-     * needs each hit's container. Twenty `get`s is twenty round trips to put one list up.
-     *
-     * Static path, before `:id`, for the reason `/roots` establishes. A container this caller may not
-     * read is **left out** rather than reported, which is the rule `children` follows: the answer must
-     * not disclose that an id exists.
-     */
-    routes.get(
-        "/api/containers/batch",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                querystring: containersQuerySchema,
-                response: { 200: readContainersResponseSchema, 400: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const ids = askedFor(request.query.ids);
-            const items = await Promise.all(
-                ids.map(async (id) => containers.get(actorOf(request), id).catch(() => undefined))
-            );
-            return { items: items.filter((item) => item !== undefined) };
         }
     );
 
@@ -956,53 +572,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         }
     );
 
-    /**
-     * The same, for a page of them.
-     *
-     * Forty messages of a chat room used to be forty of the request above — forty round trips and
-     * forty permission checks to draw one screen, which is the whole of what "opening a room is slow"
-     * measured. The work per container is identical; what this removes is the forty of everything
-     * around it. Bounded, and the bound is the protocol's, so a caller cannot ask for a room.
-     *
-     * Static path rather than a body: this is a read, and `/roots` above establishes that a fixed
-     * segment beats `:id` in the router.
-     */
-    routes.get(
-        "/api/containers/contents",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["containers"],
-                querystring: contentsQuerySchema,
-                response: { 200: readContentsResponseSchema, 400: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const ids = askedFor(request.query.ids);
-            const items: { id: string; text: string }[] = [];
-            // In batches rather than all at once: each of these opens a CRDT document, and a hundred
-            // of them starting together would take the database pool for the length of the read.
-            for (let index = 0; index < ids.length; index += 16) {
-                const batch = await Promise.all(
-                    ids.slice(index, index + 16).map(async (id) => {
-                        const row = await containers.row(id).catch(() => undefined);
-                        if (!row) {
-                            return undefined;
-                        }
-                        // A container this caller cannot read is left out, not reported — the same
-                        // rule `children` follows, and for the same reason.
-                        const text = await app.contentWriter
-                            .read(actorOf(request), id, row.type)
-                            .catch(() => undefined);
-                        return text === undefined ? undefined : { id, text };
-                    })
-                );
-                items.push(...batch.filter((entry) => entry !== undefined));
-            }
-            return { items };
-        }
-    );
-
     // --- secrets (ADR 0010) -------------------------------------------------------------------------
 
     /**
@@ -1028,21 +597,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /** What a user may know: which names are set. Never a value, not even the one they just typed. */
-    routes.get(
-        "/api/containers/:id/secrets/status",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: secretStatusSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            await acl.require(request.principal!.userId, request.params.id, "edit");
-            return { names: await app.secrets.names(request.params.id) };
-        }
-    );
 
     /**
      * Writing one directly, without going through the container's configuration. The account dialog
@@ -1110,83 +664,6 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                     createdAt: new Date(grant.created_at).toISOString()
                 }))
             };
-        }
-    );
-
-    /**
-     * Changes who a container is shared with — **the owner, and nobody else** (ADR 0112).
-     *
-     * It used to ask for `admin`, which a grantee can hold, so a share could be passed on by whoever
-     * received it and the person who made it would never know. `SharingService.share` is where that
-     * rule now lives, together with the check that a level is one a share may actually carry.
-     */
-    routes.put(
-        "/api/containers/:id/acl",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                body: setAclRequestSchema,
-                response: { 204: z.null(), 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            const userId = request.principal!.userId;
-            await sharing.share(userId, request.params.id, request.body.grants);
-            const row = await containers.row(request.params.id);
-            // Anyone subscribed has to re-evaluate: a revoked grant must close their subscription.
-            containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });
-            return reply.status(204).send(null);
-        }
-    );
-
-    /**
-     * Who reaches this container, for the sharing dialog. Readable by anybody who can read it —
-     * see `SharingService.sharing` for why, and for what that deliberately does not disclose.
-     */
-    routes.get(
-        "/api/containers/:id/sharing",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: { 200: containerSharingSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const userId = request.principal!.userId;
-            await acl.require(userId, request.params.id, "view");
-            return sharing.sharing(userId, request.params.id);
-        }
-    );
-
-    /**
-     * Giving up a share. The recipient's own door, and the only write in this file that does not need
-     * ownership: it can narrow what the caller reaches and nothing else.
-     */
-    routes.delete(
-        "/api/containers/:id/acl/me",
-        {
-            preHandler: app.requireUser,
-            schema: {
-                tags: ["containers"],
-                params: paramsSchema,
-                response: {
-                    200: z.object({ stillShared: z.boolean() }),
-                    403: apiErrorSchema,
-                    404: apiErrorSchema
-                }
-            }
-        },
-        async (request) => {
-            const userId = request.principal!.userId;
-            await acl.require(userId, request.params.id, "view");
-            const result = await sharing.leave(userId, request.params.id);
-            const row = await containers.row(request.params.id);
-            containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });
-            return result;
         }
     );
 

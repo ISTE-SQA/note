@@ -1,0 +1,135 @@
+import { isSocketOp, match, paramsOf } from "@note/protocol";
+import { UpstreamRefusal, type SyncGateway } from "./gateway.js";
+
+/**
+ * Sends an HTTP-shaped call to the server as a container operation on the app's socket (ADR 0138), and
+ * hands back what `fetch` would have: a `Response`.
+ *
+ * **The window keeps speaking HTTP to this machine, and only the network leg changes.** A window's
+ * `/api` request ends at the local origin on loopback, which is what lets the copy answer it, the
+ * outbox keep it, and `store/offline.ts` decide what each route means with no server (ADR 0042, 0107).
+ * None of that moves. What moves is the request the origin makes when it has to ask the server: for a
+ * container operation it is no longer a `fetch` of its own but a frame on the socket the app already
+ * holds — so in the desktop and Android app, as in a browser, nothing a person does to a container
+ * crosses the network as HTTP.
+ *
+ * Answers `undefined` when the call is not one the socket carries — a file's bytes, a setting, a
+ * sign-in — or when there is no socket to send it on, and the caller then makes the `fetch` it always
+ * made. A failure to reach the server throws, as `fetch` throws, so the caller's offline path is the
+ * one it already has.
+ */
+export type UpstreamCaller = (
+    method: string,
+    url: URL,
+    headers: Headers,
+    body: Uint8Array | undefined,
+    signal: AbortSignal
+) => Promise<Response | undefined>;
+
+/** Whether `method` and `path` name an operation the socket carries — decided before a body is read. */
+export function carriedBySocket(method: string, pathname: string): boolean {
+    const route = match(method, pathname);
+    return route !== undefined && isSocketOp(route);
+}
+
+/** The status an `error` frame stands for: what the identical HTTP call would have answered. */
+function statusOfRefusal(code: string): number {
+    switch (code) {
+        case "bad_request":
+            return 400;
+        case "unauthorized":
+            return 401;
+        case "forbidden":
+            return 403;
+        case "rate_limited":
+            return 429;
+        default:
+            return 503;
+    }
+}
+
+/** The account a bearer token names, read without verifying it — the server verifies. */
+function accountOf(token: string | undefined | null): string | undefined {
+    const payload = token?.replace(/^Bearer\s+/i, "").split(".")[1];
+    if (!payload) {
+        return undefined;
+    }
+    try {
+        const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sub?: unknown };
+        return typeof claims.sub === "string" ? claims.sub : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** A status that carries no body; `new Response` refuses one with a body. */
+function bodiless(status: number): boolean {
+    return status === 204 || status === 304 || (status >= 100 && status < 200);
+}
+
+export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCaller {
+    return async (method, url, headers, body, signal) => {
+        const socket = gateway();
+        const route = match(method, url.pathname);
+        if (!socket || route === undefined || !isSocketOp(route)) {
+            return undefined;
+        }
+        /*
+         * **The socket acts as the account that said hello on it**, and a call carries its own bearer.
+         * Within one installation those are the same person — a second account swaps the copy and the
+         * windows with it — but the rule a server would apply per request is applied here per call:
+         * a call for somebody else is sent as itself, over HTTP.
+         */
+        const asked = accountOf(headers.get("authorization"));
+        if (!asked || asked !== accountOf(socket.token)) {
+            return undefined;
+        }
+        let parsed: unknown;
+        if (body && body.length > 0) {
+            try {
+                parsed = JSON.parse(Buffer.from(body).toString("utf8"));
+            } catch {
+                return undefined;
+            }
+        }
+        const query: Record<string, string> = {};
+        for (const [key, value] of url.searchParams) {
+            query[key] = value;
+        }
+
+        try {
+            const answer = await socket.request(
+                {
+                    op: route,
+                    params: paramsOf(route, url.pathname),
+                    ...(Object.keys(query).length > 0 && { query }),
+                    ...(parsed !== undefined && { body: parsed }),
+                    ifNoneMatch: headers.get("if-none-match") ?? undefined,
+                    idempotencyKey: headers.get("idempotency-key") ?? undefined
+                },
+                signal
+            );
+            const answered = new Headers();
+            if (answer.etag) {
+                answered.set("etag", answer.etag);
+            }
+            if (answer.text !== undefined && !bodiless(answer.status)) {
+                answered.set("content-type", "application/json; charset=utf-8");
+            }
+            return new Response(bodiless(answer.status) ? null : (answer.text ?? null), {
+                status: answer.status,
+                headers: answered
+            });
+        } catch (error) {
+            if (error instanceof UpstreamRefusal) {
+                // Nothing ran, and the server said why. Answered as the route would have answered it,
+                // so the window reads the same status and the same body either way.
+                return new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
+                    status: statusOfRefusal(error.code),
+                    headers: { "content-type": "application/json; charset=utf-8" }
+                });
+            }
+            throw error;
+        }
+    };
+}

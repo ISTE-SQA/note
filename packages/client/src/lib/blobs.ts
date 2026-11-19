@@ -154,10 +154,6 @@ function key(blobId: string, containerId: string): string {
 /** The one this tab keeps. Exported for the tests, which start each case without it. */
 export const recentUploads = new RecentUploads();
 
-export async function listContainerBlobs(transport: BlobTransport, containerId: string): Promise<BlobRecord[]> {
-    return transport.request<BlobRecord[]>(url("containerBlobs", { id: containerId }));
-}
-
 export async function getBlob(transport: BlobTransport, blobId: string, containerId: string): Promise<BlobRecord> {
     const recent = recentUploads.get(blobId, containerId);
     if (recent) {

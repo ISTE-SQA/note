@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-10-01
-- **Related:** [0003](0003-the-containment-tree-is-a-movable-tree.md), [0036](0036-a-containers-text-is-its-plugins-answer.md), [0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md), [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)
+- **Related:** [0003](0003-the-containment-tree-is-a-movable-tree.md), [0036](0036-a-containers-text-is-its-plugins-answer.md), [0138](0138-container-operations-are-frames-on-the-socket.md), [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)
 
 ## Context
 

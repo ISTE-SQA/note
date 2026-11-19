@@ -56,7 +56,7 @@ import type {
     ShareOverview,
     SessionSummary,
     SetActiveNodeRequest,
-    SocketWriteOp,
+    SocketOp,
     SortDirection,
     TotpEnrolment,
     UpdateChatRequest,
@@ -70,7 +70,15 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
-import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
+import {
+    CONTENTS_LIMIT,
+    DEFAULT_EXPORT_MIME_TYPE,
+    isSocketRead,
+    queryStrings,
+    routes,
+    url,
+    type Query
+} from "@note/protocol";
 import { logger } from "@/lib/logger";
 import { ref, type Ref } from "vue";
 
@@ -192,22 +200,64 @@ export interface ApiClientOptions {
     /** Called whenever the session ends involuntarily, so the shell can fall back to the login view. */
     onSessionLost?: () => void;
     /**
-     * The socket, for the four writes that may go over it (ADR 0138).
+     * The socket, which carries every container operation (ADR 0138).
      *
      * Handed in rather than imported: `lib/connection` reaches for `api` to get a token, and a client
-     * that imported it back would close a cycle for the sake of one call. Absent means every request
-     * goes over `fetch`, which is what the export view, the tests and the desktop all do.
+     * that imported it back would close a cycle for the sake of one call.
      *
-     * Resolves with the operation's own status and JSON — **a refusal resolves**; it rejects only
-     * when there was no answer to be had, and its `retryable` says whether the write may safely be
-     * made again on `fetch`.
+     * **Absent means the HTTP route**, and that is a choice of transport, not a fallback: a desktop or
+     * Android window sends its container operations to its own origin, which answers from the copy or
+     * forwards them to the server over the app's socket; the unit tests have no socket at all. In a
+     * browser it is always present, and a container operation never goes through `fetch`.
+     *
+     * Resolves with the operation's own status, JSON and entity tag — **a refusal resolves**. It
+     * rejects with a `SocketRefusal` when the server ran nothing, and with a `SocketUnavailable` when
+     * there was no answer to be had.
      */
     socket?: (
-        op: SocketWriteOp,
-        containerId: string | undefined,
-        body: unknown,
+        op: SocketOp,
+        call: {
+            params?: Record<string, string> | undefined;
+            query?: Record<string, string> | undefined;
+            body?: unknown;
+            ifNoneMatch?: string | undefined;
+            idempotencyKey?: string | undefined;
+        },
         signal: AbortSignal | undefined
-    ) => Promise<{ status: number; body: unknown }>;
+    ) => Promise<{ status: number; body: unknown; etag?: string | undefined }>;
+}
+
+/** What one container operation sends: what its HTTP route would read from its path, query and body. */
+interface Operate {
+    params?: Record<string, string>;
+    query?: Query;
+    body?: unknown;
+    signal?: AbortSignal | undefined;
+}
+
+/**
+ * How many read answers a tab keeps to ask "has this changed?" with (ADR 0216).
+ *
+ * The browser's HTTP cache did this for every `GET` and does nothing for a socket, so the shell keeps
+ * its own: a room switched back to, a level expanded again, is a `304` and no body. Bounded by count,
+ * least recently used first out; the bodies are what a view already drew, held a little longer.
+ */
+const heldAnswers = 100;
+
+/** The HTTP status a socket refusal stands for — what the identical HTTP call would have answered. */
+function statusOfRefusal(code: string): number {
+    switch (code) {
+        case "bad_request":
+            return 400;
+        case "unauthorized":
+            return 401;
+        case "forbidden":
+            return 403;
+        case "rate_limited":
+            return 429;
+        default:
+            return 503;
+    }
 }
 
 interface RequestOptions {
@@ -280,6 +330,8 @@ export class ApiClient {
     private offlineSession = false;
     /** In-flight refresh, shared by every caller that needs one — never two refreshes at once. */
     private refreshInFlight: Promise<AuthResult | undefined> | undefined;
+    /** Read answers by operation and arguments, with their entity tags. See {@link heldAnswers}. */
+    private readonly answers = new Map<string, { etag: string; body: unknown }>();
 
     constructor(private readonly options: ApiClientOptions = {}) {}
 
@@ -353,6 +405,8 @@ export class ApiClient {
         this.accessToken = undefined;
         this.expiresAt = 0;
         this.validUntil = 0;
+        // What one account was answered is not the next one's to be shown.
+        this.answers.clear();
     }
 
     /**
@@ -715,11 +769,11 @@ export class ApiClient {
 
     /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
     async listRoots(): Promise<Container[]> {
-        return this.request<Container[]>(url("containerRoots"));
+        return this.operate<Container[]>("containerRoots");
     }
 
     async getContainer(id: string): Promise<Container> {
-        return this.request<Container>(url("container", { id }));
+        return this.operate<Container>("container", { params: { id } });
     }
 
     /**
@@ -737,23 +791,20 @@ export class ApiClient {
             type?: string | undefined;
         } = {}
     ): Promise<ContainerPage> {
-        return this.request<ContainerPage>(
-            url(
-                "containerChildren",
-                { id },
-                {
-                    after: options.after,
-                    limit: options.limit,
-                    query: options.query,
-                    // Left off for the default order rather than sent as `tree`/`asc`: the desktop's
-                    // fallback for a level its model has not seen to the end is the response cache, keyed
-                    // by the URL the walk stored it under, and two extra parameters would miss every one.
-                    sort: options.sort === "tree" ? undefined : options.sort,
-                    dir: options.dir === "asc" ? undefined : options.dir,
-                    type: options.type
-                }
-            )
-        );
+        return this.operate<ContainerPage>("containerChildren", {
+            params: { id },
+            query: {
+                after: options.after,
+                limit: options.limit,
+                query: options.query,
+                // Left off for the default order rather than sent as `tree`/`asc`: the desktop's
+                // fallback for a level its model has not seen to the end is the response cache, keyed
+                // by the URL the walk stored it under, and two extra parameters would miss every one.
+                sort: options.sort === "tree" ? undefined : options.sort,
+                dir: options.dir === "asc" ? undefined : options.dir,
+                type: options.type
+            }
+        });
     }
 
     /**
@@ -764,7 +815,7 @@ export class ApiClient {
         const found = new Map<string, Container>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
+            const answer = await this.operate<ReadContainersResponse>("containerBatch", { query: ask });
             for (const item of answer.items) {
                 found.set(item.id, item);
             }
@@ -784,7 +835,7 @@ export class ApiClient {
     }
 
     async readContent(id: string): Promise<{ text: string }> {
-        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }));
+        const answer = await this.operate<ReadContentResponse>("containerContent", { params: { id } });
         return { text: answer.text };
     }
 
@@ -803,7 +854,7 @@ export class ApiClient {
         const texts = new Map<string, string>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask));
+            const answer = await this.operate<ReadContentsResponse>("containerContents", { query: ask });
             for (const item of answer.items) {
                 texts.set(item.id, item.text);
             }
@@ -812,15 +863,11 @@ export class ApiClient {
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {
-        return this.viaSocket<Container>("containerCreate", undefined, request, () =>
-            this.request<Container>(url("containerCreate"), { method: "POST", body: request })
-        );
+        return this.operate<Container>("containerCreate", { body: request });
     }
 
     async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
-        return this.viaSocket<Container>("containerUpdate", id, patch, () =>
-            this.request<Container>(url("container", { id }), { method: "PATCH", body: patch })
-        );
+        return this.operate<Container>("containerUpdate", { params: { id }, body: patch });
     }
 
     /**
@@ -829,7 +876,7 @@ export class ApiClient {
      * therefore always allowed.
      */
     async canEmbed(id: string, target: string): Promise<boolean> {
-        const answer = await this.request<EmbedCheck>(url("containerCanEmbed", { id }, { target }));
+        const answer = await this.operate<EmbedCheck>("containerCanEmbed", { params: { id }, query: { target } });
         return answer.allowed;
     }
 
@@ -840,8 +887,8 @@ export class ApiClient {
      * it, and the caller polls {@link getExport} until the job is `done` or `failed`.
      */
     async createExport(id: string, mimeType: string = DEFAULT_EXPORT_MIME_TYPE): Promise<ExportJob> {
-        return this.request<ExportJob>(url("containerExportCreate", { id }), {
-            method: "POST",
+        return this.operate<ExportJob>("containerExportCreate", {
+            params: { id },
             body: { mimeType } satisfies CreateExportRequest
         });
     }
@@ -855,7 +902,7 @@ export class ApiClient {
      * There is no route that would give a browser more than this, by design.
      */
     async containerSecretNames(id: string): Promise<string[]> {
-        const status = await this.request<{ names: string[] }>(url("containerSecretsStatus", { id }));
+        const status = await this.operate<{ names: string[] }>("containerSecretsStatus", { params: { id } });
         return status.names;
     }
 
@@ -865,38 +912,33 @@ export class ApiClient {
      * is what keeps `connect-src 'self'` true.
      */
     async callPlugin(pluginId: string, request: PluginRpcRequestInput): Promise<unknown> {
-        const response = await this.request<{ result?: unknown }>(`/api/plugins/${encodeURIComponent(pluginId)}/rpc`, {
-            method: "POST",
+        const response = await this.operate<{ result?: unknown }>("pluginRpcCreate", {
+            params: { id: pluginId },
             body: request
         });
         return response.result;
     }
 
     async copyContainer(id: string, request: CopyContainerRequest): Promise<Container> {
-        return this.request<Container>(url("containerCopyCreate", { id }), {
-            method: "POST",
-            body: request
-        });
+        return this.operate<Container>("containerCopyCreate", { params: { id }, body: request });
     }
 
     async moveContainer(id: string, request: MoveContainerRequest): Promise<Container> {
-        return this.viaSocket<Container>("containerMove", id, request, () =>
-            this.request<Container>(url("containerMoveCreate", { id }), {
-                method: "POST",
-                body: request
-            })
-        );
+        return this.operate<Container>("containerMoveCreate", { params: { id }, body: request });
     }
 
     /** Soft delete: the container and its subtree go to the trash. */
     async deleteContainer(id: string): Promise<void> {
-        await this.viaSocket<void>("containerDelete", id, undefined, () =>
-            this.request<void>(url("container", { id }), { method: "DELETE" })
-        );
+        await this.operate<void>("containerDelete", { params: { id } });
+    }
+
+    /** The files a container holds (ADR 0005). Their bytes are HTTP's — an `<img>` reads them by URL. */
+    async listContainerBlobs<T>(id: string): Promise<T> {
+        return this.operate<T>("containerBlobs", { params: { id } });
     }
 
     async restoreContainer(id: string): Promise<Container> {
-        return this.request<Container>(url("containerRestoreCreate", { id }), { method: "POST" });
+        return this.operate<Container>("containerRestoreCreate", { params: { id } });
     }
 
     // --- the trash (ADR 0123) -----------------------------------------------------------------
@@ -909,15 +951,9 @@ export class ApiClient {
      * has already been purged while quietly omitting whatever was deleted since it was taken.
      */
     async trash(options: { after?: string; limit?: number } = {}): Promise<TrashPage> {
-        const query = new URLSearchParams();
-        if (options.after) {
-            query.set("after", options.after);
-        }
-        if (options.limit !== undefined) {
-            query.set("limit", String(options.limit));
-        }
-        const suffix = query.size > 0 ? `?${query.toString()}` : "";
-        return this.request<TrashPage>(`${url("containerTrash")}${suffix}`);
+        return this.operate<TrashPage>("containerTrash", {
+            query: { after: options.after || undefined, limit: options.limit }
+        });
     }
 
     // --- storage (ADR 0163) -------------------------------------------------------------------
@@ -929,12 +965,12 @@ export class ApiClient {
 
     /** Deletes one trash entry for good. There is no undo, and the caller has confirmed. */
     async purgeContainer(id: string): Promise<PurgeResult> {
-        return this.request<PurgeResult>(url("containerPurgeCreate", { id }), { method: "POST" });
+        return this.operate<PurgeResult>("containerPurgeCreate", { params: { id } });
     }
 
     /** The same for everything in it. */
     async emptyTrash(): Promise<PurgeResult> {
-        return this.request<PurgeResult>(url("containerTrashEmpty"), { method: "POST" });
+        return this.operate<PurgeResult>("containerTrashEmpty");
     }
 
     // --- sharing (ADR 0112) -------------------------------------------------------------------
@@ -947,12 +983,12 @@ export class ApiClient {
      * shared rather than by a uuid.
      */
     async listShares(): Promise<ShareOverview> {
-        return this.request<ShareOverview>(url("containerShares"));
+        return this.operate<ShareOverview>("containerShares");
     }
 
     /** Who reaches one container, and whether this account may change that. */
     async containerSharing(id: string): Promise<ContainerSharing> {
-        return this.request<ContainerSharing>(url("containerSharing", { id }));
+        return this.operate<ContainerSharing>("containerSharing", { params: { id } });
     }
 
     /** Replaces who a container is shared with. The owner only — the platform enforces it. */
@@ -960,8 +996,8 @@ export class ApiClient {
         id: string,
         grants: readonly { subjectId: string; level: PermissionLevel }[]
     ): Promise<void> {
-        await this.request<void>(url("containerAclSet", { id }), {
-            method: "PUT",
+        await this.operate<void>("containerAclSet", {
+            params: { id },
             body: { grants: grants.map((grant) => ({ subjectType: "user", ...grant })) }
         });
     }
@@ -971,7 +1007,7 @@ export class ApiClient {
      * "it is still here, through the folder above" rather than reporting a button that did nothing.
      */
     async leaveShare(id: string): Promise<{ stillShared: boolean }> {
-        return this.request<{ stillShared: boolean }>(url("containerAclLeave", { id }), { method: "DELETE" });
+        return this.operate<{ stillShared: boolean }>("containerAclLeave", { params: { id } });
     }
 
     /** People to name in a share: a search, a list of ids to resolve, or both at once. */
@@ -1055,8 +1091,8 @@ export class ApiClient {
         query: ContainerSearchQuery,
         signal?: AbortSignal
     ): Promise<ContainerSearchResponse> {
-        return this.request<ContainerSearchResponse>(url("containerSearchCreate", { id: containerId }), {
-            method: "POST",
+        return this.operate<ContainerSearchResponse>("containerSearchCreate", {
+            params: { id: containerId },
             body: query,
             signal
         });
@@ -1064,8 +1100,8 @@ export class ApiClient {
 
     /** Makes one upstream thing a real container, and answers with what to open (ADR 0062). */
     async mirrorUpstream(containerId: string, request: ContainerMirrorRequest): Promise<ContainerMirrorResponse> {
-        return this.request<ContainerMirrorResponse>(url("containerMirrorCreate", { id: containerId }), {
-            method: "POST",
+        return this.operate<ContainerMirrorResponse>("containerMirrorCreate", {
+            params: { id: containerId },
             body: request
         });
     }
@@ -1317,58 +1353,88 @@ export class ApiClient {
     }
 
     /**
-     * One of the four writes the socket carries, with `fetch` behind it (ADR 0138).
+     * A container operation (ADR 0138): over the socket in a browser, and to the window's own origin in
+     * the desktop and Android app.
      *
-     * **Named at each call site rather than sniffed from the path**, which is the whole difference
-     * between this and what it replaced: an operation goes over the socket because a person decided
-     * it should and wrote a schema for it, not because its verb happened to match. Everything else
-     * this client does is untouched and stays on HTTP.
+     * **Named at each call site by the route catalogue's name**, so an operation greps to its route,
+     * to its handler (`server/src/http/operations.ts`) and to its offline answer in the desktop copy
+     * (`store/offline.ts`) by the same word.
      *
-     * The answer is turned into a `Response` so that what follows — refreshing on a 401 and trying
-     * again, the 204, mapping a body to `ApiRequestError` — is the code that was already there. The
-     * socket is a transport, not a second path, and the day it is switched off nothing above that
-     * line changes.
+     * The socket's answer is turned into a `Response` so that what follows — the 204, mapping a body to
+     * `ApiRequestError` — is the code every HTTP call already goes through. What the socket adds is the
+     * entity tag a read is answered with, kept in {@link answers} and offered back as `ifNoneMatch`,
+     * because the browser's cache does that for `fetch` and for nothing else.
      */
-    private async viaSocket<T>(
-        op: SocketWriteOp,
-        containerId: string | undefined,
-        body: unknown,
-        overHttp: () => Promise<T>
-    ): Promise<T> {
+    private async operate<T>(op: SocketOp, call: Operate = {}): Promise<T> {
         const socket = this.options.socket;
         if (!socket) {
-            return overHttp();
+            const route = routes[op];
+            const path = route.pattern.includes(":")
+                ? url(op as never, call.params as never, call.query)
+                : url(op as never, call.query);
+            return this.request<T>(path, {
+                method: route.method,
+                ...(call.body !== undefined && { body: call.body }),
+                ...(call.signal && { signal: call.signal })
+            });
         }
 
-        let answer: { status: number; body: unknown };
-        try {
-            answer = await socket(op, containerId, body, undefined);
-        } catch (error) {
-            // An abort is the caller's own doing and means the call is over, not that the transport
-            // failed — retrying it on `fetch` would restart the very thing that was cancelled.
-            if (error instanceof Error && error.name === "AbortError") {
-                throw error;
-            }
-            if (error instanceof Error && "retryable" in error && error.retryable === false) {
-                /*
-                 * **The frame was dispatched and its fate is unknown.** Falling back here is how one
-                 * create becomes two: the server may well have made the row and lost the answer. So
-                 * the caller is told, in the same words `fetch` uses when it cannot reach anything,
-                 * and a person retries deliberately or does not.
-                 */
-                throw new ApiRequestError("network", "Cannot reach the server", 0, { cause: error.message });
-            }
-            return overHttp();
-        }
+        const read = isSocketRead(op);
+        const query = queryStrings(call.query);
+        const key = read ? `${op} ${JSON.stringify(call.params ?? {})} ${JSON.stringify(query ?? {})}` : undefined;
+        await this.refreshIfDue();
 
-        const response = new Response(
-            answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
-            {
-                status: answer.status,
-                headers: answer.body === undefined ? {} : { "content-type": "application/json" }
+        for (let round = 0; ; round += 1) {
+            const held = key ? this.answers.get(key) : undefined;
+            let answer: { status: number; body: unknown; etag?: string | undefined };
+            try {
+                answer = await socket(
+                    op,
+                    { params: call.params, query, body: call.body, ifNoneMatch: held?.etag },
+                    call.signal
+                );
+            } catch (error) {
+                if (error instanceof Error && error.name === "AbortError") {
+                    throw error;
+                }
+                if (error instanceof Error && error.name === "SocketRefusal") {
+                    const code = (error as Error & { code: string }).code;
+                    // The credential the socket holds lapsed before its `reauth` arrived. Nothing ran,
+                    // so a fresh token — which the connection announces as soon as it exists — and the
+                    // same call once more is exactly what the HTTP path does on a 401.
+                    if (code === "unauthorized" && round === 0 && (await this.refresh())) {
+                        continue;
+                    }
+                    throw new ApiRequestError(code as ErrorCode, error.message, statusOfRefusal(code));
+                }
+                throw new ApiRequestError("network", "Cannot reach the server", 0, {
+                    cause: error instanceof Error ? error.message : String(error)
+                });
             }
-        );
-        return this.readAnswer<T>(response);
+
+            if (key && answer.status === 304 && held) {
+                this.answers.delete(key);
+                this.answers.set(key, held);
+                // A copy, as `fetch` would have parsed afresh: a caller that changes what it was given
+                // must not change what the next caller is given.
+                return structuredClone(held.body) as T;
+            }
+            if (key && answer.status === 200 && answer.etag) {
+                this.answers.delete(key);
+                this.answers.set(key, { etag: answer.etag, body: structuredClone(answer.body) });
+                if (this.answers.size > heldAnswers) {
+                    this.answers.delete(this.answers.keys().next().value!);
+                }
+            }
+            const response = new Response(
+                answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
+                {
+                    status: answer.status,
+                    headers: answer.body === undefined ? {} : { "content-type": "application/json" }
+                }
+            );
+            return this.readAnswer<T>(response);
+        }
     }
 
     private async parse(response: Response): Promise<unknown> {

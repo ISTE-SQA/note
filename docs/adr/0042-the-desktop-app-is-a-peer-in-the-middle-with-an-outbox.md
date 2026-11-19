@@ -4,7 +4,7 @@
 - **Date:** 2026-08-19
 - **Revised:** 2026-09-08
 - **Absorbs:** 0043, 0046, 0143
-- **Related:** [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md), [0003](0003-the-containment-tree-is-a-movable-tree.md)
+- **Related:** [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0138](0138-container-operations-are-frames-on-the-socket.md), [0003](0003-the-containment-tree-is-a-movable-tree.md)
 
 ## Context
 
@@ -46,8 +46,9 @@ local copy; without one the socket is forwarded ([0002](0002-the-desktop-app-is-
 - The app has **its own persistent `clientId`**, since the peer it names outlives every window.
 - Non-`sync` frames are forwarded when there is a server and dropped when there is not — except
   `agent` frames, which are instructions somebody wrote: held for the server, at most 50, oldest
-  dropped first. The gateway refuses socket write frames ([0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md)); desktop writes go through
-  the origin and the outbox. A window's `containersSince` is not forwarded; the app asks for the copy
+  dropped first. The gateway refuses a window's socket request frames ([0138](0138-container-operations-are-frames-on-the-socket.md)); a window's container
+  calls go through the origin and the outbox, and the origin and the courier send them to the server on
+  the gateway's own socket. A window's `containersSince` is not forwarded; the app asks for the copy
   itself ([0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 
 ### 2. An edit is written down when it happens, known to be unsent, and not evictable
@@ -137,3 +138,4 @@ destructive trash routes are never `outbox`.
 - 2026-09-29 — An offline update applies its configuration here too; undelivered writes are laid over the server's rows in the copy and in forwarded frames; the courier drains on every welcome.
 - 2026-10-09 — The outbox carries files: an upload's `PUT` is answered from the copy and queued with a stored body, and a call naming a waiting file goes after it ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)).
 - 2026-10-10 — "Mark safe" works offline: `blobUpdate` became `outbox`, changed in the copy and queued, instead of "This needs the server".
+- 2026-11-19 — The origin and the courier send container operations to the server on the gateway's socket rather than as `fetch` (ADR 0138).

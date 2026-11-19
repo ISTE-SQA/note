@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { VerifiedAgent } from "../tls/verify.js";
@@ -14,6 +15,7 @@ import {
     type ReadChanged,
     type SyncBlobs,
     type SyncContainers,
+    type SocketOp,
     wsCloseCodes
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
@@ -241,6 +243,52 @@ interface Downstream {
 
 const docKey = (containerId: string, kind: DocKind): string => `${containerId}|${kind}`;
 
+/** A container operation this process sends the server on its own socket (ADR 0138). */
+export interface UpstreamCall {
+    op: SocketOp;
+    params?: Record<string, string> | undefined;
+    query?: Record<string, string> | undefined;
+    body?: unknown;
+    ifNoneMatch?: string | undefined;
+    idempotencyKey?: string | undefined;
+}
+
+/** What the server answered: its status, its JSON as text, and a read's entity tag. */
+export interface UpstreamAnswer {
+    status: number;
+    text?: string | undefined;
+    etag?: string | undefined;
+}
+
+/**
+ * No answer was to be had — no server, no connection, or a connection that went away with the call on
+ * it. The origin treats it exactly as it treats a `fetch` that could not reach anything.
+ */
+export class UpstreamUnavailable extends Error {
+    constructor(reason: string) {
+        super(reason);
+        this.name = "UpstreamUnavailable";
+    }
+}
+
+/** The server ran nothing: an `error` frame answering the call (ADR 0138). */
+export class UpstreamRefusal extends Error {
+    constructor(
+        readonly code: string,
+        message: string
+    ) {
+        super(message);
+        this.name = "UpstreamRefusal";
+    }
+}
+
+interface UpstreamPending {
+    readonly frame: Record<string, unknown> & { id: string };
+    sent: boolean;
+    resolve(answer: UpstreamAnswer): void;
+    reject(error: Error): void;
+}
+
 export class SyncGateway {
     private readonly server: WebSocketServer;
     private readonly windows = new Set<Downstream>();
@@ -284,6 +332,15 @@ export class SyncGateway {
      * somebody typing — is a handful of frames rather than one per update.
      */
     private readonly changedDocuments = new Set<string>();
+    /**
+     * Container operations on their way to the server, by id (ADR 0138). See {@link request}.
+     *
+     * Held until the socket is welcomed, and broken — not kept — when it goes: the caller is the
+     * origin, which already knows what to do with a server that could not be reached, and a write
+     * whose socket died under it is the same unknown it was over HTTP.
+     */
+    private readonly calls = new Map<string, UpstreamPending>();
+    private readonly callPieces = new Map<string, string[]>();
     private noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(private readonly options: GatewayOptions) {
@@ -710,6 +767,7 @@ export class SyncGateway {
             this.upstream = undefined;
             this.upstreamReady = false;
             this.awaitingSubscribe.clear();
+            this.breakCalls(wasReady ? "the connection to the server closed" : "the server could not be reached");
             if (wasReady) {
                 this.options.onChange?.(false);
                 // Nothing half-arrived survives a connection (ADR 0103): a file is written whole or
@@ -775,6 +833,8 @@ export class SyncGateway {
                 "connected to the server"
             );
             this.options.onChange?.(true);
+            // The container operations that were waiting for this welcome.
+            this.sendCalls();
             /*
              * **Everything this machine has that the server may not**, before anything else.
              *
@@ -921,12 +981,21 @@ export class SyncGateway {
             return;
         }
 
+        // An answer to one of this process's own container operations (ADR 0138).
+        if (
+            parsed.channel === "system" &&
+            (parsed.type === "response" || parsed.type === "responsePart" || parsed.type === "error") &&
+            this.answeredCall(parsed as Parameters<SyncGateway["answeredCall"]>[0])
+        ) {
+            return;
+        }
+
         /*
-         * Nothing here asks the server for anything by id, so an answer addressed to one cannot be
-         * meant for any window — and `toWindows` below would hand it to all of them. Dropped rather
-         * than relayed, for the same reason the refusal above exists.
+         * An answer addressed to nothing this process asked cannot be meant for any window — none of
+         * them may send a request through here — and `toWindows` below would hand it to all of them.
+         * Dropped rather than relayed, for the same reason the refusal above exists.
          */
-        if (parsed.channel === "system" && parsed.type === "response") {
+        if (parsed.channel === "system" && (parsed.type === "response" || parsed.type === "responsePart")) {
             this.options.log.warn(
                 { replyTo: (parsed as { replyTo?: string }).replyTo },
                 "an addressed answer arrived that nothing had asked for"
@@ -1301,6 +1370,7 @@ export class SyncGateway {
         this.upstream = undefined;
         this.upstreamReady = false;
         this.awaitingSubscribe.clear();
+        this.breakCalls("the connection to the server stopped answering");
         if (wasReady) {
             this.options.onChange?.(false);
             this.options.blobs?.reset();
@@ -1315,6 +1385,133 @@ export class SyncGateway {
         dead?.on("error", () => undefined);
         dead?.terminate();
         this.scheduleRetry();
+    }
+
+    /**
+     * A container operation, sent to the server on this app's socket and answered by id (ADR 0138).
+     *
+     * **Where a window's container calls cross the network.** The window still asks this machine's
+     * origin over HTTP on loopback — that is what lets the copy answer it and the outbox keep it —
+     * and the origin sends what it cannot answer here, rather than opening a request of its own. So
+     * the one connection that carries rows, documents and presence carries the operations as well,
+     * with one credential and one answer to "is there a server".
+     *
+     * A call made while the socket is connecting waits for its welcome. One made while there is no
+     * socket and no attempt under way fails at once with {@link UpstreamUnavailable}, as a `fetch` with
+     * no network does; so does one whose attempt fails, whose socket goes with the call on it, or
+     * whose `signal` ends the wait. {@link UpstreamRefusal} is the server having run nothing.
+     */
+    request(call: UpstreamCall, signal?: AbortSignal): Promise<UpstreamAnswer> {
+        if (signal?.aborted) {
+            return Promise.reject(new DOMException("Aborted", "AbortError"));
+        }
+        if (!this.options.session.serverUrl() || this.heldBack) {
+            return Promise.reject(new UpstreamUnavailable("there is no server to ask"));
+        }
+        const id = randomUUID();
+        const frame = {
+            channel: "system",
+            type: "request",
+            id,
+            op: call.op,
+            ...(call.params && { params: call.params }),
+            ...(call.query && { query: call.query }),
+            ...(call.body !== undefined && { body: call.body }),
+            ...(call.ifNoneMatch && { ifNoneMatch: call.ifNoneMatch }),
+            ...(call.idempotencyKey && { idempotencyKey: call.idempotencyKey })
+        };
+        return new Promise<UpstreamAnswer>((resolve, reject) => {
+            const settle = (finish: () => void) => {
+                this.calls.delete(id);
+                this.callPieces.delete(id);
+                signal?.removeEventListener("abort", onAbort);
+                finish();
+            };
+            const onAbort = () => {
+                if (this.calls.get(id)?.sent) {
+                    this.upstream?.send(JSON.stringify({ channel: "system", type: "cancel", id }));
+                }
+                settle(() => reject(new DOMException("Aborted", "AbortError")));
+            };
+            this.calls.set(id, {
+                frame,
+                sent: false,
+                resolve: (answer) => settle(() => resolve(answer)),
+                reject: (error) => settle(() => reject(error))
+            });
+            signal?.addEventListener("abort", onAbort, { once: true });
+            if (this.upstreamReady) {
+                this.sendCalls();
+            } else if (!this.upstream) {
+                /*
+                 * **No connection and none being made: unreachable, now** — as a `fetch` with no
+                 * network fails at once. The origin answers from the copy and the outbox keeps a
+                 * write, and the socket comes back on its own schedule, or sooner when the window's
+                 * probe reaches the server (`serverAnswered`).
+                 *
+                 * This first nudged a connection instead, which reset the backoff on every call a
+                 * window made while offline and kept the app forever "connecting" rather than
+                 * offline: the window took 34 s to say so where it had taken under 20.
+                 */
+                this.calls.get(id)?.reject(new UpstreamUnavailable("there is no connection to the server"));
+            }
+        });
+    }
+
+    private sendCalls(): void {
+        const socket = this.upstream;
+        if (!socket || !this.upstreamReady || socket.readyState !== WebSocket.OPEN) {
+            return;
+        }
+        for (const pending of this.calls.values()) {
+            if (!pending.sent) {
+                pending.sent = true;
+                socket.send(JSON.stringify(pending.frame));
+            }
+        }
+    }
+
+    /** Every call on a socket that has gone, or waiting on an attempt that failed, is told so. */
+    private breakCalls(reason: string): void {
+        this.callPieces.clear();
+        for (const pending of [...this.calls.values()]) {
+            pending.reject(new UpstreamUnavailable(reason));
+        }
+    }
+
+    /** An answer addressed to one of {@link calls}, or `false` when it is somebody else's frame. */
+    private answeredCall(parsed: {
+        type?: string;
+        replyTo?: string;
+        status?: number;
+        body?: unknown;
+        text?: string;
+        etag?: string;
+        code?: string;
+        message?: string;
+    }): boolean {
+        const pending = parsed.replyTo ? this.calls.get(parsed.replyTo) : undefined;
+        if (!pending || !parsed.replyTo) {
+            return false;
+        }
+        if (parsed.type === "responsePart") {
+            const held = this.callPieces.get(parsed.replyTo) ?? [];
+            held.push(parsed.text ?? "");
+            this.callPieces.set(parsed.replyTo, held);
+            return true;
+        }
+        if (parsed.type === "error") {
+            pending.reject(new UpstreamRefusal(parsed.code ?? "internal", parsed.message ?? "Refused"));
+            return true;
+        }
+        const text =
+            parsed.text !== undefined
+                ? (this.callPieces.get(parsed.replyTo) ?? []).join("") + parsed.text
+                : parsed.body === undefined
+                  ? undefined
+                  : JSON.stringify(parsed.body);
+        pending.resolve({ status: parsed.status ?? 500, text, etag: parsed.etag });
+        return true;
     }
 
     /** See {@link hold}. */

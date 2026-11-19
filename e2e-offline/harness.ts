@@ -40,6 +40,7 @@ import { Courier } from "../packages/desktop/src/sync/courier.js";
 import { LocalUploads } from "../packages/desktop/src/store/uploads.js";
 import { LocalDocuments } from "../packages/desktop/src/sync/documents.js";
 import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
+import { socketCaller } from "../packages/desktop/src/sync/upstream-calls.js";
 
 /**
  * The desktop app's offline half, driven by a real browser against the real shell.
@@ -586,10 +587,14 @@ export async function startHarness(): Promise<Harness> {
     // Files taken here and delivered from here (ADR 0227), wired as `core.ts` wires them.
     const uploads = new LocalUploads(store, outbox, log);
     store.keepWhile(() => uploads.keptPaths());
+    // The app's socket for container operations, wired as `core.ts` wires it (ADR 0138). Read lazily:
+    // the gateway is made below.
+    const upstream = socketCaller(() => gateway);
     const courier = new Courier({
         session,
         outbox,
         log,
+        upstream,
         token: () => token,
         store,
         delivered: (item, answer) => {
@@ -728,6 +733,7 @@ export async function startHarness(): Promise<Harness> {
         session,
         shell,
         log,
+        upstream,
         store,
         containers,
         gateway,

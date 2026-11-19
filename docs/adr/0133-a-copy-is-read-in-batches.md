@@ -3,7 +3,7 @@
 - **Status:** superseded by [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md), which absorbed it on 2026-09-26
 - **Date:** 2026-09-07
 - **Overtaken by:** [ADR 0137](0137-containers-are-pushed.md) and
-  [ADR 0138](0138-a-write-is-a-frame.md) (2026-09-07) — see the addendum below
+  [ADR 0138](0138-container-operations-are-frames-on-the-socket.md) (2026-09-07) — see the addendum below
 
 ## Context
 

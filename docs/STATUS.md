@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-19 — every container operation travels over the socket; nothing is deployed or released.**
+ADR 0138 is revised. 26 operations (12 reads, 14 writes, plugin `rpc` included) are frames on the
+socket. Their HTTP routes are registered from the same table (`server/src/http/operations.ts`), so the
+two transports share schemas, handler and response encoding. A browser makes **0** container requests
+over HTTP, against 57 in the same probe session before. In the desktop/Android core, the window still
+talks HTTP to `LocalOrigin` on loopback; the origin's and the courier's container calls go to the
+server on the gateway's socket (`sync/upstream-calls.ts`).
+**Reaches people in two halves:** the server and the shell with the next platform release, and the
+desktop/Android half only with a desktop and Android build. Until then installed apps keep fetching,
+which the server still answers, because plugin services and scripts use the same routes.
+Start-up measured the same within noise (A/B in `.measure/ws-baseline.mjs`, with `DIST=` serving a
+build). **Open:** the copy walk's reads (`warm`) and the batched copy routes are still HTTP. One
+probe run in ten did not show the mail account's tree within 60 s, and it did not happen again.
+`packages/client/test/session-from-this-machine.test.ts` fails two cases on `HEAD` without this
+change, which is unrelated. `test:offline`: 26/27. "opens a document it has never opened" passed 7 of
+9 runs, failing two different ways, and passed 3 of 3 on `HEAD`; not explained. Browser e2e
+(`containers`, `files`, `documents`) at two workers: everything passes except four `documents` editor
+tests, which fail identically on the old shell. At eight workers both shells fail about 5 of 24, a
+different set each run.
+
 **2026-11-18 — the chaos harness lives in `note-companion` and loads the desktop core from here.**
 `note-companion` (next to this checkout in the workspace) is the companion repository of the ICSA 2027
 paper. Its harness is applied to a Note checkout it links (`make note NOTE=../note`, `make chaos`): the

@@ -24,7 +24,7 @@ that had them and dropped on the way out.
 
 - **Carry the copy's reads on the socket as request/response.** Rejected: reads do not need
   correlation, because the rows are _pushed_ ([0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md) §7); correlation exists for writes only
-  ([0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md)).
+  ([0138](0138-container-operations-are-frames-on-the-socket.md)).
 - **One `GET /api/containers/walk` answering everything per container.** Rejected: it couples a
   platform route to one client's traversal. Per-resource routes compose, and plugin views use them.
 - **Stream the whole walk as NDJSON.** The better answer if batches ever stop being enough; not taken

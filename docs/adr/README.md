@@ -159,19 +159,19 @@ Nothing outstanding.
 
 ### The desktop and phone apps, offline and sync
 
-| #                                                                               | Decision                                                                                                                    |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md)               | The desktop app is Electron around a local origin, and a window opens on what this machine has                              |
-| [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md)    | The local copy holds only what the server answered, sealed at rest, and never holds the main process                        |
-| [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)          | The desktop app is a peer in the middle: an offline edit is written down, and a call that cannot be made waits in an outbox |
-| [0045](0045-a-copy-you-can-live-on-can-seed-a-new-server.md)                    | A copy you can live on can be written out and seed a new server, as what each container is                                  |
-| [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md)       | A copy is filled once from what the reader may read, and every later change is pushed to it                                 |
-| [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md)            | The platform has a declared surface, two backends implement it, and a double may model the network but not the platform     |
-| [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md)        | A first copy is batched, pipelined, and says what it is doing and how far it has got                                        |
-| [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)               | A read is answered once, by whoever holds the data, and every change is pushed                                              |
-| [0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md) | Four container writes travel as frames on the socket, and an error frame means nothing ran                                  |
-| [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md)           | The phone runs the desktop app's core, a push is sealed before Google sees it, and a share never sends                      |
-| [0216](0216-what-the-wire-carries-is-compressed-and-sent-once.md)               | What the wire carries is compressed, and an unchanged answer is not sent again                                              |
+| #                                                                            | Decision                                                                                                                    |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md)            | The desktop app is Electron around a local origin, and a window opens on what this machine has                              |
+| [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) | The local copy holds only what the server answered, sealed at rest, and never holds the main process                        |
+| [0042](0042-the-desktop-app-is-a-peer-in-the-middle-with-an-outbox.md)       | The desktop app is a peer in the middle: an offline edit is written down, and a call that cannot be made waits in an outbox |
+| [0045](0045-a-copy-you-can-live-on-can-seed-a-new-server.md)                 | A copy you can live on can be written out and seed a new server, as what each container is                                  |
+| [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md)    | A copy is filled once from what the reader may read, and every later change is pushed to it                                 |
+| [0107](0107-the-platform-has-a-declared-surface-and-two-backends.md)         | The platform has a declared surface, two backends implement it, and a double may model the network but not the platform     |
+| [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md)     | A first copy is batched, pipelined, and says what it is doing and how far it has got                                        |
+| [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)            | A read is answered once, by whoever holds the data, and every change is pushed                                              |
+| [0138](0138-container-operations-are-frames-on-the-socket.md)                | Container operations travel as frames on the socket, reads included, and an error frame means nothing ran                   |
+| [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md)        | The phone runs the desktop app's core, a push is sealed before Google sees it, and a share never sends                      |
+| [0216](0216-what-the-wire-carries-is-compressed-and-sent-once.md)            | What the wire carries is compressed, and an unchanged answer is not sent again                                              |
 
 ### Releases and operations
 

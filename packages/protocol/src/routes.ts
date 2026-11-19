@@ -380,6 +380,46 @@ export function match(method: string, pathname: string): RouteName | undefined {
 }
 
 /**
+ * The path parameters of a request that {@link match} filed under `name` — the inverse of what
+ * {@link url} puts in. `{ id }` for `/api/containers/:id/children`, and `{}` for a fixed path.
+ *
+ * Used where a request arrives as a URL and has to be sent as a socket operation (the desktop app's
+ * origin, ADR 0138), so the parameters are read off the same pattern that routed it.
+ */
+export function paramsOf(name: RouteName, pathname: string): Record<string, string> {
+    const pattern = routes[name].pattern.split("/");
+    const asked = pathname.split("/");
+    const params: Record<string, string> = {};
+    for (let at = 0; at < pattern.length; at += 1) {
+        const segment = pattern[at]!;
+        if (segment.startsWith(":") && asked[at] !== undefined) {
+            params[segment.slice(1)] = decodeURIComponent(asked[at]!);
+        }
+    }
+    return params;
+}
+
+/**
+ * A query as the strings a URL would carry, with the keys {@link url} would leave out left out.
+ *
+ * What a socket operation sends as `query` (ADR 0138): the route's schema reads strings from a URL and
+ * coerces them, so sending the same strings is what keeps the two transports validating alike.
+ */
+export function queryStrings(query: Query | undefined): Record<string, string> | undefined {
+    if (!query) {
+        return undefined;
+    }
+    const strings: Record<string, string> = {};
+    for (const key of Object.keys(query).sort()) {
+        const value = query[key];
+        if (value !== undefined) {
+            strings[key] = String(value);
+        }
+    }
+    return Object.keys(strings).length > 0 ? strings : undefined;
+}
+
+/**
  * Sent by a client that decodes what it is sent before anything else reads it — the desktop and
  * Android core from 1.0.22 on — to be answered compressed and with entity tags.
  *

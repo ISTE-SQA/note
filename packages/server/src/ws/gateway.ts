@@ -141,7 +141,7 @@ export class ConnectionRegistry {
 }
 
 /**
- * The render token's narrowing, for the three frames that name no container (ADR 0006).
+ * The render token's narrowing, for the two frames that name no container (ADR 0006).
  *
  * A render token is an ordinary access token with one container in it, minted so a headless browser
  * can photograph that container — and handed to a page which then mounts that container's plugin, so
@@ -150,16 +150,20 @@ export class ConnectionRegistry {
  * only that container's documents, {@link SyncHub.update} allows no write at all, and the agent and
  * notify channels refuse it outright.
  *
- * `containersSince`, `blobFetch` and `request` were added afterwards and asked only *who* the
- * connection belongs to. Between them that is the whole account — the first is the readable set by
- * construction, the second reads any file that set can reach, and the third creates, renames, moves
- * and trashes — through the one credential in the system that is handed to code the platform did not
- * write. It was reachable without opening anything: the export page's own shell holds this socket.
+ * `containersSince` and `blobFetch` were added afterwards and asked only *who* the connection belongs
+ * to. Between them that is the whole account — the first is the readable set by construction, the
+ * second reads any file that set can reach — through the one credential in the system that is handed
+ * to code the platform did not write. It was reachable without opening anything: the export page's
+ * own shell holds this socket.
  *
- * **Refused, not narrowed**, and for all three. A narrower rule exists for `blobFetch` (the pairs
- * naming the scoped container) and for neither of the others, and an export has never sent any of
- * them — a render loads a page, and the page reads one container. This is a door with nothing behind
- * it, which is the kind to close rather than to fit with a smaller lock.
+ * **Refused, not narrowed**, for both. A narrower rule exists for `blobFetch` (the pairs naming the
+ * scoped container) and not for `containersSince`, and an export has never sent either — a render
+ * loads a page, and the page reads one container. This is a door with nothing behind it, which is the
+ * kind to close rather than to fit with a smaller lock.
+ *
+ * `request` was refused here too until it became how a page reads its container at all (ADR 0138). It
+ * is narrowed now instead, per operation, in `requests.ts`: reads only, naming the scoped container
+ * and nothing else — the rule `enforceScope` applies to a URL, applied to a frame's ids.
  */
 function refuseIfScoped(connection: Connection, replyTo?: string): boolean {
     if (!connection.principal.scope) {
@@ -190,6 +194,16 @@ export async function registerWebSocketGateway(
         let connection: Connection | undefined;
         let service: ServiceConnection | undefined;
         let requests: SocketRequests | undefined;
+        /*
+         * The hello being verified, for a frame that arrived behind it.
+         *
+         * A client sends its first container reads in the same flight as its hello (ADR 0138), so the
+         * tree's listing is not a round trip behind the welcome. Verifying the hello takes a token check
+         * and a database read, and frames are handled as they arrive, so without this a read sent a
+         * moment after the hello would find no connection and close the socket. It waits instead, and
+         * is refused exactly as before if the hello failed.
+         */
+        let handshake: Promise<void> | undefined;
 
         /**
          * The sync channel, **in the order the client sent it**.
@@ -334,61 +348,71 @@ export async function registerWebSocketGateway(
                 }
 
                 if (message.type === "hello") {
-                    if (connection || service) {
-                        sendRaw({
+                    // Frames sent right behind the hello wait for it, not refused — see `handshake`.
+                    let settle: () => void = () => {};
+                    handshake = new Promise<void>((resolve) => (settle = resolve));
+                    try {
+                        if (connection || service) {
+                            sendRaw({
+                                channel: "system",
+                                type: "error",
+                                code: "already_connected",
+                                message: "Hello already received"
+                            });
+                            return;
+                        }
+                        let principal: AuthPrincipal;
+                        try {
+                            principal = await verifyAccessToken(app.config, message.accessToken);
+                        } catch {
+                            fail(wsCloseCodes.unauthorized, "Invalid access token");
+                            return;
+                        }
+                        const user = await app.authService.findUser(principal.userId);
+                        if (!user) {
+                            fail(wsCloseCodes.unauthorized, "Account is no longer active");
+                            return;
+                        }
+                        if (registry.forUser(principal.userId).length >= socketsPerAccount) {
+                            log.warn(
+                                { userId: principal.userId },
+                                "socket refused: the account is at its connection cap"
+                            );
+                            fail(wsCloseCodes.tooManyConnections, "Too many open connections for this account");
+                            return;
+                        }
+
+                        clearTimeout(handshakeTimer);
+                        connection = {
+                            socket,
+                            clientId: message.clientId,
+                            displayName: user.displayName,
+                            principal,
+                            subscriptions: new Set(),
+                            send: sendRaw,
+                            sendRaw,
+                            sendBinary,
+                            close: (code, reason) => socket.close(code, reason)
+                        };
+                        registry.add(connection);
+                        requests = new SocketRequests(app, connection, () => connection!.principal, log);
+                        log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+                        connection.send({
                             channel: "system",
-                            type: "error",
-                            code: "already_connected",
-                            message: "Hello already received"
+                            type: "welcome",
+                            userId: principal.userId,
+                            serverTime: new Date().toISOString(),
+                            // The service worker keys its plugin-asset cache on this.
+                            pluginRegistryVersion: await app.pluginRegistry.registryVersion(),
+                            // Said rather than left to be discovered: `refuseIfScoped` turns a copy
+                            // request from this connection into an error frame, and a shell that reads
+                            // from a copy (ADR 0135) should know not to ask rather than be told no.
+                            ...(principal.scope && { scope: principal.scope.containerId })
                         });
                         return;
+                    } finally {
+                        settle();
                     }
-                    let principal: AuthPrincipal;
-                    try {
-                        principal = await verifyAccessToken(app.config, message.accessToken);
-                    } catch {
-                        fail(wsCloseCodes.unauthorized, "Invalid access token");
-                        return;
-                    }
-                    const user = await app.authService.findUser(principal.userId);
-                    if (!user) {
-                        fail(wsCloseCodes.unauthorized, "Account is no longer active");
-                        return;
-                    }
-                    if (registry.forUser(principal.userId).length >= socketsPerAccount) {
-                        log.warn({ userId: principal.userId }, "socket refused: the account is at its connection cap");
-                        fail(wsCloseCodes.tooManyConnections, "Too many open connections for this account");
-                        return;
-                    }
-
-                    clearTimeout(handshakeTimer);
-                    connection = {
-                        socket,
-                        clientId: message.clientId,
-                        displayName: user.displayName,
-                        principal,
-                        subscriptions: new Set(),
-                        send: sendRaw,
-                        sendRaw,
-                        sendBinary,
-                        close: (code, reason) => socket.close(code, reason)
-                    };
-                    registry.add(connection);
-                    requests = new SocketRequests(app, connection, () => connection!.principal, log);
-                    log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
-                    connection.send({
-                        channel: "system",
-                        type: "welcome",
-                        userId: principal.userId,
-                        serverTime: new Date().toISOString(),
-                        // The service worker keys its plugin-asset cache on this.
-                        pluginRegistryVersion: await app.pluginRegistry.registryVersion(),
-                        // Said rather than left to be discovered: `refuseIfScoped` turns a copy
-                        // request from this connection into an error frame, and a shell that reads
-                        // from a copy (ADR 0135) should know not to ask rather than be told no.
-                        ...(principal.scope && { scope: principal.scope.containerId })
-                    });
-                    return;
                 }
 
                 if (service) {
@@ -407,6 +431,9 @@ export async function registerWebSocketGateway(
                     return;
                 }
 
+                if (!connection && handshake) {
+                    await handshake;
+                }
                 if (!connection) {
                     fail(wsCloseCodes.handshakeFailed, "Hello expected first");
                     return;
@@ -447,9 +474,8 @@ export async function registerWebSocketGateway(
                         connection.send({ channel: "system", type: "pong" });
                         return;
                     case "request":
-                        if (refuseIfScoped(owner, message.id)) {
-                            return;
-                        }
+                        // A scoped session is narrowed per operation (`requests.ts`), as HTTP narrows
+                        // it per route: it may read its own container and nothing else.
                         /*
                          * **Outside the ordered chain**, for the same reason the agent channel is:
                          * one write must not hold the heartbeat, a subscribe, or the next write

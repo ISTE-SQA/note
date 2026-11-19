@@ -1,14 +1,15 @@
-import { Connection, SocketUnavailable } from "@/lib/connection";
+import { Connection, SocketRefusal, SocketUnavailable } from "@/lib/connection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The correlation itself: one socket, several writes in flight, one answer each (ADR 0138).
+ * The correlation itself: one socket, several calls in flight, one answer each (ADR 0138).
  *
- * The transport rules live beside `ApiClient` (`socket-writes.test.ts`); what is checked here is the
- * bookkeeping that makes a request/response channel out of a stream of frames — that an answer
- * reaches the promise it belongs to and no other, that an abort tells the server before it tells the
- * caller, and that a socket which goes away breaks what it was carrying instead of leaving somebody
- * holding a promise for a write nobody will ever answer.
+ * The transport rules live beside `ApiClient` (`socket-operations.test.ts`); what is checked here is
+ * the bookkeeping that makes a request/response channel out of a stream of frames — that an answer
+ * reaches the promise it belongs to and no other, that a call made before there is a socket waits for
+ * one, that an abort tells the server before it tells the caller, that a large answer is put back
+ * together from its pieces, and that a socket which goes away sends its reads again and breaks its
+ * writes instead of leaving somebody holding a promise nobody will ever answer.
  */
 
 /**
@@ -109,35 +110,67 @@ async function welcomed(): Promise<Connection> {
 
 const requests = () => socket.frames().filter((frame) => frame.type === "request");
 
+const welcome = {
+    channel: "system",
+    type: "welcome",
+    userId: "01a00000-0000-7000-8000-000000000000",
+    serverTime: new Date().toISOString(),
+    pluginRegistryVersion: 1
+};
+
 describe("the request channel", () => {
     it("answers each call with its own answer, whatever order they come back in", async () => {
         const connection = await welcomed();
 
-        const first = connection.request("containerCreate", undefined, { title: "one" });
-        const second = connection.request("containerUpdate", "abc", { title: "two" });
+        const first = connection.request("containerCreate", { body: { title: "one" } });
+        const second = connection.request("containerUpdate", { params: { id: "abc" }, body: { title: "two" } });
 
         const sent = requests();
         expect(sent).toHaveLength(2);
         expect(sent[0]!.id).not.toBe(sent[1]!.id);
+        expect(sent[1]).toMatchObject({ op: "containerUpdate", params: { id: "abc" }, body: { title: "two" } });
 
         // Backwards, which is the whole reason there is an id rather than a queue.
         socket.deliver({ channel: "system", type: "response", replyTo: sent[1]!.id, status: 200, body: { got: 2 } });
         socket.deliver({ channel: "system", type: "response", replyTo: sent[0]!.id, status: 201, body: { got: 1 } });
 
-        await expect(second).resolves.toEqual({ status: 200, body: { got: 2 } });
-        await expect(first).resolves.toEqual({ status: 201, body: { got: 1 } });
+        await expect(second).resolves.toMatchObject({ status: 200, body: { got: 2 } });
+        await expect(first).resolves.toMatchObject({ status: 201, body: { got: 1 } });
 
         connection.close();
     });
 
-    it("refuses before sending anything when the socket is not open", async () => {
+    it("holds a call made before the socket is up, sends a read behind the hello and a write after welcome", async () => {
+        const connection = new Connection();
+        const read = connection.request("containerRoots");
+        const write = connection.request("containerCreate", { body: {} });
+        await connection.connect();
+        expect(requests()).toEqual([]);
+
+        socket.emit("open", {});
+        // The read rides in the same flight as the hello; the write waits to know the hello was taken.
+        expect(socket.frames().map((frame) => frame.op ?? frame.type)).toEqual(["hello", "containerRoots"]);
+
+        socket.deliver(welcome);
+        expect(requests().map((frame) => frame.op)).toEqual(["containerRoots", "containerCreate"]);
+
+        for (const frame of requests()) {
+            socket.deliver({ channel: "system", type: "response", replyTo: frame.id, status: 200, body: {} });
+        }
+        await expect(read).resolves.toMatchObject({ status: 200 });
+        await expect(write).resolves.toMatchObject({ status: 200 });
+        connection.close();
+    });
+
+    it("gives up on a call no socket came for, as unreachable and safe to make again", async () => {
+        vi.useFakeTimers();
         const connection = new Connection();
 
-        const failure = await connection.request("containerCreate", undefined, {}).catch((error: unknown) => error);
+        const call = connection.request("containerCreate", { body: {} }).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(10_000);
 
+        const failure = await call;
         expect(failure).toBeInstanceOf(SocketUnavailable);
-        // Retryable, and that is the load-bearing half: nothing was dispatched, so `api` may safely
-        // make the same write over `fetch`.
         expect((failure as SocketUnavailable).retryable).toBe(true);
         expect(socket.sent).toEqual([]);
     });
@@ -146,7 +179,7 @@ describe("the request channel", () => {
         const connection = await welcomed();
         const controller = new AbortController();
 
-        const call = connection.request("containerDelete", "abc", undefined, controller.signal);
+        const call = connection.request("containerDelete", { params: { id: "abc" } }, controller.signal);
         const [sent] = requests();
         controller.abort();
 
@@ -159,9 +192,9 @@ describe("the request channel", () => {
         connection.close();
     });
 
-    it("breaks what a dropped socket was carrying, rather than leaving it unanswered", async () => {
+    it("breaks a write a dropped socket was carrying, rather than guessing whether it ran", async () => {
         const connection = await welcomed();
-        const call = connection.request("containerCreate", undefined, {});
+        const call = connection.request("containerCreate", { body: {} });
 
         // What a heartbeat that has run out of patience does: the socket is dropped where it stands.
         socket.emit("close", {});
@@ -170,18 +203,36 @@ describe("the request channel", () => {
         expect(failure).toBeInstanceOf(SocketUnavailable);
         /*
          * **Not retryable.** The frame left; the server may have made the row and lost the answer on
-         * the way back. Anything that retried this on another transport would be making the write a
-         * second time, which is exactly what `api` refuses to do with this flag.
+         * the way back. Anything that made this again would be making the write a second time.
          */
         expect((failure as SocketUnavailable).retryable).toBe(false);
 
         connection.close();
     });
 
-    it("passes a refusal on as an answer, and only a transport failure as a break", async () => {
+    it("sends a read a dropped socket was carrying again on the next one", async () => {
+        vi.useFakeTimers();
+        const connection = await welcomed();
+        const call = connection.request("container", { params: { id: "abc" } });
+        expect(requests()).toHaveLength(1);
+
+        const first = socket;
+        socket = new FakeSocket();
+        first.emit("close", {});
+        await vi.advanceTimersByTimeAsync(1_000);
+        socket.emit("open", {});
+
+        const [again] = requests();
+        expect(again).toMatchObject({ op: "container", params: { id: "abc" } });
+        socket.deliver({ channel: "system", type: "response", replyTo: again!.id, status: 200, body: { id: "abc" } });
+        await expect(call).resolves.toMatchObject({ status: 200, body: { id: "abc" } });
+        connection.close();
+    });
+
+    it("passes a route's refusal on as an answer, and a refusal before anything ran as a SocketRefusal", async () => {
         const connection = await welcomed();
 
-        const refused = connection.request("containerCreate", undefined, {});
+        const refused = connection.request("containerCreate", { body: {} });
         const refusedId = requests()[0]!.id;
         socket.deliver({
             channel: "system",
@@ -190,24 +241,49 @@ describe("the request channel", () => {
             status: 403,
             body: { error: { code: "forbidden", message: "Not yours" } }
         });
-        // A 403 is something the server decided, so the promise keeps it: the caller reads statuses.
+        // A 403 is something the route decided, so the promise keeps it: the caller reads statuses.
         await expect(refused).resolves.toMatchObject({ status: 403 });
 
-        const broken = connection.request("containerCreate", undefined, {});
-        const brokenId = requests()[1]!.id;
+        const turnedAway = connection.request("containerCreate", { body: {} });
         socket.deliver({
             channel: "system",
             type: "error",
             code: "busy",
             message: "Too many calls are already open on this connection",
-            replyTo: brokenId
+            replyTo: requests()[1]!.id
         });
-        const failure = await broken.catch((error: unknown) => error);
-        expect(failure).toBeInstanceOf(SocketUnavailable);
-        // `busy` is refused before anything is dispatched, so this one may go over `fetch` instead.
-        expect((failure as SocketUnavailable).retryable).toBe(true);
+        const failure = await turnedAway.catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(SocketRefusal);
+        expect((failure as SocketRefusal).code).toBe("busy");
 
         connection.close();
+    });
+
+    it("puts a large answer back together from its pieces", async () => {
+        const connection = await welcomed();
+        const call = connection.request("containerChildren", { params: { id: "abc" } });
+        const id = requests()[0]!.id;
+        const text = JSON.stringify({ items: [{ id: "one" }, { id: "two" }], nextCursor: null });
+
+        socket.deliver({ channel: "system", type: "responsePart", replyTo: id, text: text.slice(0, 10) });
+        socket.deliver({ channel: "system", type: "responsePart", replyTo: id, text: text.slice(10, 20) });
+        socket.deliver({
+            channel: "system",
+            type: "response",
+            replyTo: id,
+            status: 200,
+            text: text.slice(20),
+            etag: 'W/"tag"'
+        });
+
+        await expect(call).resolves.toEqual({ status: 200, body: JSON.parse(text), etag: 'W/"tag"' });
+        connection.close();
+    });
+
+    it("refuses at once once the tab has closed its connection", async () => {
+        const connection = await welcomed();
+        connection.close();
+        await expect(connection.request("containerRoots")).rejects.toBeInstanceOf(SocketUnavailable);
     });
 });
 

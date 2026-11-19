@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
+import { signRenderToken } from "../src/auth/tokens.js";
 import { loadConfig, type Config } from "../src/config.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -9,13 +10,15 @@ import { identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * Writes over the socket (ADR 0138).
+ * Container operations over the socket (ADR 0138).
  *
- * Two claims. That a write sent as a frame is the *same* write — same schema, same ACL, same status
- * as the HTTP route it stands for, because it shares all three rather than restating them. And the
- * invariant the client's fallback depends on: **an `error` frame means nothing ran, a `response`
- * means it did**, refusal included. A server that broke that rule would have clients making some
- * writes twice, and nothing else in the system would notice.
+ * Three claims. That an operation sent as a frame is the *same* operation — same schema, same ACL,
+ * same status and the same JSON as the HTTP route it stands for, because both call one entry in
+ * `http/operations.ts` rather than restating it. That the transport's own concerns — entity tags,
+ * pieces, the render token's narrowing, a request sent behind its hello — hold. And the invariant a
+ * client's retry depends on: **an `error` frame means nothing ran, a `response` means it did**,
+ * refusal included. A server that broke that rule would have clients making some writes twice, and
+ * nothing else in the system would notice.
  */
 
 const prefix = `sockreq-${Date.now()}`;
@@ -93,6 +96,8 @@ interface Frame {
     status?: number;
     code?: string;
     body?: unknown;
+    text?: string;
+    etag?: string;
 }
 
 interface Client {
@@ -132,7 +137,9 @@ async function connect(token: string): Promise<Client> {
         setTimeout(() => reject(new Error("handshake timed out")), 5000);
     });
 
-    const answered = (id: string) => frames.find((frame) => frame.replyTo === id);
+    // The frame that settles a call — a `response` or an `error`, not one of the pieces before it.
+    const answered = (id: string) =>
+        frames.find((frame) => frame.replyTo === id && (frame.type === "response" || frame.type === "error"));
 
     return {
         frames,
@@ -301,7 +308,7 @@ describe("writes over the socket", () => {
                 type: "request",
                 id: id(),
                 op: "containerDelete",
-                containerId: made.id
+                params: { id: made.id }
             });
             expect(answer.status).toBe(204);
             expect(answer.body).toBeUndefined();
@@ -345,14 +352,14 @@ describe("writes over the socket", () => {
         }
     });
 
-    it("carries the four operations and nothing else", async () => {
+    it("carries the catalogued operations and nothing else", async () => {
         const client = await connect(owner.token);
         try {
             for (const frame of [
-                // A read. Reads are local since ADR 0135; the ones left are large and belong on HTTP.
-                { channel: "system", type: "request", id: id(), op: "containerChildren" },
-                // An ordinary write that is simply not on the allowlist.
-                { channel: "system", type: "request", id: id(), op: "containerRestore", containerId: rootId },
+                // A route that exists and stays HTTP's: a plugin service's secrets.
+                { channel: "system", type: "request", id: id(), op: "containerSecrets", params: { id: rootId } },
+                // A name that is not a route at all.
+                { channel: "system", type: "request", id: id(), op: "containerRestore", params: { id: rootId } },
                 // And the shape the first version of this channel took, which is now nothing at all.
                 { channel: "system", type: "request", id: id(), method: "POST", path: "/api/containers", body: {} }
             ]) {
@@ -361,13 +368,212 @@ describe("writes over the socket", () => {
             await new Promise((resolve) => setTimeout(resolve, 400));
 
             /*
-             * Refused by the envelope, before the server has a handler to look for: `op` is an enum
-             * of four in `@note/protocol`, so an operation nobody added is not a missing case in a
-             * switch, it is a frame that does not parse.
+             * Refused by the envelope, before the server has a handler to look for: `op` is an enum in
+             * `@note/protocol`, so an operation nobody added is not a missing case in a switch, it is a
+             * frame that does not parse.
              */
             const refusals = client.frames.filter((frame) => frame.type === "error" && frame.code === "bad_frame");
             expect(refusals).toHaveLength(3);
             expect(client.frames.some((frame) => frame.type === "response")).toBe(false);
+        } finally {
+            client.close();
+        }
+    });
+});
+
+/** The JSON of an answer, whether it came whole or in pieces. */
+function jsonOf(client: Client, answer: Frame): unknown {
+    if (answer.body !== undefined) {
+        return answer.body;
+    }
+    const pieces = client.frames
+        .filter((frame) => frame.type === "responsePart" && frame.replyTo === answer.replyTo)
+        .map((frame) => frame.text ?? "");
+    return JSON.parse(pieces.join("") + (answer.text ?? ""));
+}
+
+describe("reads over the socket", () => {
+    it("answers what the route answers, with the route's entity tag", async () => {
+        const made = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Read me" });
+        const client = await connect(owner.token);
+        try {
+            const answer = await client.ask({
+                channel: "system",
+                type: "request",
+                id: id(),
+                op: "containerChildren",
+                params: { id: rootId },
+                query: { limit: "500" }
+            });
+            const overHttp = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${rootId}/children?limit=500`,
+                headers: { authorization: `Bearer ${owner.token}`, "user-agent": "Mozilla/5.0 (X11; Linux x86_64)" }
+            });
+            expect(answer.status).toBe(200);
+            // The same JSON byte for byte — both encode through the route's response schema.
+            expect(JSON.stringify(jsonOf(client, answer))).toBe(overHttp.body);
+            expect((jsonOf(client, answer) as { items: { id: string }[] }).items.map((item) => item.id)).toContain(
+                made.id
+            );
+            expect(answer.etag).toBe(overHttp.headers.etag);
+        } finally {
+            client.close();
+        }
+    });
+
+    it("answers 304 and no body when the caller's tag still names the answer", async () => {
+        const client = await connect(owner.token);
+        try {
+            const ask = (ifNoneMatch?: string) =>
+                client.ask({
+                    channel: "system",
+                    type: "request",
+                    id: id(),
+                    op: "container",
+                    params: { id: rootId },
+                    ...(ifNoneMatch && { ifNoneMatch })
+                });
+            const first = await ask();
+            expect(first.status).toBe(200);
+            expect(first.etag).toMatch(/^W\//);
+
+            const again = await ask(first.etag);
+            expect(again.status).toBe(304);
+            expect(again.body).toBeUndefined();
+            expect(again.etag).toBe(first.etag);
+
+            expect((await ask('W/"something-else"')).status).toBe(200);
+        } finally {
+            client.close();
+        }
+    });
+
+    it("sends a large answer in pieces that join to the route's JSON", async () => {
+        const folder = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Many" });
+        // About 200 KiB of listing: three pieces and a final frame, from few enough rows to make quickly.
+        const padding = "x".repeat(990);
+        for (let at = 0; at < 200; at += 1) {
+            await containers.create(owner.id, { type: "directory", parentId: folder.id, title: `${at} ${padding}` });
+        }
+        const client = await connect(owner.token);
+        try {
+            const answer = await client.ask({
+                channel: "system",
+                type: "request",
+                id: id(),
+                op: "containerChildren",
+                params: { id: folder.id },
+                query: { limit: "500" }
+            });
+            const parts = client.frames.filter(
+                (frame) => frame.type === "responsePart" && frame.replyTo === answer.replyTo
+            );
+            expect(parts.length).toBeGreaterThan(0);
+            expect(answer.body).toBeUndefined();
+
+            const overHttp = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${folder.id}/children?limit=500`,
+                headers: { authorization: `Bearer ${owner.token}` }
+            });
+            expect(JSON.stringify(jsonOf(client, answer))).toBe(overHttp.body);
+        } finally {
+            client.close();
+        }
+    }, 120_000);
+
+    it("hides from a stranger exactly what the route hides", async () => {
+        const client = await connect(stranger.token);
+        try {
+            const answer = await client.ask({
+                channel: "system",
+                type: "request",
+                id: id(),
+                op: "container",
+                params: { id: rootId }
+            });
+            const overHttp = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${rootId}`,
+                headers: { authorization: `Bearer ${stranger.token}` }
+            });
+            expect(answer.type).toBe("response");
+            expect(answer.status).toBe(overHttp.statusCode);
+            expect(answer.status).toBeGreaterThanOrEqual(400);
+        } finally {
+            client.close();
+        }
+    });
+
+    it("answers a read sent in the same breath as the hello", async () => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+        const frames: Frame[] = [];
+        socket.addEventListener("message", (event: MessageEvent) => {
+            if (typeof event.data === "string") {
+                frames.push(JSON.parse(event.data) as Frame);
+            }
+        });
+        try {
+            await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+            const requestId = id();
+            socket.send(
+                JSON.stringify({
+                    channel: "system",
+                    type: "hello",
+                    accessToken: owner.token,
+                    clientId: "test-pipelined"
+                })
+            );
+            socket.send(JSON.stringify({ channel: "system", type: "request", id: requestId, op: "containerRoots" }));
+            const deadline = Date.now() + 5000;
+            while (!frames.some((frame) => frame.replyTo === requestId)) {
+                if (Date.now() > deadline) {
+                    throw new Error("the pipelined read was never answered");
+                }
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            expect(frames.find((frame) => frame.replyTo === requestId)?.status).toBe(200);
+            expect(frames.findIndex((frame) => frame.type === "welcome")).toBeLessThan(
+                frames.findIndex((frame) => frame.replyTo === requestId)
+            );
+        } finally {
+            socket.close();
+        }
+    });
+});
+
+describe("a render token over the socket", () => {
+    /**
+     * The export page reads its container over the socket like every other page, so the HTTP rule
+     * (`auth/plugin.ts`) holds here too: reads only, and only of the scoped container.
+     */
+    it("reads its own container, and nothing else, and writes nothing", async () => {
+        const other = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Not scoped" });
+        const scoped = await containers.create(owner.id, { type: "directory", parentId: rootId, title: "Scoped" });
+        const token = await signRenderToken(config, {
+            userId: owner.id,
+            role: "member",
+            familyId: uuidv7(),
+            containerId: scoped.id
+        });
+        const client = await connect(token);
+        try {
+            const ask = (op: string, extra: Record<string, unknown>) =>
+                client.ask({ channel: "system", type: "request", id: id(), op, ...extra });
+
+            expect((await ask("container", { params: { id: scoped.id } })).status).toBe(200);
+
+            for (const refused of [
+                await ask("container", { params: { id: other.id } }),
+                await ask("containerBatch", { query: { ids: `${scoped.id},${other.id}` } }),
+                await ask("containerRoots", {}),
+                await ask("containerUpdate", { params: { id: scoped.id }, body: { title: "Renamed" } })
+            ]) {
+                expect(refused.type).toBe("error");
+                expect(refused.code).toBe("forbidden");
+            }
+            expect((await containers.get(owner.id, scoped.id)).title).toBe("Scoped");
         } finally {
             client.close();
         }

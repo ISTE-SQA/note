@@ -23,6 +23,7 @@ import {
 } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
+import { carriedBySocket, type UpstreamCaller } from "./sync/upstream-calls.js";
 import type { ShellSource } from "./shell-source.js";
 import { servedFromCopy, whyUnavailable } from "./store/offline.js";
 import type { LocalStore } from "./store/store.js";
@@ -92,6 +93,12 @@ export interface OriginOptions {
     session: Session;
     shell: ShellSource;
     log: Logger;
+    /**
+     * The app's socket, for the calls it carries (ADR 0138): every container operation a window makes
+     * that this machine cannot answer goes to the server on it rather than as a `fetch`. Answers
+     * `undefined` for anything else, which is then fetched as it always was.
+     */
+    upstream?: UpstreamCaller;
     /**
      * The bridge, where the host has no preload to carry one (ADR 0211). The Android app's WebView
      * reaches its host over `/__native/*` on this origin, behind the same launch secret as
@@ -1186,16 +1193,32 @@ export class LocalOrigin {
         const waiting = setTimeout(() => giveUp.abort(), deadline);
         const asked = performance.now();
         try {
-            upstream = await fetch(target, {
-                method: request.method,
-                headers,
-                body: hasBody ? (Readable.toWeb(request) as ReadableStream<Uint8Array>) : undefined,
-                // Required by undici whenever the body is a stream: we are not waiting for the response
-                // before finishing the request.
-                ...(hasBody && { duplex: "half" }),
-                redirect: "manual",
-                signal: giveUp.signal
-            });
+            /*
+             * **A container operation goes on the app's socket** (ADR 0138), and only one that is not:
+             * a file, a setting, a sign-in. The body of such a call is a small JSON document and is
+             * read whole first, because a frame carries a value and not a stream — and kept, so the
+             * same bytes go over `fetch` if the socket declines the call.
+             */
+            const viaSocket = this.options.upstream && carriedBySocket(request.method ?? "GET", url.pathname);
+            const held = viaSocket && hasBody ? await collect(request) : undefined;
+            upstream =
+                (viaSocket
+                    ? await this.options.upstream!(request.method ?? "GET", url, headers, held, giveUp.signal)
+                    : undefined) ??
+                (await fetch(target, {
+                    method: request.method,
+                    headers,
+                    body: held
+                        ? new Uint8Array(held)
+                        : hasBody
+                          ? (Readable.toWeb(request) as ReadableStream<Uint8Array>)
+                          : undefined,
+                    // Required by undici whenever the body is a stream: we are not waiting for the
+                    // response before finishing the request.
+                    ...(hasBody && !held && { duplex: "half" }),
+                    redirect: "manual",
+                    signal: giveUp.signal
+                }));
             this.reached();
             upstreamMs = performance.now() - asked;
         } catch (error) {
@@ -2604,15 +2627,20 @@ export class LocalOrigin {
         // "every loading rocketchat channel takes 10s or so", and it was this line.
         const deadline = this.deadlineFor(url);
         try {
-            const answer = await fetch(new URL(url.pathname + url.search, server), {
-                method,
-                headers,
-                // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
-                // declared as here is Node's, and the two disagree only on paper.
-                ...(body.length > 0 && { body: new Uint8Array(body) }),
-                redirect: "manual",
-                signal: AbortSignal.timeout(deadline)
-            });
+            const signal = AbortSignal.timeout(deadline);
+            // On the app's socket when it carries the call (ADR 0138) — a structural change and a plugin
+            // call both are — and over `fetch` otherwise.
+            const answer =
+                (await this.options.upstream?.(method, url, headers, body.length > 0 ? body : undefined, signal)) ??
+                (await fetch(new URL(url.pathname + url.search, server), {
+                    method,
+                    headers,
+                    // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
+                    // declared as here is Node's, and the two disagree only on paper.
+                    ...(body.length > 0 && { body: new Uint8Array(body) }),
+                    redirect: "manual",
+                    signal
+                }));
             this.reached();
             return answer;
         } catch (error) {

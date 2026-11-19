@@ -10,6 +10,7 @@ import {
     serverApprovalRequestedSchema
 } from "./agent.js";
 import { idSchema } from "./ids.js";
+import { routes, type RouteName } from "./routes.js";
 import { readChangedSchema } from "./launch-reads.js";
 import {
     notificationEventSchema,
@@ -109,57 +110,107 @@ export const serverPongSchema = z.object({
 });
 
 /**
- * What a socket write may ask for (ADR 0138) — **an allowlist, not a bridge**.
+ * The container operations the socket carries (ADR 0138) — **an allowlist, named by the route catalogue**.
  *
- * The names are the route catalogue's own (`routes.ts`), so each one greps straight to the HTTP call
- * it stands for. Four of them, and the number is the point: these are the writes the shell makes
- * constantly, where a person is waiting and the connection is already open. Everything else — every
- * administrative route, every setting, every share — stays on HTTP, where it has always been and
- * where it costs nothing to leave it.
+ * Every read and write a person makes against containers goes over the socket, and only these: the
+ * names are the route catalogue's own (`routes.ts`), so each greps straight to the HTTP route it shares
+ * a handler with. A `GET` route is a read and may be asked again after a socket drops; anything else is
+ * a write and is never sent twice by the transport. Administration, settings, sign-in, files and the
+ * plugin services' own calls stay on HTTP — see ADR 0138 for why each of those is HTTP's.
  *
- * The earlier design carried a method and a path and dispatched them through the router, which made
- * *every* write route on the instance reachable over a second transport with its own bookkeeping.
- * That is a much wider door than anything here needed, and it left the socket path carrying
- * HTTP-shaped concerns — content types, synthetic addresses — that had to be patched in one at a
- * time. Adding an operation here is a deliberate act with a schema and a test.
+ * The first version of this list carried four writes, and before that the frame carried a method and a
+ * path dispatched through the router, which made every route on the instance reachable over a second
+ * transport. Adding an operation here is still a deliberate act: it needs an entry in the server's
+ * registry (`ws/operations.ts`), which is where its schemas and its handler come from.
  */
-export const socketWriteOps = ["containerCreate", "containerUpdate", "containerMove", "containerDelete"] as const;
-export type SocketWriteOp = (typeof socketWriteOps)[number];
+export const socketOps = [
+    // Reads.
+    "container",
+    "containerBatch",
+    "containerBlobs",
+    "containerCanEmbed",
+    "containerChildren",
+    "containerContent",
+    "containerContents",
+    "containerRoots",
+    "containerSecretsStatus",
+    "containerShares",
+    "containerSharing",
+    "containerTrash",
+    // Writes.
+    "containerAclLeave",
+    "containerAclSet",
+    "containerCopyCreate",
+    "containerCreate",
+    "containerDelete",
+    "containerExportCreate",
+    "containerMirrorCreate",
+    "containerMoveCreate",
+    "containerPurgeCreate",
+    "containerRestoreCreate",
+    "containerSearchCreate",
+    "containerTrashEmpty",
+    "containerUpdate",
+    "pluginRpcCreate"
+] as const satisfies readonly RouteName[];
+export type SocketOp = (typeof socketOps)[number];
+
+const socketOpSet: ReadonlySet<string> = new Set(socketOps);
+
+/** Whether a route is one the socket carries. */
+export function isSocketOp(name: string): name is SocketOp {
+    return socketOpSet.has(name);
+}
 
 /**
- * A write, sent over the socket and answered by id (ADR 0138).
+ * Whether an operation only reads — its route is a `GET`. A read that was sent and lost may be asked
+ * again; a write may not, because it may have run.
+ */
+export function isSocketRead(op: SocketOp): boolean {
+    return routes[op].method === "GET";
+}
+
+/**
+ * An operation, sent over the socket and answered by id (ADR 0138).
  *
  * The correlation id is the client's, because the client is the only side that has to match an answer
- * to a promise. {@link serverErrorSchema.replyTo} was written for this and had no sender for two
- * milestones; it is now one of the two ways a request is answered, the other being
- * {@link serverResponseSchema}.
+ * to a promise. `params`, `query` and `body` are what the HTTP route would have read from its path,
+ * its query string and its body — **as strings, for the first two**, exactly as a URL carries them, so
+ * the route's own schema validates and coerces them the same way on either transport.
  *
  * **The two answers mean different things, and the difference is load-bearing.** A `response` means
  * the operation ran — whatever status it carries, including a refusal. An `error` means it did not:
- * the server refuses before dispatching or not at all. That is what lets a client fall back to HTTP
- * on an `error` without any risk of making the write twice, and it is a rule the server has to keep
- * rather than a hint (`ws/requests.ts`).
+ * the server refuses before dispatching or not at all. So a write whose answer was an `error` may be
+ * made again, and one whose answer never came may not (`ws/requests.ts`).
  */
 export const clientRequestSchema = z.object({
     channel: z.literal("system"),
     type: z.literal("request"),
     /** The client's own id for this call. Echoed as `replyTo` on whatever answers it. */
     id: z.string().min(8).max(64),
-    op: z.enum(socketWriteOps),
-    /** The container the operation is about. Absent only for `containerCreate`, which makes one. */
-    containerId: idSchema.optional(),
+    op: z.enum(socketOps),
+    /** The route's path parameters — `{ id }` for every operation here that names something. */
+    params: z.record(z.string(), z.string()).optional(),
+    /** The route's query string, one string per key, as `URLSearchParams` would carry it. */
+    query: z.record(z.string(), z.string()).optional(),
     /** The same body the matching HTTP route takes, validated against the same schema. */
-    body: z.unknown().optional()
+    body: z.unknown().optional(),
+    /**
+     * The entity tag of the answer the caller holds, for a read (ADR 0216). Answered `304` with no body
+     * when it still names the answer, which is the socket's `If-None-Match`.
+     */
+    ifNoneMatch: z.string().max(200).optional(),
+    /** A write's `Idempotency-Key`, for the routes that honour one (plugin rpc, ADR 0042's outbox). */
+    idempotencyKey: z.string().min(8).max(200).optional()
 });
 
 /**
  * "I am no longer waiting for that."
  *
- * **Cooperative, and weaker than closing an HTTP connection** — which is the trade this channel makes.
- * The server checks between steps and drops an answer whose caller has gone, but a write already
- * committed stays committed. That is acceptable because the long cancellable reads are the ones that
- * stopped existing when reads became local: what is left is a write somebody asked for on purpose,
- * and cancelling one has never meant undoing it.
+ * **Cooperative, and as weak as closing an HTTP connection is for a handler that has started** — the
+ * server drops an answer whose caller has gone, but a write already committed stays committed, and a
+ * read already running runs to its end. Fastify does not abort a handler when its client goes either,
+ * so this costs the same work an abandoned `fetch` did; what it saves is sending the answer.
  */
 export const clientCancelSchema = z.object({
     channel: z.literal("system"),
@@ -167,15 +218,34 @@ export const clientCancelSchema = z.object({
     id: z.string().min(8).max(64)
 });
 
-/** The answer to a {@link clientRequestSchema}: the operation ran, and this is what it said. */
+/**
+ * The answer to a {@link clientRequestSchema}: the operation ran, and this is what it said.
+ *
+ * Carries `body` when the answer is small. A large one is sent as {@link serverResponsePartSchema}
+ * frames followed by this one carrying the last piece as `text`; the caller joins the pieces and parses
+ * them as the JSON the route would have sent. The pieces let a live frame — a keystroke's update — go
+ * out between them rather than behind the whole answer (`ws/requests.ts`).
+ */
 export const serverResponseSchema = z.object({
     channel: z.literal("system"),
     type: z.literal("response"),
     /** The `id` of the request this answers. */
     replyTo: z.string(),
     status: z.number().int().min(100).max(599),
-    /** The route's own JSON. Absent for a `204`, which is what a delete answers. */
-    body: z.unknown().optional()
+    /** The route's own JSON. Absent for a `204` or a `304`, and for an answer sent in pieces. */
+    body: z.unknown().optional(),
+    /** The last piece of an answer sent in pieces: the JSON text, to be joined to the parts before it. */
+    text: z.string().optional(),
+    /** The weak entity tag of a read's answer, to be sent back as `ifNoneMatch` (ADR 0216). */
+    etag: z.string().optional()
+});
+
+/** One piece of a large answer, ahead of the {@link serverResponseSchema} that ends it. */
+export const serverResponsePartSchema = z.object({
+    channel: z.literal("system"),
+    type: z.literal("responsePart"),
+    replyTo: z.string(),
+    text: z.string()
 });
 
 export const clientMessageSchema = z.discriminatedUnion("type", [
@@ -204,6 +274,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     serverErrorSchema,
     serverPongSchema,
     serverResponseSchema,
+    serverResponsePartSchema,
     syncSubscribedSchema,
     syncUnsubscribedSchema,
     syncErrorSchema,
@@ -229,6 +300,7 @@ export type ClientHello = z.infer<typeof clientHelloSchema>;
 export type ClientRequest = z.infer<typeof clientRequestSchema>;
 export type ClientCancel = z.infer<typeof clientCancelSchema>;
 export type ServerResponse = z.infer<typeof serverResponseSchema>;
+export type ServerResponsePart = z.infer<typeof serverResponsePartSchema>;
 export type ServerWelcome = z.infer<typeof serverWelcomeSchema>;
 
 /** WebSocket close codes Note assigns meaning to, above the reserved 4000 boundary. */

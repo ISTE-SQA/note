@@ -4,7 +4,7 @@
 - **Date:** 2026-08-30
 - **Revised:** 2026-09-17
 - **Absorbs:** 0124, 0125, 0134, 0136, 0137, 0139, 0140, 0148, 0158, 0169, 0195
-- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md), [0138](0138-four-container-writes-are-frames-and-an-error-means-nothing-ran.md), [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)
+- **Related:** [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md), [0132](0132-a-first-copy-is-batched-pipelined-and-says-how-far-it-is.md), [0138](0138-container-operations-are-frames-on-the-socket.md), [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)
 
 ## Context
 

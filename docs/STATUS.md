@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-19 (later still) — the four `documents` editor failures were three product bugs and a
+stale locator.** `documents.spec.ts` at two workers: 40 of 41.
+
+- **A multi-line `insertText` was quadratic** (`9ae982af2b`): 400 lines took 18 s. Native editing splits
+  the empty page's placeholder line, every new line copies `cm-placeholder-line`, and
+  `.cm-content:has(.cm-note-uploading) …` restyled all of them on each mutation. A facet
+  (`placeholder-hold.ts`) replaces the `:has()`. Now 1.5 s.
+- **A new table spanned the page** (`e32e200e9b`): the column-grip strip copies the grid's width and the
+  grid fills the fit-content card, so a card drawn page-wide once stayed page-wide. The strip's scroller
+  is `contain: inline-size`.
+- **The row menu hung off the window** (`6a1c9d1d52`), under the document's scrollbar, which took the
+  "Delete row" click. It is now `@note/ui`'s `Popover` on the grip.
+- The format-bar test matched the link bar too (same class); it now finds the bar by its name.
+
+The remaining failure, "shows raw markdown on the cursor's line", is the first test of a worker: the
+shell's start-up import of every plugin bundle (about 250 requests) holds the main thread for 10–20 s
+on this loaded machine, and the 30 s budget runs out in `createDocument`. Alone it passes in about 20 s.
+
 **2026-11-19 (later) — `PluginAssets.run()` settles when the copying does; the offline flake is
 closed.** "opens a document it has never opened" failed 2 of 6 alone, and it was not the socket
 change. Two faults, one cause:
@@ -37,9 +55,8 @@ probe run in ten did not show the mail account's tree within 60 s, and it did no
 its fetch mock counted every request as a refresh, and since the time-zone report (`cec4903816`)
 adopting a server session also sends a settings `PATCH`. It now counts only `/api/auth/refresh`.
 `test:offline`: 27/27 since the follow-up below. Browser e2e
-(`containers`, `files`, `documents`) at two workers: everything passes except four `documents` editor
-tests, which fail identically on the old shell. At eight workers both shells fail about 5 of 24, a
-different set each run.
+(`containers`, `files`, `documents`) at two workers: everything passes; the `documents` failures are
+fixed below. At eight workers both shells fail about 5 of 24, a different set each run.
 
 **2026-11-18 — the chaos harness lives in `note-companion` and loads the desktop core from here.**
 `note-companion` (next to this checkout in the workspace) is the companion repository of the ICSA 2027

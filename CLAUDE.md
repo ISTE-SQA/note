@@ -2,7 +2,7 @@
 
 This file is loaded automatically. Read it before doing anything else in this repo.
 
-Specification: [`../Note.md`](../Note.md). Build order: [`../PLAN.md`](../PLAN.md).
+Specification: `../Note.md`. Build order: `../PLAN.md`. Both live next to this checkout, outside the repository.
 Architecture decision records: [`docs/adr/`](docs/adr/).
 
 ---

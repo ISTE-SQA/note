@@ -2,7 +2,7 @@ import { decodeBinaryFrame, encodeBinaryFrame, encodeVersion } from "@note/proto
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import type { ContainerService } from "../src/containers/service.js";
@@ -396,6 +396,105 @@ describe("CRDT persistence", () => {
         );
         const after = await service.document(containerId, "content");
         expect(after.getText("body").toString()).toBe("kept ");
+    });
+
+    /**
+     * **A failed insert may have been stored.** The connection broke after Postgres committed the
+     * row and before its answer came back, so the update was rejected and relayed to nobody, and the
+     * replica was dropped. The reload reads the row back, so the client's reconcile re-sends nothing:
+     * the load has to relay it, to this instance's subscribers and to the other instances. Found by
+     * the chaos harness (`db-down`), where one instance and its tabs stayed 39 and 51 edits behind
+     * until a restart.
+     */
+    it("relays a write that was stored although its answer was lost", async () => {
+        const containerId = await newContainer("Stored, answer lost");
+        let loseAnswer = false;
+        const flaky = new Proxy(db, {
+            get(target, property, receiver) {
+                if (property === "insert" && loseAnswer) {
+                    loseAnswer = false;
+                    return (table: typeof crdtUpdates) => ({
+                        values: (values: typeof crdtUpdates.$inferInsert) => ({
+                            returning: async (columns: { seq: typeof crdtUpdates.seq }) => {
+                                await target.insert(table).values(values).returning(columns);
+                                throw new Error("the connection broke after the commit");
+                            }
+                        })
+                    });
+                }
+                return Reflect.get(target, property, receiver);
+            }
+        });
+        const service = new CrdtService(flaky as Database, app.server.log);
+        const relayed: { payload: Uint8Array; everywhere: boolean }[] = [];
+        service.onRepaired((id, _kind, payload, everywhere) => {
+            if (id === containerId) {
+                relayed.push({ payload, everywhere });
+            }
+        });
+        const client = clientDoc(70);
+        await service.applyUpdate(containerId, "content", client.update("kept "), "peer-70");
+        const tab = new LoroDoc();
+        tab.import(await service.exportFrom(containerId, "content", undefined));
+
+        loseAnswer = true;
+        await expect(
+            service.applyUpdate(containerId, "content", client.update("stored anyway"), "peer-70")
+        ).rejects.toThrow("the connection broke after the commit");
+        expect(relayed).toHaveLength(0);
+
+        // The next caller loads the document, the row included, and that load relays it.
+        const reloaded = await service.document(containerId, "content");
+        expect(reloaded.getText("body").toString()).toBe("kept stored anyway");
+        expect(relayed).toHaveLength(1);
+        expect(relayed[0]!.everywhere).toBe(true);
+        tab.import(relayed[0]!.payload);
+        expect(tab.getText("body").toString()).toBe("kept stored anyway");
+
+        // Once relayed, a later load has nothing more to say.
+        service.forget(containerId, "content");
+        await service.document(containerId, "content");
+        expect(relayed).toHaveLength(1);
+    });
+
+    /**
+     * **Ops held pending mean a relay was missed.** `b` holds the document, and `a`'s first update
+     * never reached it; `a`'s second builds on the first, so `b` holds it pending, and no later relay
+     * would ever bring the first. `b` re-reads the log for it and relays what that added to its own
+     * subscribers, who are holding the same ops pending.
+     */
+    it("re-reads the log for ops a replica holds pending", async () => {
+        const containerId = await newContainer("Held pending");
+        const a = new CrdtService(db, app.server.log);
+        const b = new CrdtService(db, app.server.log);
+        const client = clientDoc(71);
+        await a.applyUpdate(containerId, "content", client.update("one "), "peer-71");
+        await b.document(containerId, "content");
+        const tab = new LoroDoc();
+        tab.import(await b.exportFrom(containerId, "content", undefined));
+        b.onRepaired((id, _kind, payload) => {
+            if (id === containerId) {
+                tab.import(payload);
+            }
+        });
+
+        // `two` reaches the log, but its relay to `b` is lost; `three` builds on it and arrives.
+        await a.applyUpdate(containerId, "content", client.update("two "), "peer-71");
+        const three = client.update("three");
+        await a.applyUpdate(containerId, "content", three, "peer-71");
+        await b.absorb(containerId, "content", three);
+        tab.import(three);
+        expect((await b.document(containerId, "content")).getText("body").toString()).toBe("one ");
+
+        await vi.waitFor(
+            async () => {
+                expect((await b.document(containerId, "content")).getText("body").toString()).toBe("one two three");
+                expect(tab.getText("body").toString()).toBe("one two three");
+            },
+            { timeout: 5_000, interval: 100 }
+        );
+        await a.stop();
+        await b.stop();
     });
 
     /**

@@ -70,6 +70,19 @@ replicas are caches of it, and every path that could have missed something goes 
    `subscribed` reply re-sends what the server lacks. If the update was imported into the replica
    but could not be persisted, the replica is discarded, so the next load reflects what was actually
    stored.
+6. **A failed insert may have been stored, so the load after it relays what it finds.** The
+   connection can break after Postgres committed the row and before its answer arrived. The update
+   was then rejected and relayed to nobody, and the reload reads it back, so the client's reconcile
+   re-sends nothing. `CrdtService.append` keeps the version the replica had before such a write, and
+   the first load after it relays everything the log holds beyond that version, to this instance's
+   subscribers and over the bus (`RepairListener`'s `everywhere`). Found by the harness when it was
+   rerun on 2026-11-20 (`db-down`, 2 runs in 13): one instance and its tabs stayed 39 and 51 edits
+   behind until a restart.
+7. **A replica holding ops it cannot place re-reads the log for them.** Loro keeps an op whose
+   dependencies it lacks as pending, and says so when it is imported. On the server that means a
+   relay never arrived, and no later relay will bring it. So the document is resynced after a
+   second, and again with back-off up to 30 s until every op held pending is placed, and what that
+   adds goes to the instance's subscribers (`CrdtService.watchPending`).
 
 ## Consequences
 
@@ -81,10 +94,12 @@ replicas are caches of it, and every path that could have missed something goes 
 - What a lost bus message costs depends on how the link failed:
   - **Link dropped or reset.** Redis restarts and resets are covered: the connection drops,
     ioredis reconnects, and the resync follows.
-  - **Link held open while messages are silently discarded.** Nothing detects this, so it is not
-    repaired until the replica is evicted or compacted. The harness's `bus-partition` models it with
-    a blackhole that discards data on an open connection. A real partition would make TCP retransmit
-    or Redis drop the subscriber, and either of those becomes a reconnect.
+  - **Link held open while messages are silently discarded.** No gap is seen, but the next relay
+    that builds on a lost one is held pending, and that re-reads the log (7). A document nobody edits
+    again after the loss is not repaired until the replica is evicted or compacted. The harness's
+    `bus-partition` models it with a blackhole that discards data on an open connection. A real
+    partition would make TCP retransmit or Redis drop the subscriber, and either of those becomes a
+    reconnect.
 - The chaos harness is how this ADR is checked. It is not part of this repository: it lives in
   `note-companion` and is applied to a checkout of this one (`make note`, `make chaos`; see its
   `chaos/README.md`).
@@ -96,3 +111,5 @@ replicas are caches of it, and every path that could have missed something goes 
   ICSA 2027 paper, which applies it to a checkout of this one.
 - 2026-11-20 — the first run found six faults, not four: the two outside the shared root cause are
   named in the context.
+- 2026-11-20 — a failed insert may have been stored (6), and a replica holding pending ops re-reads
+  the log (7): the rerun of the harness found the first in `db-down`.

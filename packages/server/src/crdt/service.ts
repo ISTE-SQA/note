@@ -1,4 +1,4 @@
-import { LoroDoc, VersionVector } from "loro-crdt";
+import { LoroDoc, VersionVector, type ImportStatus } from "loro-crdt";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Database } from "../db/index.js";
@@ -83,10 +83,27 @@ export type SettleListener = (event: SettledDocument) => void | Promise<void>;
 
 /**
  * A replica took in ops from the log that its subscribers were never relayed — a compaction or a
- * `catchUp` folding in rows the bus dropped. `payload` is what to relay. ({@link CrdtService.resync}
- * answers its own instead, because its caller relays it.)
+ * `catchUp` folding in rows the bus dropped, or a re-read of the log for ops it was holding pending.
+ * `payload` is what to relay. ({@link CrdtService.resync} answers its own instead, because its caller
+ * relays it.)
+ *
+ * `everywhere` is true when the other instances may lack the bytes too, not only this one's
+ * subscribers: a write whose answer was lost after the database may have stored it, which nobody
+ * relayed (see {@link CrdtService.applyUpdate}).
  */
-export type RepairListener = (containerId: string, kind: DocKind, payload: Uint8Array) => void;
+export type RepairListener = (containerId: string, kind: DocKind, payload: Uint8Array, everywhere: boolean) => void;
+
+/** How soon a replica holding ops it cannot place re-reads the log, and how far that backs off. */
+const pendingRepairFirstMs = 1_000;
+const pendingRepairMaxMs = 30_000;
+
+/** A scheduled re-read of the log for a replica holding ops it cannot place yet. */
+interface PendingRepair {
+    timer: ReturnType<typeof setTimeout> | undefined;
+    /** Per peer, the counter the replica must reach for everything it holds pending to be placed. */
+    until: Map<string, number>;
+    delayMs: number;
+}
 
 export interface AppliedUpdate {
     seq: bigint;
@@ -110,6 +127,13 @@ export class CrdtService {
     private readonly entries = new Map<string, Entry>();
     private readonly settleListeners = new Set<SettleListener>();
     private readonly repairListeners = new Set<RepairListener>();
+    /**
+     * Documents with a write whose answer was lost: the version the replica had before it imported
+     * that write. See {@link applyUpdate}.
+     */
+    private readonly inDoubt = new Map<string, VersionVector>();
+    /** See {@link watchPending}. */
+    private readonly pendingRepairs = new Map<string, PendingRepair>();
     private evictionTimer: ReturnType<typeof setInterval> | undefined;
 
     constructor(
@@ -125,6 +149,10 @@ export class CrdtService {
     async stop(): Promise<void> {
         clearInterval(this.evictionTimer);
         this.evictionTimer = undefined;
+        for (const repair of this.pendingRepairs.values()) {
+            clearTimeout(repair.timer);
+        }
+        this.pendingRepairs.clear();
         // Snapshot everything still dirty, so a restart does not have to replay a long update tail.
         for (const entry of [...this.entries.values()]) {
             // A settle that has not fired yet is dropped rather than forced: derived state is
@@ -226,6 +254,16 @@ export class CrdtService {
      * document rejects; applying first would risk losing an accepted update on a crash. Applying then
      * persisting in the same critical section is the compromise: a crash between the two loses at most
      * the last update, and the client still holds it and resends on reconnect.
+     *
+     * **A failed insert is not a write that did not happen.** The connection can break after
+     * Postgres committed the row and before its answer arrived. The caller then rejects the update
+     * and relays it to nobody, the replica is dropped (see {@link append}), and the next load reads
+     * the row back — so the client's reconcile finds nothing to re-send, and the other instances and
+     * this one's other subscribers never hear of those ops. Their later updates build on them and
+     * wait in Loro as pending, and nothing else would ever repair it (chaos harness, `db-down`: one
+     * instance and its tabs stuck 39 and 51 edits behind until a restart). So the version the
+     * replica had before such a write is kept, and the first load after it relays everything the log
+     * holds beyond that version, to this instance's subscribers and to the other instances.
      */
     async applyUpdate(
         containerId: string,
@@ -263,7 +301,8 @@ export class CrdtService {
 
     /** Applies and persists one update, inside the entry's lock — {@link applyUpdate} and {@link begin}. */
     private async append(entry: Entry, payload: Uint8Array, peer: string | undefined): Promise<AppliedUpdate> {
-        entry.doc.import(payload);
+        const before = entry.doc.oplogVersion();
+        const status = entry.doc.import(payload);
         entry.view = undefined;
 
         let row: { seq: bigint } | undefined;
@@ -283,10 +322,16 @@ export class CrdtService {
             // that already covers these ops, so the reconcile that is meant to re-send them would send
             // nothing, and they would reach the log only if a compaction happened to export them. So
             // the replica goes, and the next caller loads what was actually persisted (chaos harness,
-            // `db-down`).
+            // `db-down`). What was actually persisted may include this update — see `applyUpdate` —
+            // so the load that follows relays it. The earliest such version is the one that counts.
+            const mapKey = key(entry.containerId, entry.kind);
+            if (!this.inDoubt.has(mapKey)) {
+                this.inDoubt.set(mapKey, before);
+            }
             this.discard(entry);
             throw error;
         }
+        this.watchPending(entry, status);
 
         entry.throughSeq = row!.seq;
         entry.updatesSinceSnapshot += 1;
@@ -383,9 +428,10 @@ export class CrdtService {
             return;
         }
         await this.withLock(existing, async () => {
-            existing.doc.import(payload);
+            const status = existing.doc.import(payload);
             existing.view = undefined;
             existing.lastAccess = Date.now();
+            this.watchPending(existing, status);
         });
         // No settle is scheduled here on purpose: the instance that accepted the update derives from
         // it, and every instance doing so would have them writing the same rows over each other.
@@ -409,6 +455,11 @@ export class CrdtService {
         if (!existing) {
             return undefined;
         }
+        return this.resyncEntry(existing);
+    }
+
+    private async resyncEntry(existing: Entry): Promise<Uint8Array | undefined> {
+        const { containerId, kind } = existing;
         await existing.loaded;
         return this.withLock(existing, async () => {
             const snapshots = await this.db
@@ -459,6 +510,8 @@ export class CrdtService {
         const existing = this.entries.get(key(containerId, kind));
         clearTimeout(existing?.settleTimer);
         this.entries.delete(key(containerId, kind));
+        this.dropPendingRepair(key(containerId, kind));
+        this.inDoubt.delete(key(containerId, kind));
     }
 
     /**
@@ -498,10 +551,82 @@ export class CrdtService {
 
     // --- internals ---------------------------------------------------------------------------------
 
-    private repaired(entry: Entry, payload: Uint8Array): void {
+    private repaired(entry: Entry, payload: Uint8Array, everywhere: boolean): void {
         for (const listener of this.repairListeners) {
-            listener(entry.containerId, entry.kind, payload);
+            listener(entry.containerId, entry.kind, payload, everywhere);
         }
+    }
+
+    /**
+     * **A replica holding ops it cannot place has missed some, and re-reads the log for them.**
+     *
+     * Loro keeps an op whose dependencies it lacks as pending, and says so in the import's status. On
+     * the server that means a relay never arrived — the bus dropped it on a link that stayed open, or
+     * the instance that took the write never relayed it because its answer from the database was
+     * lost (see {@link applyUpdate}) — and no later relay will bring it, because each one is only the
+     * bytes of its own write. The log has it, or will in a moment: so the document is resynced after
+     * a second, and again with back-off until every op held pending is placed, and whatever that adds
+     * goes to this instance's subscribers, who are holding the same ops pending.
+     */
+    private watchPending(entry: Entry, status: ImportStatus): void {
+        if (!status.pending || status.pending.size === 0) {
+            return;
+        }
+        const mapKey = key(entry.containerId, entry.kind);
+        let repair = this.pendingRepairs.get(mapKey);
+        if (!repair) {
+            repair = { timer: undefined, until: new Map(), delayMs: pendingRepairFirstMs };
+            this.pendingRepairs.set(mapKey, repair);
+        }
+        for (const [peer, span] of status.pending) {
+            repair.until.set(peer, Math.max(repair.until.get(peer) ?? 0, span.end));
+        }
+        this.scheduleRepair(mapKey, repair);
+    }
+
+    private scheduleRepair(mapKey: string, repair: PendingRepair): void {
+        if (repair.timer) {
+            return;
+        }
+        repair.timer = setTimeout(() => {
+            repair.timer = undefined;
+            void this.repairPending(mapKey, repair);
+        }, repair.delayMs);
+        repair.timer.unref?.();
+    }
+
+    private async repairPending(mapKey: string, repair: PendingRepair): Promise<void> {
+        const entry = this.entries.get(mapKey);
+        if (!entry || this.pendingRepairs.get(mapKey) !== repair) {
+            // Dropped meanwhile: the next load reads the whole log, pending ops and all.
+            this.pendingRepairs.delete(mapKey);
+            return;
+        }
+        try {
+            const delta = await this.resyncEntry(entry);
+            if (delta) {
+                this.repaired(entry, delta, false);
+            }
+        } catch (error) {
+            this.log.error({ err: error, containerId: entry.containerId }, "failed to re-read the log for pending ops");
+        }
+        const version = entry.doc.oplogVersion();
+        for (const [peer, end] of repair.until) {
+            if ((version.get(peer as `${number}`) ?? 0) >= end) {
+                repair.until.delete(peer);
+            }
+        }
+        if (repair.until.size === 0) {
+            this.pendingRepairs.delete(mapKey);
+            return;
+        }
+        repair.delayMs = Math.min(repair.delayMs * 2, pendingRepairMaxMs);
+        this.scheduleRepair(mapKey, repair);
+    }
+
+    private dropPendingRepair(mapKey: string): void {
+        clearTimeout(this.pendingRepairs.get(mapKey)?.timer);
+        this.pendingRepairs.delete(mapKey);
     }
 
     /** Unregisters `entry` if it is still the registered one, so the next caller loads afresh. */
@@ -510,6 +635,7 @@ export class CrdtService {
         if (this.entries.get(mapKey) === entry) {
             clearTimeout(entry.settleTimer);
             this.entries.delete(mapKey);
+            this.dropPendingRepair(mapKey);
         }
     }
 
@@ -583,6 +709,17 @@ export class CrdtService {
             }
             entry.updatesSinceSnapshot = updates.length;
             entry.firstUnsnapshottedAt = updates.length > 0 ? Date.now() : undefined;
+
+            // A write whose answer was lost may be in what was just read: relay it, here and to the
+            // other instances, because nobody did (see `applyUpdate`).
+            const mapKey = key(containerId, kind);
+            const doubted = this.inDoubt.get(mapKey);
+            if (doubted) {
+                this.inDoubt.delete(mapKey);
+                if (entry.doc.oplogVersion().compare(doubted) !== 0) {
+                    this.repaired(entry, entry.doc.export({ mode: "update", from: doubted }), true);
+                }
+            }
         });
         try {
             await entry.loaded;
@@ -634,7 +771,7 @@ export class CrdtService {
             if (entry.doc.oplogVersion().compare(before) !== 0) {
                 // Rows the bus never brought: the subscribers lack them too, and once the replica holds
                 // them no resync will see them as missing — so they are relayed now or never.
-                this.repaired(entry, entry.doc.export({ mode: "update", from: before }));
+                this.repaired(entry, entry.doc.export({ mode: "update", from: before }), false);
             }
             entry.throughSeq = updates.at(-1)!.seq;
             entry.updatesSinceSnapshot += updates.length;
@@ -823,7 +960,7 @@ export class CrdtService {
         });
 
         if (written.repaired) {
-            this.repaired(entry, written.repaired);
+            this.repaired(entry, written.repaired, false);
         }
         if (written.throughSeq > entry.throughSeq) {
             entry.throughSeq = written.throughSeq;
@@ -849,6 +986,7 @@ export class CrdtService {
             }
             clearTimeout(entry.settleTimer);
             this.entries.delete(mapKey);
+            this.dropPendingRepair(mapKey);
         }
     }
 

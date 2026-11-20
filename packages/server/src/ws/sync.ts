@@ -135,8 +135,13 @@ export class SyncHub {
         this.unsubscribeGap ??= this.bus.onGap(() => {
             void this.resyncResident();
         });
-        this.unsubscribeRepaired ??= this.crdt.onRepaired((containerId, kind, payload) => {
+        this.unsubscribeRepaired ??= this.crdt.onRepaired((containerId, kind, payload, everywhere) => {
             this.fanOutUpdate(containerId, kind, payload, this.bus.instanceId, undefined);
+            if (everywhere) {
+                // A write that reached the log but was relayed to nobody (`CrdtService.applyUpdate`):
+                // the other instances lack it as well as this one's subscribers.
+                this.bus.publish(topics.update, { containerId, kind, origin: this.bus.instanceId }, payload);
+            }
         });
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
             // Registry changes carry no container, so they are handled before the guard below.

@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-20 — a failed insert may have been stored, and a replica holding pending ops re-reads the
+log (ADR 0232, decisions 6 and 7).** Rerunning the chaos harness at `b5a0582892` left `db-down` stuck in
+2 of 13 runs: instance B and its tabs stayed 39 and 51 edits behind instance A and the database until a
+restart. The connection to Postgres broke after the `crdt_update` insert committed and before its answer
+arrived; `append` dropped the replica and the update was rejected and relayed to nobody, and the reload
+read the row back, so the tab's reconcile re-sent nothing. Present since `4dc47230` (the first `db-down`
+fix), not a transport regression. `CrdtService` now keeps the pre-write version and the next load relays
+everything beyond it, here and over the bus; and any import that leaves ops pending schedules a resync of
+that document (1 s, doubling to 30 s) until they are placed. Tests: `crdt.integration` "relays a write
+that was stored although its answer was lost" and "re-reads the log for ops a replica holds pending",
+both failing without the change. The server suite's other failures in this environment (no plugins
+installed, no object store) are the same set with and without it.
+
 **2026-11-19 (evening) — the desktop copy's walk reads on the socket (ADR 0138, ADR 0103).** Six
 batched reads (`containerFirstCopy`, `containerChanges`, `containerChildrenBatch`, `containerTexts`,
 `containerBlobsBatch`, `containerCrdtBatch`) moved into `http/operations.ts` and `socketOps`. The

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-15
-- **Revised:** 2026-11-18
+- **Revised:** 2026-11-20
 - **Related:** [0110](0110-a-growing-value-is-never-the-unit-of-a-repeated-write.md), [0111](0111-an-offline-peers-ancestor-is-not-ours-to-delete.md)
 
 ## Context
@@ -15,8 +15,11 @@ editing.
 The chaos harness (2026-11-15; in the companion repository of the ICSA 2027 paper,
 `note-companion`, `chaos/`) was built to test exactly that. It runs two real instances,
 real Postgres and Redis behind Toxiproxy, and headless tabs that follow the shell's sync rules. Its
-first full run found four faults. They share one root cause: the code treated the bus and the
-replica as authoritative, but neither is.
+first full run found six faults (the companion's `chaos/README.md` lists them). The four below share
+one root cause: the code treated the bus and the replica as authoritative, but neither is. The other
+two were a second subscriber handed a document's entry while it was still loading, with an empty
+snapshot (`CrdtService.entry`), and compaction and `catchUp` repairing a replica from the log without
+telling its subscribers (decision 3).
 
 1. **Compaction deleted rows it did not hold.** `writeSnapshot` exported the replica and then
    deleted every update up to the replica's `throughSeq`. That number is the last row _this
@@ -91,3 +94,5 @@ replicas are caches of it, and every path that could have missed something goes 
 - 2026-11-15 — written, from the harness's first full run.
 - 2026-11-18 — names where the harness lives: `note-companion`, the companion repository of the
   ICSA 2027 paper, which applies it to a checkout of this one.
+- 2026-11-20 — the first run found six faults, not four: the two outside the shared root cause are
+  named in the context.

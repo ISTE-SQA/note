@@ -11,6 +11,8 @@ through CRDTs, and readable by a built-in AI agent.
 
 ## Getting started
 
+Needs Docker (for PostgreSQL, Redis and the object store) and Node.js 24 (`>=24.22.1`, with npm 11).
+
 ```sh
 cp .env.example .env
 docker compose -f infra/docker-compose.yaml up -d   # postgres, redis, rustfs
@@ -90,5 +92,9 @@ a title, a text projection and the embed graph without a browser, and why copy-p
 | `npm run db:migrate`    | Apply pending migrations                             |
 | `npm run db:reset`      | Empty content and test accounts, keep real ones      |
 
-There is deliberately no hosted CI: the repository is private and `npm run check` covers the same
-ground locally.
+There is deliberately no hosted CI for tests: `.gitlab-ci.yml` only builds the release images from
+tags, and `npm run check` covers the tests locally.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE).

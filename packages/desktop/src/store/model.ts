@@ -176,10 +176,19 @@ function likePattern(query: string): string {
  * children this machine has never seen, so the column still counts; what the rows can add is a child
  * that has arrived since, and what they cannot do is take away one nobody told this machine about.
  */
-const liveHasChildren = `(exists (
-        select 1 from container child
+/*
+ * A scalar probe with `limit 1`, not `exists` (2026-11-21). Postgres may plan an `exists` under an
+ * `or` as a hashed subplan, which reads **every row of the copy** to build its hash — for a page of
+ * fifty, on every listing and every batch. The phone's fourth export had a chat room's listings at
+ * 0.5–0.6 s each; a PGlite bench of the same query read 11,208 pages for a newest-fifty page, 116 with
+ * this form and `container_parent_sort_idx`. A subquery with a `limit` is never hashed: it is one
+ * probe of `container_parent_idx` per row returned.
+ */
+const liveHasChildren = `(coalesce((
+        select true from container child
          where child.parent_id = c.id and child.deleted_at is null and child.complete
-    ) or (not c.listed and c.has_children)) as live_has_children`;
+         limit 1
+    ), false) or (not c.listed and c.has_children)) as live_has_children`;
 
 function asIso(value: Date | string): string {
     return value instanceof Date ? value.toISOString() : new Date(value).toISOString();

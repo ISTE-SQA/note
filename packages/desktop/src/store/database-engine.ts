@@ -97,6 +97,17 @@ create table if not exists container_blob_listed (container_id uuid primary key)
 -- meaning "not known yet", which is exactly what a container that has never been re-sent should say.
 alter table container add column if not exists source_created_at timestamptz;
 alter table container add column if not exists source_updated_at timestamptz;
+-- A level's page in its own order, without sorting the level (2026-11-21): what the server's
+-- container_parent_sort_idx is for. A chat room's newest fifty, its drafts and a mail folder by date
+-- read the whole room or folder without them, which is 0.5 s a listing on a phone after waking.
+-- Here and not in the schema: an open copy runs only these, and built once they cost nothing.
+create index if not exists container_parent_sort_idx on container (parent_id, sort_key, id)
+    where complete and deleted_at is null;
+create index if not exists container_parent_type_idx on container (parent_id, type, sort_key, id)
+    where complete and deleted_at is null;
+create index if not exists container_parent_shown_idx
+    on container (parent_id, (coalesce(source_updated_at, source_created_at, updated_at)), id)
+    where complete and deleted_at is null;
 alter table search_document add column if not exists shown_created_at timestamptz;
 alter table search_document add column if not exists shown_updated_at timestamptz;
 create index if not exists search_document_shown_updated_idx on search_document (shown_updated_at);

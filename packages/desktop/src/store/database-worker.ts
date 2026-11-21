@@ -47,9 +47,9 @@ async function answer(call: Call): Promise<unknown> {
     }
 }
 
-function reply(call: Call, value: unknown, ranMs: number): void {
+function reply(call: Call, value: unknown, ranMs: number, ahead?: Ahead): void {
     try {
-        port.postMessage({ id: call.id, ok: true, value, ranMs } satisfies Reply);
+        port.postMessage({ id: call.id, ok: true, value, ranMs, ...(ahead && { ahead }) } satisfies Reply);
     } catch (error) {
         // A row with something in it a message cannot carry. Refused, rather than never answered.
         port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
@@ -76,15 +76,47 @@ const urgent: Call[] = [];
 const rest: Call[] = [];
 let running = false;
 
+/*
+ * **What ran ahead of a call** (2026-11-21). The fourth export had reads queued 0.9–1.5 s with no
+ * request in the trace ahead of them, so the wait was something no request asked for. Running totals
+ * of what the engine has run, by kind, read when a call is queued and again when its turn comes, say
+ * how much of each ran in between; `restMax` is the longest single background call among them.
+ */
+type Ahead = { urgent: number; rest: number; restMax: number };
+const ran = { urgent: 0, rest: 0 };
+/** Background calls in the order they finished, with how long each ran: for `restMax`. */
+const restRuns: { at: number; ms: number }[] = [];
+let finished = 0;
+const queuedAt = new Map<Call, { urgent: number; rest: number; finished: number }>();
+
+function aheadOf(call: Call): Ahead | undefined {
+    const queued = queuedAt.get(call);
+    queuedAt.delete(call);
+    if (!queued) {
+        return undefined;
+    }
+    let restMax = 0;
+    for (const run of restRuns) {
+        if (run.at > queued.finished && run.ms > restMax) {
+            restMax = run.ms;
+        }
+    }
+    return { urgent: ran.urgent - queued.urgent, rest: ran.rest - queued.rest, restMax };
+}
+
 async function work(): Promise<void> {
     running = true;
     try {
         for (let call = urgent.shift() ?? rest.shift(); call; call = urgent.shift() ?? rest.shift()) {
+            const ahead = aheadOf(call);
             const started = performance.now();
             try {
                 const value = await answer(call);
-                reply(call, value, performance.now() - started);
+                const ms = performance.now() - started;
+                record(call, ms);
+                reply(call, value, ms, ahead);
             } catch (error) {
+                record(call, performance.now() - started);
                 port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
             }
         }
@@ -93,7 +125,30 @@ async function work(): Promise<void> {
     }
 }
 
+function record(call: Call, ms: number): void {
+    finished += 1;
+    if (call.urgent) {
+        ran.urgent += ms;
+        return;
+    }
+    ran.rest += ms;
+    if (queuedAt.size === 0) {
+        // No urgent call is waiting, so none can have this one ahead of it.
+        restRuns.length = 0;
+        return;
+    }
+    restRuns.push({ at: finished, ms });
+    // What finished before the oldest waiting call was queued is ahead of nobody.
+    const oldest = Math.min(...[...queuedAt.values()].map((queued) => queued.finished));
+    while ((restRuns[0]?.at ?? Infinity) <= oldest) {
+        restRuns.shift();
+    }
+}
+
 port.on("message", (call: Call) => {
+    if (call.urgent) {
+        queuedAt.set(call, { urgent: ran.urgent, rest: ran.rest, finished });
+    }
     (call.urgent ? urgent : rest).push(call);
     if (!running) {
         void work();

@@ -147,7 +147,7 @@ export class LocalDatabase {
 /** Whether a request to the local origin is waiting on this statement — see `RequestCost.done`. */
 function urgent(): boolean {
     const cost = requestCost.getStore();
-    return cost !== undefined && !cost.done;
+    return cost !== undefined && !cost.done && !cost.background;
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -246,6 +246,11 @@ class DatabaseThread {
         if (reply.ok) {
             if (waiting.cost && reply.ranMs !== undefined) {
                 waiting.cost.dbRun += reply.ranMs;
+            }
+            if (waiting.cost && reply.ahead) {
+                waiting.cost.dbAhead += reply.ahead.urgent;
+                waiting.cost.dbBackground += reply.ahead.rest;
+                waiting.cost.dbBackgroundMax = Math.max(waiting.cost.dbBackgroundMax, reply.ahead.restMax);
             }
             waiting.resolve(reply.value);
         } else {

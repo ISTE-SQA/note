@@ -487,6 +487,7 @@ export class LocalOrigin {
         this.stalls ??= watchLoopStalls();
         const server = createServer((request, response) => {
             const cost = newRequestCost();
+            cost.background = request.headers["x-note-priority"] === "background";
             this.timeRequest(request, response, cost);
             void requestCost
                 .run(cost, () => this.handle(request, response))
@@ -665,6 +666,8 @@ export class LocalOrigin {
      *   count as a stall.
      * - `db` and `db-run`: the request's own database statements, from being asked for to being
      *   answered, and the part of that the database spent running them. The rest is the queue.
+     * - `db-ahead`, `db-bg` and `db-bg-max` (2026-11-21): what ran while they queued — other requests'
+     *   statements, background ones, and the longest single background one.
      */
     private markTiming(
         response: ServerResponse,
@@ -681,7 +684,10 @@ export class LocalOrigin {
             ["prior", this.stalls?.within(started - PRIOR_MS, started) ?? 0],
             ["busy", perf.eventLoopUtilization(loop).active],
             ["db", cost.db],
-            ["db-run", cost.dbRun]
+            ["db-run", cost.dbRun],
+            ["db-ahead", cost.dbAhead],
+            ["db-bg", cost.dbBackground],
+            ["db-bg-max", cost.dbBackgroundMax]
         ];
         const add = (existing: unknown): string =>
             metrics.reduce(

@@ -24,6 +24,20 @@ export interface RequestCost {
     dbRun: number;
     statements: number;
     /**
+     * What the database ran while this request's statements waited their turn (2026-11-21): other
+     * requests' statements, background ones (the walk, the push, the projection), and the longest
+     * single background one. `db` − `db-run` says how long the queue was; these say whose it was.
+     */
+    dbAhead: number;
+    dbBackground: number;
+    dbBackgroundMax: number;
+    /**
+     * Asked with `x-note-priority: background` (2026-11-21): the window's own housekeeping — the
+     * re-check after a reconnect — whose statements must not go ahead of a read somebody is waiting
+     * to see. They are costed as usual and queued with the walk's.
+     */
+    background: boolean;
+    /**
      * Set once the answer's head has gone out. Work the request started and left running — a timer,
      * a catch-up it nudged — carries this same store, and must not go ahead of anything as if a
      * request were still waiting on it.
@@ -32,7 +46,16 @@ export interface RequestCost {
 }
 
 export function newRequestCost(): RequestCost {
-    return { db: 0, dbRun: 0, statements: 0, done: false };
+    return {
+        db: 0,
+        dbRun: 0,
+        statements: 0,
+        dbAhead: 0,
+        dbBackground: 0,
+        dbBackgroundMax: 0,
+        background: false,
+        done: false
+    };
 }
 
 export const requestCost = new AsyncLocalStorage<RequestCost>();

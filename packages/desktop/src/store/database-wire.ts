@@ -22,6 +22,12 @@ export type Reply =
           value: unknown;
           /** How long the engine took with it, from its turn coming to its answer — not the wait. */
           ranMs?: number;
+          /**
+           * What the engine ran while this call waited for its turn (2026-11-21): calls some request
+           * was waiting on, and calls none was (the walk, the push, the projection), in milliseconds,
+           * and the longest single one of the second kind. See `RequestCost.dbAhead`.
+           */
+          ahead?: { urgent: number; rest: number; restMax: number };
       }
     | { id: number; ok: false; error: unknown }
     | { log: Level; fields: unknown; message?: string };

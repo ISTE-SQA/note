@@ -88,7 +88,16 @@ async function reconnect(): Promise<void> {
     }
 }
 
+/** The orphans are re-checked a while after the reconnect, not during it (2026-11-21). */
+async function settle(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(8_000);
+    for (let tick = 0; tick < 40; tick += 1) {
+        await Promise.resolve();
+    }
+}
+
 beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     getContainers.mockImplementation(async (ids: readonly string[]) => {
         const found = new Map<string, unknown>();
         for (const id of ids) {
@@ -101,6 +110,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.useRealTimers();
     containersById.clear();
     gone.clear();
     getContainer.mockClear();
@@ -114,6 +124,7 @@ describe("refreshing the tree after a reconnect", () => {
         adopt(["a", "b", "c", "d", "e"].map((id) => container(id, "parent")));
 
         await reconnect();
+        await settle();
 
         expect(getContainers).toHaveBeenCalledTimes(1);
         expect([...(getContainers.mock.calls[0]?.[0] ?? [])].sort()).toEqual(["a", "b", "c", "d", "e"]);
@@ -122,11 +133,24 @@ describe("refreshing the tree after a reconnect", () => {
         expect(getContainer).not.toHaveBeenCalled();
     });
 
+    it("waits for the reconnect to settle, and sweeps once for several", async () => {
+        adopt(["a", "b"].map((id) => container(id, "parent")));
+
+        await reconnect();
+        // A tap on a notification is what a phone does as it reconnects; its reads go first.
+        expect(getContainers).not.toHaveBeenCalled();
+        await reconnect();
+        await settle();
+
+        expect(getContainers).toHaveBeenCalledTimes(1);
+    });
+
     it("drops an orphan the answer does not carry", async () => {
         adopt([container("kept", "parent"), container("revoked", "parent")]);
         gone.add("revoked");
 
         await reconnect();
+        await settle();
 
         expect(containersById.has("kept")).toBe(true);
         // Absent from the batch is how "you may not read this any more" arrives (ADR 0059) — the same
@@ -139,6 +163,7 @@ describe("refreshing the tree after a reconnect", () => {
         getContainers.mockRejectedValueOnce(new Error("the network went again"));
 
         await reconnect();
+        await settle();
 
         // Absence is only an answer when the server answered. A reconnect that drops again says
         // nothing about who may read what, and reading it as "all gone" would empty the tree.

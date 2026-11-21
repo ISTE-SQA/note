@@ -1413,7 +1413,7 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
     }
     let found: Map<string, Container>;
     try {
-        found = await api.getContainers(ids);
+        found = await api.getContainers(ids, { background: true, chunk: REFRESH_CHUNK });
     } catch (error) {
         logger.warn("could not refresh the tree after reconnecting", error);
         return;
@@ -1469,6 +1469,9 @@ let connectedOnce = false;
  * listed afresh when it is next opened. Lazy loading is not undone by a reconnect.
  */
 watch(connection.state, (state, previous) => {
+    // In an open's trace (2026-11-21): the fourth export had up to fourteen reconnect refreshes in
+    // one open, which only a socket going down and up again several times explains.
+    openMark("socket", { state, previous });
     if (state !== "open" || previous === "open") {
         return;
     }
@@ -1495,13 +1498,29 @@ watch(connection.state, (state, previous) => {
          * And everything the levels above did not cover: a container reached by its own link, or one
          * whose parent is collapsed, is cached without any listing standing behind it — so a tab showing
          * one would go on showing it long after it had been deleted.
+         *
+         * **Later, and behind everything else** (2026-11-21). A phone reconnects when it wakes, which
+         * is when a notification is tapped, and this was hundreds of ids in batches of a hundred, each
+         * ~0.7 s of the copy's single database connection, ahead of the reads the tap was waiting on
+         * (fourth export: up to five in one open). Nothing on screen depends on it, so it waits for the
+         * reconnect to settle, one sweep for any number of reconnects, and asks as housekeeping.
          */
-        const orphans = [...containersById.values()].filter(
-            (container) => container.parentId && !loadedChildren.has(container.parentId)
-        );
-        await refreshAll(orphans.map((container) => container.id));
+        clearTimeout(orphanSweep);
+        orphanSweep = setTimeout(() => {
+            const orphans = [...containersById.values()].filter(
+                (container) => container.parentId && !loadedChildren.has(container.parentId)
+            );
+            void refreshAll(orphans.map((container) => container.id));
+        }, ORPHAN_SWEEP_DELAY_MS);
     })();
 });
+
+/** The pending re-check of rows no listing stands behind. See the reconnect watcher above. */
+let orphanSweep: ReturnType<typeof setTimeout> | undefined;
+/** How long after a reconnect that re-check waits: past a notification's open, which is ~1–2 s. */
+const ORPHAN_SWEEP_DELAY_MS = 8_000;
+/** Ids per request in that re-check: each is one statement the copy cannot interrupt. */
+const REFRESH_CHUNK = 20;
 
 /**
  * Empties the tree. **A cache belongs to an account**: signing out and back in as somebody else must not
@@ -1510,6 +1529,7 @@ watch(connection.state, (state, previous) => {
  * Watched rather than called from `logout`, because `state/auth.ts` is upstream of this module.
  */
 export function resetContainers(): void {
+    clearTimeout(orphanSweep);
     containersById.clear();
     childIds.clear();
     rootIds.value = [];

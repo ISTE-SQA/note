@@ -24,6 +24,8 @@ export interface BlobRequestOptions {
     method?: string;
     body?: unknown;
     signal?: AbortSignal;
+    /** Housekeeping: gated in the apps, so a slow server cannot hold every connection (`api.ts`). */
+    background?: boolean;
 }
 
 /**
@@ -159,7 +161,8 @@ export async function getBlob(transport: BlobTransport, blobId: string, containe
     if (recent) {
         return recent.blob;
     }
-    return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }));
+    // A file's details are drawn after the text they sit in, never before it (2026-11-21).
+    return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }), { background: true });
 }
 
 /**

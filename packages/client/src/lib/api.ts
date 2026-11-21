@@ -233,6 +233,8 @@ interface Operate {
     query?: Query;
     body?: unknown;
     signal?: AbortSignal | undefined;
+    /** See {@link RequestOptions.background}. Only the HTTP path to an app's copy reads it. */
+    background?: boolean;
 }
 
 /**
@@ -274,6 +276,11 @@ interface RequestOptions {
     keepalive?: boolean;
     /** Asks the desktop app for the session it remembers, ahead of the server (ADR 0002). */
     copyFirst?: boolean;
+    /**
+     * Housekeeping nobody is looking at (2026-11-21): the desktop or Android app's copy queues its
+     * statements behind the reads somebody is waiting on (`x-note-priority`, `request-cost.ts`).
+     */
+    background?: boolean;
 }
 
 /** How long a read waits for its answer to start before it is asked again. See `ApiClient.send`. */
@@ -457,6 +464,26 @@ export class ApiClient {
     }
 
     async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+        if (options.background === true && !this.options.socket) {
+            return this.housekeeping.run(() => this.requestNow<T>(path, options));
+        }
+        return this.requestNow<T>(path, options);
+    }
+
+    /**
+     * **At most three housekeeping requests at once, in the desktop and Android apps** (2026-11-21).
+     *
+     * There the window talks HTTP/1.1 to the app's own origin on loopback, and the WebView keeps six
+     * connections to it. The phone's fourth export had six requests the app forwarded to a server
+     * that was slow to answer after waking — file details, the notification list, marking it read —
+     * hold all six for eight seconds, while reads the copy answers in a millisecond waited up to 13.8 s
+     * to be *sent*. Requests nobody's open waits on go through this gate, so at least three
+     * connections are always free for the ones it does. A browser talks to the server over the
+     * socket and HTTP/2, and is not gated.
+     */
+    private readonly housekeeping = new Gate(3);
+
+    private async requestNow<T>(path: string, options: RequestOptions = {}): Promise<T> {
         if (!options.skipAuth) {
             await this.refreshIfDue();
         }
@@ -811,11 +838,22 @@ export class ApiClient {
      * A page of containers by id, for a caller holding a list of them (ADR 0059). An id the server left
      * out — one this user may not read — is simply missing from the map, rather than a 404.
      */
-    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
+    async getContainers(
+        ids: readonly string[],
+        /**
+         * For housekeeping: `background`, and a smaller `chunk`, so that the app's copy — which runs
+         * one statement at a time — is never held long by any one of them (2026-11-21).
+         */
+        options: { background?: boolean; chunk?: number } = {}
+    ): Promise<Map<string, Container>> {
         const found = new Map<string, Container>();
-        for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
-            const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.operate<ReadContainersResponse>("containerBatch", { query: ask });
+        const chunk = Math.min(options.chunk ?? CONTENTS_LIMIT, CONTENTS_LIMIT);
+        for (let index = 0; index < ids.length; index += chunk) {
+            const ask = { ids: ids.slice(index, index + chunk).join(",") };
+            const answer = await this.operate<ReadContainersResponse>("containerBatch", {
+                query: ask,
+                ...(options.background === true && { background: true })
+            });
             for (const item of answer.items) {
                 found.set(item.id, item);
             }
@@ -1161,11 +1199,15 @@ export class ApiClient {
             query.set("before", options.before);
         }
         const suffix = query.size > 0 ? `?${query.toString()}` : "";
-        return this.request<NotificationListResponse>(`/api/notifications${suffix}`);
+        return this.request<NotificationListResponse>(`/api/notifications${suffix}`, { background: true });
     }
 
     async markNotificationsRead(request: { ids?: string[]; all?: boolean }): Promise<{ unreadCount: number }> {
-        return this.request<{ unreadCount: number }>("/api/notifications/read", { method: "POST", body: request });
+        return this.request<{ unreadCount: number }>("/api/notifications/read", {
+            method: "POST",
+            body: request,
+            background: true
+        });
     }
 
     async deleteNotification(id: string): Promise<{ unreadCount: number }> {
@@ -1236,7 +1278,7 @@ export class ApiClient {
      * approval has no conversation to be listed under and still has to be answerable (ADR 0037).
      */
     async pendingApprovals(): Promise<ApprovalRequest[]> {
-        return this.request<ApprovalRequest[]>("/api/agent/approvals");
+        return this.request<ApprovalRequest[]>("/api/agent/approvals", { background: true });
     }
 
     async listChats(): Promise<ChatSummary[]> {
@@ -1302,6 +1344,9 @@ export class ApiClient {
         }
         if (options.copyFirst === true) {
             headers["x-note-copy-first"] = "1";
+        }
+        if (options.background === true) {
+            headers["x-note-priority"] = "background";
         }
 
         const method = options.method ?? "GET";
@@ -1375,7 +1420,8 @@ export class ApiClient {
             return this.request<T>(path, {
                 method: route.method,
                 ...(call.body !== undefined && { body: call.body }),
-                ...(call.signal && { signal: call.signal })
+                ...(call.signal && { signal: call.signal }),
+                ...(call.background === true && { background: true })
             });
         }
 
@@ -1446,6 +1492,32 @@ export class ApiClient {
             return await response.json();
         } catch {
             return null;
+        }
+    }
+}
+
+/** A counting semaphore: at most `limit` of the functions given to {@link run} are running at once. */
+export class Gate {
+    private running = 0;
+    private readonly waiting: (() => void)[] = [];
+
+    constructor(private readonly limit: number) {}
+
+    async run<T>(work: () => Promise<T>): Promise<T> {
+        if (this.running >= this.limit) {
+            await new Promise<void>((resolve) => this.waiting.push(resolve));
+        } else {
+            this.running += 1;
+        }
+        try {
+            return await work();
+        } finally {
+            const next = this.waiting.shift();
+            if (next) {
+                next();
+            } else {
+                this.running -= 1;
+            }
         }
     }
 }

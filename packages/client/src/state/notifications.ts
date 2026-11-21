@@ -169,7 +169,34 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     // --- reading ------------------------------------------------------------------------------------
 
-    async function refresh(): Promise<void> {
+    /**
+     * **One refresh at a time** (2026-11-21). A reconnect, a missed frame and the centre opening can
+     * each ask in the same moment — the fourth export had fourteen list and approval reads in one
+     * open — and on a phone each holds one of the six connections the window has to the app. A refresh
+     * asked within a second of the one in flight is answered by it; one asked later runs once more
+     * after it, so what is drawn is never much older than the ask.
+     */
+    let refreshing: Promise<void> | undefined;
+    let refreshStarted = 0;
+    let refreshAgain = false;
+
+    function refresh(): Promise<void> {
+        if (refreshing) {
+            refreshAgain ||= Date.now() - refreshStarted > 1_000;
+            return refreshing;
+        }
+        refreshStarted = Date.now();
+        refreshing = refreshOnce().finally(() => {
+            refreshing = undefined;
+            if (refreshAgain) {
+                refreshAgain = false;
+                void refresh();
+            }
+        });
+        return refreshing;
+    }
+
+    async function refreshOnce(): Promise<void> {
         loading.value = true;
         const asked = clears;
         try {

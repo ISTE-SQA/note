@@ -53,13 +53,21 @@ export function answerApproval(requestId: string, answer: ApprovalAnswer): void 
  * reloaded or unsuspended after the push has no other way to learn that a turn is blocked on it. The
  * symptom otherwise is a conversation that appears to have stopped, with the answer in another tab.
  */
-export async function refreshApprovals(): Promise<void> {
-    try {
-        pendingApprovals.value = await api.pendingApprovals();
-    } catch (error) {
-        logger.debug("could not load pending approvals", error);
-    }
+export function refreshApprovals(): Promise<void> {
+    // One in flight at a time (2026-11-21): reconnects in quick succession each asked again.
+    approvalsLoad ??= (async () => {
+        try {
+            pendingApprovals.value = await api.pendingApprovals();
+        } catch (error) {
+            logger.debug("could not load pending approvals", error);
+        } finally {
+            approvalsLoad = undefined;
+        }
+    })();
+    return approvalsLoad;
 }
+
+let approvalsLoad: Promise<void> | undefined;
 
 /**
  * A socket that has just come up may be joining a turn that is already blocked on a question.

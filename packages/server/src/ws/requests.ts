@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { AuthPrincipal } from "../auth/principal.js";
 import { answerFor } from "../http/error-handler.js";
 import { matchesEtag } from "../http/etag.js";
-import { operations, type Answer } from "../http/operations.js";
+import { operations, type Answer, type OperationInput } from "../http/operations.js";
 import { pingsOf } from "./pacing.js";
 
 /**
@@ -210,46 +210,21 @@ export class SocketRequests {
         const read = isSocketRead(message.op);
         const startedAt = performance.now();
 
-        if (this.inFlight >= inFlightLimit) {
-            this.refuse(message.id, "busy", "Too many calls are already open on this connection");
+        const admitted = this.admit(message, read);
+        if (!admitted) {
             return;
         }
-        const who = this.principal();
-        if (who.expiresAt && Date.now() >= who.expiresAt) {
-            // The heartbeat closes this socket within thirty seconds; until it does, this is the
-            // check the HTTP path makes on every request and this one would otherwise skip.
-            this.refuse(message.id, "unauthorized", "This connection's credential has expired");
-            return;
-        }
-        if (!this.withinScope(who, message, read)) {
-            this.refuse(message.id, "forbidden", "This session is scoped to a single container");
-            return;
-        }
-        const spent = spendingOf(this.app).spend(who.userId, read, this.budget);
-        if (!spent.allowed) {
-            this.refuse(message.id, "rate_limited", "Too many requests on this account", spent.rate);
-            return;
-        }
+        const { who, rate } = admitted;
 
-        // The route's own schemas, so this is the same refusal the HTTP call gets — and it is an
-        // `error` rather than a 400 `response` because nothing ran.
-        const params = this.parse(entry.params, message.params ?? {});
-        const query = this.parse(entry.query, message.query ?? {});
-        const body = this.parse(entry.body, message.body);
-        if (!params.ok || !query.ok || !body.ok) {
-            this.refuse(message.id, "bad_request", "Request validation failed");
+        const input = this.input(message);
+        if (!input) {
             return;
         }
 
         this.inFlight += 1;
         let answer: Answer;
         try {
-            answer = await entry.run(this.app, who.userId, {
-                params: params.value,
-                query: query.value,
-                body: body.value,
-                idempotencyKey: message.idempotencyKey
-            });
+            answer = await entry.run(this.app, who.userId, input);
             answer = this.encode(message, answer);
         } catch (error) {
             /*
@@ -271,7 +246,7 @@ export class SocketRequests {
             if (this.cancelled.delete(message.id)) {
                 return;
             }
-            await this.answer(message, answer, read, spent.rate);
+            await this.answer(message, answer, read, rate);
         } finally {
             this.cancelled.delete(message.id);
             // The line Fastify writes for every request, so a socket call shows up where an HTTP one
@@ -286,6 +261,35 @@ export class SocketRequests {
                 "socket request completed"
             );
         }
+    }
+
+    /**
+     * The refusals a call gets before anything runs: too many open, an expired credential, outside a
+     * scoped session, over the rate budget. Spends the budget when it admits; answers and returns
+     * undefined when it refuses.
+     */
+    private admit(message: ClientRequest, read: boolean): { who: AuthPrincipal; rate: SocketRate } | undefined {
+        if (this.inFlight >= inFlightLimit) {
+            this.refuse(message.id, "busy", "Too many calls are already open on this connection");
+            return undefined;
+        }
+        const who = this.principal();
+        if (who.expiresAt && Date.now() >= who.expiresAt) {
+            // The heartbeat closes this socket within thirty seconds; until it does, this is the
+            // check the HTTP path makes on every request and this one would otherwise skip.
+            this.refuse(message.id, "unauthorized", "This connection's credential has expired");
+            return undefined;
+        }
+        if (!this.withinScope(who, message, read)) {
+            this.refuse(message.id, "forbidden", "This session is scoped to a single container");
+            return undefined;
+        }
+        const spent = spendingOf(this.app).spend(who.userId, read, this.budget);
+        if (!spent.allowed) {
+            this.refuse(message.id, "rate_limited", "Too many requests on this account", spent.rate);
+            return undefined;
+        }
+        return { who, rate: spent.rate };
     }
 
     /**
@@ -309,6 +313,29 @@ export class SocketRequests {
             (value) => value.match(uuidPattern) ?? []
         );
         return named.length > 0 && named.every((id) => id.toLowerCase() === scope);
+    }
+
+    /**
+     * The call's params, query and body through the operation's own schemas, with its idempotency key.
+     * Refuses `bad_request` and returns undefined when any of them does not parse.
+     */
+    private input(message: ClientRequest): OperationInput | undefined {
+        const entry = operations[message.op];
+        // The route's own schemas, so this is the same refusal the HTTP call gets — and it is an
+        // `error` rather than a 400 `response` because nothing ran.
+        const params = this.parse(entry.params, message.params ?? {});
+        const query = this.parse(entry.query, message.query ?? {});
+        const body = this.parse(entry.body, message.body);
+        if (!params.ok || !query.ok || !body.ok) {
+            this.refuse(message.id, "bad_request", "Request validation failed");
+            return undefined;
+        }
+        return {
+            params: params.value,
+            query: query.value,
+            body: body.value,
+            idempotencyKey: message.idempotencyKey
+        };
     }
 
     private parse(schema: z.ZodType | undefined, value: unknown): { ok: true; value: unknown } | { ok: false } {

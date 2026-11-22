@@ -166,7 +166,7 @@ export class BlobService {
     async receiveUpload(actor: Actor, named: string, containerId: string, body: Readable): Promise<Blob> {
         await this.acl.requireActor(actor, containerId, "edit");
         const blobId = await this.canonical(named);
-        let row = await this.row(blobId);
+        const found = await this.row(blobId);
 
         // The ticket. `requestUpload` wrote it, which means this container asked for these bytes and
         // this is the role it asked for them in. Bytes for a blob no ticket was issued for are refused
@@ -207,7 +207,31 @@ export class BlobService {
         // the original sits under the plain key, verified long ago, and pointing the row back at it is
         // both cheaper than an upload and safer: writing over it would put unverified bytes over the
         // only good copy, and a digest that then failed to match would delete it.
-        const canonical = BlobStorage.key(row.sha256);
+        const canonical = BlobStorage.key(found.sha256);
+        const { row, stored } = await this.locateStored(blobId, found, canonical);
+        if (row.status === "ready" && !stored) {
+            this.log.warn(
+                { blobId, sha256: row.sha256, storageKey: row.storageKey },
+                "the stored object of a ready blob is missing; storing this upload in its place"
+            );
+        }
+        if (row.status === "ready" && stored) {
+            return this.acceptDuplicate(row, body, blobId, containerId, claim.role);
+        }
+        return this.storeUpload(row, body, blobId, containerId, claim.role, canonical);
+    }
+
+    /**
+     * The stored object behind a `ready` row, pointing the row back at the plain key first when the
+     * object it names is gone but the one compaction replaced is still there. `stored` is undefined
+     * for a pending row, and for a ready one whose bytes are gone.
+     */
+    private async locateStored(
+        blobId: string,
+        found: BlobRow,
+        canonical: string
+    ): Promise<{ row: BlobRow; stored: Awaited<ReturnType<BlobStorage["head"]>> }> {
+        let row = found;
         let stored = row.status === "ready" ? await this.storage.head(row.storageKey) : undefined;
         if (row.status === "ready" && !stored && row.storageKey !== canonical) {
             const original = await this.storage.head(canonical);
@@ -227,38 +251,57 @@ export class BlobService {
                 }
             }
         }
-        if (row.status === "ready" && !stored) {
-            this.log.warn(
-                { blobId, sha256: row.sha256, storageKey: row.storageKey },
-                "the stored object of a ready blob is missing; storing this upload in its place"
-            );
-        }
-        if (row.status === "ready" && stored) {
-            const identical = await this.matchesStoredObject(row, body);
-            if (!identical) {
-                // Deliberately not destructive. The stored object belongs to whoever uploaded it and
-                // is untouched; it is this upload that is refused.
-                this.log.warn(
-                    { blobId, containerId, sha256: row.sha256 },
-                    "refused an upload whose bytes differ from the stored object of the same digest"
-                );
-                throw conflict("These bytes are not the file this digest already names");
-            }
-            const verified = await this.db.transaction(async (tx) => {
-                await this.addReference(tx, row.id, containerId, claim.role, true);
-                await this.settleRefcount(tx, row.id);
-                await this.touch(tx, containerId);
-                return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
-            });
-            this.settle();
-            // The container has new indexable text, and on this path that is the only signal there
-            // will be: extraction ran for somebody else's container long ago, and its "reindex
-            // everyone referencing this blob" pass is over.
-            await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
-            this.log.debug({ blobId, containerId }, "deduplicated an upload against the stored bytes");
-            return toDto(verified);
-        }
+        return { row, stored };
+    }
 
+    /**
+     * An upload of bytes the instance already holds: compared with the stored object, refused when
+     * they differ, and otherwise recorded as a counted reference without writing anything.
+     */
+    private async acceptDuplicate(
+        row: BlobRow,
+        body: Readable,
+        blobId: string,
+        containerId: string,
+        role: string
+    ): Promise<Blob> {
+        const identical = await this.matchesStoredObject(row, body);
+        if (!identical) {
+            // Deliberately not destructive. The stored object belongs to whoever uploaded it and
+            // is untouched; it is this upload that is refused.
+            this.log.warn(
+                { blobId, containerId, sha256: row.sha256 },
+                "refused an upload whose bytes differ from the stored object of the same digest"
+            );
+            throw conflict("These bytes are not the file this digest already names");
+        }
+        const verified = await this.db.transaction(async (tx) => {
+            await this.addReference(tx, row.id, containerId, role, true);
+            await this.settleRefcount(tx, row.id);
+            await this.touch(tx, containerId);
+            return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
+        });
+        this.settle();
+        // The container has new indexable text, and on this path that is the only signal there
+        // will be: extraction ran for somebody else's container long ago, and its "reindex
+        // everyone referencing this blob" pass is over.
+        await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
+        this.log.debug({ blobId, containerId }, "deduplicated an upload against the stored bytes");
+        return toDto(verified);
+    }
+
+    /**
+     * The bytes streamed through to the store under the plain key, hashed and counted as they pass,
+     * and the row made `ready` only once the digest matches what the ticket claimed.
+     */
+    private async storeUpload(
+        row: BlobRow,
+        body: Readable,
+        blobId: string,
+        containerId: string,
+        role: string,
+        canonical: string
+    ): Promise<Blob> {
         const hash = createHash("sha256");
         const limit = row.size;
         let received = 0;
@@ -304,7 +347,7 @@ export class BlobService {
         }
 
         const verified = await this.db.transaction(async (tx) => {
-            await this.addReference(tx, blobId, containerId, claim.role, true);
+            await this.addReference(tx, blobId, containerId, role, true);
             await this.touch(tx, containerId);
             const [updated] = await tx
                 .update(blobs)
@@ -1707,6 +1750,7 @@ function asPlainObject(key: string) {
     };
 }
 
+/** A blob row as the wire's `Blob`. */
 export function toDto(row: BlobRow): Blob {
     return {
         id: row.id,

@@ -102,15 +102,7 @@ export class ViewGroupService {
             values.lastActiveAt = new Date();
         }
 
-        const [row] = await this.db
-            .update(viewGroups)
-            .set(values)
-            .where(and(eq(viewGroups.id, id), eq(viewGroups.userId, userId)))
-            .returning();
-        if (!row) {
-            throw notFound("No such workspace");
-        }
-        return toDto(row);
+        return this.writeOwn(userId, id, values);
     }
 
     /**
@@ -161,9 +153,14 @@ export class ViewGroupService {
             sortKey = between(previous.sortKey, next?.sortKey ?? null);
         }
 
+        return this.writeOwn(userId, id, { sortKey, updatedAt: new Date() });
+    }
+
+    /** Writes `values` to the caller's own group `id` and answers it; `notFound` when there is none. */
+    private async writeOwn(userId: string, id: string, values: Partial<ViewGroupRow>): Promise<ViewGroup> {
         const [row] = await this.db
             .update(viewGroups)
-            .set({ sortKey, updatedAt: new Date() })
+            .set(values)
             .where(and(eq(viewGroups.id, id), eq(viewGroups.userId, userId)))
             .returning();
         if (!row) {

@@ -47,9 +47,9 @@ import {
     sendInteraction,
     sendViewAction,
     sendViewSubmit,
-    type CommandRun,
-    type ViewAction,
-    type ViewSubmission
+    type CommandRequest,
+    type ViewActionRequest,
+    type ViewSubmitRequest
 } from "./rocketchat/apps.js";
 
 /** Kept here for the realtime half, which reads a frame with the same reader as a REST answer. */
@@ -748,7 +748,7 @@ export class RocketChatSource implements ChatSource {
      * (`modal.update`), which is why this needs no socket; one that opens a second form on the stream
      * instead is caught by the caller's {@link SurfaceListener}.
      */
-    async viewAction(request: ViewAction): Promise<UiAnswer> {
+    async viewAction(request: ViewActionRequest): Promise<UiAnswer> {
         return sendViewAction(this.rest, request);
     }
 
@@ -759,7 +759,7 @@ export class RocketChatSource implements ChatSource {
      * `view.id` and reads `view.state`, and the blocks it drew are its own to remember. An answer of
      * `errors` is the app refusing a field; anything else is accepted.
      */
-    async submitView(request: ViewSubmission): Promise<UiAnswer> {
+    async submitView(request: ViewSubmitRequest): Promise<UiAnswer> {
         return sendViewSubmit(this.rest, request);
     }
 
@@ -780,7 +780,7 @@ export class RocketChatSource implements ChatSource {
      * built-in acts at once, an app's usually opens a form, which arrives on the socket under the same
      * `triggerId` ({@link SurfaceListener}). A refusal is RocketChat's own words for it.
      */
-    async runCommand(request: CommandRun): Promise<void> {
+    async runCommand(request: CommandRequest): Promise<void> {
         return runSlashCommand(this.rest, request);
     }
 

@@ -13,7 +13,7 @@ import { readableDescription, type ChatCommand } from "../../src/lib/commands.js
 import type { RocketChatRest } from "./rest.js";
 
 /** A press inside a form an app opened, as {@link sendViewAction} sends it. */
-export interface ViewAction {
+export interface ViewActionRequest {
     appId: string;
     viewId: string;
     roomId: string;
@@ -24,7 +24,7 @@ export interface ViewAction {
 }
 
 /** A form being submitted, as {@link sendViewSubmit} sends it. */
-export interface ViewSubmission {
+export interface ViewSubmitRequest {
     appId: string;
     viewId: string;
     state: Record<string, Record<string, string | string[]>>;
@@ -32,7 +32,7 @@ export interface ViewSubmission {
 }
 
 /** A slash command to run in a room, as {@link runSlashCommand} sends it. */
-export interface CommandRun {
+export interface CommandRequest {
     command: string;
     params: string;
     roomId: string;
@@ -54,7 +54,7 @@ export async function sendInteraction(rest: RocketChatRest, request: ChatInterac
 }
 
 /** A press inside an app's form (`RocketChatSource.viewAction`), and the app's answer. */
-export async function sendViewAction(rest: RocketChatRest, request: ViewAction): Promise<UiAnswer> {
+export async function sendViewAction(rest: RocketChatRest, request: ViewActionRequest): Promise<UiAnswer> {
     return uiInteraction(rest, request.appId, {
         type: "blockAction",
         actionId: request.actionId,
@@ -66,7 +66,7 @@ export async function sendViewAction(rest: RocketChatRest, request: ViewAction):
 }
 
 /** An app's form submitted (`RocketChatSource.submitView`), and the app's answer. */
-export async function sendViewSubmit(rest: RocketChatRest, request: ViewSubmission): Promise<UiAnswer> {
+export async function sendViewSubmit(rest: RocketChatRest, request: ViewSubmitRequest): Promise<UiAnswer> {
     return uiInteraction(rest, request.appId, {
         type: "viewSubmit",
         actionId: "",
@@ -180,7 +180,7 @@ async function appLanguages(rest: RocketChatRest): Promise<Map<string, Record<st
 }
 
 /** Runs a slash command in a room (`RocketChatSource.runCommand`); a refusal throws in RocketChat's words. */
-export async function runSlashCommand(rest: RocketChatRest, request: CommandRun): Promise<void> {
+export async function runSlashCommand(rest: RocketChatRest, request: CommandRequest): Promise<void> {
     const response = await rest.request("api/v1/commands.run", {
         method: "POST",
         headers: { "content-type": "application/json" },

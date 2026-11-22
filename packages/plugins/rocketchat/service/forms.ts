@@ -2,6 +2,7 @@ import type { Container, PluginRpcEnvelope, UpdateContainerRequest } from "@note
 import type { CreateContainerInput, Logger } from "@note/plugin-sdk-server";
 import type { UiAnswer } from "../src/lib/uikit.js";
 import type { SurfaceEvent } from "./surfaces.js";
+import type { CommandRequest, ViewActionRequest, ViewSubmitRequest } from "./rocketchat/apps.js";
 import { draftForPress, formAction, runCommand, submitForm } from "./forms/gestures.js";
 import { checkForm, commands, draftForm, formSteps } from "./forms/agent.js";
 
@@ -30,28 +31,9 @@ import { checkForm, commands, draftForm, formSteps } from "./forms/agent.js";
 
 /** The parts of a RocketChat account this needs. `RocketChatSource` is one. */
 export interface FormSource {
-    runCommand(request: {
-        command: string;
-        params: string;
-        roomId: string;
-        threadId?: string;
-        triggerId: string;
-    }): Promise<void>;
-    viewAction(request: {
-        appId: string;
-        viewId: string;
-        roomId: string;
-        blockId: string;
-        actionId: string;
-        value: string | undefined;
-        triggerId: string;
-    }): Promise<UiAnswer>;
-    submitView(request: {
-        appId: string;
-        viewId: string;
-        state: Record<string, Record<string, string | string[]>>;
-        triggerId: string;
-    }): Promise<UiAnswer>;
+    runCommand(request: CommandRequest): Promise<void>;
+    viewAction(request: ViewActionRequest): Promise<UiAnswer>;
+    submitView(request: ViewSubmitRequest): Promise<UiAnswer>;
     listenForSurfaces(): Promise<SurfaceWatch>;
     close(): Promise<void>;
 }

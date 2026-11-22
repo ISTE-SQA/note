@@ -2,6 +2,7 @@ import { MediaWikiSource } from "./mediawiki.js";
 import { toMarkdown } from "./markdown.js";
 import {
     readSettings,
+    type WikiCategoryMember,
     type WikiCategoryPageStub,
     type WikiCategoryStub,
     type WikiFileInfo,
@@ -167,6 +168,42 @@ interface Pending {
     title: string;
 }
 
+/** A site's redirect bookkeeping, as the listing pass reads and amends it. */
+interface RedirectBook {
+    /** Redirect page id to the revision it was last read at, as the site stored it. */
+    seen: Record<string, unknown>;
+    /** Redirect title to the title it points at. */
+    targets: Record<string, string>;
+    /** Redirect page id to the revision it was last read at, numbers only, as the pass will store it. */
+    revisions: Record<string, number>;
+}
+
+/** The redirect bookkeeping a site carries in its config, copied so the pass can amend it. */
+function redirectBookOf(site: Container): RedirectBook {
+    // What revision each known redirect was last read at. A redirect deliberately never
+    // becomes a container, so the containers cannot answer "has this one moved?" — and a
+    // question with no answer read as "yes, every time", which is what made a pass always
+    // find something to fetch and always write.
+    const seenRedirects = recordAt(configOf(site), "redirectRevisions");
+    const redirects: Record<string, string> = {
+        ...(recordAt(configOf(site), "redirects") as Record<string, string>)
+    };
+    const redirectRevisions = numbersOf(seenRedirects);
+    return { seen: seenRedirects, targets: redirects, revisions: redirectRevisions };
+}
+
+/** What the listing pass made of the stubs. */
+interface ListingRows {
+    /** Every page container under this site once the loop below has run, by upstream page id. */
+    mirrored: Map<number, Container>;
+    /** Redirects whose text has to be read to learn where they now point. */
+    signposts: WikiPageStub[];
+    /** Mirrored pages the wiki has moved on from. */
+    stale: Pending[];
+    /** How many pages this listing added rows for. */
+    listed: number;
+}
+
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
@@ -179,6 +216,33 @@ function numberAt(container: Container, key: string): number | undefined {
 function recordAt(config: Record<string, unknown>, key: string): Record<string, unknown> {
     const value = config[key];
     return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * Container id to the title to label its link with, for every member of a category the mirror holds:
+ * a subcategory by its folder, a page by its row. Members it does not hold are left out; a container
+ * named twice is kept once, at its first position.
+ */
+function wantedLinks(
+    members: WikiCategoryMember[],
+    pages: Map<number, Container>,
+    folders: Map<string, Container>
+): Map<string, string> {
+    const wanted = new Map<string, string>();
+    for (const member of members) {
+        if (member.kind === "subcat") {
+            const child = folders.get(member.title.replace(/^Category:\s*/i, ""));
+            if (child) {
+                wanted.set(child.id, child.title);
+            }
+            continue;
+        }
+        const page = pages.get(member.pageId);
+        if (page) {
+            wanted.set(page.id, page.title);
+        }
+    }
+    return wanted;
 }
 
 /** `Category:Internal` → `Internal`, whatever the wiki calls namespace 14 in its own language. */
@@ -405,52 +469,11 @@ export class WikiMirror {
             const stubs = await source.listPages(settings.namespace, settings.pages);
             const { existing, media } = await this.readTree(siteId);
 
-            // What revision each known redirect was last read at. A redirect deliberately never
-            // becomes a container, so the containers cannot answer "has this one moved?" — and a
-            // question with no answer read as "yes, every time", which is what made a pass always
-            // find something to fetch and always write.
-            const seenRedirects = recordAt(configOf(site), "redirectRevisions");
-            const redirects: Record<string, string> = {
-                ...(recordAt(configOf(site), "redirects") as Record<string, string>)
-            };
-            const redirectRevisions = numbersOf(seenRedirects);
-
-            /** Every page container under this site once the loop below has run, by upstream page id. */
-            const mirrored = new Map<number, Container>(existing);
-            /** Redirects whose text has to be read to learn where they now point. */
-            const signposts: WikiPageStub[] = [];
-            /** Mirrored pages the wiki has moved on from. */
-            const stale: Pending[] = [];
-            let listed = 0;
-
-            for (const stub of stubs) {
-                if (stub.redirect) {
-                    if (seenRedirects[String(stub.pageId)] !== stub.revisionId) {
-                        signposts.push(stub);
-                    }
-                    continue;
-                }
-                // A redirect that has been turned into a real page stops being a signpost the moment
-                // the listing says so. Leaving the entry would send `[[Wiki]]` to wherever it used to
-                // point, past the page now sitting under that very name.
-                delete redirects[stub.title];
-                delete redirectRevisions[String(stub.pageId)];
-
-                const container = await this.ensureRow(siteId, stub, existing.get(stub.pageId));
-                if (!existing.has(stub.pageId)) {
-                    listed += 1;
-                }
-                // Kept as the pass goes, because `existing` is what the tree held *before* it: the
-                // category pass has to be able to link a page this very pass created.
-                mirrored.set(stub.pageId, container);
-                // Only what is already here: a page nobody has opened has no text to be out of date.
-                if ((numberAt(container, "revisionId") ?? 0) > 0 && !isCurrent(container)) {
-                    stale.push({ container, title: stub.title });
-                }
-            }
+            const book = redirectBookOf(site);
+            const { mirrored, signposts, stale, listed } = await this.rowsForListing(siteId, stubs, existing, book);
 
             if (signposts.length > 0) {
-                await this.readSignposts(source, signposts, redirects, redirectRevisions);
+                await this.readSignposts(source, signposts, book.targets, book.revisions);
             }
             if (stale.length > 0) {
                 this.deps.logger.info(`${site.title}: refreshing ${stale.length} mirrored pages`);
@@ -482,8 +505,8 @@ export class WikiMirror {
             // (non-negotiable 3) is about content, not about destroying containers behind the user.
             const config = {
                 ...configOf(site),
-                redirects,
-                redirectRevisions,
+                redirects: book.targets,
+                redirectRevisions: book.revisions,
                 // Category name to the folder mirroring it, so a page can turn the `[[Category:X]]`
                 // it carries into somewhere to click without looking anything up. The same shape and
                 // the same reason as `redirects` above: a small map on the site, resolved by the
@@ -500,6 +523,51 @@ export class WikiMirror {
         } finally {
             await source.close();
         }
+    }
+
+    /**
+     * Makes or updates the row for every non-redirect stub of the listing, in listing order, and sorts
+     * out what the rest of the pass has to do about them. A page stub drops its title from
+     * `book.targets` and its id from `book.revisions` (mutated in place); a redirect stub is only
+     * collected, when its revision differs from the one `book.seen` records.
+     */
+    private async rowsForListing(
+        siteId: string,
+        stubs: WikiPageStub[],
+        existing: Map<number, Container>,
+        book: RedirectBook
+    ): Promise<ListingRows> {
+        const mirrored = new Map<number, Container>(existing);
+        const signposts: WikiPageStub[] = [];
+        const stale: Pending[] = [];
+        let listed = 0;
+
+        for (const stub of stubs) {
+            if (stub.redirect) {
+                if (book.seen[String(stub.pageId)] !== stub.revisionId) {
+                    signposts.push(stub);
+                }
+                continue;
+            }
+            // A redirect that has been turned into a real page stops being a signpost the moment
+            // the listing says so. Leaving the entry would send `[[Wiki]]` to wherever it used to
+            // point, past the page now sitting under that very name.
+            delete book.targets[stub.title];
+            delete book.revisions[String(stub.pageId)];
+
+            const container = await this.ensureRow(siteId, stub, existing.get(stub.pageId));
+            if (!existing.has(stub.pageId)) {
+                listed += 1;
+            }
+            // Kept as the pass goes, because `existing` is what the tree held *before* it: the
+            // category pass has to be able to link a page this very pass created.
+            mirrored.set(stub.pageId, container);
+            // Only what is already here: a page nobody has opened has no text to be out of date.
+            if ((numberAt(container, "revisionId") ?? 0) > 0 && !isCurrent(container)) {
+                stale.push({ container, title: stub.title });
+            }
+        }
+        return { mirrored, signposts, stale, listed };
     }
 
     /**
@@ -738,35 +806,8 @@ export class WikiMirror {
         const members = await source.categoryMembers(stub.name, Math.max(settings.pages, 500));
 
         /** Container id to the title to label the link with. Deduplicated: a page is filed once. */
-        const wanted = new Map<string, string>();
-        for (const member of members) {
-            if (member.kind === "subcat") {
-                const child = folders.get(member.title.replace(/^Category:\s*/i, ""));
-                if (child) {
-                    wanted.set(child.id, child.title);
-                }
-                continue;
-            }
-            const page = pages.get(member.pageId);
-            if (page) {
-                wanted.set(page.id, page.title);
-            }
-        }
-
-        const held = new Map<string, Container>();
-        const strays: Container[] = [];
-        for await (const child of this.deps.client.iterateChildren(folder.id)) {
-            if (child.type !== "link" || !child.linkTo) {
-                continue;
-            }
-            // A second link to the same page is a duplicate whichever one is kept; keeping the first
-            // and dropping the rest is what makes running this twice idempotent.
-            if (held.has(child.linkTo)) {
-                strays.push(child);
-            } else {
-                held.set(child.linkTo, child);
-            }
-        }
+        const wanted = wantedLinks(members, pages, folders);
+        const { held, strays } = await this.heldLinks(folder.id);
 
         for (const [targetId, title] of wanted) {
             if (!held.has(targetId)) {
@@ -797,6 +838,28 @@ export class WikiMirror {
                 linked: wanted.size
             }
         });
+    }
+
+    /**
+     * The links a category folder holds now, by the container each points at — the first link per
+     * target — and every other link to an already-held target, which is a duplicate to delete.
+     */
+    private async heldLinks(folderId: string): Promise<{ held: Map<string, Container>; strays: Container[] }> {
+        const held = new Map<string, Container>();
+        const strays: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(folderId)) {
+            if (child.type !== "link" || !child.linkTo) {
+                continue;
+            }
+            // A second link to the same page is a duplicate whichever one is kept; keeping the first
+            // and dropping the rest is what makes running this twice idempotent.
+            if (held.has(child.linkTo)) {
+                strays.push(child);
+            } else {
+                held.set(child.linkTo, child);
+            }
+        }
+        return { held, strays };
     }
 
     /**
@@ -856,42 +919,48 @@ export class WikiMirror {
                 // between the two requests, most likely. Left for the next pass rather than guessed at.
                 continue;
             }
-            const ast = parseWikitext(content.wikitext);
-            // A `Category:` page that is a redirect is a wiki with a filing accident: the category
-            // still holds whatever names it, and "Redirect to X" is not a description of it. The
-            // revision is still recorded, so this is read once rather than every pass.
-            const description = ast.redirectTo
-                ? ""
-                : cap(
-                      toMarkdown(ast, {
-                          pageUrl: (title) => articleUrl(settings.url, title),
-                          selfUrl: articleUrl(settings.url, content.title),
-                          // No `fileEmbed`: a picture on a category page is a decoration on an index,
-                          // and mirroring one would download bytes nobody asked for on every pass over
-                          // a wiki whose categories are illustrated.
-                          fileUrl: (name) => articleUrl(settings.url, `File:${name}`)
-                      })
-                  );
-            folders.set(
-                name,
-                await this.deps.client.updateContainer(folder.id, {
-                    // When the wiki's own `Category:` page was last edited, which is the only date a
-                    // category folder has of its own (ADR 0184).
-                    ...(content.editedAt ? { sourceUpdatedAt: content.editedAt } : {}),
-                    config: {
-                        ...configOf(folder),
-                        pageId: content.pageId,
-                        revisionId: content.revisionId,
-                        editedAt: content.editedAt,
-                        description,
-                        // What the category is itself filed under, which the parser lifts out of the
-                        // prose exactly as it does for a page. The folder for it is a sibling in this
-                        // very drawer, so the view can offer it as somewhere to go.
-                        categories: ast.categories
-                    }
-                })
-            );
+            folders.set(name, await this.recordDescription(folder, content, settings));
         }
+    }
+
+    /** Writes what a category's `Category:` page says — its prose, revision and own categories — onto its folder. */
+    private async recordDescription(
+        folder: Container,
+        content: WikiPageContent,
+        settings: WikiSiteSettings
+    ): Promise<Container> {
+        const ast = parseWikitext(content.wikitext);
+        // A `Category:` page that is a redirect is a wiki with a filing accident: the category
+        // still holds whatever names it, and "Redirect to X" is not a description of it. The
+        // revision is still recorded, so this is read once rather than every pass.
+        const description = ast.redirectTo
+            ? ""
+            : cap(
+                  toMarkdown(ast, {
+                      pageUrl: (title) => articleUrl(settings.url, title),
+                      selfUrl: articleUrl(settings.url, content.title),
+                      // No `fileEmbed`: a picture on a category page is a decoration on an index,
+                      // and mirroring one would download bytes nobody asked for on every pass over
+                      // a wiki whose categories are illustrated.
+                      fileUrl: (name) => articleUrl(settings.url, `File:${name}`)
+                  })
+              );
+        return this.deps.client.updateContainer(folder.id, {
+            // When the wiki's own `Category:` page was last edited, which is the only date a
+            // category folder has of its own (ADR 0184).
+            ...(content.editedAt ? { sourceUpdatedAt: content.editedAt } : {}),
+            config: {
+                ...configOf(folder),
+                pageId: content.pageId,
+                revisionId: content.revisionId,
+                editedAt: content.editedAt,
+                description,
+                // What the category is itself filed under, which the parser lifts out of the
+                // prose exactly as it does for a page. The folder for it is a sibling in this
+                // very drawer, so the view can offer it as somewhere to go.
+                categories: ast.categories
+            }
+        });
     }
 
     /** A category whose `Category:` page the wiki no longer has: the folder stays, the prose goes. */

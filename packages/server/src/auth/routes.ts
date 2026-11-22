@@ -166,7 +166,6 @@ function registerSessionRoutes(app: FastifyInstance): void {
                 void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
                 void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
                 void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));
-                void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));
                 throw error;
             }
         }

@@ -293,7 +293,7 @@ function rememberOperation(deps: OperationDeps): Operation {
             return {
                 summary: written.created ? "started remembering" : "remembered",
                 detail: `Remembered: ${line}`,
-                result: { containerId: written.containerId, created: written.created }
+                value: { containerId: written.containerId, created: written.created }
             };
         }
     };

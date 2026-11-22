@@ -265,6 +265,14 @@ describe("memory is a document in the user's own tree", () => {
         expect(refused.detail).toContain("one line");
         const after = await app.server.textProjection.project(owner.id, containerId);
         expect(after.text).toBe(before.text);
+
+        // What a workflow step reads as its outputs is `value` (runner.ts), and the operation's
+        // result schema promises it. It was returned under `result`, which nothing reads.
+        const kept = await remember.run(
+            { userId: owner.id, own: new Set<string>(), pulls: new PullBudget(8) },
+            { text: "Keeps the result where a workflow reads it" }
+        );
+        expect(kept.value).toEqual({ containerId, created: false });
     });
 
     it("goes in the private root instead when somebody else reaches the chat folder", async () => {

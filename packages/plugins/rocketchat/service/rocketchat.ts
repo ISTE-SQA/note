@@ -40,7 +40,7 @@ import {
     type RawSubscription,
     type RawUser
 } from "./rocketchat/wire.js";
-import { allowedHosts, readCapped, RocketChatRest, type Session } from "./rocketchat/rest.js";
+import { allowedHosts, readCapped, RocketChatRefusal, RocketChatRest, type Session } from "./rocketchat/rest.js";
 import {
     listCommands,
     runSlashCommand,
@@ -304,15 +304,21 @@ export class RocketChatSource implements ChatSource {
         return (result.messages ?? []).map((raw) => toMessage(raw));
     }
 
-    /** One message by id, or undefined where the server no longer has it. */
+    /**
+     * One message by id, or undefined where the server no longer has it — or will not show it to
+     * this account, which `chat.getMessage` answers with the same 400. Anything else (a 5xx, a 429,
+     * no answer) throws: the callers act on "not there" — a quote retitled as gone for good, a send
+     * thought not to have happened and made again — and an outage is neither.
+     */
     async fetchMessage(messageId: string): Promise<ChatMessage | undefined> {
         const query = new URLSearchParams({ msgId: messageId });
         const result = await this.rest
             .call<{ message?: RawMessage }>(`chat.getMessage?${query}`)
             .catch((error: unknown) => {
-                // Any refusal reads as "not there", an outage included — which the callers act on.
-                this.log?.(`could not fetch message ${messageId}`, error);
-                return undefined;
+                if (error instanceof RocketChatRefusal && error.status === 400) {
+                    return undefined;
+                }
+                throw error;
             });
         return result?.message ? toMessage(result.message) : undefined;
     }

@@ -217,6 +217,15 @@ const source = (host: string): RocketChatSource =>
     new RocketChatSource(readSettings({ url: `http://${host}`, auth: "token" }, { token: "pat" }));
 
 describe("the wire", () => {
+    it("reads a 400 for a message as gone, and anything else as not knowing", async () => {
+        vi.stubGlobal("fetch", server(() => new Response(JSON.stringify({ success: false }), { status: 400 })).fetch);
+        await expect(source("gone.test").fetchMessage("m1")).resolves.toBeUndefined();
+        // An outage is not a deleted message: a caller that took it for one would retitle a quote
+        // for good, or send again what was already sent.
+        vi.stubGlobal("fetch", server(() => new Response("", { status: 503 })).fetch);
+        await expect(source("down.test").fetchMessage("m1")).rejects.toThrow("answered 503");
+    });
+
     it("reads a message's blocks, and none that are past the limit", async () => {
         const huge = [{ type: "section", text: { type: "plain_text", text: "x".repeat(BLOCKS_LIMIT) } }];
         const stub = server((url) => {

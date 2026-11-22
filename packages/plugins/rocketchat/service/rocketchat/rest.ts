@@ -53,6 +53,17 @@ export async function readCapped(response: Response, max: number): Promise<Uint8
  * One account's authenticated requests to its server, under the session {@link sessions} shares
  * between every source for that account.
  */
+/** A RocketChat answer that was not a success: the status it carried, for callers that tell them apart. */
+export class RocketChatRefusal extends Error {
+    constructor(
+        readonly status: number,
+        path: string
+    ) {
+        super(`RocketChat answered ${status} for ${path.split("?")[0]}`);
+        this.name = "RocketChatRefusal";
+    }
+}
+
 export class RocketChatRest {
     /**
      * Which session in {@link sessions} is this account's — the account itself, never the credential,
@@ -198,7 +209,7 @@ export class RocketChatRest {
         const response = await this.request(`api/v1/${path}`);
         if (!response.ok) {
             await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
-            throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
+            throw new RocketChatRefusal(response.status, path);
         }
         const bytes = await readCapped(response, max);
         return bytes === "too-big" ? bytes : (JSON.parse(new TextDecoder().decode(bytes)) as T);
@@ -211,7 +222,7 @@ export class RocketChatRest {
             headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers }
         });
         if (!response.ok) {
-            throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
+            throw new RocketChatRefusal(response.status, path);
         }
         return (await response.json()) as T;
     }

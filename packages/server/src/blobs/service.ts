@@ -1599,11 +1599,6 @@ function digestingStream(body: Readable, limit: number): { stream: Transform; ha
 }
 
 /**
- * RFC 6266, with an ASCII fallback so a non-ASCII file name survives a client that ignores the
- * extended form. Written here rather than taken from a dependency because it is six lines and the
- * header is one this service is the only producer of.
- */
-/**
  * The content types a blob may be served as, inline, for the browser to render.
  *
  * An allowlist rather than a denylist, because the failure mode of missing an entry is a file that

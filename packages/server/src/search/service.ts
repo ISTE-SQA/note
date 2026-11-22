@@ -202,6 +202,20 @@ function matchAndRank(words: string): { matches: SQL; ranking: SQL } {
     return { matches, ranking };
 }
 
+/** What writing a container's index row reads of the container. */
+interface IndexedContainer {
+    id: string;
+    rootId: string;
+    type: string;
+    title: string;
+    /** `updated_at` at the column's own precision, as text. */
+    updatedAtExact: string;
+    createdAt: Date;
+    updatedAt: Date;
+    sourceCreatedAt: Date | null;
+    sourceUpdatedAt: Date | null;
+}
+
 /** Maintains the `search_document` index and answers searches over it; the file comment above is the design. */
 export class SearchService {
     constructor(
@@ -555,6 +569,14 @@ export class SearchService {
             // point of leaving it alone rather than replacing it with a plausible blank.
             return;
         }
+        await this.writeIndexRow(row, body);
+    }
+
+    /**
+     * Upserts one container's `search_document` row with this body, then refreshes its path — and,
+     * when its name or place changed, the paths of everything beneath it.
+     */
+    private async writeIndexRow(row: IndexedContainer, body: string): Promise<void> {
         const [before] = await this.db
             .select({ title: searchDocuments.title, path: searchDocuments.path })
             .from(searchDocuments)

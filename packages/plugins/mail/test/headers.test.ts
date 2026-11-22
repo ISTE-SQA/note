@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { simpleParser } from "mailparser";
-import { toMessage } from "../service/imap.js";
+import { toMessage } from "../service/parsed-mail.js";
 import { messageIdsIn } from "../src/lib/thread.js";
 
 /**

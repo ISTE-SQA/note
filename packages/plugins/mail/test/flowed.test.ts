@@ -1,7 +1,7 @@
 import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
 import { decodeFlowed } from "../service/flowed.js";
-import { toMessage } from "../service/imap.js";
+import { toMessage } from "../service/parsed-mail.js";
 import { splitQuoted } from "../src/lib/quoted";
 
 /**

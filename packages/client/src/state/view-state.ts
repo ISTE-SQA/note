@@ -53,6 +53,17 @@ export interface ViewScope {
     ref<T>(name: string, initial: T): Ref<T>;
 }
 
+/** The ref this scope keeps under `name`, created holding `initial` the first time it is asked for. */
+function rememberedRef<T>(entries: Map<string, Ref<unknown>>, name: string, initial: T): Ref<T> {
+    const existing = entries.get(name);
+    if (existing) {
+        return existing as Ref<T>;
+    }
+    const created = ref(initial) as Ref<unknown>;
+    entries.set(name, created);
+    return created as Ref<T>;
+}
+
 /** The scope for a view key, created on demand. */
 export function viewScope(key: string): ViewScope {
     return {
@@ -64,13 +75,7 @@ export function viewScope(key: string): ViewScope {
                 scopes.set(key, entries);
                 evict();
             }
-            const existing = entries.get(name);
-            if (existing) {
-                return existing as Ref<T>;
-            }
-            const created = ref(initial) as Ref<unknown>;
-            entries.set(name, created);
-            return created as Ref<T>;
+            return rememberedRef(entries, name, initial);
         }
     };
 }
@@ -87,13 +92,7 @@ export function detachedViewScope(): ViewScope {
     return {
         key: "",
         ref<T>(name: string, initial: T): Ref<T> {
-            const existing = entries.get(name);
-            if (existing) {
-                return existing as Ref<T>;
-            }
-            const created = ref(initial) as Ref<unknown>;
-            entries.set(name, created);
-            return created as Ref<T>;
+            return rememberedRef(entries, name, initial);
         }
     };
 }

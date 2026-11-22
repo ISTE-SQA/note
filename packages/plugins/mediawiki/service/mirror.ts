@@ -194,7 +194,7 @@ function redirectBookOf(site: Container): RedirectBook {
 
 /** What the listing pass made of the stubs. */
 interface ListingRows {
-    /** Every page container under this site once the loop below has run, by upstream page id. */
+    /** Every page container under this site once the listing loop of `rowsForListing` has run, by upstream page id. */
     mirrored: Map<number, Container>;
     /** Redirects whose text has to be read to learn where they now point. */
     signposts: WikiPageStub[];

@@ -8,7 +8,7 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Textarea } from "@note/ui/textarea";
 import { MarkdownView } from "@note/editor-document";
-import type { ContainerContext } from "@note/plugin-api";
+import { maybeContainer, type ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { Loader2 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -118,10 +118,15 @@ const command = computed(() =>
 );
 
 async function load(): Promise<void> {
-    const found = await props.ctx.containers.get(props.draftId).catch((error: unknown) => {
+    let found: Container | undefined;
+    try {
+        // Only "not there" closes the form: a draft that could not be read now is still the
+        // person's, and the form stays as it is until the next read.
+        found = await maybeContainer(props.ctx.containers, props.draftId);
+    } catch (error) {
         props.ctx.log.debug("could not read a command's draft", { error: String(error) });
-        return undefined;
-    });
+        return;
+    }
     if (!found || found.deletedAt) {
         draft.value = undefined;
         if (props.open) {

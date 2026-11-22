@@ -24,7 +24,7 @@ import {
     type AppendEmbedOptions,
     type Mentionable
 } from "@note/editor-document";
-import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import { maybeContainer, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { searchCustomEmoji, useCustomEmoji } from "../lib/custom-emoji";
 import { customEmojiCompletions } from "../lib/custom-emoji-complete";
@@ -899,10 +899,18 @@ function phoneShell(): boolean {
  * message on its way and is a draft again, attached here with its text as it was.
  */
 async function take(draftId: string): Promise<void> {
-    const container = await props.ctx.containers.get(draftId).catch((error: unknown) => {
-        props.ctx.log.debug("could not read a sent draft to take it back", { error: String(error) });
-        return undefined;
-    });
+    let container: Container | undefined;
+    try {
+        // Only "not there" is an absence: a draft that could not be read is still on its way, and
+        // dropping its row would hide a message that may yet go.
+        container = await maybeContainer(props.ctx.containers, draftId);
+    } catch (error) {
+        props.ctx.ui.toast("Could not take that message back", {
+            kind: "error",
+            description: error instanceof Error ? error.message : String(error)
+        });
+        return;
+    }
     if (!container || container.deletedAt) {
         dropOutgoing(props.roomId, draftId);
         return;

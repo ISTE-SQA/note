@@ -1,12 +1,10 @@
-import tailwindcss from "@tailwindcss/vite";
-import vue from "@vitejs/plugin-vue";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
-import { notePlugin } from "../../../scripts/vite-note-plugin.mjs";
+import type { Plugin } from "vite";
+import { notePluginConfig } from "../../../scripts/vite-note-plugin.mjs";
 import { manifest } from "./manifest";
 
-export default defineConfig({
-    plugins: [vue(), tailwindcss(), ...notePlugin({ manifest })],
+export default notePluginConfig({
+    manifest,
     resolve: {
         alias: {
             /**

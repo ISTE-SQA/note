@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import vue from "@vitejs/plugin-vue";
 
 /**
  * Every file under a directory, as paths relative to it.
@@ -288,4 +290,19 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
             }
         }
     ];
+}
+
+/**
+ * The whole Vite config of a plugin with a Vue and Tailwind UI, which is every plugin but the two
+ * development fixtures: Vue, Tailwind, the plugin's own Vite plugins in the order given, then
+ * {@link notePlugin}. Anything else a plugin needs — a worker format, a `define`, an alias — is
+ * passed beside them and kept as it is.
+ *
+ * `manifest` and `entry` are {@link notePlugin}'s; `plugins` are the plugin's own, after Tailwind.
+ *
+ * @param {import("vite").UserConfig & { manifest: object, entry?: string }} options
+ * @returns {import("vite").UserConfig}
+ */
+export function notePluginConfig({ manifest, entry, plugins = [], ...config }) {
+    return { ...config, plugins: [vue(), tailwindcss(), ...plugins, ...notePlugin({ manifest, entry })] };
 }

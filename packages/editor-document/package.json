@@ -66,6 +66,7 @@
         "@vue/tsconfig": "^0.9.1",
         "chrono-node": "^2.10.3",
         "loro-crdt": "^1.17.1",
+        "vite": "^8.3.5",
         "vue": "^3.5.44",
         "vue-tsc": "^3.3.14"
     }

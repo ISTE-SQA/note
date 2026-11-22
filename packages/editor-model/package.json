@@ -22,8 +22,5 @@
         "@lezer/markdown": "^1.8.1",
         "@note/protocol": "^1.0.0",
         "date-fns": "^4.4.0"
-    },
-    "devDependencies": {
-        "emoji-toolkit": "^11.0.0"
     }
 }

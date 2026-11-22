@@ -15,6 +15,7 @@
         "@lucide/vue": "^1.68.0",
         "@note/container-model": "^1.0.0",
         "@note/editor-document": "^1.0.0",
+        "@note/editor-model": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",

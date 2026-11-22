@@ -1,0 +1,46 @@
+// knip: unused files, exports and dependencies (`npm run unused`; `unused:check` is part of `check`).
+// The entries below are the ones knip cannot find by itself: workers started by URL, preload and
+// Android entry points named in strings, scripts run by hand, and Vite `?worker&url` imports.
+{
+    "$schema": "https://unpkg.com/knip@6/schema.json",
+    "workspaces": {
+        ".": {
+            "entry": ["scripts/*.mjs", "infra/docker/**/*.mjs"],
+            "project": ["scripts/**/*.mjs", "infra/docker/**/*.mjs", "e2e*/**/*.ts", "*.config.ts"],
+            // The bootstrap runs inside the server image, beside the server's own dependencies.
+            "ignoreDependencies": ["pino"],
+            "ignoreUnresolved": ["^\\.\\./packages/server/dist/"]
+        },
+        "packages/server": {
+            "entry": ["src/blobs/pdf-worker.ts", "src/cli/*.ts"],
+            // Loaded by name as a pino transport in development.
+            "ignoreDependencies": ["pino-pretty"]
+        },
+        "packages/render-service": {
+            "ignoreDependencies": ["pino-pretty"]
+        },
+        "packages/desktop": {
+            "entry": [
+                "src/store/*-worker.ts",
+                "src/android/main.ts",
+                "src/android/headless.ts",
+                "preload.cjs",
+                "scripts/*.mjs"
+            ]
+        },
+        "packages/plugins/file": {
+            "entry": ["src/office/*.ts"],
+            // Used (the office frames import it); a whole-repo run misses the `?worker&url` edge.
+            "ignoreDependencies": ["@silurus/ooxml"]
+        },
+        "packages/plugins/mail": {
+            // The types for `mailparser`, which the service resolves with `createRequire`.
+            "ignoreDependencies": ["@types/mailparser"]
+        },
+        "packages/ui": {
+            "ignore": ["src/components/ui/**"]
+        }
+    },
+    "ignore": ["packages/client/public/**"],
+    "ignoreBinaries": ["openssl"]
+}

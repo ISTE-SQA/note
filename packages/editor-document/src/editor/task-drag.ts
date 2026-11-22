@@ -75,6 +75,7 @@ const dragField = StateField.define<DragValue>({
     provide: (field) => EditorView.decorations.from(field, (value) => value.decorations)
 });
 
+/** The lines being carried, and the drop indicator. */
 function dragDecorations(state: EditorState, drag: DragState | null): DecorationSet {
     if (!drag) {
         return Decoration.none;
@@ -111,10 +112,57 @@ function taskItemAt(state: EditorState, pos: number): { item: SyntaxNode; list: 
     return null;
 }
 
+/** The first and last source lines of a list item, 1-based. */
 function itemLines(state: EditorState, item: SyntaxNode): { first: number; last: number } {
     return { first: state.doc.lineAt(item.from).number, last: state.doc.lineAt(item.to).number };
 }
 
+/**
+ * The task a `dragstart` picked up by its grip, as the drag it starts — or nothing, if the drag did
+ * not start on a task's grip. Fills `dataTransfer` with the item's text on the way.
+ */
+function pickUp(view: EditorView, event: DragEvent): DragState | undefined {
+    const handle = (event.target as HTMLElement | null)?.closest?.(".cm-note-task-handle");
+    if (!handle) {
+        return undefined;
+    }
+    const found = taskItemAt(view.state, view.posAtDOM(handle));
+    if (!found) {
+        return undefined;
+    }
+    const { first, last } = itemLines(view.state, found.item);
+    if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        // Dropping outside the editor should still produce the item's text, the way
+        // dragging any other selection does.
+        event.dataTransfer.setData(
+            "text/plain",
+            view.state.doc.sliceString(view.state.doc.line(first).from, view.state.doc.line(last).to)
+        );
+    }
+    return { first, last, listFrom: found.list.from, insertBefore: null };
+}
+
+/** Where the pointer says the item should land, or null if this is not a valid target. */
+function targetFor(view: EditorView, event: DragEvent, active: DragState): number | null {
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (pos == null) {
+        return null;
+    }
+    const found = taskItemAt(view.state, pos);
+    if (!found || found.list.from !== active.listFrom) {
+        return null;
+    }
+    const { first, last } = itemLines(view.state, found.item);
+    // Above or below the item as a whole, not the individual line under the pointer: a
+    // wrapped task is one thing to the person dragging it.
+    const block = view.lineBlockAt(view.state.doc.line(first).from);
+    const end = view.lineBlockAt(view.state.doc.line(last).from);
+    const middle = view.documentTop + (block.top + end.bottom) / 2;
+    return event.clientY < middle ? first : last + 1;
+}
+
+/** Reordering task items by their grip, within the list they are in (see the module comment). */
 export function taskDrag(): Extension {
     return [
         dragField,
@@ -131,54 +179,20 @@ export function taskDrag(): Extension {
             };
 
             const onDragStart = (event: DragEvent): void => {
-                const handle = (event.target as HTMLElement | null)?.closest?.(".cm-note-task-handle");
-                if (!handle) {
+                const pending = pickUp(view, event);
+                if (!pending) {
                     return;
-                }
-                const found = taskItemAt(view.state, view.posAtDOM(handle));
-                if (!found) {
-                    return;
-                }
-                const { first, last } = itemLines(view.state, found.item);
-                if (event.dataTransfer) {
-                    event.dataTransfer.effectAllowed = "move";
-                    // Dropping outside the editor should still produce the item's text, the way
-                    // dragging any other selection does.
-                    event.dataTransfer.setData(
-                        "text/plain",
-                        view.state.doc.sliceString(view.state.doc.line(first).from, view.state.doc.line(last).to)
-                    );
                 }
                 // Deferred by a tick on purpose. Decorating the source lines re-renders them, and the
                 // element being re-rendered is the grip the pointer is holding — replace it inside
                 // the `dragstart` handler and the browser abandons the drag it was in the middle of
                 // starting. By the next task the drag image has been taken and the DOM is ours again.
                 ended = false;
-                const pending = { first, last, listFrom: found.list.from, insertBefore: null };
                 setTimeout(() => {
                     if (!ended) {
                         view.dispatch({ effects: setDrag.of(pending) });
                     }
                 }, 0);
-            };
-
-            /** Where the pointer says the item should land, or null if this is not a valid target. */
-            const targetFor = (event: DragEvent, active: DragState): number | null => {
-                const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-                if (pos == null) {
-                    return null;
-                }
-                const found = taskItemAt(view.state, pos);
-                if (!found || found.list.from !== active.listFrom) {
-                    return null;
-                }
-                const { first, last } = itemLines(view.state, found.item);
-                // Above or below the item as a whole, not the individual line under the pointer: a
-                // wrapped task is one thing to the person dragging it.
-                const block = view.lineBlockAt(view.state.doc.line(first).from);
-                const end = view.lineBlockAt(view.state.doc.line(last).from);
-                const middle = view.documentTop + (block.top + end.bottom) / 2;
-                return event.clientY < middle ? first : last + 1;
             };
 
             const onDragOver = (event: DragEvent): void => {
@@ -191,7 +205,7 @@ export function taskDrag(): Extension {
                 if (event.dataTransfer) {
                     event.dataTransfer.dropEffect = "move";
                 }
-                const insertBefore = targetFor(event, active);
+                const insertBefore = targetFor(view, event, active);
                 if (insertBefore !== active.insertBefore) {
                     view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
                 }
@@ -204,7 +218,7 @@ export function taskDrag(): Extension {
                 }
                 event.preventDefault();
                 event.stopPropagation();
-                const insertBefore = targetFor(event, active) ?? active.insertBefore;
+                const insertBefore = targetFor(view, event, active) ?? active.insertBefore;
                 clear();
                 if (insertBefore != null) {
                     moveLines(view, active.first, active.last, insertBefore, "move.task");

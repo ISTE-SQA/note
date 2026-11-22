@@ -1,6 +1,7 @@
 import { WikiMirror, type FetchReport } from "./mirror.js";
 import {
     BulkJobs,
+    changedContainer,
     consoleLogger,
     definePluginService,
     JobAlreadyRunning,
@@ -77,11 +78,8 @@ const service = definePluginService({
         await mirror.syncAll();
     },
     onContainerChanged: async (event, client) => {
-        if (event.change !== "created" && event.change !== "updated") {
-            return;
-        }
-        const container = await client.getContainer(event.containerId).catch(() => undefined);
-        if (container?.type === "mediawiki-site") {
+        const container = await changedContainer(event, client, "mediawiki-site");
+        if (container) {
             mirror ??= new WikiMirror({ client, logger });
             // Not `syncSite`: every pass writes `lastCheckedAt` back to the site, which arrives here
             // as an update and started the next pass, which wrote again. The mirror decides whether

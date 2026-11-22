@@ -1,9 +1,11 @@
 import {
     BulkJobs,
+    changedContainer,
     consoleLogger,
     definePluginService,
     escapeSnippet,
     mirrorAction,
+    ownedOrUnder,
     readMirrorInput,
     readSearchInput,
     safePublicFetch,
@@ -11,7 +13,7 @@ import {
     serveRpc,
     toTextAction
 } from "@note/plugin-sdk-server";
-import type { Container, PluginRpcEnvelope } from "@note/protocol";
+import { configOf, type Container, type PluginRpcEnvelope } from "@note/protocol";
 import { MailCourier, readMailSending, type MailSending } from "./courier.js";
 import { ImapMailProvider, mintMessageId, tlsInsecure } from "./imap.js";
 import { searchContacts } from "./contacts.js";
@@ -175,21 +177,7 @@ class RefusedAttachment extends Error {}
  * whether this file is demonstrably reachable, and an unreadable ancestor does not demonstrate it.
  */
 async function mayAttach(container: Container, envelope: PluginRpcEnvelope): Promise<boolean> {
-    if (container.ownerId === envelope.userId) {
-        return true;
-    }
-    let parentId = container.parentId;
-    for (let hop = 0; parentId !== null && hop < ATTACHMENT_DEPTH; hop += 1) {
-        if (parentId === envelope.containerId) {
-            return true;
-        }
-        try {
-            parentId = (await service.client.getContainer(parentId)).parentId;
-        } catch {
-            return false;
-        }
-    }
-    return false;
+    return ownedOrUnder(service.client, container, envelope, ATTACHMENT_DEPTH);
 }
 
 /**
@@ -631,11 +619,8 @@ const service = definePluginService({
 
         // An account that was just created or reconfigured is worth reading immediately: the person
         // who typed the password is watching the sidebar for a folder to appear.
-        if (event.change !== "created" && event.change !== "updated") {
-            return;
-        }
-        const container = await client.getContainer(event.containerId).catch(() => undefined);
-        if (container?.type === "mail-account") {
+        const container = await changedContainer(event, client, "mail-account");
+        if (container) {
             await mirror.syncAccount(container.id);
         }
     }
@@ -643,10 +628,6 @@ const service = definePluginService({
 
 const identity = await service.start();
 logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
 
 /**
  * The remote image addresses a message's own HTML actually contains.

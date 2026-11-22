@@ -1,4 +1,4 @@
-import type { Container } from "@note/protocol";
+import { configOf, type Container } from "@note/protocol";
 import { readMessage, type MessageInfo } from "./config";
 
 /**
@@ -88,10 +88,6 @@ export interface ThreadSummary {
      * Absent on a conversation summarised before this existed, and on one holding only a draft.
      */
     first?: string;
-}
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
 }
 
 /**

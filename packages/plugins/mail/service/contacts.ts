@@ -1,5 +1,5 @@
 import type { PluginServiceClient } from "@note/plugin-sdk-server";
-import type { Container } from "@note/protocol";
+import { configText, type Container } from "@note/protocol";
 
 /**
  * Who has written to this mailbox, and who it has written to (§7.9).
@@ -66,11 +66,6 @@ const building = new Map<string, Promise<Book>>();
 /** Messages the mirror filed while a walk was running, so the book that walk makes has them too. */
 const filing = new Map<string, Container[]>();
 
-function text(container: Container, key: string): string {
-    const config = (container.config as Record<string, unknown> | null) ?? {};
-    return typeof config[key] === "string" ? (config[key] as string) : "";
-}
-
 function list(container: Container, key: string): string[] {
     const config = (container.config as Record<string, unknown> | null) ?? {};
     const value = config[key];
@@ -103,7 +98,7 @@ function parseAddress(raw: string): { address: string; name: string } | undefine
  */
 async function build(client: PluginServiceClient, account: Container): Promise<Book> {
     const own = new Set(
-        [text(account, "address"), text(account, "username")]
+        [configText(account, "address"), configText(account, "username")]
             .map((value) => value.trim().toLowerCase())
             .filter((value) => value.includes("@"))
     );
@@ -153,8 +148,8 @@ async function build(client: PluginServiceClient, account: Container): Promise<B
 
 /** Adds one message's addresses to a book. */
 function readMessage(book: Book, message: Container): void {
-    const at = text(message, "date");
-    note(book, `${text(message, "fromName")} <${text(message, "from")}>`, at, true);
+    const at = configText(message, "date");
+    note(book, `${configText(message, "fromName")} <${configText(message, "from")}>`, at, true);
     for (const address of [...list(message, "to"), ...list(message, "cc")]) {
         note(book, address, at, false);
     }

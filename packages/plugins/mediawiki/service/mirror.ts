@@ -15,7 +15,7 @@ import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
 import { PAGE_FORMAT, articleUrl, normaliseTitle } from "../src/lib/config.js";
 import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
-import type { Container } from "@note/protocol";
+import { configOf, type Container } from "@note/protocol";
 
 /**
  * Mirroring a MediaWiki site into the tree (§7.8): site → page.
@@ -202,10 +202,6 @@ interface ListingRows {
     stale: Pending[];
     /** How many pages this listing added rows for. */
     listed: number;
-}
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
 }
 
 function numberAt(container: Container, key: string): number | undefined {

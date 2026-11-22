@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { Container, PluginRpcEnvelope, UpdateContainerRequest } from "@note/protocol";
+import {
+    configOf,
+    configText,
+    type Container,
+    type PluginRpcEnvelope,
+    type UpdateContainerRequest
+} from "@note/protocol";
 import type { CreateContainerInput, Logger } from "@note/plugin-sdk-server";
 import { commandIn, readCommands, type CommandCall } from "../src/lib/commands.js";
 import {
@@ -114,15 +120,6 @@ export type FormAnswer =
 
 /** How many commands' forms the server container remembers for the agent. */
 const MAX_REMEMBERED = 24;
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
-
-function textAt(container: Container, key: string): string {
-    const value = configOf(container)[key];
-    return typeof value === "string" ? value : "";
-}
 
 function message(error: unknown, fallback: string): string {
     return error instanceof Error && error.message ? error.message : fallback;
@@ -249,7 +246,7 @@ async function placeOf(
     envelope: PluginRpcEnvelope
 ): Promise<{ room: Container; roomId: string; server: Container }> {
     const room = await ctx.deps.client.getContainer(envelope.containerId);
-    const roomId = textAt(room, "channelId");
+    const roomId = configText(room, "channelId");
     if (room.type !== "rocketchat-channel" || !roomId) {
         throw new Error("That is not a mirrored room");
     }
@@ -856,13 +853,13 @@ async function openStep(
     done: string[],
     stop: StopStep
 ): Promise<Record<string, unknown> | undefined> {
-    const line = textAt(draft, "command");
+    const line = configText(draft, "command");
     if (!line) {
         return { refused: "That draft is not a form. Draft one with rocketchat.draftForm." };
     }
     const opened = await runCommand(ctx, {
         ...envelope,
-        payload: { draftId: draft.id, text: line, threadId: textAt(draft, "threadId") }
+        payload: { draftId: draft.id, text: line, threadId: configText(draft, "threadId") }
     });
     if ("refused" in opened) {
         return stop(opened.refused);

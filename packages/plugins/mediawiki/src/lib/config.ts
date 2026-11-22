@@ -1,4 +1,4 @@
-import type { Container } from "@note/protocol";
+import { configOf, type Container } from "@note/protocol";
 
 /** What the mirror wrote onto a page container, read back on the browser side. */
 export interface PageInfo {
@@ -81,10 +81,6 @@ export function hasFiles(info: PageInfo): boolean {
  */
 export function isMirrored(info: PageInfo): boolean {
     return hasText(info) && hasFiles(info) && info.format === PAGE_FORMAT;
-}
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
 }
 
 /** A mirrored page's config, read defensively into what its view and the tree draw. */

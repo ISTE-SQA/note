@@ -1,4 +1,4 @@
-import type { Container } from "@note/protocol";
+import { configOf, type Container } from "@note/protocol";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 
@@ -26,10 +26,6 @@ import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 const ROLE = "drafts";
 /** The key the mirror records a folder's purpose under. One word, in one place. */
 const ROLE_KEY = "role";
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
 
 function textAt(container: Container, key: string): string | undefined {
     const value = configOf(container)[key];

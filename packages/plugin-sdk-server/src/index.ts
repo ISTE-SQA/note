@@ -70,3 +70,5 @@ export {
     type UpstreamSearchInput
 } from "./upstream.js";
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";
+export { ownedOrUnder } from "./reach.js";
+export { changedContainer } from "./changed.js";

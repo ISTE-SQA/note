@@ -1,4 +1,4 @@
-import type { Container } from "@note/protocol";
+import { configOf, type Container } from "@note/protocol";
 import { WarnOnce } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { noteMessage } from "./contacts.js";
@@ -265,10 +265,6 @@ const MENDED_BODIES = 1;
  * server, so fewer than a repair that only writes to the platform, and the pass's own mail goes first.
  */
 const REDECODED_PER_PASS = 100;
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
 
 function textAt(container: Container, key: string): string | undefined {
     const value = configOf(container)[key];

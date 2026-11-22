@@ -1,8 +1,10 @@
 import {
     BulkJobs,
+    changedContainer,
     consoleLogger,
     definePluginService,
     mirrorAction,
+    ownedOrUnder,
     readMirrorInput,
     readSearchInput,
     searchAction,
@@ -10,7 +12,7 @@ import {
     snippetAround,
     toTextAction
 } from "@note/plugin-sdk-server";
-import type { Container, PluginRpcEnvelope } from "@note/protocol";
+import { configOf, configText, type Container, type PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
 import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
@@ -114,11 +116,8 @@ const service = definePluginService({
         }
     },
     onContainerChanged: async (event, client) => {
-        if (event.change !== "created" && event.change !== "updated") {
-            return;
-        }
-        const container = await client.getContainer(event.containerId).catch(() => undefined);
-        if (container?.type === "rocketchat-server") {
+        const container = await changedContainer(event, client, "rocketchat-server");
+        if (container) {
             mirror ??= new ChatMirror({ client, logger, firstPages: true });
             await mirror.syncServer(container.id);
             lastFullPass.set(container.id, Date.now());
@@ -191,11 +190,6 @@ async function connect(server: Container): Promise<RocketChatSource> {
     return new RocketChatSource(readSettings((server.config as Record<string, unknown>) ?? {}, secrets));
 }
 
-function textAt(container: Container, key: string): string {
-    const config = (container.config as Record<string, unknown> | null) ?? {};
-    return typeof config[key] === "string" ? (config[key] as string) : "";
-}
-
 /**
  * The container the mirror keeps for one upstream room, found by the id it files under `channelId`.
  *
@@ -210,7 +204,7 @@ async function roomContainer(serverId: string, upstreamRoomId: string): Promise<
             continue;
         }
         for await (const room of service.client.iterateChildren(section.id)) {
-            if (textAt(room, "channelId") === upstreamRoomId) {
+            if (configText(room, "channelId") === upstreamRoomId) {
                 return room.id;
             }
         }
@@ -237,7 +231,7 @@ const echoWaitMs = 5_000;
  * more, for the same reason.
  */
 async function echo(serverId: string, room: Container): Promise<void> {
-    const channelId = textAt(room, "channelId");
+    const channelId = configText(room, "channelId");
     if (!channelId) {
         return;
     }
@@ -276,21 +270,7 @@ const ATTACHMENT_DEPTH = 8;
  * demonstrably reachable, and an unreadable ancestor does not demonstrate it.
  */
 async function mayPost(container: Container, envelope: PluginRpcEnvelope): Promise<boolean> {
-    if (container.ownerId === envelope.userId) {
-        return true;
-    }
-    let parentId = container.parentId;
-    for (let hop = 0; parentId !== null && hop < ATTACHMENT_DEPTH; hop += 1) {
-        if (parentId === envelope.containerId) {
-            return true;
-        }
-        try {
-            parentId = (await service.client.getContainer(parentId)).parentId;
-        } catch {
-            return false;
-        }
-    }
-    return false;
+    return ownedOrUnder(service.client, container, envelope, ATTACHMENT_DEPTH);
 }
 
 /** What the composer sends. `draftId` and `written` are the as-written half (ADR 0025). */
@@ -328,7 +308,7 @@ async function post(
     if (channel.type !== "rocketchat-channel") {
         throw new Error("send must be called on a channel");
     }
-    const channelId = textAt(channel, "channelId");
+    const channelId = configText(channel, "channelId");
     if (!channelId) {
         throw new Error("That channel has no upstream id");
     }
@@ -402,7 +382,7 @@ async function postParts(
         throw new Error("That draft is in no room");
     }
     const channel = await service.client.getContainer(draft.parentId);
-    const channelId = textAt(channel, "channelId");
+    const channelId = configText(channel, "channelId");
     if (channel.type !== "rocketchat-channel" || !channelId) {
         throw new Error("That draft's room has no upstream id");
     }
@@ -553,10 +533,6 @@ async function acceptDraft(
     return { accepted: true };
 }
 
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
-
 /**
  * The containers the mirror made for these upstream ids, looked for from the newest end of the room.
  *
@@ -570,7 +546,7 @@ async function messageContainers(roomId: string, ids: string[]): Promise<Map<str
     for (let page = 0; page < 4 && found.size < wanted.size; page += 1) {
         const listed = await service.client.listChildren(roomId, { dir: "desc", limit: 250, after });
         for (const child of listed.items) {
-            const id = textAt(child, "messageId");
+            const id = configText(child, "messageId");
             if (wanted.has(id)) {
                 found.set(id, child);
             }
@@ -888,7 +864,7 @@ const rpc = serveRpc({
             if (person.type !== "rocketchat-user") {
                 throw new Error("startDirectMessage must be called on a person");
             }
-            const username = textAt(person, "username");
+            const username = configText(person, "username");
             if (!username) {
                 throw new Error("That person has no handle");
             }
@@ -976,11 +952,11 @@ const rpc = serveRpc({
             if (room.type !== "rocketchat-channel") {
                 throw new Error("createDiscussion must be called on a channel");
             }
-            const channelId = textAt(room, "channelId");
+            const channelId = configText(room, "channelId");
             if (!channelId) {
                 throw new Error("That channel has no upstream id");
             }
-            if (textAt(room, "parentRoomId")) {
+            if (configText(room, "parentRoomId")) {
                 throw new Error("A discussion cannot hang off another discussion");
             }
             const name = (payload.name ?? "").trim();
@@ -1019,7 +995,7 @@ const rpc = serveRpc({
             if (message.type !== "rocketchat-message") {
                 throw new Error("react must be called on a message");
             }
-            const messageId = textAt(message, "messageId");
+            const messageId = configText(message, "messageId");
             const emoji = payload.emoji ?? "";
             if (!messageId || !emoji) {
                 throw new Error("A reaction needs a message and an emoji");
@@ -1064,7 +1040,7 @@ const rpc = serveRpc({
             if (message.type !== "rocketchat-message") {
                 throw new Error("interact must be called on a message");
             }
-            const messageId = textAt(message, "messageId");
+            const messageId = configText(message, "messageId");
             const blockId = typeof payload.blockId === "string" ? payload.blockId : "";
             const actionId = typeof payload.actionId === "string" ? payload.actionId : "";
             const value = typeof payload.value === "string" ? payload.value : undefined;
@@ -1076,7 +1052,7 @@ const rpc = serveRpc({
                 return { refused: "That is no longer in the message. It may have changed since it was drawn." };
             }
             const room = message.parentId ? await service.client.getContainer(message.parentId) : undefined;
-            const roomId = room ? textAt(room, "channelId") : "";
+            const roomId = room ? configText(room, "channelId") : "";
             if (!room || !roomId) {
                 throw new Error("That message is not in a mirrored room");
             }
@@ -1098,7 +1074,7 @@ const rpc = serveRpc({
                 // A form opened from a message ("Add an option") is held by a draft like a command's
                 // (ADR 0231), so it can be filled in, kept and submitted here.
                 const made = await forms
-                    .draftForPress(room, textAt(message, "threadId"), answer)
+                    .draftForPress(room, configText(message, "threadId"), answer)
                     .catch((error: unknown) => {
                         logger.warn("could not keep an app's form as a draft", error);
                         return undefined;
@@ -1136,7 +1112,7 @@ const rpc = serveRpc({
             if (message.type !== "rocketchat-message") {
                 throw new Error("edit must be called on a message");
             }
-            const messageId = textAt(message, "messageId");
+            const messageId = configText(message, "messageId");
             const markdown = payload.markdown ?? "";
             if (!messageId) {
                 throw new Error("That message has no upstream id");
@@ -1147,7 +1123,7 @@ const rpc = serveRpc({
                 throw new Error("An edited message cannot be empty");
             }
             const room = message.parentId ? await service.client.getContainer(message.parentId) : undefined;
-            const channelId = room ? textAt(room, "channelId") : "";
+            const channelId = room ? configText(room, "channelId") : "";
             if (!channelId) {
                 throw new Error("That message is not in a mirrored room");
             }
@@ -1197,7 +1173,7 @@ const rpc = serveRpc({
             mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             // `lastSync` is what "this room has been read" means everywhere else in this service
             // (`worthReading`, `queueFirstPages`), and it is written by the import itself.
-            if (textAt(room, "lastSync")) {
+            if (configText(room, "lastSync")) {
                 const config = (room.config as Record<string, unknown> | null) ?? {};
                 return { added: 0, reachedStart: config.reachedStart === true, cancelled: false };
             }
@@ -1269,7 +1245,7 @@ const rpc = serveRpc({
             if (room.type !== "rocketchat-channel") {
                 throw new Error("read must be called on a channel");
             }
-            const channelId = textAt(room, "channelId");
+            const channelId = configText(room, "channelId");
             if (!channelId) {
                 throw new Error("That channel has no upstream id");
             }
@@ -1380,7 +1356,7 @@ const rpc = serveRpc({
         typing: async (envelope: PluginRpcEnvelope) => {
             const payload = (envelope.payload ?? {}) as { on?: boolean; threadId?: string };
             const room = await service.client.getContainer(envelope.containerId);
-            const channelId = textAt(room, "channelId");
+            const channelId = configText(room, "channelId");
             if (room.type !== "rocketchat-channel" || !channelId) {
                 throw new Error("typing must be called on a room");
             }

@@ -7,7 +7,7 @@ import type {
     SendInvitationArgs,
     SendInvitationResult
 } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import { configText, type Container } from "@note/protocol";
 
 /**
  * The people on the chat servers, offered to the rest of the product (§7.9).
@@ -22,11 +22,6 @@ import type { Container } from "@note/protocol";
  * send a mail; offering an address it cannot deliver to would be an invitation that fails at the last
  * step. Mail's own provider knows those addresses anyway.
  */
-
-function text(container: Container, key: string): string {
-    const config = (container.config as Record<string, unknown> | null) ?? {};
-    return typeof config[key] === "string" ? (config[key] as string) : "";
-}
 
 /** The server a person hangs under, so an invitation leaves through the same one they were found on. */
 async function serverOf(ctx: ContainerContext, person: Container): Promise<string | undefined> {
@@ -66,17 +61,17 @@ export const searchContacts: Capability = {
             if (!person) {
                 continue;
             }
-            const username = text(person, "username");
+            const username = configText(person, "username");
             // Inviting yourself to your own appointment is not a thing anybody means to do.
             if (!username || (person.config as Record<string, unknown> | null)?.self === true) {
                 continue;
             }
-            const status = text(person, "status");
+            const status = configText(person, "status");
             const via = await serverOf(ctx, person);
             contacts.push({
                 channel: "chat",
                 address: username,
-                name: text(person, "name") || username,
+                name: configText(person, "name") || username,
                 detail: `@${username}${status && status !== "offline" ? ` · ${status}` : ""}`,
                 containerId: person.id,
                 ...(via ? { via } : {})
@@ -180,7 +175,7 @@ async function findPerson(ctx: ContainerContext, handle: string): Promise<string
     const hits = await ctx.containers.search(handle, { types: ["rocketchat-user"], limit: 10 });
     for (const hit of hits) {
         const person = await ctx.containers.get(hit.id).catch(() => undefined);
-        if (person && text(person, "username").toLowerCase() === handle.toLowerCase()) {
+        if (person && configText(person, "username").toLowerCase() === handle.toLowerCase()) {
             return person.id;
         }
     }

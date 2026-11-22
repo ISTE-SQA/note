@@ -1,6 +1,6 @@
 import { WarnOnce, sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
-import type { BlobSafety, Container } from "@note/protocol";
+import { configOf, type BlobSafety, type Container } from "@note/protocol";
 import { findEmbeds } from "@note/editor-model";
 import type { RoomHints } from "./realtime.js";
 import { doing } from "./heap-watch.js";
@@ -160,10 +160,6 @@ const SECTIONS: Record<RoomGroup, { title: string; icon: string }> = {
     channels: { title: "Channels", icon: "hash" },
     direct: { title: "Direct messages", icon: "users" }
 };
-
-function configOf(container: Container): Record<string, unknown> {
-    return (container.config as Record<string, unknown> | null) ?? {};
-}
 
 function textAt(container: Container, key: string): string | undefined {
     const value = configOf(container)[key];

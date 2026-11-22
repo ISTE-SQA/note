@@ -73,6 +73,23 @@ export interface TreeDeps {
     publish: (containerId: string, payload: Uint8Array) => void;
 }
 
+/** A region's rows under their parents, siblings in sort-key order (id breaking ties), the root's own row left out. */
+function childrenByParent(rows: RegionRow[], docId: string): Map<string, RegionRow[]> {
+    const byParent = new Map<string, RegionRow[]>();
+    for (const row of rows) {
+        if (row.id === docId || row.parentId === null) {
+            continue;
+        }
+        const siblings = byParent.get(row.parentId) ?? [];
+        siblings.push(row);
+        byParent.set(row.parentId, siblings);
+    }
+    for (const siblings of byParent.values()) {
+        siblings.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : 1));
+    }
+    return byParent;
+}
+
 /** Keeps the containment tree's Loro documents and the `parent_id` / `sort_key` columns in step. */
 export class TreeService {
     constructor(private readonly deps: TreeDeps) {}
@@ -418,14 +435,7 @@ export class TreeService {
             }
             const row = rows.get(placement.containerId);
             if (!row) {
-                if (await this.existsElsewhere(placement.containerId)) {
-                    strays.add(placement.containerId);
-                } else {
-                    this.deps.log.debug(
-                        { docId, containerId: placement.containerId },
-                        "tree document names a container this server has no row for"
-                    );
-                }
+                await this.noteUnheld(docId, placement.containerId, strays);
                 continue;
             }
 
@@ -453,74 +463,111 @@ export class TreeService {
                 changes.push({ containerId: placement.containerId, parentId: placement.parentId, change: "moved" });
             }
 
-            /*
-             * **The document records the subject of a delete; the columns record its collateral, and
-             * the two are not the same list.**
-             *
-             * `TreeDocument.setDeleted` flags the container that was deleted and says so out loud —
-             * "the subtree beneath it follows in SQL, as it always has" — because writing the flag
-             * onto every descendant would make a restore depend on nobody having touched one of them
-             * in between. `ContainerService.remove` therefore marks one node here and a whole subtree
-             * there, on purpose.
-             *
-             * Compared node by node, that difference reads as a disagreement about every descendant:
-             * the child of a trashed folder has no flag, its row is in the trash, and the branch below
-             * "restores" it. It did. A folder was trashed, the next settle lifted its children back
-             * out, `purgeSubtree` then found live rows under a trashed parent and *rescued* them into
-             * the account root — which is what that code is for — and the sweep left them there,
-             * alive, at the top level, with the folder gone.
-             *
-             * So: **the absence of a flag under a trashed parent carries no information.** The
-             * document is not asserting that the row is alive; it has nothing to say about it, and the
-             * conservative reading is the only safe one — this is somebody's tree. A genuine restore
-             * still lands, because a restore's subject has a live parent: `ContainerService.restore`
-             * re-homes to the root rather than putting anything back inside the trash.
-             *
-             * **A link to something in the trash is the same case.** `remove` trashes the links pointing
-             * into what it deletes, and those live anywhere — a draft's link sits in the account's
-             * Drafts folder, whose parent is alive — so each was "restored" a second after the delete
-             * and stayed behind as a link to nothing. A genuine restore of the target brings its links
-             * back in SQL (`ContainerService.restore`), and a link restored on its own would point
-             * into the trash, so there is nothing for the document to say here either.
-             *
-             * The delete direction needs no such guard. A flag *is* information, and `markSubtree`
-             * applies it downwards exactly as a REST delete does.
-             */
-            const collateral = parent?.deletedAt != null || row.targetTrashed;
-            const shouldBeDeleted = placement.deletedAt !== null;
-            if (shouldBeDeleted && row.deletedAt === null) {
-                await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
-                changes.push({
-                    containerId: placement.containerId,
-                    parentId: placement.parentId,
-                    change: "deleted"
-                });
-            } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
-                await this.markSubtree(placement.containerId, null);
-                changes.push({
-                    containerId: placement.containerId,
-                    parentId: placement.parentId,
-                    change: "restored"
-                });
+            const deletion = await this.reconcileDeletion(placement, row, parent);
+            if (deletion) {
+                changes.push(deletion);
             }
         }
 
         if (reverts.length > 0 || strays.size > 0) {
             // One write, after the columns: this publishes an update and the settle it causes runs
             // this method again, which then finds the document and the columns agreeing.
-            await this.write(docId, (held) => {
-                for (const revert of reverts) {
-                    held.place(revert.containerId, revert.parentId);
-                }
-                for (const stray of strays) {
-                    // Childless by now: whatever a peer hung under it has just been moved back.
-                    held.detach(stray);
-                }
-                return undefined;
-            });
+            await this.putBack(docId, reverts, strays);
         }
 
         return changes;
+    }
+
+    /**
+     * A node naming a container the region does not hold: a stray to detach when the container is a
+     * row somewhere else, and otherwise (a peer's create whose row has not arrived yet) logged and left.
+     */
+    private async noteUnheld(docId: string, containerId: string, strays: Set<string>): Promise<void> {
+        if (await this.existsElsewhere(containerId)) {
+            strays.add(containerId);
+        } else {
+            this.deps.log.debug({ docId, containerId }, "tree document names a container this server has no row for");
+        }
+    }
+
+    /**
+     * Brings a row's trash state in line with its node's delete flag, marking the subtree, and answers
+     * the change it made — or undefined when the two agree or the difference carries no information.
+     */
+    private async reconcileDeletion(
+        placement: ContainerPlacement,
+        row: RegionRow,
+        parent: RegionRow | undefined
+    ): Promise<ContainerChangeEvent | undefined> {
+        /*
+         * **The document records the subject of a delete; the columns record its collateral, and
+         * the two are not the same list.**
+         *
+         * `TreeDocument.setDeleted` flags the container that was deleted and says so out loud —
+         * "the subtree beneath it follows in SQL, as it always has" — because writing the flag
+         * onto every descendant would make a restore depend on nobody having touched one of them
+         * in between. `ContainerService.remove` therefore marks one node here and a whole subtree
+         * there, on purpose.
+         *
+         * Compared node by node, that difference reads as a disagreement about every descendant:
+         * the child of a trashed folder has no flag, its row is in the trash, and the branch below
+         * "restores" it. It did. A folder was trashed, the next settle lifted its children back
+         * out, `purgeSubtree` then found live rows under a trashed parent and *rescued* them into
+         * the account root — which is what that code is for — and the sweep left them there,
+         * alive, at the top level, with the folder gone.
+         *
+         * So: **the absence of a flag under a trashed parent carries no information.** The
+         * document is not asserting that the row is alive; it has nothing to say about it, and the
+         * conservative reading is the only safe one — this is somebody's tree. A genuine restore
+         * still lands, because a restore's subject has a live parent: `ContainerService.restore`
+         * re-homes to the root rather than putting anything back inside the trash.
+         *
+         * **A link to something in the trash is the same case.** `remove` trashes the links pointing
+         * into what it deletes, and those live anywhere — a draft's link sits in the account's
+         * Drafts folder, whose parent is alive — so each was "restored" a second after the delete
+         * and stayed behind as a link to nothing. A genuine restore of the target brings its links
+         * back in SQL (`ContainerService.restore`), and a link restored on its own would point
+         * into the trash, so there is nothing for the document to say here either.
+         *
+         * The delete direction needs no such guard. A flag *is* information, and `markSubtree`
+         * applies it downwards exactly as a REST delete does.
+         */
+        const collateral = parent?.deletedAt != null || row.targetTrashed;
+        const shouldBeDeleted = placement.deletedAt !== null;
+        if (shouldBeDeleted && row.deletedAt === null) {
+            await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
+            return {
+                containerId: placement.containerId,
+                parentId: placement.parentId,
+                change: "deleted"
+            };
+        } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
+            await this.markSubtree(placement.containerId, null);
+            return {
+                containerId: placement.containerId,
+                parentId: placement.parentId,
+                change: "restored"
+            };
+        }
+        return undefined;
+    }
+
+    /** Writes the refused placements back into the document and detaches the stray nodes, in one write. */
+    private async putBack(
+        docId: string,
+        reverts: { containerId: string; parentId: string }[],
+        strays: Set<string>
+    ): Promise<void> {
+        await this.write(docId, (held) => {
+            for (const revert of reverts) {
+                held.place(revert.containerId, revert.parentId);
+            }
+            for (const stray of strays) {
+                // Childless by now: whatever a peer hung under it has just been moved back.
+                held.detach(stray);
+            }
+            return undefined;
+        });
     }
 
     /**
@@ -561,19 +608,7 @@ export class TreeService {
      * build of a root's document, and the repair when one has drifted.
      */
     async rebuild(docId: string): Promise<void> {
-        const rows = await this.region(docId);
-        const byParent = new Map<string, RegionRow[]>();
-        for (const row of rows) {
-            if (row.id === docId || row.parentId === null) {
-                continue;
-            }
-            const siblings = byParent.get(row.parentId) ?? [];
-            siblings.push(row);
-            byParent.set(row.parentId, siblings);
-        }
-        for (const siblings of byParent.values()) {
-            siblings.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : 1));
-        }
+        const byParent = childrenByParent(await this.region(docId), docId);
 
         const placed: ContainerPlacement[] = [];
         await this.write(docId, (tree) => {
@@ -601,6 +636,11 @@ export class TreeService {
             return undefined;
         });
 
+        await this.rewriteSortKeys(docId, placed);
+    }
+
+    /** Rewrites every sort key (and parent) in the region from the document's placements, in batches. */
+    private async rewriteSortKeys(docId: string, placed: ContainerPlacement[]): Promise<void> {
         // Loro's fractional indices are not the ones `fractional-indexing` produced, so every sort key
         // in the region is rewritten from what the document now says. Order is unchanged: the document
         // was built in the order the columns already had.

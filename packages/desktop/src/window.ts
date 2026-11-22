@@ -123,6 +123,36 @@ export function createWindow(options: WindowOptions): BrowserWindow {
         Menu.setApplicationMenu(null);
     }
 
+    const window = constructWindow(options);
+
+    // Every request the page makes carries the launch secret, so the loopback origin can refuse
+    // anything that is not this window — including a page in the user's browser that guessed the port.
+    const shared = window.webContents.session;
+    if (!headed.has(shared)) {
+        headed.add(shared);
+        shared.webRequest.onBeforeSendHeaders(
+            { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
+            (details, callback) => {
+                callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
+            }
+        );
+    }
+
+    keepLinksOutside(window);
+
+    registerAccelerators(window, options.development, options.onNewWindow);
+    rememberBounds(window, options.onBounds);
+
+    window.once("ready-to-show", () => window.show());
+    if (options.bounds?.maximized) {
+        window.maximize();
+    }
+    void window.loadURL(options.url);
+    return window;
+}
+
+/** The platform's frameless window with the sandboxed preload, at the size and place `options` give it. */
+function constructWindow(options: WindowOptions): BrowserWindow {
     const common: BrowserWindowConstructorOptions = {
         ...onScreen(options.bounds),
         minWidth: 720,
@@ -144,28 +174,17 @@ export function createWindow(options: WindowOptions): BrowserWindow {
         }
     };
 
-    const window =
-        process.platform === "darwin"
-            ? new BrowserWindow({ ...common, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 14 } })
-            : new BrowserWindow({
-                  ...common,
-                  titleBarStyle: "hidden",
-                  titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: options.titleBarHeight }
-              });
+    return process.platform === "darwin"
+        ? new BrowserWindow({ ...common, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 14 } })
+        : new BrowserWindow({
+              ...common,
+              titleBarStyle: "hidden",
+              titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: options.titleBarHeight }
+          });
+}
 
-    // Every request the page makes carries the launch secret, so the loopback origin can refuse
-    // anything that is not this window — including a page in the user's browser that guessed the port.
-    const shared = window.webContents.session;
-    if (!headed.has(shared)) {
-        headed.add(shared);
-        shared.webRequest.onBeforeSendHeaders(
-            { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
-            (details, callback) => {
-                callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
-            }
-        );
-    }
-
+/** Sends a link the page opens, or navigates to, off the loopback origin to the system browser instead. */
+function keepLinksOutside(window: BrowserWindow): void {
     // A link to somewhere else is somewhere else's business. Opening it in this window would replace
     // the application with a web page and leave no way back.
     window.webContents.setWindowOpenHandler(({ url }) => {
@@ -178,16 +197,6 @@ export function createWindow(options: WindowOptions): BrowserWindow {
             openExternally(url);
         }
     });
-
-    registerAccelerators(window, options.development, options.onNewWindow);
-    rememberBounds(window, options.onBounds);
-
-    window.once("ready-to-show", () => window.show());
-    if (options.bounds?.maximized) {
-        window.maximize();
-    }
-    void window.loadURL(options.url);
-    return window;
 }
 
 /**

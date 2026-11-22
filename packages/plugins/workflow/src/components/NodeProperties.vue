@@ -17,6 +17,7 @@ import type {
     WorkflowPort
 } from "@note/protocol";
 import { Ban, Trash2 } from "@lucide/vue";
+import ModelSelect from "./ModelSelect.vue";
 import { computed, ref, watch, type Component } from "vue";
 import { SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
 
@@ -262,14 +263,6 @@ function commitSchema(value: string): void {
     }
 }
 
-/** See the comment on the model select. */
-const defaultModel = "__instance_default__";
-
-function pickModel(value: unknown): void {
-    const chosen = String(value ?? "");
-    change({ model: chosen === defaultModel ? "" : chosen });
-}
-
 /**
  * The `create_container` step, guided (ADR 0037).
  *
@@ -472,23 +465,12 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 />
 
                 <Label class="text-xs" for="workflow-analyze-model">Model</Label>
-                <!--
-                    `defaultModel` is a sentinel, not a model id. The select refuses an item whose
-                    value is the empty string — an empty value is how it clears itself — and "whatever
-                    the instance is configured with" has to be a *choice* rather than the absence of
-                    one, so it needs a value of its own. Stored as an empty string either way.
-                -->
-                <Select :model-value="node.config.model || defaultModel" @update:model-value="pickModel($event)">
-                    <SelectTrigger id="workflow-analyze-model" class="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem :value="defaultModel">The instance default</SelectItem>
-                        <SelectItem v-for="model in models" :key="model.id" :value="model.id">
-                            {{ model.label }}
-                        </SelectItem>
-                    </SelectContent>
-                </Select>
+                <ModelSelect
+                    id="workflow-analyze-model"
+                    :models="models"
+                    :model="node.config.model"
+                    @pick="change({ model: $event })"
+                />
 
                 <Label class="text-xs" for="workflow-analyze-schema">The answer's shape</Label>
                 <p class="text-muted-foreground text-xs">
@@ -530,17 +512,12 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 </p>
 
                 <Label class="text-xs" for="workflow-agent-model">Model</Label>
-                <Select :model-value="node.config.model || defaultModel" @update:model-value="pickModel($event)">
-                    <SelectTrigger id="workflow-agent-model" class="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem :value="defaultModel">The instance default</SelectItem>
-                        <SelectItem v-for="model in models" :key="model.id" :value="model.id">
-                            {{ model.label }}
-                        </SelectItem>
-                    </SelectContent>
-                </Select>
+                <ModelSelect
+                    id="workflow-agent-model"
+                    :models="models"
+                    :model="node.config.model"
+                    @pick="change({ model: $event })"
+                />
 
                 <h3 class="text-muted-foreground mt-2 text-[11px] font-medium tracking-wide uppercase">
                     What it may do

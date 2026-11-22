@@ -512,6 +512,12 @@ function onCanvasDrop(event: DragEvent): void {
     void addContainer(drag.containerId, at);
 }
 
+/** Logs an action that failed as `logged` and tells the reader in an error toast titled `told`. */
+function reportFailure(logged: string, told: string, error: unknown): void {
+    props.ctx.log.warn(logged, { error: describe(error) });
+    props.ctx.ui.toast(told, { kind: "error", description: describe(error) });
+}
+
 async function addContainer(containerId: string, at: { x: number; y: number }): Promise<void> {
     try {
         const dropped = await props.ctx.containers.get(containerId);
@@ -533,8 +539,7 @@ async function addContainer(containerId: string, at: { x: number; y: number }): 
         selectedEdgeId.value = undefined;
         void nextTick(() => updateNodeInternals());
     } catch (error) {
-        props.ctx.log.warn("could not add the dropped container", { error: describe(error) });
-        props.ctx.ui.toast("That could not be added", { kind: "error", description: describe(error) });
+        reportFailure("could not add the dropped container", "That could not be added", error);
     }
 }
 
@@ -611,8 +616,7 @@ async function start(body: { nodeId?: string; payload?: Record<string, unknown> 
         window.setTimeout(() => void loadRuns(), 400);
         void loadRuns();
     } catch (error) {
-        props.ctx.log.warn("could not start the workflow", { error: describe(error) });
-        props.ctx.ui.toast("That could not be started", { kind: "error", description: describe(error) });
+        reportFailure("could not start the workflow", "That could not be started", error);
     } finally {
         starting.value = false;
     }

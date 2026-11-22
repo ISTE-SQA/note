@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { autosave } from "@note/ui/lib/autosave";
 import { Glyph } from "@note/ui/glyph";
 import { Checkbox } from "@note/ui/checkbox";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -83,18 +84,32 @@ function spread(value: EventFields): void {
 spread(fields.value);
 
 /**
- * A change from elsewhere — a rename in the tree, the mirror, another browser — replaces what is on
- * screen unless this instance is the one that made it. `writing` is that guard: without it, every
- * debounced write bounced back through `container` and reset the caret to the end of the field being
- * typed in.
+ * Saved as it is typed. A change from elsewhere — a rename in the tree, the mirror, another browser —
+ * replaces what is on screen unless this instance is the one that made it (`busy`).
  */
-let writing = false;
-/** Typed here and not yet written: newer than anything that can arrive, and about to be saved. */
-let pending = false;
+const {
+    schedule,
+    write,
+    busy,
+    dispose: disposeSaving
+} = autosave({
+    canEdit: () => canEdit.value,
+    async save() {
+        await props.ctx.containers.update(props.ctx.containerId, {
+            title: title.value.trim() || "Untitled event",
+            config: eventConfig(fields.value)
+        });
+        // Changing the date changes where the entry belongs. Filing is done here, after the write,
+        // rather than as part of it: the value is saved either way, and a move that fails must not
+        // look like an edit that was lost.
+        await refile(props.ctx.containers, props.ctx.container.value, fields.value, locale);
+    },
+    failed: (error) => props.ctx.ui.toast("Could not save the event", { kind: "error", description: String(error) })
+});
 watch(
     () => props.ctx.container.value,
     (container) => {
-        if (writing || pending) {
+        if (busy()) {
             return;
         }
         title.value = container.title;
@@ -106,43 +121,7 @@ watch(
 
 // --- writing -------------------------------------------------------------------------------------
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-function schedule(): void {
-    if (!canEdit.value) {
-        return;
-    }
-    clearTimeout(timer);
-    pending = true;
-    timer = setTimeout(() => void write(), 400);
-}
-
-async function write(): Promise<void> {
-    writing = true;
-    pending = false;
-    try {
-        await props.ctx.containers.update(props.ctx.containerId, {
-            title: title.value.trim() || "Untitled event",
-            config: eventConfig(fields.value)
-        });
-        // Changing the date changes where the entry belongs. Filing is done here, after the write,
-        // rather than as part of it: the value is saved either way, and a move that fails must not
-        // look like an edit that was lost.
-        await refile(props.ctx.containers, props.ctx.container.value, fields.value, locale);
-    } catch (error) {
-        props.ctx.ui.toast("Could not save the event", { kind: "error", description: String(error) });
-    } finally {
-        // One tick after the write, so the `containerChanged` frame it causes is the one ignored.
-        setTimeout(() => (writing = false), 50);
-    }
-}
-
-props.ctx.onDispose(() => {
-    clearTimeout(timer);
-    if (canEdit.value) {
-        void write();
-    }
-});
+props.ctx.onDispose(disposeSaving);
 
 // --- the notes, which are a page (ADR 0021) -------------------------------------------------------
 

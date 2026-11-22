@@ -2,6 +2,7 @@
 import ImportBox from "../components/ImportBox.vue";
 import SourceReader from "../components/SourceReader.vue";
 import { findHost, type LibraryHost, type TitleFit } from "../lib/host";
+import { autosave } from "@note/ui/lib/autosave";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { carriesFiles, uploadInto } from "../lib/files";
 import {
@@ -84,10 +85,7 @@ function startEditing(): void {
 }
 
 function doneEditing(): void {
-    if (pending) {
-        clearTimeout(timer);
-        void write();
-    }
+    flush();
     editingBibtex.value = false;
     showImport.value = false;
     editingWanted.value = false;
@@ -139,13 +137,29 @@ const otherFields = computed(() =>
         .sort()
 );
 
-let writing = false;
-/** Typed here and not yet written: newer than anything that can arrive, and about to be saved. */
-let pending = false;
+/** Saved as it is typed; a change from elsewhere replaces what is on screen unless it is `busy`. */
+const {
+    schedule,
+    write,
+    busy,
+    flush,
+    dispose: disposeSaving
+} = autosave({
+    canEdit: () => canEdit.value,
+    async save() {
+        const trimmed = title.value.trim() || "Untitled source";
+        source.value.fields.title = trimmed;
+        await props.ctx.containers.update(props.ctx.containerId, {
+            title: trimmed,
+            config: sourceConfig(source.value)
+        });
+    },
+    failed: (error) => props.ctx.ui.toast("Could not save the source", { kind: "error", description: String(error) })
+});
 watch(
     () => props.ctx.container.value,
     (container) => {
-        if (writing || pending) {
+        if (busy()) {
             return;
         }
         title.value = container.title;
@@ -273,40 +287,7 @@ async function fetchPdf(): Promise<void> {
 
 // --- writing ---------------------------------------------------------------------------------------
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-function schedule(): void {
-    if (!canEdit.value) {
-        return;
-    }
-    clearTimeout(timer);
-    pending = true;
-    timer = setTimeout(() => void write(), 400);
-}
-
-async function write(): Promise<void> {
-    writing = true;
-    pending = false;
-    try {
-        const trimmed = title.value.trim() || "Untitled source";
-        source.value.fields.title = trimmed;
-        await props.ctx.containers.update(props.ctx.containerId, {
-            title: trimmed,
-            config: sourceConfig(source.value)
-        });
-    } catch (error) {
-        props.ctx.ui.toast("Could not save the source", { kind: "error", description: String(error) });
-    } finally {
-        setTimeout(() => (writing = false), 50);
-    }
-}
-
-props.ctx.onDispose(() => {
-    clearTimeout(timer);
-    if (canEdit.value) {
-        void write();
-    }
-});
+props.ctx.onDispose(disposeSaving);
 
 function setField(name: string, value: string): void {
     if (value.trim()) {

@@ -77,10 +77,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     registerSessionRoutes(app);
     registerProfileRoutes(app);
     registerPeopleRoutes(app);
-    registerInviteRoutes(app);
-    registerCredentialRoutes(app);
+    registerInviteIssueRoutes(app);
+    registerInviteRedeemRoute(app);
+    registerInviteRevokeRoute(app);
+    registerPasswordChangeRoute(app);
+    registerTotpRoutes(app);
     registerDeviceRoutes(app);
-    registerPasskeyEnrolmentRoutes(app);
+    registerPasskeyListRoutes(app);
+    registerPasskeyRegistrationRoutes(app);
     registerPasskeyManagementRoutes(app);
     registerPasskeyLoginRoutes(app);
 }
@@ -316,8 +320,8 @@ function registerPeopleRoutes(app: FastifyInstance): void {
 
 // --- invitations ------------------------------------------------------------------------------
 
-/** Creating, listing, redeeming and revoking invitations. */
-function registerInviteRoutes(app: FastifyInstance): void {
+/** Creating and listing invitations, both for administrators. */
+function registerInviteIssueRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
@@ -352,6 +356,11 @@ function registerInviteRoutes(app: FastifyInstance): void {
         },
         async () => app.authService.listInvites()
     );
+}
+
+/** `POST /api/auth/invites/redeem`: an invitation spent on a new account, which is signed in. */
+function registerInviteRedeemRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/invites/redeem",
@@ -373,6 +382,11 @@ function registerInviteRoutes(app: FastifyInstance): void {
             return sendSession(app, reply, issued);
         }
     );
+}
+
+/** `DELETE /api/auth/invites/:id`: an administrator revoking an invitation. */
+function registerInviteRevokeRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.delete(
         "/api/auth/invites/:id",
@@ -393,8 +407,8 @@ function registerInviteRoutes(app: FastifyInstance): void {
 
 // --- your own credentials (M13) ------------------------------------------------------------------
 
-/** Changing your password and enrolling or removing TOTP. */
-function registerCredentialRoutes(app: FastifyInstance): void {
+/** `POST /api/auth/me/password`: changing your password, given the current one. */
+function registerPasswordChangeRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
@@ -418,6 +432,11 @@ function registerCredentialRoutes(app: FastifyInstance): void {
             return reply.status(204).send(null);
         }
     );
+}
+
+/** Enrolling (begin, confirm) and removing TOTP on your own account. */
+function registerTotpRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/me/totp",
@@ -519,8 +538,8 @@ function registerDeviceRoutes(app: FastifyInstance): void {
 
 // --- passkeys (ADR 0068) --------------------------------------------------------------------------
 
-/** Whether passkeys work here, your passkeys, and registering a new one. */
-function registerPasskeyEnrolmentRoutes(app: FastifyInstance): void {
+/** Whether passkeys work here, and your passkeys. */
+function registerPasskeyListRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
@@ -550,6 +569,11 @@ function registerPasskeyEnrolmentRoutes(app: FastifyInstance): void {
         },
         async (request) => app.passkeys.list(request.principal!.userId)
     );
+}
+
+/** Registering a new passkey: the password-bought challenge, then the authenticator's answer. */
+function registerPasskeyRegistrationRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/passkeys/challenge",

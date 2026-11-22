@@ -3266,6 +3266,27 @@ export class LocalOrigin {
             return { status: upstream.status, body: Buffer.from(await upstream.arrayBuffer()), ...(rate && { rate }) };
         }
 
+        const body = await this.storableBody(upstream, path, quiet);
+        if (body === undefined) {
+            return { status: 200, body: Buffer.alloc(0), ...(rate && { rate }) };
+        }
+        const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+        if (keep) {
+            store
+                .putAsync(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined })
+                .catch((error: unknown) => {
+                    this.options.log.warn({ err: error, path }, "could not keep a response");
+                });
+            this.options.projection?.absorb(contentType, body, path);
+        }
+        return { status: 200, body, ...(rate && { rate }) };
+    }
+
+    /**
+     * A 200's body, read whole while `quiet` hears each piece. Undefined, logged, once it is past what
+     * the copy can store (`storableBytes`).
+     */
+    private async storableBody(upstream: Response, path: string, quiet: () => void): Promise<Buffer | undefined> {
         /*
          * The 64 MB ceiling, applied **before** the bytes are in memory rather than after.
          *
@@ -3280,7 +3301,7 @@ export class LocalOrigin {
         if (Number.isFinite(declared) && declared > storableBytes) {
             await upstream.body?.cancel();
             this.options.log.debug({ path, declared }, "too big for the local copy; left on the server");
-            return { status: 200, body: Buffer.alloc(0), ...(rate && { rate }) };
+            return undefined;
         }
         const chunks: Buffer[] = [];
         let total = 0;
@@ -3292,22 +3313,11 @@ export class LocalOrigin {
             total += chunk.length;
             if (total > storableBytes) {
                 this.options.log.debug({ path }, "too big for the local copy; left on the server");
-                return { status: 200, body: Buffer.alloc(0), ...(rate && { rate }) };
+                return undefined;
             }
             chunks.push(Buffer.from(chunk));
         }
-
-        const body = Buffer.concat(chunks);
-        const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-        if (keep) {
-            store
-                .putAsync(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined })
-                .catch((error: unknown) => {
-                    this.options.log.warn({ err: error, path }, "could not keep a response");
-                });
-            this.options.projection?.absorb(contentType, body, path);
-        }
-        return { status: 200, body, ...(rate && { rate }) };
+        return Buffer.concat(chunks);
     }
 
     /**
@@ -3512,14 +3522,7 @@ export class LocalOrigin {
             await new Promise<void>((resolve) => upstream.once("connect", resolve));
         }
 
-        const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];
-        for (const [name, value] of Object.entries(request.headers)) {
-            if (value === undefined || name === "host" || name === "cookie") {
-                continue;
-            }
-            lines.push(`${name}: ${Array.isArray(value) ? value.join(", ") : value}`);
-        }
-        upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+        upstream.write(upgradeHead(request, target));
         if (head.length > 0) {
             upstream.write(head);
         }
@@ -3810,6 +3813,18 @@ function revalidating(
         }
     }
     return { heldBefore, revalidate };
+}
+
+/** The upgrade request as it is replayed to `target`: its own headers, less the host and the cookie. */
+function upgradeHead(request: IncomingMessage, target: URL): string {
+    const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];
+    for (const [name, value] of Object.entries(request.headers)) {
+        if (value === undefined || name === "host" || name === "cookie") {
+            continue;
+        }
+        lines.push(`${name}: ${Array.isArray(value) ? value.join(", ") : value}`);
+    }
+    return `${lines.join("\r\n")}\r\n\r\n`;
 }
 
 /** Listens on loopback at `port`; rejects with the server's error when it cannot bind there. */

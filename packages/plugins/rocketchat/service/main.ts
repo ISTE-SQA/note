@@ -404,30 +404,7 @@ async function postParts(
                 if (index < posted.length) {
                     continue;
                 }
-                const options = { markdown: index === 0 ? request.markdown : undefined, threadId: request.threadId };
-                const earlier = upload?.stored?.index === index ? upload.stored : undefined;
-                if (earlier) {
-                    // Stored by an attempt that did not hear how the posting went. Posted, if a message
-                    // carries it; confirmed now if not — the bytes are already there.
-                    const carrying = await source.messageCarrying(channelId, earlier.fileId, earlier.at);
-                    if (carrying) {
-                        posted.push(carrying);
-                        await onPosted([...posted]);
-                        continue;
-                    }
-                }
-                let fileId = earlier?.fileId;
-                if (!fileId) {
-                    const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
-                    fileId = await source.store(channelId, {
-                        filename: attachment.filename,
-                        contentType: attachment.contentType,
-                        content
-                    });
-                    await upload?.onStored({ index, fileId, at: new Date().toISOString() });
-                }
-                const id = await source.confirm(channelId, fileId, options);
-                posted.push(id ?? "");
+                posted.push(await postUpload(source, channelId, request, index, attachment, upload));
                 await onPosted([...posted]);
             }
         }
@@ -435,6 +412,43 @@ async function postParts(
         await source.close();
     }
     return posted.filter((id) => id !== "");
+}
+
+/**
+ * Posts the request's upload at `index` and answers the upstream message carrying it, `""` when
+ * RocketChat named none. One an earlier attempt stored is found rather than posted again when a
+ * message carries it, and confirmed without storing it twice when none does.
+ */
+async function postUpload(
+    source: RocketChatSource,
+    channelId: string,
+    request: SendRequest,
+    index: number,
+    attachment: NonNullable<SendRequest["attachments"]>[number],
+    upload: UploadProgress | undefined
+): Promise<string> {
+    const options = { markdown: index === 0 ? request.markdown : undefined, threadId: request.threadId };
+    const earlier = upload?.stored?.index === index ? upload.stored : undefined;
+    if (earlier) {
+        // Stored by an attempt that did not hear how the posting went. Posted, if a message
+        // carries it; confirmed now if not — the bytes are already there.
+        const carrying = await source.messageCarrying(channelId, earlier.fileId, earlier.at);
+        if (carrying) {
+            return carrying;
+        }
+    }
+    let fileId = earlier?.fileId;
+    if (!fileId) {
+        const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
+        fileId = await source.store(channelId, {
+            filename: attachment.filename,
+            contentType: attachment.contentType,
+            content
+        });
+        await upload?.onStored({ index, fileId, at: new Date().toISOString() });
+    }
+    const id = await source.confirm(channelId, fileId, options);
+    return id ?? "";
 }
 
 /** Every unsent draft on the platform, for {@link courier}'s sweep. */
@@ -617,17 +631,7 @@ async function adopt(channel: Container, draftId: string, posted: string[], payl
     }
     // What is embedded in the draft goes first, while nothing has been taken away yet: a container
     // that cannot move stays in the draft, and so does the draft, rather than being deleted with it.
-    let stranded = 0;
-    const moved = new Set<string>();
-    for await (const child of service.client.iterateChildren(draft.id)) {
-        try {
-            await service.client.moveContainer(child.id, { parentId: primary.id });
-            moved.add(child.id);
-        } catch (error) {
-            stranded += 1;
-            logger.warn(`could not move ${child.type} ${child.id} from a sent draft into its message`, error);
-        }
-    }
+    const { moved, stranded } = await moveEmbeds(draft.id, primary.id);
     // The body before the config: the config change is what an open conversation hears, and it
     // should find the words already written when it reads them.
     await service.client.writeContent(primary.id, written, "replace");
@@ -646,16 +650,7 @@ async function adopt(channel: Container, draftId: string, posted: string[], payl
     // The pictures RocketChat was sent, which the mirror stored as files under the message — not a
     // file that was in the draft and has just moved here — and the upload-only messages after the
     // first, which are all this one now.
-    for await (const child of service.client.iterateChildren(primary.id)) {
-        if (child.type === "file" && !moved.has(child.id)) {
-            await service.client.deleteContainer(child.id);
-        }
-    }
-    for (const [id, message] of found) {
-        if (id !== posted[0]) {
-            await service.client.deleteContainer(message.id);
-        }
-    }
+    await dropMirroredParts(primary.id, moved, found, posted[0]);
     // Which message it became, on the draft itself, before it goes — or instead, when it has to stay
     // to hold what could not move. Whatever brings this draft back afterwards — a restore, a stale
     // copy — every window then reads it as that message and never as one still on its way, which
@@ -670,6 +665,47 @@ async function adopt(channel: Container, draftId: string, posted: string[], payl
     }
     await service.client.deleteContainer(draft.id);
     return { containerId: primary.id };
+}
+
+/**
+ * Moves every container embedded in a sent draft under the message it became, answering the ids that
+ * moved and how many could not (each logged and left in the draft).
+ */
+async function moveEmbeds(draftId: string, messageId: string): Promise<{ moved: Set<string>; stranded: number }> {
+    let stranded = 0;
+    const moved = new Set<string>();
+    for await (const child of service.client.iterateChildren(draftId)) {
+        try {
+            await service.client.moveContainer(child.id, { parentId: messageId });
+            moved.add(child.id);
+        } catch (error) {
+            stranded += 1;
+            logger.warn(`could not move ${child.type} ${child.id} from a sent draft into its message`, error);
+        }
+    }
+    return { moved, stranded };
+}
+
+/**
+ * Deletes what the mirror filed for a send that the adopted message now stands for: the file children
+ * of `primaryId` that did not move there from the draft, then every found message but the first id's.
+ */
+async function dropMirroredParts(
+    primaryId: string,
+    moved: ReadonlySet<string>,
+    found: ReadonlyMap<string, Container>,
+    firstId: string | undefined
+): Promise<void> {
+    for await (const child of service.client.iterateChildren(primaryId)) {
+        if (child.type === "file" && !moved.has(child.id)) {
+            await service.client.deleteContainer(child.id);
+        }
+    }
+    for (const [id, message] of found) {
+        if (id !== firstId) {
+            await service.client.deleteContainer(message.id);
+        }
+    }
 }
 
 /**

@@ -1217,18 +1217,34 @@ function onDragLeave(event: DragEvent): void {
     cancelSpring(`row:${openKey.value}`);
 }
 
+/** Files from the desktop dropped on this row go where its files go, if anywhere; call before any `await`. */
+async function dropFiles(transfer: DataTransfer | null): Promise<void> {
+    // Read before anything is awaited: the transfer is emptied when this handler returns.
+    const dropped = readDrop(transfer);
+    const target = fileTargetFor(props.container);
+    fileDropTarget.value = undefined;
+    if (target) {
+        await addDropped(target, await dropped);
+    }
+}
+
+/** Pins the `carried` containers' subjects as favourites `position` this row, in the order carried. */
+async function pinBeside(carried: readonly string[], position: DropPosition): Promise<void> {
+    // The favourites are a list of ids in a user setting, so "where" is an index among the rows
+    // of *this* section — not a sort key among somebody's children.
+    const at = favourites.value.findIndex((favourite) => favourite.id === props.container.id);
+    const base = at < 0 ? undefined : at + (position === "after" ? 1 : 0);
+    for (const [offset, id] of carried.entries()) {
+        await addFavouriteAt(subjectOf(id), base === undefined ? undefined : base + offset);
+    }
+}
+
 async function onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
 
     if (carriesExternalFiles(event.dataTransfer)) {
-        // Read before anything is awaited: the transfer is emptied when this handler returns.
-        const dropped = readDrop(event.dataTransfer);
-        const target = fileTargetFor(props.container);
-        fileDropTarget.value = undefined;
         dropPosition.value = undefined;
-        if (target) {
-            await addDropped(target, await dropped);
-        }
+        await dropFiles(event.dataTransfer);
         return;
     }
 
@@ -1251,13 +1267,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     // they are no longer in.
     clearMarks();
     if (favouriteOrdering(position, dragged)) {
-        // The favourites are a list of ids in a user setting, so "where" is an index among the rows
-        // of *this* section — not a sort key among somebody's children.
-        const at = favourites.value.findIndex((favourite) => favourite.id === props.container.id);
-        const base = at < 0 ? undefined : at + (position === "after" ? 1 : 0);
-        for (const [offset, id] of carried.entries()) {
-            await addFavouriteAt(subjectOf(id), base === undefined ? undefined : base + offset);
-        }
+        await pinBeside(carried, position);
         return;
     }
     /**
@@ -1406,12 +1416,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
     event.stopPropagation();
 
     if (carriesExternalFiles(event.dataTransfer)) {
-        const dropped = readDrop(event.dataTransfer);
-        const target = fileTargetFor(props.container);
-        fileDropTarget.value = undefined;
-        if (target) {
-            await addDropped(target, await dropped);
-        }
+        await dropFiles(event.dataTransfer);
         return;
     }
 

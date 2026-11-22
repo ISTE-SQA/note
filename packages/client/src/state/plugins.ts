@@ -254,6 +254,44 @@ export async function whenPluginsSettled(): Promise<void> {
     await Promise.race([queue.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
+/** Every container type a runtime declares in its manifest or says it renders, in that order. */
+function typesOf(runtime: PluginRuntime): string[] {
+    return [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders];
+}
+
+/** Rebuilds {@link declaredBy} from the registry's listing. */
+function indexDeclarations(listing: readonly PluginRuntime[]): void {
+    declaredBy.clear();
+    for (const runtime of listing) {
+        // `renders` as well as `containerTypes`: a workflow whose canvas failed to load has to be
+        // able to say *which* bundle failed, and the answer is the same question.
+        for (const type of typesOf(runtime)) {
+            declaredBy.set(type, { pluginId: runtime.id, name: runtime.name || runtime.id });
+        }
+    }
+}
+
+/**
+ * Hands each plugin still loaded its new runtime and settings, without remounting anything, and
+ * returns the runtimes in the listing that are not loaded — the ones this pass has to import.
+ */
+function updateLoaded(listing: readonly PluginRuntime[]): PluginRuntime[] {
+    const fresh: PluginRuntime[] = [];
+    for (const runtime of listing) {
+        const entry = loaded.get(runtime.id);
+        if (entry) {
+            // Same code, possibly new settings: `configured` must not remount anything, or editing a
+            // setting would throw away whatever the user had open.
+            entry.runtime = runtime;
+            settingsRefs.get(runtime.id)!.value = runtime.settings;
+            userSettingsRefs.get(runtime.id)!.value = runtime.userSettings;
+            continue;
+        }
+        fresh.push(runtime);
+    }
+    return fresh;
+}
+
 async function runRefresh(): Promise<void> {
     settling = true;
     // A rebuilt plugin must not keep the context built against the version before it.
@@ -281,14 +319,7 @@ async function runRefresh(): Promise<void> {
     registry.value = listing;
     const wanted = new Map(listing.map((entry) => [entry.id, entry]));
 
-    declaredBy.clear();
-    for (const runtime of listing) {
-        // `renders` as well as `containerTypes`: a workflow whose canvas failed to load has to be
-        // able to say *which* bundle failed, and the answer is the same question.
-        for (const type of [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders]) {
-            declaredBy.set(type, { pluginId: runtime.id, name: runtime.name || runtime.id });
-        }
-    }
+    indexDeclarations(listing);
 
     for (const [id, entry] of [...loaded]) {
         const next = wanted.get(id);
@@ -299,19 +330,7 @@ async function runRefresh(): Promise<void> {
         }
     }
 
-    const fresh: PluginRuntime[] = [];
-    for (const runtime of listing) {
-        const entry = loaded.get(runtime.id);
-        if (entry) {
-            // Same code, possibly new settings: `configured` must not remount anything, or editing a
-            // setting would throw away whatever the user had open.
-            entry.runtime = runtime;
-            settingsRefs.get(runtime.id)!.value = runtime.settings;
-            userSettingsRefs.get(runtime.id)!.value = runtime.userSettings;
-            continue;
-        }
-        fresh.push(runtime);
-    }
+    const fresh = updateLoaded(listing);
 
     /*
      * **A few at a time, and whatever is on screen first.**
@@ -431,6 +450,42 @@ export function prioritisePluginFor(type: string | undefined): void {
     }
 }
 
+/**
+ * Indexes the container types an activated plugin implements under its id, and registers their
+ * capabilities. Throws when it implements a type its manifest neither declares nor renders, or one
+ * another plugin already provides; warns about a declared type it does not implement.
+ */
+function indexContainerTypes(runtime: PluginRuntime, plugin: NotePlugin, entry: LoadedPlugin): void {
+    const declared = new Map(runtime.containerTypes.map((manifest) => [manifest.type, manifest]));
+    const rendered = new Set(runtime.renders);
+    for (const impl of plugin.containerTypes) {
+        const manifest = declared.get(impl.type);
+        if (!manifest && !rendered.has(impl.type)) {
+            // The manifest is what the *server* routes container creation by, so an implementation
+            // the manifest never advertised could never receive a container anyway — unless it is
+            // a platform type this plugin said it draws, which the server checked at install.
+            throw new Error(`it implements the container type "${impl.type}", which its manifest does not declare`);
+        }
+        const existing = byContainerType.get(impl.type);
+        if (existing) {
+            throw new Error(`the container type "${impl.type}" is already provided by ${existing.pluginId}`);
+        }
+        byContainerType.set(impl.type, {
+            type: impl.type,
+            pluginId: runtime.id,
+            impl,
+            ...(manifest && { manifest })
+        });
+        entry.types.push(impl.type);
+        registerCapabilities(runtime.id, impl.type, impl.capabilities ?? []);
+    }
+    for (const type of typesOf(runtime)) {
+        if (!entry.types.includes(type)) {
+            logger.warn(`${runtime.id} names the container type "${type}" but does not implement it`);
+        }
+    }
+}
+
 async function load(runtime: PluginRuntime): Promise<void> {
     if (!runtime.entry) {
         // Backend-only plugin (D9). Nothing to import; its container types, if any, are not rendered.
@@ -473,34 +528,7 @@ async function load(runtime: PluginRuntime): Promise<void> {
 
         // Container types are indexed only after a successful activation: a plugin that threw on the
         // way up must not be able to render, and half a plugin is worse than none.
-        const declared = new Map(runtime.containerTypes.map((manifest) => [manifest.type, manifest]));
-        const rendered = new Set(runtime.renders);
-        for (const impl of plugin.containerTypes) {
-            const manifest = declared.get(impl.type);
-            if (!manifest && !rendered.has(impl.type)) {
-                // The manifest is what the *server* routes container creation by, so an implementation
-                // the manifest never advertised could never receive a container anyway — unless it is
-                // a platform type this plugin said it draws, which the server checked at install.
-                throw new Error(`it implements the container type "${impl.type}", which its manifest does not declare`);
-            }
-            const existing = byContainerType.get(impl.type);
-            if (existing) {
-                throw new Error(`the container type "${impl.type}" is already provided by ${existing.pluginId}`);
-            }
-            byContainerType.set(impl.type, {
-                type: impl.type,
-                pluginId: runtime.id,
-                impl,
-                ...(manifest && { manifest })
-            });
-            entry.types.push(impl.type);
-            registerCapabilities(runtime.id, impl.type, impl.capabilities ?? []);
-        }
-        for (const type of [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders]) {
-            if (!entry.types.includes(type)) {
-                logger.warn(`${runtime.id} names the container type "${type}" but does not implement it`);
-            }
-        }
+        indexContainerTypes(runtime, plugin, entry);
 
         bumpEpoch(runtime.id);
         // Only now: a failure from an earlier try stands until this one has come up (`runRefresh`).
@@ -1750,18 +1778,6 @@ function createSettingsApi(pluginId: string): SettingsApi {
 }
 
 /**
- * The platform's own API, over the path prefixes this plugin's manifest declared (ADR 0052).
- *
- * The **shell** makes the request, with the shell's access token, which is the point: a plugin never
- * holds a credential, and the server applies `requirePermission` exactly as it does to a click in the
- * shell's own UI. What the manifest buys is a readable answer to "what can this bundle reach", and a
- * refusal here rather than a request nobody declared.
- *
- * A prefix match on the path, with the boundary checked, so `/api/workflows` grants
- * `/api/workflows/:id/runs` and never `/api/workflows-admin`. Query strings are part of the path as
- * written and are matched with it.
- */
-/**
  * The one place a plugin action is stopped for want of a server.
  *
  * **Why here and not on the buttons.** Twenty-one actions across five plugins go through `rpc`, and
@@ -1792,6 +1808,50 @@ function refuseWhenUnreachable(pluginId: string, action: string): void {
     throw new Error("This needs the server, and this machine cannot reach it.");
 }
 
+/**
+ * A socket channel for this plugin: frames sent are tagged with the channel's name, and only frames
+ * on that channel reach a listener. A channel the manifest did not declare sends and hears nothing,
+ * with a warning.
+ */
+function pluginChannel(pluginId: string, name: string): PlatformChannel {
+    const granted = (): boolean => (loaded.get(pluginId)?.runtime.platformChannels ?? []).includes(name);
+    return {
+        send(message) {
+            if (!granted()) {
+                logger.warn(`${pluginId} did not declare the socket channel ${name}`);
+                return;
+            }
+            // Cast because the union of client messages is the *shell's* vocabulary and a
+            // plugin's channel is deliberately outside it: what may be said on a channel is
+            // the server's business, and it validates every frame it receives.
+            connection.send({ ...message, channel: name } as unknown as ClientMessage);
+        },
+        on(listener) {
+            if (!granted()) {
+                logger.warn(`${pluginId} did not declare the socket channel ${name}`);
+                return () => undefined;
+            }
+            return connection.on((message) => {
+                if ((message as { channel?: string }).channel === name) {
+                    listener(message as unknown as Record<string, unknown>);
+                }
+            });
+        }
+    };
+}
+
+/**
+ * The platform's own API, over the path prefixes this plugin's manifest declared (ADR 0052).
+ *
+ * The **shell** makes the request, with the shell's access token, which is the point: a plugin never
+ * holds a credential, and the server applies `requirePermission` exactly as it does to a click in the
+ * shell's own UI. What the manifest buys is a readable answer to "what can this bundle reach", and a
+ * refusal here rather than a request nobody declared.
+ *
+ * A prefix match on the path, with the boundary checked, so `/api/workflows` grants
+ * `/api/workflows/:id/runs` and never `/api/workflows-admin`. Query strings are part of the path as
+ * written and are matched with it.
+ */
 function createCoreApi(pluginId: string): CoreApi {
     return {
         reachability,
@@ -1829,30 +1889,7 @@ function createCoreApi(pluginId: string): CoreApi {
         },
 
         channel(name: string): PlatformChannel {
-            const granted = (): boolean => (loaded.get(pluginId)?.runtime.platformChannels ?? []).includes(name);
-            return {
-                send(message) {
-                    if (!granted()) {
-                        logger.warn(`${pluginId} did not declare the socket channel ${name}`);
-                        return;
-                    }
-                    // Cast because the union of client messages is the *shell's* vocabulary and a
-                    // plugin's channel is deliberately outside it: what may be said on a channel is
-                    // the server's business, and it validates every frame it receives.
-                    connection.send({ ...message, channel: name } as unknown as ClientMessage);
-                },
-                on(listener) {
-                    if (!granted()) {
-                        logger.warn(`${pluginId} did not declare the socket channel ${name}`);
-                        return () => undefined;
-                    }
-                    return connection.on((message) => {
-                        if ((message as { channel?: string }).channel === name) {
-                            listener(message as unknown as Record<string, unknown>);
-                        }
-                    });
-                }
-            };
+            return pluginChannel(pluginId, name);
         }
     };
 }

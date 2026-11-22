@@ -125,6 +125,10 @@ export interface BinaryFrame {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/**
+ * A binary socket frame: a version byte, the header's length and JSON, then the payload. Throws when
+ * the header would not fit its two-byte length.
+ */
 export function encodeBinaryFrame(header: BinaryHeaderInput, payload: Uint8Array): Uint8Array<ArrayBuffer> {
     const headerBytes = encoder.encode(JSON.stringify(header));
     if (headerBytes.length > 0xffff) {
@@ -172,6 +176,7 @@ export function encodeBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
+/** Base64 back to bytes, or undefined when it is not base64. */
 export function decodeBase64(value: string): Uint8Array | undefined {
     try {
         const binary = atob(value);

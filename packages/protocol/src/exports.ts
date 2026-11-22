@@ -62,6 +62,7 @@ export const TEXT_BIBTEX = "application/x-bibtex";
 /** What the platform falls back to when nobody expressed a preference. Every type can be printed. */
 export const DEFAULT_EXPORT_MIME_TYPE: string = APPLICATION_PDF;
 
+/** Whether a type is one of the formats the render service produces. */
 export function isRenderedMimeType(mimeType: string): mimeType is RenderedMimeType {
     return (renderedMimeTypes as readonly string[]).includes(mimeType);
 }

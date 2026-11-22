@@ -20,6 +20,7 @@ import { idSchema } from "./ids.js";
 export const permissionLevels = ["view", "edit", "admin"] as const;
 export type PermissionLevel = (typeof permissionLevels)[number];
 
+/** Whether a level grants at least what is required; no level grants nothing. */
 export function permissionAtLeast(actual: PermissionLevel | undefined, required: PermissionLevel): boolean {
     if (!actual) {
         return false;

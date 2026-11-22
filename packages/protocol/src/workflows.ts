@@ -219,6 +219,7 @@ export const workflowGraphSchema = z.object({
 
 export type WorkflowGraph = z.infer<typeof workflowGraphSchema>;
 
+/** A graph with nothing in it and its triggers off: what a new workflow starts as. */
 export const emptyGraph = (): WorkflowGraph => ({ nodes: [], edges: [], enabled: false });
 
 // --- what the editor is offered ------------------------------------------------------------------

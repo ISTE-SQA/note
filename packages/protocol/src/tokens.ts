@@ -29,6 +29,7 @@ export type TokenScope = z.infer<typeof tokenScopeSchema>;
 /** The scopes only an administrator may hold, and the only reason `role` is checked twice. */
 export const adminOnlyScopes: readonly TokenScope[] = ["releases:write"];
 
+/** Whether only an administrator may hold a token with this scope. */
 export function scopeNeedsAdmin(scope: TokenScope): boolean {
     return adminOnlyScopes.includes(scope);
 }

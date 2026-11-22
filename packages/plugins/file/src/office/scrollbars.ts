@@ -43,64 +43,37 @@ export function scrollersUnder(root: HTMLElement): HTMLElement[] {
     });
 }
 
+/** What one scroller's pair of bars shares: the elements, and whether the pointer is holding them up. */
+interface BarsState {
+    scroller: HTMLElement;
+    vertical: Bar;
+    horizontal: Bar;
+    hovered: boolean;
+    dragging: boolean;
+    hiding: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** Draws the two bars beside one scroller and wires them up. Returns what takes them away again. */
 function barsFor(scroller: HTMLElement): () => void {
     const vertical = bar("y");
     const horizontal = bar("x");
     scroller.after(vertical.track, horizontal.track);
 
-    let hovered = false;
-    let dragging = false;
-    let hiding: ReturnType<typeof setTimeout> | undefined;
-
-    function place(): void {
-        // Over the scroller's own box, in the same containing block: they are siblings.
-        const { offsetTop: top, offsetLeft: left, clientWidth: width, clientHeight: height } = scroller;
-        const both = scroller.scrollHeight > height + 1 && scroller.scrollWidth > width + 1;
-        const corner = both ? 10 : 0;
-        layout(vertical, scroller.scrollHeight, height, scroller.scrollTop, height - corner);
-        Object.assign(vertical.track.style, {
-            top: `${top}px`,
-            left: `${left + width - 10}px`,
-            height: `${height - corner}px`
-        });
-        layout(horizontal, scroller.scrollWidth, width, scroller.scrollLeft, width - corner);
-        Object.assign(horizontal.track.style, {
-            top: `${top + height - 10}px`,
-            left: `${left}px`,
-            width: `${width - corner}px`
-        });
-    }
-
-    function show(): void {
-        clearTimeout(hiding);
-        place();
-        vertical.track.hidden = !vertical.needed;
-        horizontal.track.hidden = !horizontal.needed;
-    }
-
-    function hideLater(): void {
-        clearTimeout(hiding);
-        hiding = setTimeout(() => {
-            if (!hovered && !dragging) {
-                vertical.track.hidden = true;
-                horizontal.track.hidden = true;
-            }
-        }, HIDE_DELAY);
-    }
+    const s: BarsState = { scroller, vertical, horizontal, hovered: false, dragging: false, hiding: undefined };
 
     const area = scroller.parentElement ?? scroller;
     const enter = (): void => {
-        hovered = true;
-        show();
+        s.hovered = true;
+        show(s);
     };
     const leave = (): void => {
-        hovered = false;
-        hideLater();
+        s.hovered = false;
+        hideLater(s);
     };
     const scrolled = (): void => {
-        show();
-        if (!hovered) {
-            hideLater();
+        show(s);
+        if (!s.hovered) {
+            hideLater(s);
         }
     };
     area.addEventListener("pointerenter", enter);
@@ -108,66 +81,30 @@ function barsFor(scroller: HTMLElement): () => void {
     scroller.addEventListener("scroll", scrolled, { passive: true });
     const resized = new ResizeObserver(() => {
         if (!vertical.track.hidden || !horizontal.track.hidden) {
-            show();
+            show(s);
         }
     });
     resized.observe(scroller);
 
     const drags = [
         drag(
+            s,
             vertical,
             (delta) => (scroller.scrollTop += delta),
             "clientY",
             () => scroller.scrollHeight - scroller.clientHeight
         ),
         drag(
+            s,
             horizontal,
             (delta) => (scroller.scrollLeft += delta),
             "clientX",
             () => scroller.scrollWidth - scroller.clientWidth
         )
     ];
-    function drag(
-        drawn: Bar,
-        by: (delta: number) => void,
-        axis: "clientX" | "clientY",
-        range: () => number
-    ): () => void {
-        const down = (event: PointerEvent): void => {
-            event.preventDefault();
-            const rect = drawn.track.getBoundingClientRect();
-            const along = axis === "clientY" ? event.clientY - rect.top : event.clientX - rect.left;
-            const per = range() / Math.max(1, drawn.length - drawn.size);
-            if (event.target !== drawn.thumb) {
-                // The track: the thumb's middle goes to where it was pressed, as reka's does.
-                by((along - drawn.offset - drawn.size / 2) * per);
-            }
-            dragging = true;
-            let last = event[axis];
-            drawn.track.setPointerCapture(event.pointerId);
-            const move = (next: PointerEvent): void => {
-                by((next[axis] - last) * per);
-                last = next[axis];
-            };
-            const up = (): void => {
-                dragging = false;
-                drawn.track.removeEventListener("pointermove", move);
-                drawn.track.removeEventListener("pointerup", up);
-                drawn.track.removeEventListener("pointercancel", up);
-                if (!hovered) {
-                    hideLater();
-                }
-            };
-            drawn.track.addEventListener("pointermove", move);
-            drawn.track.addEventListener("pointerup", up);
-            drawn.track.addEventListener("pointercancel", up);
-        };
-        drawn.track.addEventListener("pointerdown", down);
-        return () => drawn.track.removeEventListener("pointerdown", down);
-    }
 
     return () => {
-        clearTimeout(hiding);
+        clearTimeout(s.hiding);
         resized.disconnect();
         drags.forEach((remove) => remove());
         area.removeEventListener("pointerenter", enter);
@@ -176,6 +113,86 @@ function barsFor(scroller: HTMLElement): () => void {
         vertical.track.remove();
         horizontal.track.remove();
     };
+}
+
+/** Lays both bars over the scroller's box, leaving the corner free when both are needed. */
+function place({ scroller, vertical, horizontal }: BarsState): void {
+    // Over the scroller's own box, in the same containing block: they are siblings.
+    const { offsetTop: top, offsetLeft: left, clientWidth: width, clientHeight: height } = scroller;
+    const both = scroller.scrollHeight > height + 1 && scroller.scrollWidth > width + 1;
+    const corner = both ? 10 : 0;
+    layout(vertical, scroller.scrollHeight, height, scroller.scrollTop, height - corner);
+    Object.assign(vertical.track.style, {
+        top: `${top}px`,
+        left: `${left + width - 10}px`,
+        height: `${height - corner}px`
+    });
+    layout(horizontal, scroller.scrollWidth, width, scroller.scrollLeft, width - corner);
+    Object.assign(horizontal.track.style, {
+        top: `${top + height - 10}px`,
+        left: `${left}px`,
+        width: `${width - corner}px`
+    });
+}
+
+/** Shows the bars that are needed, at once. */
+function show(s: BarsState): void {
+    clearTimeout(s.hiding);
+    place(s);
+    s.vertical.track.hidden = !s.vertical.needed;
+    s.horizontal.track.hidden = !s.horizontal.needed;
+}
+
+/** Hides both bars after {@link HIDE_DELAY}, unless the pointer is over them or dragging by then. */
+function hideLater(s: BarsState): void {
+    clearTimeout(s.hiding);
+    s.hiding = setTimeout(() => {
+        if (!s.hovered && !s.dragging) {
+            s.vertical.track.hidden = true;
+            s.horizontal.track.hidden = true;
+        }
+    }, HIDE_DELAY);
+}
+
+/** Makes one bar's thumb draggable and its track page on a press. Returns what unhooks it. */
+function drag(
+    s: BarsState,
+    drawn: Bar,
+    by: (delta: number) => void,
+    axis: "clientX" | "clientY",
+    range: () => number
+): () => void {
+    const down = (event: PointerEvent): void => {
+        event.preventDefault();
+        const rect = drawn.track.getBoundingClientRect();
+        const along = axis === "clientY" ? event.clientY - rect.top : event.clientX - rect.left;
+        const per = range() / Math.max(1, drawn.length - drawn.size);
+        if (event.target !== drawn.thumb) {
+            // The track: the thumb's middle goes to where it was pressed, as reka's does.
+            by((along - drawn.offset - drawn.size / 2) * per);
+        }
+        s.dragging = true;
+        let last = event[axis];
+        drawn.track.setPointerCapture(event.pointerId);
+        const move = (next: PointerEvent): void => {
+            by((next[axis] - last) * per);
+            last = next[axis];
+        };
+        const up = (): void => {
+            s.dragging = false;
+            drawn.track.removeEventListener("pointermove", move);
+            drawn.track.removeEventListener("pointerup", up);
+            drawn.track.removeEventListener("pointercancel", up);
+            if (!s.hovered) {
+                hideLater(s);
+            }
+        };
+        drawn.track.addEventListener("pointermove", move);
+        drawn.track.addEventListener("pointerup", up);
+        drawn.track.addEventListener("pointercancel", up);
+    };
+    drawn.track.addEventListener("pointerdown", down);
+    return () => drawn.track.removeEventListener("pointerdown", down);
 }
 
 interface Bar {
@@ -188,6 +205,7 @@ interface Bar {
     offset: number;
 }
 
+/** A hidden track with its thumb, for one axis; {@link layout} sizes it. */
 function bar(axis: "x" | "y"): Bar {
     const track = document.createElement("div");
     track.dataset.noteBar = axis;
@@ -197,6 +215,10 @@ function bar(axis: "x" | "y"): Bar {
     return { track, thumb, needed: false, length: 0, size: 0, offset: 0 };
 }
 
+/**
+ * Sizes and places a bar's thumb for the scroller's content, viewport and position along one axis,
+ * and says whether the bar is needed at all.
+ */
 function layout(drawn: Bar, content: number, viewport: number, position: number, track: number): void {
     drawn.needed = content > viewport + 1;
     // The padding and the transparent border are three pixels the thumb never covers.

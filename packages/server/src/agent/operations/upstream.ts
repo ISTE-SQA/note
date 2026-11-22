@@ -44,152 +44,163 @@ function budgetNote(ctx: OperationContext): string {
         : "";
 }
 
+/** The two pull-from-upstream operations, both budgeted by {@link budgeted}. */
 export function upstreamOperations(deps: OperationDeps): Operation[] {
-    return [
-        {
-            name: "search_upstream",
-            label: "Search the system behind a mirror",
-            risk: "write",
-            description:
-                "Search the external system a mirror stands for — a mail account's IMAP server, a chat " +
-                "server, a wiki — for things this instance has never copied. Use it when " +
-                "search_containers finds nothing and the container is a mirror of somewhere else, or " +
-                "when the user asks about something older than what is here. The results are not " +
-                "containers and cannot be read: call mirror_upstream on the one that matters to make it " +
-                "one. Fails on a container that has no upstream, which is most of them.",
-            args: {
+    return [searchUpstreamOperation(deps), mirrorUpstreamOperation(deps)];
+}
+
+/** The machine-readable half of a `search_upstream` answer: the hits, each with its opaque locator. */
+const searchUpstreamResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        hits: {
+            type: "array",
+            items: {
                 type: "object",
                 properties: {
-                    containerId: {
-                        type: "string",
-                        description:
-                            "The mirror to ask: a mail account or folder, a chat server or room, a wiki " +
-                            "page or site. What is searched is that system, narrowed where the container " +
-                            "is a part of one."
-                    },
-                    q: { type: "string", description: "What to look for. The upstream's own search syntax works." },
-                    limit: { type: "integer", minimum: 1, maximum: 20 }
+                    title: { type: "string" },
+                    snippet: { type: "string" },
+                    by: { type: "string" },
+                    at: { type: "string" },
+                    locator: { type: "object", additionalProperties: true }
+                }
+            }
+        },
+        truncated: { type: "boolean" }
+    }
+};
+
+/** `search_upstream`: the external system behind a mirror, searched for what this instance never copied. One pull. */
+function searchUpstreamOperation(deps: OperationDeps): Operation {
+    return {
+        name: "search_upstream",
+        label: "Search the system behind a mirror",
+        risk: "write",
+        description:
+            "Search the external system a mirror stands for — a mail account's IMAP server, a chat " +
+            "server, a wiki — for things this instance has never copied. Use it when " +
+            "search_containers finds nothing and the container is a mirror of somewhere else, or " +
+            "when the user asks about something older than what is here. The results are not " +
+            "containers and cannot be read: call mirror_upstream on the one that matters to make it " +
+            "one. Fails on a container that has no upstream, which is most of them.",
+        args: {
+            type: "object",
+            properties: {
+                containerId: {
+                    type: "string",
+                    description:
+                        "The mirror to ask: a mail account or folder, a chat server or room, a wiki " +
+                        "page or site. What is searched is that system, narrowed where the container " +
+                        "is a part of one."
                 },
-                required: ["containerId", "q"]
+                q: { type: "string", description: "What to look for. The upstream's own search syntax works." },
+                limit: { type: "integer", minimum: 1, maximum: 20 }
             },
-            classify: (ctx) => budgeted(ctx),
-            describe: async (ctx, args) =>
-                `Search the system behind “${await titleOf(deps, args.containerId)}” for “${String(args.q ?? "")}”${budgetNote(ctx)}`,
-            result: {
-                type: "object",
-                properties: {
-                    hits: {
-                        type: "array",
-                        items: {
-                            type: "object",
-                            properties: {
-                                title: { type: "string" },
-                                snippet: { type: "string" },
-                                by: { type: "string" },
-                                at: { type: "string" },
-                                locator: { type: "object", additionalProperties: true }
-                            }
-                        }
-                    },
-                    truncated: { type: "boolean" }
-                }
-            },
-            async run(ctx, args) {
-                ctx.pulls.spend();
-                const answer = await deps.upstream.search(ctx.userId, requireId(args.containerId), {
-                    q: String(args.q ?? ""),
-                    limit: asNumber(args.limit, 8)
-                });
-                const value = {
-                    hits: answer.hits.map((hit) => ({
-                        title: hit.title,
-                        // The marks are the panel's, and a model reads prose: `<mark>` in a snippet is
-                        // markup the assistant would have to be told to ignore.
-                        snippet: hit.snippet.replace(/<\/?mark>/g, ""),
-                        ...(hit.by ? { by: hit.by } : {}),
-                        ...(hit.at ? { at: hit.at } : {}),
-                        // Opaque, and passed back untouched to mirror one. What it means is the
-                        // plugin's business and is never read here (ADR 0062).
-                        locator: hit.locator ?? {}
-                    })),
-                    truncated: answer.truncated
-                };
-                if (value.hits.length === 0) {
-                    return {
-                        summary: "nothing on the server",
-                        detail: "The system behind that mirror has nothing matching either.",
-                        value
-                    };
-                }
+            required: ["containerId", "q"]
+        },
+        classify: (ctx) => budgeted(ctx),
+        describe: async (ctx, args) =>
+            `Search the system behind “${await titleOf(deps, args.containerId)}” for “${String(args.q ?? "")}”${budgetNote(ctx)}`,
+        result: searchUpstreamResult,
+        async run(ctx, args) {
+            ctx.pulls.spend();
+            const answer = await deps.upstream.search(ctx.userId, requireId(args.containerId), {
+                q: String(args.q ?? ""),
+                limit: asNumber(args.limit, 8)
+            });
+            const value = {
+                hits: answer.hits.map((hit) => ({
+                    title: hit.title,
+                    // The marks are the panel's, and a model reads prose: `<mark>` in a snippet is
+                    // markup the assistant would have to be told to ignore.
+                    snippet: hit.snippet.replace(/<\/?mark>/g, ""),
+                    ...(hit.by ? { by: hit.by } : {}),
+                    ...(hit.at ? { at: hit.at } : {}),
+                    // Opaque, and passed back untouched to mirror one. What it means is the
+                    // plugin's business and is never read here (ADR 0062).
+                    locator: hit.locator ?? {}
+                })),
+                truncated: answer.truncated
+            };
+            if (value.hits.length === 0) {
                 return {
-                    summary: `${value.hits.length} on the server`,
-                    detail:
-                        value.hits
-                            .map((hit, index) => {
-                                const who = hit.by ? ` — ${hit.by}` : "";
-                                const when = hit.at ? ` (${hit.at})` : "";
-                                return `${index + 1}. ${hit.title}${who}${when}\n   ${hit.snippet}\n   locator: ${JSON.stringify(hit.locator)}`;
-                            })
-                            .join("\n") +
-                        (value.truncated ? "\n[…more on the server; narrow the search]" : "") +
-                        "\nNone of these is a container yet. mirror_upstream with a locator makes one.",
+                    summary: "nothing on the server",
+                    detail: "The system behind that mirror has nothing matching either.",
                     value
                 };
             }
-        },
-        {
-            name: "mirror_upstream",
-            label: "Copy one thing from the system behind a mirror",
-            risk: "write",
-            description:
-                "Fetch one result of search_upstream and file it in the tree, so it can be read, quoted " +
-                "and linked like anything else. Takes the locator from that result untouched. Answers " +
-                "with the container's id — which may be one that already existed, because a thing that " +
-                "is already here is not copied twice. Nothing is sent anywhere: this reads from the " +
-                "external system and writes here.",
-            args: {
-                type: "object",
-                properties: {
-                    containerId: {
-                        type: "string",
-                        description: "The same mirror the search was run against."
-                    },
-                    locator: {
-                        type: "object",
-                        description: "The `locator` from the hit, exactly as it came back.",
-                        additionalProperties: true
-                    }
-                },
-                required: ["containerId", "locator"]
-            },
-            classify: (ctx) => budgeted(ctx),
-            describe: async (ctx, args) =>
-                `Copy one result from the system behind “${await titleOf(deps, args.containerId)}” into the tree${budgetNote(ctx)}`,
-            result: {
-                type: "object",
-                properties: { containerId: { type: "string" } }
-            },
-            async run(ctx, args) {
-                ctx.pulls.spend();
-                const mirrored = await deps.upstream.mirror(ctx.userId, requireId(args.containerId), {
-                    locator: asRecord(args.locator)
-                });
-                /**
-                 * Counted as the assistant's own, so tidying up after itself stays `write`.
-                 *
-                 * Arguable and decided this way on purpose: the *content* is somebody else's mail, but
-                 * the container is one this turn caused to exist, and a turn that files three results
-                 * and is asked to undo that should not need three confirmations.
-                 */
-                ctx.own.add(mirrored.containerId);
-                return {
-                    summary: "copied here",
-                    detail: `It is now a container: ${mirrored.containerId}. read_container reads it.`,
-                    value: { containerId: mirrored.containerId }
-                };
-            }
+            return {
+                summary: `${value.hits.length} on the server`,
+                detail:
+                    value.hits
+                        .map((hit, index) => {
+                            const who = hit.by ? ` — ${hit.by}` : "";
+                            const when = hit.at ? ` (${hit.at})` : "";
+                            return `${index + 1}. ${hit.title}${who}${when}\n   ${hit.snippet}\n   locator: ${JSON.stringify(hit.locator)}`;
+                        })
+                        .join("\n") +
+                    (value.truncated ? "\n[…more on the server; narrow the search]" : "") +
+                    "\nNone of these is a container yet. mirror_upstream with a locator makes one.",
+                value
+            };
         }
-    ];
+    };
+}
+
+/** `mirror_upstream`: one `search_upstream` hit filed in the tree as a container of the agent's own. One pull. */
+function mirrorUpstreamOperation(deps: OperationDeps): Operation {
+    return {
+        name: "mirror_upstream",
+        label: "Copy one thing from the system behind a mirror",
+        risk: "write",
+        description:
+            "Fetch one result of search_upstream and file it in the tree, so it can be read, quoted " +
+            "and linked like anything else. Takes the locator from that result untouched. Answers " +
+            "with the container's id — which may be one that already existed, because a thing that " +
+            "is already here is not copied twice. Nothing is sent anywhere: this reads from the " +
+            "external system and writes here.",
+        args: {
+            type: "object",
+            properties: {
+                containerId: {
+                    type: "string",
+                    description: "The same mirror the search was run against."
+                },
+                locator: {
+                    type: "object",
+                    description: "The `locator` from the hit, exactly as it came back.",
+                    additionalProperties: true
+                }
+            },
+            required: ["containerId", "locator"]
+        },
+        classify: (ctx) => budgeted(ctx),
+        describe: async (ctx, args) =>
+            `Copy one result from the system behind “${await titleOf(deps, args.containerId)}” into the tree${budgetNote(ctx)}`,
+        result: {
+            type: "object",
+            properties: { containerId: { type: "string" } }
+        },
+        async run(ctx, args) {
+            ctx.pulls.spend();
+            const mirrored = await deps.upstream.mirror(ctx.userId, requireId(args.containerId), {
+                locator: asRecord(args.locator)
+            });
+            /**
+             * Counted as the assistant's own, so tidying up after itself stays `write`.
+             *
+             * Arguable and decided this way on purpose: the *content* is somebody else's mail, but
+             * the container is one this turn caused to exist, and a turn that files three results
+             * and is asked to undo that should not need three confirmations.
+             */
+            ctx.own.add(mirrored.containerId);
+            return {
+                summary: "copied here",
+                detail: `It is now a container: ${mirrored.containerId}. read_container reads it.`,
+                value: { containerId: mirrored.containerId }
+            };
+        }
+    };
 }
 
 /** The mirror's own title, for an approval that names what it is about to reach out to. */

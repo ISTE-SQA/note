@@ -169,6 +169,7 @@ class CompressedCache {
     }
 }
 
+/** One whole body in one encoding: brotli in text mode at `quality`, or gzip at 9 or 6 to match. */
 async function encode(body: Buffer, encoding: Encoding, quality: number): Promise<Buffer> {
     if (encoding === "br") {
         return brotli(body, {
@@ -182,11 +183,13 @@ async function encode(body: Buffer, encoding: Encoding, quality: number): Promis
     return gzipped(body, { level: quality >= immutableQuality ? 9 : 6 });
 }
 
+/** The reply's content type, lower-cased; empty when none is set yet. */
 function contentTypeOf(reply: FastifyReply): string {
     const value = reply.getHeader("content-type");
     return typeof value === "string" ? value.toLowerCase() : "";
 }
 
+/** Whether this answer is left as it is: no body, already encoded, a range, or not compressible. */
 function skip(request: FastifyRequest, reply: FastifyReply): boolean {
     if (request.method === "HEAD" || reply.statusCode === 204 || reply.statusCode === 304) {
         return true;
@@ -197,6 +200,10 @@ function skip(request: FastifyRequest, reply: FastifyReply): boolean {
     return !compressible.test(contentTypeOf(reply));
 }
 
+/**
+ * Adds the two `onSend` hooks every answer goes through: `Server-Timing`, then the ETag, 304 and
+ * compression handling the file comment describes. `cacheBytes` bounds the immutable-body cache.
+ */
 export function registerTransport(app: FastifyInstance, options: { cacheBytes?: number } = {}): void {
     const cache = new CompressedCache(options.cacheBytes ?? 64 * 1024 * 1024);
 
@@ -215,37 +222,9 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
         if (payload === null || payload === undefined || skip(request, reply)) {
             return payload;
         }
-        // Whatever this answer is, a cache in between must not give it to a caller that asked with a
-        // different `Accept-Encoding`, or with a different agent — the one thing it depends on. Set
-        // first, because a 304 carries it too.
-        let vary = reply.getHeader("vary");
-        for (const name of ["accept-encoding", "user-agent", acceptsEncodingHeader]) {
-            vary = appendVary(vary, name);
-        }
-        reply.header("vary", vary as string);
-
-        if (
-            request.method === "GET" &&
-            reply.statusCode === 200 &&
-            !reply.hasHeader("etag") &&
-            !behindAppProxy(request.headers)
-        ) {
-            const whole =
-                typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
-            if (whole) {
-                const etag = `W/"${createHash("sha1").update(whole).digest("base64url")}"`;
-                reply.header("etag", etag);
-                if (!reply.hasHeader("cache-control")) {
-                    reply.header("cache-control", "private, no-cache");
-                }
-                const asked = request.headers["if-none-match"];
-                if (asked && matchesEtag(asked, etag)) {
-                    reply.code(304);
-                    reply.removeHeader("content-length");
-                    reply.removeHeader("content-type");
-                    return "";
-                }
-            }
+        setVary(reply);
+        if (notModified(request, reply, payload)) {
+            return "";
         }
         const encoding = chooseEncoding(request.headers);
         if (!encoding) {
@@ -253,33 +232,15 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
         }
 
         if (payload instanceof Readable) {
-            reply.header("content-encoding", encoding);
-            reply.removeHeader("content-length");
-            const stream =
-                encoding === "br"
-                    ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: dynamicQuality } })
-                    : createGzip();
-            // `pipeline`, not `pipe`: a reader who goes away destroys what Fastify was handed — the
-            // compressor — and `pipe` would leave the source open behind it. For a blob that is a
-            // socket to the object store, and the pool of those is fifty.
-            return pipeline(payload, stream, () => undefined);
+            return compressStream(reply, payload, encoding);
         }
 
-        const body =
-            typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
+        const body = wholeBody(payload);
         if (!body || body.length < minimumBytes) {
             return payload;
         }
 
-        const cacheControl = String(reply.getHeader("cache-control") ?? "");
-        const immutable = cacheControl.includes("immutable");
-        let encoded: Buffer | undefined;
-        if (immutable && cache.fits(body.length)) {
-            const key = `${encoding} ${createHash("sha1").update(body).digest("base64url")}`;
-            encoded = await cache.get(key, () => encode(body, encoding, immutableQuality));
-        } else {
-            encoded = await encode(body, encoding, dynamicQuality);
-        }
+        const encoded = await encodeBody(cache, reply, body, encoding);
         if (encoded.length >= body.length) {
             return payload;
         }
@@ -289,6 +250,89 @@ export function registerTransport(app: FastifyInstance, options: { cacheBytes?: 
     });
 }
 
+/** A string or buffer payload as one buffer; `undefined` for anything else, a stream included. */
+function wholeBody(payload: unknown): Buffer | undefined {
+    return typeof payload === "string" ? Buffer.from(payload) : Buffer.isBuffer(payload) ? payload : undefined;
+}
+
+/** Adds what every compressible answer varies by to its `Vary` header. */
+function setVary(reply: FastifyReply): void {
+    // Whatever this answer is, a cache in between must not give it to a caller that asked with a
+    // different `Accept-Encoding`, or with a different agent — the one thing it depends on. Set
+    // first, because a 304 carries it too.
+    let vary = reply.getHeader("vary");
+    for (const name of ["accept-encoding", "user-agent", acceptsEncodingHeader]) {
+        vary = appendVary(vary, name);
+    }
+    reply.header("vary", vary as string);
+}
+
+/**
+ * Gives a whole `GET` 200 with no ETag of its own a weak one over its bytes, and turns the reply into
+ * a 304 when the caller already holds them. `true` when it did — the body is then to be empty.
+ */
+function notModified(request: FastifyRequest, reply: FastifyReply, payload: unknown): boolean {
+    if (
+        request.method !== "GET" ||
+        reply.statusCode !== 200 ||
+        reply.hasHeader("etag") ||
+        behindAppProxy(request.headers)
+    ) {
+        return false;
+    }
+    const whole = wholeBody(payload);
+    if (!whole) {
+        return false;
+    }
+    const etag = `W/"${createHash("sha1").update(whole).digest("base64url")}"`;
+    reply.header("etag", etag);
+    if (!reply.hasHeader("cache-control")) {
+        reply.header("cache-control", "private, no-cache");
+    }
+    const asked = request.headers["if-none-match"];
+    if (asked && matchesEtag(asked, etag)) {
+        reply.code(304);
+        reply.removeHeader("content-length");
+        reply.removeHeader("content-type");
+        return true;
+    }
+    return false;
+}
+
+/** A streamed payload, compressed on its way out. */
+function compressStream(reply: FastifyReply, payload: Readable, encoding: Encoding) {
+    reply.header("content-encoding", encoding);
+    reply.removeHeader("content-length");
+    const stream =
+        encoding === "br"
+            ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: dynamicQuality } })
+            : createGzip();
+    // `pipeline`, not `pipe`: a reader who goes away destroys what Fastify was handed — the
+    // compressor — and `pipe` would leave the source open behind it. For a blob that is a
+    // socket to the object store, and the pool of those is fifty.
+    return pipeline(payload, stream, () => undefined);
+}
+
+/**
+ * A whole body, encoded: an `immutable` one at the highest quality and kept in the cache, anything
+ * else at the dynamic quality and not kept.
+ */
+async function encodeBody(
+    cache: CompressedCache,
+    reply: FastifyReply,
+    body: Buffer,
+    encoding: Encoding
+): Promise<Buffer> {
+    const cacheControl = String(reply.getHeader("cache-control") ?? "");
+    const immutable = cacheControl.includes("immutable");
+    if (immutable && cache.fits(body.length)) {
+        const key = `${encoding} ${createHash("sha1").update(body).digest("base64url")}`;
+        return cache.get(key, () => encode(body, encoding, immutableQuality));
+    }
+    return encode(body, encoding, dynamicQuality);
+}
+
+/** A `Vary` value with `name` added, unless it is already there or the value is `*`. */
 function appendVary(existing: unknown, name: string): string {
     const current = typeof existing === "string" ? existing : Array.isArray(existing) ? existing.join(", ") : "";
     const names = current

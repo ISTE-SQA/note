@@ -214,6 +214,7 @@ export interface TextProjectionDeps {
     log: Logger;
 }
 
+/** `GET /api/containers/:id/text`'s implementation: one container's text, composed and cached (ADR 0036). */
 export class TextProjectionService {
     private readonly cache = new Map<string, CacheEntry>();
     /**
@@ -395,6 +396,10 @@ export class TextProjectionService {
 
     // --- internals -----------------------------------------------------------------------------------
 
+    /**
+     * One container's projection within a walk: a link followed, a cached answer reused where its key
+     * still names the current state, otherwise derived — and in every case spent from the budget.
+     */
     private async walk(containerId: string, walk: Walk): Promise<Projection> {
         // Read for the batch when there is one, and one at a time when there is not. See
         // {@link Walk.prefetched}: a level below the batch's own ids is not in it and reads its own.
@@ -413,16 +418,7 @@ export class TextProjectionService {
         // person this walk belongs to. A target they may not read reads as the link's own title,
         // exactly as a link with no target does.
         if (row.type === linkType) {
-            if (
-                row.linkTargetId &&
-                walk.depth > 0 &&
-                !walk.seen.has(row.linkTargetId) &&
-                (await this.deps.acl.resolve(walk.userId, row.linkTargetId)) !== undefined
-            ) {
-                walk.seen.add(row.linkTargetId);
-                return this.walk(row.linkTargetId, { ...walk, depth: walk.depth - 1 });
-            }
-            return this.spend({ text: row.title, source: "title", truncated: false }, walk);
+            return this.followLink(row, walk);
         }
 
         const descriptor = (await this.deps.types.ready()).get(row.type);
@@ -474,6 +470,20 @@ export class TextProjectionService {
         return this.spend(projection, walk);
     }
 
+    /** A link's text: its target's, walked one level down, or its own title when that is out of reach. */
+    private async followLink(row: ContainerRow, walk: Walk): Promise<Projection> {
+        if (
+            row.linkTargetId &&
+            walk.depth > 0 &&
+            !walk.seen.has(row.linkTargetId) &&
+            (await this.deps.acl.resolve(walk.userId, row.linkTargetId)) !== undefined
+        ) {
+            walk.seen.add(row.linkTargetId);
+            return this.walk(row.linkTargetId, { ...walk, depth: walk.depth - 1 });
+        }
+        return this.spend({ text: row.title, source: "title", truncated: false }, walk);
+    }
+
     /** Takes a projection's length out of the walk's shared budget, cutting it if it does not fit. */
     private spend(projection: Projection, walk: Walk): Projection {
         if (projection.text.length <= walk.budget.left) {
@@ -486,6 +496,10 @@ export class TextProjectionService {
         return { ...projection, text, truncated: true };
     }
 
+    /**
+     * What a container says as text, by the first rule that applies to it — its layout, its listing,
+     * its plugin, its children, and its title last.
+     */
     private async derive(
         containerId: string,
         type: string,
@@ -504,43 +518,9 @@ export class TextProjectionService {
             return { text: title, source: "unknown", truncated: false };
         }
 
-        if (descriptor?.crdtSchema === markdownSchema) {
-            // Read *through* the position the key names, not "whatever this process happens to hold".
-            // A server is a peer, and a peer that has not been told yet has an empty document — which
-            // is the truth about this process and a lie about the container.
-            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
-            return { text: toPlainText(doc.getText("content").toString()), source: "document", truncated: false };
-        }
-
-        if (descriptor?.crdtSchema === workflowSchema || type === workflowType) {
-            // A graph, as the steps it runs (see `workflow-text.ts`). Read through the same position
-            // the cache key names, for the reason the markdown branch is: this process is a peer, and
-            // a peer that has not been told yet holds an empty document.
-            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
-            const templates = await this.deps.workflowTemplates();
-            return { text: graphToText(readGraph(doc), { templates }), source: "workflow", truncated: false };
-        }
-
-        if (type === fileType) {
-            const [reference] = await this.deps.db
-                .select({ blobId: blobReferences.blobId })
-                .from(blobReferences)
-                .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
-                .orderBy(blobReferences.createdAt)
-                .limit(1);
-            const text = reference ? await this.deps.blobs.text(reference.blobId) : "";
-            return { text, source: "file", truncated: false };
-        }
-
-        if (type === chatType) {
-            // Every node, not only the active path: a version somebody switched away from is still
-            // something they said, and "where did I ask about X" must find it.
-            //
-            // Read straight out of `chat@1` now rather than out of two tables. Node ids are uuidv7, so
-            // the layout's key order is the order they were said in and no sort is needed here.
-            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
-            const { nodes } = readChatTranscript(doc, containerId);
-            return { text: nodes.map((node) => node.content).join("\n\n"), source: "chat", truncated: false };
+        const owned = await this.fromLayout(containerId, type, descriptor, version);
+        if (owned) {
+            return owned;
         }
 
         if (descriptor?.structural) {
@@ -587,6 +567,57 @@ export class TextProjectionService {
         // Not an error and not an empty string. "This is a table; its plugin publishes no text
         // projection" is a fact the model can act on, where "" reads as an empty container.
         return { text: title, source: "title", truncated: false };
+    }
+
+    /**
+     * The text of a container whose layout the platform reads itself — a markdown document, a
+     * workflow graph, a file, a chat — or `undefined` when it is none of those.
+     */
+    private async fromLayout(
+        containerId: string,
+        type: string,
+        descriptor: ContainerTypeDescriptor | undefined,
+        version: string | undefined
+    ): Promise<Projection | undefined> {
+        if (descriptor?.crdtSchema === markdownSchema) {
+            // Read *through* the position the key names, not "whatever this process happens to hold".
+            // A server is a peer, and a peer that has not been told yet has an empty document — which
+            // is the truth about this process and a lie about the container.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
+            return { text: toPlainText(doc.getText("content").toString()), source: "document", truncated: false };
+        }
+
+        if (descriptor?.crdtSchema === workflowSchema || type === workflowType) {
+            // A graph, as the steps it runs (see `workflow-text.ts`). Read through the same position
+            // the cache key names, for the reason the markdown branch is: this process is a peer, and
+            // a peer that has not been told yet holds an empty document.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
+            const templates = await this.deps.workflowTemplates();
+            return { text: graphToText(readGraph(doc), { templates }), source: "workflow", truncated: false };
+        }
+
+        if (type === fileType) {
+            const [reference] = await this.deps.db
+                .select({ blobId: blobReferences.blobId })
+                .from(blobReferences)
+                .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
+                .orderBy(blobReferences.createdAt)
+                .limit(1);
+            const text = reference ? await this.deps.blobs.text(reference.blobId) : "";
+            return { text, source: "file", truncated: false };
+        }
+
+        if (type === chatType) {
+            // Every node, not only the active path: a version somebody switched away from is still
+            // something they said, and "where did I ask about X" must find it.
+            //
+            // Read straight out of `chat@1` now rather than out of two tables. Node ids are uuidv7, so
+            // the layout's key order is the order they were said in and no sort is needed here.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
+            const { nodes } = readChatTranscript(doc, containerId);
+            return { text: nodes.map((node) => node.content).join("\n\n"), source: "chat", truncated: false };
+        }
+        return undefined;
     }
 
     /** A structural type's content is what is inside it: titles and types, one per line. */

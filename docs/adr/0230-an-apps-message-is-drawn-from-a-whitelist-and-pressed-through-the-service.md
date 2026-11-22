@@ -29,10 +29,12 @@ message titled "(no text)" with nothing in it, in the transcript, in search and 
   and the row says "only in RocketChat" rather than silently showing less. Only `http(s)` URLs survive.
   Nothing an app wrote is ever markup: text is `plain_text` or RocketChat markdown through the same
   renderer as every message.
-- The mirror stores the blocks in the message's configuration (`blocks`) and the message's own text
-  without them (`lead`). The **body** is the text followed by what the blocks say (`wordsOf`,
-  `blocksText` — words only, no button labels), so search, the agent, titles, previews and the
-  `rocketchat.message` trigger read a poll's question. A change in the blocks rewrites the body whether
+- The mirror stores the blocks in the message's configuration (`blocks`). A message with blocks is
+  drawn **from its blocks alone**, as RocketChat's own client does (`RoomMessageContent` renders the
+  text only when there are no blocks): the Poll app writes its question into `msg` as well as into its
+  first section. The **body** is what the blocks say (`wordsOf`, `blocksText` — words only, no button
+  labels), preceded by the message's text only when the blocks do not already contain it, so search,
+  the agent, titles, previews and the `rocketchat.message` trigger read a poll's question once. A change in the blocks rewrites the body whether
   or not RocketChat called it an edit.
 - Blocks over `BLOCKS_LIMIT` (32 000 characters of JSON) are not stored, and the message keeps its
   words. The blocks are rewritten on every vote; they are a value that is replaced and does not grow
@@ -75,3 +77,5 @@ than offering a click whose only answer is the shell's offline refusal.
   holding the form, drawn and submitted in Note ([0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)).
   Contextual bars and banners are still said and not drawn. The dev RocketChat now runs the official
   poll app, so the round trip this ADR could not test is tested there.
+- 2026-11-22 — `lead` removed: a poll drew its question twice, because the app puts it in `msg` too.
+  Inline code inside blocks keeps its spaces, so a poll's bars line up as they do in RocketChat.

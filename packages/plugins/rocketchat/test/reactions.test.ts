@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newReactions } from "../service/mirror.js";
+import { newReactions } from "../service/mirror/messages.js";
 
 /**
  * Which reactions are new (ADR 0037's trigger delivery, the `rocketchat.reaction` half).

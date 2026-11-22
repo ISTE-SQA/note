@@ -3,7 +3,9 @@ import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
-import { ChatMirror, maxSearchRooms, roomsToSearch, type ImportProgress } from "../service/mirror.js";
+import { ChatMirror } from "../service/mirror.js";
+import type { ImportProgress } from "../service/mirror/import.js";
+import { maxSearchRooms, roomsToSearch } from "../service/mirror/rooms.js";
 import type { ChatCustomEmoji, ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 import { readBlocks } from "../src/lib/uikit.js";
 

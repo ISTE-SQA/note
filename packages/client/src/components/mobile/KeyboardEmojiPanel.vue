@@ -3,7 +3,8 @@ import type { Emoji } from "@note/editor-document/emoji";
 import type { PictureEmoji } from "@note/editor-document/keyboard";
 import { keyboardTarget } from "@/state/keyboard";
 import { EmojiGrid, type GridEmoji, type GridSection } from "@note/ui/emoji-grid";
-import { Loader2, Search } from "@lucide/vue";
+import { Loader2 } from "@lucide/vue";
+import KeyboardPanelSearch from "@/components/mobile/KeyboardPanelSearch.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
@@ -124,18 +125,7 @@ function picked(name: string): void {
 
 <template>
     <div class="flex min-h-0 flex-1 flex-col" data-testid="keyboard-emoji-panel">
-        <label class="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-            <Search class="size-4 shrink-0 opacity-50" aria-hidden="true" />
-            <input
-                v-model="query"
-                type="search"
-                enterkeyhint="search"
-                class="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
-                placeholder="Search emoji"
-                aria-label="Search emoji"
-                data-testid="keyboard-emoji-search"
-            />
-        </label>
+        <KeyboardPanelSearch v-model="query" label="Search emoji" testid="keyboard-emoji-search" />
         <div v-if="!table" class="flex justify-center py-6">
             <Loader2 class="size-4 animate-spin text-muted-foreground" />
         </div>

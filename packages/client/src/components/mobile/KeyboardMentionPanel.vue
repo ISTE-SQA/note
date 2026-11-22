@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { keyboardTarget } from "@/state/keyboard";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { Search } from "@lucide/vue";
+import KeyboardPanelSearch from "@/components/mobile/KeyboardPanelSearch.vue";
 import { computed, ref } from "vue";
 
 /**
@@ -25,18 +25,7 @@ function initial(person: { username: string; name: string }): string {
 
 <template>
     <div class="flex min-h-0 flex-1 flex-col" data-testid="keyboard-mention-panel">
-        <label class="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-            <Search class="size-4 shrink-0 opacity-50" aria-hidden="true" />
-            <input
-                v-model="query"
-                type="search"
-                enterkeyhint="search"
-                class="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
-                placeholder="Search people"
-                aria-label="Search people"
-                data-testid="keyboard-mention-search"
-            />
-        </label>
+        <KeyboardPanelSearch v-model="query" label="Search people" testid="keyboard-mention-search" />
         <ScrollArea class="min-h-0 flex-1">
             <p v-if="people.length === 0" class="px-4 py-4 text-sm text-muted-foreground">
                 {{ query.trim() ? `Nobody matches “${query.trim()}”.` : "Nobody to mention here yet." }}

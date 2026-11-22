@@ -8,7 +8,17 @@ import { toSearchQuery } from "@/state/search";
 import type { SearchHit } from "@note/protocol";
 import type { ContainerSearchHit, SearchScope } from "@note/plugin-api";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { computed, reactive, ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
+import {
+    computed,
+    reactive,
+    ref,
+    shallowReactive,
+    shallowRef,
+    watch,
+    type ComputedRef,
+    type Ref,
+    type ShallowRef
+} from "vue";
 
 /**
  * The state behind the container search panel — `Ctrl+F` inside whatever is open (ADR 0059).
@@ -384,7 +394,33 @@ interface RunningSection extends ContainerSearchSection {
     pulling?: AsyncIterator<ContainerSearchHit>;
 }
 
-function create(viewKey: string, containerId: string): ContainerSearchPanel {
+/**
+ * The refs one panel is made of, shared by the runner and the sources below. `ticket` lives here
+ * because every source compares against it after each `await`.
+ */
+interface PanelState {
+    readonly viewKey: string;
+    readonly containerId: string;
+    readonly term: Ref<string>;
+    readonly filters: ContainerSearchFilters;
+    readonly sections: ShallowRef<RunningSection[]>;
+    readonly status: Ref<ContainerSearchStatus>;
+    readonly cursor: Ref<number>;
+    readonly focusRequest: Ref<number>;
+    readonly open: Ref<boolean>;
+    /** Every section's own answer, recomputed as any of them arrives. See {@link visibleHits}. */
+    readonly visible: ComputedRef<ContainerSearchHit[][]>;
+    readonly hits: ComputedRef<ContainerSearchHit[]>;
+    /**
+     * Every run takes a ticket. `AbortController` stops the requests, but a rejected fetch and an
+     * abandoned iterator both still resolve through a microtask or two, so the ticket is what
+     * guarantees a superseded answer can never be written into a section.
+     */
+    ticket: number;
+}
+
+/** Creates a panel's refs and its two derived lists, in the order the panel always created them. */
+function createPanelState(viewKey: string, containerId: string): PanelState {
     const term = ref("");
     const filters = reactive<ContainerSearchFilters>({ types: [] });
     const sections = shallowRef<RunningSection[]>([]);
@@ -393,7 +429,6 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const focusRequest = ref(0);
     const open = ref(false);
 
-    /** Every section's own answer, recomputed as any of them arrives. See {@link visibleHits}. */
     const visible = computed(() =>
         visibleHits(
             sections.value.map((section) => ({
@@ -405,27 +440,287 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         )
     );
     const hits = computed(() => visible.value.flat());
-    const hasMore = computed(() => sections.value.some((section) => section.hasMore.value));
-    const loadingMore = computed(() => sections.value.some((section) => section.loadingMore.value));
-    const source = computed<ContainerSearchSource>(() => sections.value[0]?.source.value ?? "platform");
-    const anySection = (read: (section: RunningSection) => boolean): boolean => sections.value.some(read);
-    const error = computed(() => {
-        const all = sections.value;
-        // One section failing is that section's note; the panel says it has nothing only when nothing
-        // is what it has.
-        return all.length > 0 && all.every((section) => section.error.value !== undefined)
-            ? all[0]!.error.value
-            : undefined;
-    });
+    return {
+        viewKey,
+        containerId,
+        term,
+        filters,
+        sections,
+        status,
+        cursor,
+        focusRequest,
+        open,
+        visible,
+        hits,
+        ticket: 0
+    };
+}
 
+/**
+ * The scope's own provider, when it claimed the scope (ADR 0059).
+ *
+ * `false` when there is nothing to ask after all — the instance unmounted between the scopes being
+ * resolved and this being reached — and the caller then falls back to the index, which is a
+ * narrower answer than the plugin's and a much better one than an empty section.
+ */
+async function fromPlugin(
+    state: PanelState,
+    mine: number,
+    section: RunningSection,
+    signal: AbortSignal
+): Promise<boolean> {
+    const instance = containerInstance(state.viewKey);
+    if (!instance?.impl.search) {
+        return false;
+    }
+    section.source.value = "plugin";
+    section.pulling ??= instance.impl
+        .search(instance.ctx, {
+            query: state.term.value,
+            scope: section.scope.containerId,
+            signal,
+            limit: pageSize,
+            already: []
+        })
+        [Symbol.asyncIterator]();
+
+    let pulled = 0;
+    while (pulled < pageSize) {
+        const next = await section.pulling.next();
+        if (mine !== state.ticket) {
+            return true;
+        }
+        if (next.done) {
+            section.pulling = undefined;
+            break;
+        }
+        pulled += 1;
+        // Written through on every hit, not at the end of the page: streaming is the whole reason
+        // this is an iterable, and a list that only appears once it is complete has thrown the
+        // benefit away.
+        section.received.value = [...section.received.value, next.value];
+        section.taken += 1;
+    }
+    section.hasMore.value = section.pulling !== undefined;
+    return true;
+}
+
+/** One page of the index's answer for a section, `GET /api/search` scoped to its container. */
+async function fromPlatform(
+    state: PanelState,
+    mine: number,
+    section: RunningSection,
+    signal: AbortSignal
+): Promise<void> {
+    const { filters } = state;
+    section.source.value = "platform";
+    const query = toSearchQuery(
+        state.term.value.trim(),
+        {
+            // The filter that is never cleared: the API answers `container` with a recursive walk
+            // of the subtree (`SearchService.subtreeFilter`), which is the whole of what makes a
+            // section scoped. The rest are the reader's.
+            containerId: section.scope.containerId,
+            types: filters.types,
+            ...(filters.from ? { from: filters.from } : {}),
+            ...(filters.to ? { to: filters.to } : {}),
+            ...(filters.createdFrom ? { createdFrom: filters.createdFrom } : {}),
+            ...(filters.createdTo ? { createdTo: filters.createdTo } : {})
+        },
+        { limit: pageSize, offset: section.taken }
+    );
+    const response = await api.search(query, signal);
+    if (mine !== state.ticket) {
+        return;
+    }
+    // Counted before the filter below, because it is the server's own offset: `container` answers
+    // with the subtree **and its root**, and a page of twenty that arrives as nineteen rows is
+    // still twenty rows the next page must skip.
+    section.taken += response.hits.length;
+    /**
+     * **The container this section is about is not a result in it.**
+     *
+     * The subtree filter includes the root, so a room whose own name matched came back inside its
+     * own section: a heading reading "Rollback plan for 4.2" over a row reading "Rollback plan for
+     * 4.2", which is the panel answering a question with the question. Only the index's half needs
+     * this — a provider answering for a scope yields *places* in it, which is the whole point of
+     * that section, and an upstream hit names the searched container because the thing it found
+     * has no container here at all.
+     */
+    const rows = response.hits.filter((hit) => hit.containerId !== section.scope.containerId).map(fromIndex);
+    section.received.value = [...section.received.value, ...rows];
+    section.hasMore.value = response.hasMore;
+}
+
+/**
+ * And then whatever the *upstream* of this scope has that this instance does not (ADR 0062).
+ *
+ * After the section's own page rather than instead of it, and appended rather than merged: the two
+ * are ranked by different things, by different software, and there is no combined ordering that
+ * means anything.
+ *
+ * **First page only.** Upstream paging is somebody else's idea of a page and there is nothing to
+ * line it up with — asking again on "load more" would repeat the same hits under the local ones.
+ *
+ * **A failure here does not fail the section.** The mail server is unreachable, a token expired,
+ * the request timed out; the local answer is on screen and still correct. It is logged and the list
+ * stands, which is the whole reason this runs separately.
+ */
+async function fromUpstream(
+    state: PanelState,
+    mine: number,
+    section: RunningSection,
+    signal: AbortSignal
+): Promise<void> {
+    const instance = containerInstance(state.viewKey);
+    if (!instance?.impl.searchUpstream) {
+        return;
+    }
+    if (!(await upstreamAllowed(state, mine, section, signal))) {
+        return;
+    }
+    const { filters } = state;
+    try {
+        const answer = await instance.impl.searchUpstream(instance.ctx, {
+            query: state.term.value,
+            scope: section.scope.containerId,
+            signal,
+            limit: pageSize,
+            // What every section has already said, so the upstream does not say it again. See
+            // `ContainerSearchRequest.already`: without it a mirrored message is listed twice, and
+            // listed as un-imported for ever, because importing it changes nothing the next
+            // search can see.
+            already: state.hits.value
+        });
+        if (mine !== state.ticket) {
+            return;
+        }
+        /**
+         * The **type** filter, applied here rather than upstream.
+         *
+         * This one *can* be answered exactly: a hit declares its own type, so the same filter that
+         * narrowed the index's answer narrows this one, and both ends of the list mean the same
+         * thing. Filtering after the fetch can leave it shorter than the server would have made it
+         * — the bound is on what was asked for, not on what matched — which is the same shape as
+         * `truncated` and is why that note exists.
+         */
+        const kept =
+            filters.types.length > 0 ? answer.hits.filter((hit) => filters.types.includes(hit.type)) : answer.hits;
+        section.received.value = [...section.received.value, ...kept];
+        section.upstreamTruncated.value = answer.truncated === true && kept.length > 0;
+        section.upstreamSource.value = answer.source ?? "";
+    } catch (thrown) {
+        if (mine !== state.ticket || signal.aborted) {
+            return;
+        }
+        logger.warn("could not search upstream", state.viewKey, section.scope.containerId, thrown);
+        section.upstreamFailed.value = true;
+    }
+}
+
+/**
+ * Whether the upstream may be asked for this run at all; when it may not, the section's note that
+ * says why is set here. False too when the run was superseded while the settings loaded.
+ */
+async function upstreamAllowed(
+    state: PanelState,
+    mine: number,
+    section: RunningSection,
+    signal: AbortSignal
+): Promise<boolean> {
+    /**
+     * **This instance may not reach out at all** (ADR 0062).
+     *
+     * Checked before the type filter and before the date one because it is a different kind of
+     * answer: those are about this query, this is about the deployment. The platform refuses the
+     * call regardless — the gate is `UpstreamSearchService`, not this — but a client that asks
+     * anyway gets a 403, and a 403 arrives here as `upstreamFailed`, which says "could not reach
+     * the mail server". That sentence is false and the reader would act on it, so the shell has to
+     * know the policy rather than infer it from an error.
+     */
+    await ensureInstanceSettings();
+    if (mine !== state.ticket || signal.aborted) {
+        return false;
+    }
+    if (!instanceSettings.value.upstreamSearch) {
+        section.upstreamForbidden.value = true;
+        return false;
+    }
+    /**
+     * A **date** filter is one this door has nowhere to put, so the upstream is not asked.
+     *
+     * Since ADR 0184 the filter is no longer a statement about this instance: it narrows by the
+     * date a thing has *where it came from*, which is exactly the date an upstream knows and
+     * several of them can search by. What is missing is the way to say so — `searchUpstream` takes
+     * a query and a scope and has no range in it, and a plugin given one would have to translate
+     * it into its own server's syntax.
+     *
+     * Until that exists, asking anyway and appending whatever came back would put rows in the list
+     * that the filter says should not be there, which is the failure a filter exists to prevent.
+     * So the panel says it did not ask rather than quietly returning less.
+     */
+    const { filters } = state;
+    if (filters.from || filters.to || filters.createdFrom || filters.createdTo) {
+        section.upstreamSkipped.value = true;
+        return false;
+    }
+    return true;
+}
+
+/** One scope's page, from whichever source owns it. Never throws: a section reports its own failure. */
+async function fill(
+    state: PanelState,
+    mine: number,
+    section: RunningSection,
+    signal: AbortSignal,
+    appending: boolean
+): Promise<void> {
+    try {
+        if (!section.scope.answeredHere || !(await fromPlugin(state, mine, section, signal))) {
+            await fromPlatform(state, mine, section, signal);
+        }
+        if (!appending && section.scope.upstream) {
+            await fromUpstream(state, mine, section, signal);
+        }
+        if (mine === state.ticket) {
+            section.error.value = undefined;
+        }
+    } catch (thrown) {
+        // An abort arrives here as an ordinary rejection — `ApiClient` turns every fetch failure
+        // into an `ApiRequestError`, including `AbortError` — so the signal, not the error, is
+        // what tells a cancellation apart from something that actually went wrong.
+        if (mine !== state.ticket || signal.aborted) {
+            return;
+        }
+        logger.warn("a container search failed", state.viewKey, section.scope.containerId, thrown);
+        // The offline sentence when there is one — a search with no server is one of the three
+        // things `store/offline.ts` distinguishes, and "Request failed with 503" was all of them.
+        const offline = describeFailure(thrown);
+        section.error.value = offline
+            ? offline.headline
+            : thrown instanceof ApiRequestError
+              ? thrown.message
+              : "That search could not be run";
+    }
+}
+
+/** What runs a panel's searches: the debounce timer, the request in flight, and the sections' paging. */
+interface PanelRunner {
+    /** A fresh run: new scopes, new sections, every one of them asked at once. */
+    run(): Promise<void>;
+    /** Stops the requests and iterators in flight. */
+    abandon(): void;
+    /** Clears a scheduled run that has not started. */
+    cancelPending(): void;
+    /** Schedules a run after the debounce. */
+    schedule(): void;
+}
+
+/** Builds the runner over one panel's state. */
+function createRunner(state: PanelState): PanelRunner {
+    const { sections, status } = state;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight: AbortController | undefined;
-    /**
-     * Every run takes a ticket. `AbortController` stops the requests, but a rejected fetch and an
-     * abandoned iterator both still resolve through a microtask or two, so the ticket is what
-     * guarantees a superseded answer can never be written into a section.
-     */
-    let ticket = 0;
 
     function abandon(): void {
         inFlight?.abort();
@@ -452,7 +747,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             scope,
             received,
             taken: 0,
-            hits: computed(() => visible.value[index] ?? []),
+            hits: computed(() => state.visible.value[index] ?? []),
             hasMore: ref(false),
             loadingMore: ref(false),
             source: ref<ContainerSearchSource>(scope.answeredHere ? "plugin" : "platform"),
@@ -472,222 +767,14 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         return section;
     }
 
-    /**
-     * The scope's own provider, when it claimed the scope (ADR 0059).
-     *
-     * `false` when there is nothing to ask after all — the instance unmounted between the scopes being
-     * resolved and this being reached — and the caller then falls back to the index, which is a
-     * narrower answer than the plugin's and a much better one than an empty section.
-     */
-    async function fromPlugin(mine: number, section: RunningSection, signal: AbortSignal): Promise<boolean> {
-        const instance = containerInstance(viewKey);
-        if (!instance?.impl.search) {
-            return false;
-        }
-        section.source.value = "plugin";
-        section.pulling ??= instance.impl
-            .search(instance.ctx, {
-                query: term.value,
-                scope: section.scope.containerId,
-                signal,
-                limit: pageSize,
-                already: []
-            })
-            [Symbol.asyncIterator]();
-
-        let pulled = 0;
-        while (pulled < pageSize) {
-            const next = await section.pulling.next();
-            if (mine !== ticket) {
-                return true;
-            }
-            if (next.done) {
-                section.pulling = undefined;
-                break;
-            }
-            pulled += 1;
-            // Written through on every hit, not at the end of the page: streaming is the whole reason
-            // this is an iterable, and a list that only appears once it is complete has thrown the
-            // benefit away.
-            section.received.value = [...section.received.value, next.value];
-            section.taken += 1;
-        }
-        section.hasMore.value = section.pulling !== undefined;
-        return true;
-    }
-
-    async function fromPlatform(mine: number, section: RunningSection, signal: AbortSignal): Promise<void> {
-        section.source.value = "platform";
-        const query = toSearchQuery(
-            term.value.trim(),
-            {
-                // The filter that is never cleared: the API answers `container` with a recursive walk
-                // of the subtree (`SearchService.subtreeFilter`), which is the whole of what makes a
-                // section scoped. The rest are the reader's.
-                containerId: section.scope.containerId,
-                types: filters.types,
-                ...(filters.from ? { from: filters.from } : {}),
-                ...(filters.to ? { to: filters.to } : {}),
-                ...(filters.createdFrom ? { createdFrom: filters.createdFrom } : {}),
-                ...(filters.createdTo ? { createdTo: filters.createdTo } : {})
-            },
-            { limit: pageSize, offset: section.taken }
-        );
-        const response = await api.search(query, signal);
-        if (mine !== ticket) {
-            return;
-        }
-        // Counted before the filter below, because it is the server's own offset: `container` answers
-        // with the subtree **and its root**, and a page of twenty that arrives as nineteen rows is
-        // still twenty rows the next page must skip.
-        section.taken += response.hits.length;
-        /**
-         * **The container this section is about is not a result in it.**
-         *
-         * The subtree filter includes the root, so a room whose own name matched came back inside its
-         * own section: a heading reading "Rollback plan for 4.2" over a row reading "Rollback plan for
-         * 4.2", which is the panel answering a question with the question. Only the index's half needs
-         * this — a provider answering for a scope yields *places* in it, which is the whole point of
-         * that section, and an upstream hit names the searched container because the thing it found
-         * has no container here at all.
-         */
-        const rows = response.hits.filter((hit) => hit.containerId !== section.scope.containerId).map(fromIndex);
-        section.received.value = [...section.received.value, ...rows];
-        section.hasMore.value = response.hasMore;
-    }
-
-    /**
-     * And then whatever the *upstream* of this scope has that this instance does not (ADR 0062).
-     *
-     * After the section's own page rather than instead of it, and appended rather than merged: the two
-     * are ranked by different things, by different software, and there is no combined ordering that
-     * means anything.
-     *
-     * **First page only.** Upstream paging is somebody else's idea of a page and there is nothing to
-     * line it up with — asking again on "load more" would repeat the same hits under the local ones.
-     *
-     * **A failure here does not fail the section.** The mail server is unreachable, a token expired,
-     * the request timed out; the local answer is on screen and still correct. It is logged and the list
-     * stands, which is the whole reason this runs separately.
-     */
-    async function fromUpstream(mine: number, section: RunningSection, signal: AbortSignal): Promise<void> {
-        const instance = containerInstance(viewKey);
-        if (!instance?.impl.searchUpstream) {
-            return;
-        }
-        /**
-         * **This instance may not reach out at all** (ADR 0062).
-         *
-         * Checked before the type filter and before the date one because it is a different kind of
-         * answer: those are about this query, this is about the deployment. The platform refuses the
-         * call regardless — the gate is `UpstreamSearchService`, not this — but a client that asks
-         * anyway gets a 403, and a 403 arrives here as `upstreamFailed`, which says "could not reach
-         * the mail server". That sentence is false and the reader would act on it, so the shell has to
-         * know the policy rather than infer it from an error.
-         */
-        await ensureInstanceSettings();
-        if (mine !== ticket || signal.aborted) {
-            return;
-        }
-        if (!instanceSettings.value.upstreamSearch) {
-            section.upstreamForbidden.value = true;
-            return;
-        }
-        /**
-         * A **date** filter is one this door has nowhere to put, so the upstream is not asked.
-         *
-         * Since ADR 0184 the filter is no longer a statement about this instance: it narrows by the
-         * date a thing has *where it came from*, which is exactly the date an upstream knows and
-         * several of them can search by. What is missing is the way to say so — `searchUpstream` takes
-         * a query and a scope and has no range in it, and a plugin given one would have to translate
-         * it into its own server's syntax.
-         *
-         * Until that exists, asking anyway and appending whatever came back would put rows in the list
-         * that the filter says should not be there, which is the failure a filter exists to prevent.
-         * So the panel says it did not ask rather than quietly returning less.
-         */
-        if (filters.from || filters.to || filters.createdFrom || filters.createdTo) {
-            section.upstreamSkipped.value = true;
-            return;
-        }
-        try {
-            const answer = await instance.impl.searchUpstream(instance.ctx, {
-                query: term.value,
-                scope: section.scope.containerId,
-                signal,
-                limit: pageSize,
-                // What every section has already said, so the upstream does not say it again. See
-                // `ContainerSearchRequest.already`: without it a mirrored message is listed twice, and
-                // listed as un-imported for ever, because importing it changes nothing the next
-                // search can see.
-                already: hits.value
-            });
-            if (mine !== ticket) {
-                return;
-            }
-            /**
-             * The **type** filter, applied here rather than upstream.
-             *
-             * This one *can* be answered exactly: a hit declares its own type, so the same filter that
-             * narrowed the index's answer narrows this one, and both ends of the list mean the same
-             * thing. Filtering after the fetch can leave it shorter than the server would have made it
-             * — the bound is on what was asked for, not on what matched — which is the same shape as
-             * `truncated` and is why that note exists.
-             */
-            const kept =
-                filters.types.length > 0 ? answer.hits.filter((hit) => filters.types.includes(hit.type)) : answer.hits;
-            section.received.value = [...section.received.value, ...kept];
-            section.upstreamTruncated.value = answer.truncated === true && kept.length > 0;
-            section.upstreamSource.value = answer.source ?? "";
-        } catch (thrown) {
-            if (mine !== ticket || signal.aborted) {
-                return;
-            }
-            logger.warn("could not search upstream", viewKey, section.scope.containerId, thrown);
-            section.upstreamFailed.value = true;
-        }
-    }
-
-    /** One scope's page, from whichever source owns it. Never throws: a section reports its own failure. */
-    async function fill(mine: number, section: RunningSection, signal: AbortSignal, appending: boolean): Promise<void> {
-        try {
-            if (!section.scope.answeredHere || !(await fromPlugin(mine, section, signal))) {
-                await fromPlatform(mine, section, signal);
-            }
-            if (!appending && section.scope.upstream) {
-                await fromUpstream(mine, section, signal);
-            }
-            if (mine === ticket) {
-                section.error.value = undefined;
-            }
-        } catch (thrown) {
-            // An abort arrives here as an ordinary rejection — `ApiClient` turns every fetch failure
-            // into an `ApiRequestError`, including `AbortError` — so the signal, not the error, is
-            // what tells a cancellation apart from something that actually went wrong.
-            if (mine !== ticket || signal.aborted) {
-                return;
-            }
-            logger.warn("a container search failed", viewKey, section.scope.containerId, thrown);
-            // The offline sentence when there is one — a search with no server is one of the three
-            // things `store/offline.ts` distinguishes, and "Request failed with 503" was all of them.
-            const offline = describeFailure(thrown);
-            section.error.value = offline
-                ? offline.headline
-                : thrown instanceof ApiRequestError
-                  ? thrown.message
-                  : "That search could not be run";
-        }
-    }
-
-    /** A fresh run: new scopes, new sections, every one of them asked at once. */
     async function run(): Promise<void> {
         cancelPending();
         abandon();
-        const trimmed = term.value.trim();
+        const trimmed = state.term.value.trim();
         if (trimmed === "") {
             // Not a question. The API answers an empty one with nothing, and asking would cost a round
             // trip to be told so; the panel shows what it shows for `idle` instead.
-            ticket += 1;
+            state.ticket += 1;
             sections.value = [];
             status.value = "idle";
             return;
@@ -695,12 +782,12 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
 
         const controller = new AbortController();
         inFlight = controller;
-        const mine = (ticket += 1);
+        const mine = (state.ticket += 1);
         status.value = "loading";
 
         const built: RunningSection[] = [];
         sections.value = built;
-        for (const scope of resolveScopes(viewKey, containerId)) {
+        for (const scope of resolveScopes(state.viewKey, state.containerId)) {
             built.push(build(scope));
         }
         // Assigned again so that the shallow ref publishes the filled array rather than the empty one
@@ -712,8 +799,8 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
          * hits a section keeps is recomputed from every section's raw answer whenever any of them
          * changes ({@link visibleHits}).
          */
-        await Promise.all(built.map((section) => fill(mine, section, controller.signal, false)));
-        if (mine !== ticket) {
+        await Promise.all(built.map((section) => fill(state, mine, section, controller.signal, false)));
+        if (mine !== state.ticket) {
             return;
         }
         status.value = "ready";
@@ -725,48 +812,77 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     /** One more page of one section, without disturbing the others. */
     async function more(section: RunningSection): Promise<void> {
         const controller = new AbortController();
-        const mine = ticket;
+        const mine = state.ticket;
         section.loadingMore.value = true;
         try {
-            await fill(mine, section, controller.signal, true);
+            await fill(state, mine, section, controller.signal, true);
         } finally {
-            if (mine === ticket) {
+            if (mine === state.ticket) {
                 section.loadingMore.value = false;
             }
         }
     }
 
-    /**
-     * Tells the view to paint what is listed, and to stop painting when there is nothing (ADR 0059).
-     *
-     * Only the hits the **plugin** produced: the index's rows name other containers, which are not on
-     * screen and have nothing to highlight. Wrapped, because a type that throws while marking must not
-     * stop the panel from listing.
-     */
-    function mark(): void {
-        const instance = containerInstance(viewKey);
-        if (!instance?.impl.markHits) {
-            return;
-        }
-        const mine = open.value
-            ? sections.value.flatMap((section, index) =>
-                  section.source.value === "plugin" ? (visible.value[index] ?? []) : []
-              )
-            : [];
-        const under = cursor.value >= 0 ? hits.value[cursor.value] : undefined;
-        try {
-            instance.impl.markHits(instance.ctx, {
-                query: term.value,
-                hits: mine,
-                active: under && mine.includes(under) ? under.id : undefined
-            });
-        } catch (thrown) {
-            logger.warn("a container type failed to mark its hits", viewKey, thrown);
-        }
+    function schedule(): void {
+        timer = setTimeout(() => {
+            timer = undefined;
+            void run();
+        }, debounceMs);
     }
 
+    return { run, abandon, cancelPending, schedule };
+}
+
+/**
+ * Tells the view to paint what is listed, and to stop painting when there is nothing (ADR 0059).
+ *
+ * Only the hits the **plugin** produced: the index's rows name other containers, which are not on
+ * screen and have nothing to highlight. Wrapped, because a type that throws while marking must not
+ * stop the panel from listing.
+ */
+function mark(state: PanelState): void {
+    const instance = containerInstance(state.viewKey);
+    if (!instance?.impl.markHits) {
+        return;
+    }
+    const mine = state.open.value
+        ? state.sections.value.flatMap((section, index) =>
+              section.source.value === "plugin" ? (state.visible.value[index] ?? []) : []
+          )
+        : [];
+    const under = state.cursor.value >= 0 ? state.hits.value[state.cursor.value] : undefined;
+    try {
+        instance.impl.markHits(instance.ctx, {
+            query: state.term.value,
+            hits: mine,
+            active: under && mine.includes(under) ? under.id : undefined
+        });
+    } catch (thrown) {
+        logger.warn("a container type failed to mark its hits", state.viewKey, thrown);
+    }
+}
+
+/** One view's panel: its state, its runner, and the three watchers that drive them. */
+function create(viewKey: string, containerId: string): ContainerSearchPanel {
+    const state = createPanelState(viewKey, containerId);
+    const { term, filters, sections, status, cursor, focusRequest, open, hits } = state;
+    const hasMore = computed(() => sections.value.some((section) => section.hasMore.value));
+    const loadingMore = computed(() => sections.value.some((section) => section.loadingMore.value));
+    const source = computed<ContainerSearchSource>(() => sections.value[0]?.source.value ?? "platform");
+    const anySection = (read: (section: RunningSection) => boolean): boolean => sections.value.some(read);
+    const error = computed(() => {
+        const all = sections.value;
+        // One section failing is that section's note; the panel says it has nothing only when nothing
+        // is what it has.
+        return all.length > 0 && all.every((section) => section.error.value !== undefined)
+            ? all[0]!.error.value
+            : undefined;
+    });
+
+    const runner = createRunner(state);
+
     const stop = watch([term, filters], () => {
-        cancelPending();
+        runner.cancelPending();
         /**
          * Scheduling is *all* this does. It used to abandon the run in flight as well, on the
          * reasoning that the answer on its way is about a question that no longer exists — which is
@@ -779,10 +895,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
          * `run` abandons at its own start instead, where it can see which ticket it is superseding.
          * The cost is that a stale request lives for the length of the debounce, which is 180ms.
          */
-        timer = setTimeout(() => {
-            timer = undefined;
-            void run();
-        }, debounceMs);
+        runner.schedule();
     });
 
     // The results are replaced whenever the term is: a cursor left on row nine of a list that is now
@@ -797,7 +910,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
      * Closing keeps the term and the results — a find bar you come back to — but a page still lit up
      * behind a panel that is not there reads as the view having been changed by the search.
      */
-    const stopMarks = watch([hits, cursor, open], () => mark(), { flush: "post" });
+    const stopMarks = watch([hits, cursor, open], () => mark(state), { flush: "post" });
 
     return {
         viewKey,
@@ -822,7 +935,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         cursor,
         focusRequest,
         runNow(): Promise<void> {
-            return run();
+            return runner.run();
         },
         loadMore(): Promise<void> {
             if (status.value === "loading") {
@@ -838,11 +951,11 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             stop();
             stopCursor();
             stopMarks();
-            cancelPending();
-            abandon();
-            ticket += 1;
+            runner.cancelPending();
+            runner.abandon();
+            state.ticket += 1;
             sections.value = [];
-            mark();
+            mark(state);
         }
     };
 }

@@ -169,6 +169,55 @@ function transition(state: MonarchState, rule: CompiledRule): boolean {
  */
 const maxRematch = 10;
 
+/** A compiled grammar as the stream parser reads it: its states, the token names, and its default token. */
+interface Tokenizer {
+    readonly states: CompiledStates;
+    readonly tokens: (token: string) => string | null;
+    readonly fallback: string | undefined;
+}
+
+/**
+ * Reads one token at `stream`'s position, moving `state` through the grammar's transitions; the
+ * stream parser's `token`. An unmatched character is consumed as the grammar's default token.
+ */
+function nextToken(tokenizer: Tokenizer, stream: StringStream, state: MonarchState): string | null {
+    const { states, tokens, fallback } = tokenizer;
+    if (stream.sol()) {
+        applyNewline(states, state);
+    }
+    const input = stream.string;
+    for (let attempt = 0; attempt < maxRematch; attempt++) {
+        const found = match(states, state, input, stream.pos);
+        if (found === undefined) {
+            break;
+        }
+        if (found.rule.token === "@rematch") {
+            // No text is consumed on purpose; the transition is the point. If the rule turns
+            // out not to move the stack, falling through would loop, so treat it as a miss.
+            if (transition(state, found.rule)) {
+                continue;
+            }
+            break;
+        }
+        if (found.length === 0) {
+            // A zero-width match that changes state is legal and useful; one that does not
+            // would leave the stream where it was, forever.
+            if (transition(state, found.rule)) {
+                continue;
+            }
+            break;
+        }
+        stream.pos += found.length;
+        transition(state, found.rule);
+        return found.rule.token !== undefined ? tokens(found.rule.token) : null;
+    }
+    // Monarch's own fallback: no rule matched here, so one character is consumed as the
+    // default token and the state is left alone. It is what keeps an unterminated string
+    // from stopping the tokenizer at the newline it cannot match.
+    stream.pos += 1;
+    return fallback !== undefined ? tokens(fallback) : null;
+}
+
 /**
  * Turns a Monarch grammar into a CodeMirror stream parser.
  *
@@ -182,6 +231,7 @@ export function monarchLanguage(
     const states = compile(grammar);
     const start = stateName(grammar.start ?? Object.keys(grammar.tokenizer)[0]!);
     const fallback = grammar.defaultToken;
+    const tokenizer: Tokenizer = { states, tokens, fallback };
 
     return {
         name: "syncscript",
@@ -195,40 +245,7 @@ export function monarchLanguage(
         },
 
         token(stream: StringStream, state: MonarchState): string | null {
-            if (stream.sol()) {
-                applyNewline(states, state);
-            }
-            const input = stream.string;
-            for (let attempt = 0; attempt < maxRematch; attempt++) {
-                const found = match(states, state, input, stream.pos);
-                if (found === undefined) {
-                    break;
-                }
-                if (found.rule.token === "@rematch") {
-                    // No text is consumed on purpose; the transition is the point. If the rule turns
-                    // out not to move the stack, falling through would loop, so treat it as a miss.
-                    if (transition(state, found.rule)) {
-                        continue;
-                    }
-                    break;
-                }
-                if (found.length === 0) {
-                    // A zero-width match that changes state is legal and useful; one that does not
-                    // would leave the stream where it was, forever.
-                    if (transition(state, found.rule)) {
-                        continue;
-                    }
-                    break;
-                }
-                stream.pos += found.length;
-                transition(state, found.rule);
-                return found.rule.token !== undefined ? tokens(found.rule.token) : null;
-            }
-            // Monarch's own fallback: no rule matched here, so one character is consumed as the
-            // default token and the state is left alone. It is what keeps an unterminated string
-            // from stopping the tokenizer at the newline it cannot match.
-            stream.pos += 1;
-            return fallback !== undefined ? tokens(fallback) : null;
+            return nextToken(tokenizer, stream, state);
         },
 
         blankLine(state: MonarchState): void {

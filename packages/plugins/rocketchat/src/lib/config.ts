@@ -50,8 +50,6 @@ export interface MessageInfo {
     viaSearch: boolean;
     /** What an app drew in the message, read through the whitelist again (ADR 0230). Empty for nearly all. */
     blocks: UiBlock[];
-    /** For a message with blocks: its own text without what the blocks say. Empty when the app left none. */
-    lead: string;
     /** Pictures it shows from a URL — a GIF, a linked picture (`pictures.ts`). Empty for nearly all. */
     pictures: ChatPicture[];
 }
@@ -125,8 +123,7 @@ export function readMessage(container: Container): MessageInfo {
         viaSearch: raw.viaSearch === true,
         // Absent on every message nobody's app wrote, which is nearly all of them: nothing to read.
         blocks: raw.blocks === undefined ? [] : readBlocks(raw.blocks),
-        pictures: raw.pictures === undefined ? [] : readPictures(raw.pictures),
-        lead: text(raw, "lead")
+        pictures: raw.pictures === undefined ? [] : readPictures(raw.pictures)
     };
 }
 

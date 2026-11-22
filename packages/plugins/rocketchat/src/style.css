@@ -107,6 +107,17 @@
 }
 
 /*
+ * Inline code in an app's blocks keeps its spaces, as RocketChat's does (`white-space: pre-wrap` on
+ * every `code` in a message). The Poll app draws each option's bar as a code span padded to a fixed
+ * width — "`██████      ` 75.00% (6)", and twenty spaces for nobody — so with the spaces collapsed the
+ * bars stopped lining up and an empty one shrank to a sliver. Monospace already comes from the
+ * renderer's rule.
+ */
+.chat-blocks .note-markdown :not(pre) > code {
+    white-space: pre-wrap;
+}
+
+/*
  * A picture in a message — an upload, a GIF, an app's image — framed at exactly its own shape.
  *
  * Capped at 28rem wide and 20rem tall, never wider than the message, and never drawn larger than it is

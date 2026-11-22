@@ -91,14 +91,6 @@ export interface ChatMessageConfig {
      */
     blocks?: UiBlock[];
     /**
-     * The message's own text, as this platform's markdown, for a message that has blocks as well.
-     *
-     * The body is the text **and** what the blocks say (`wordsOf`), because that is what search and
-     * the agent should read; a row drawing the blocks needs the text without them, or it would say
-     * the poll's question twice. Absent when the app left the text empty, which most do.
-     */
-    lead?: string;
-    /**
      * Pictures the message shows from a URL — a Giphy GIF, a link to a picture, an app's image block
      * (`../src/lib/pictures.ts`). Each is fetched once and filed under the message as a file whose
      * `remoteUrl` is this `url`; one that could not be fetched is drawn as a link to it instead.
@@ -433,9 +425,6 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
         ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
         ...(message.editedAt ? { editedAt: message.editedAt } : {}),
         ...(message.blocks?.length ? { blocks: message.blocks } : {}),
-        ...(message.blocks?.length && saysSomething(message.markdown)
-            ? { lead: fromRocketChat(message.markdown) }
-            : {}),
         ...(message.pictures?.length ? { pictures: message.pictures } : {})
     };
 }

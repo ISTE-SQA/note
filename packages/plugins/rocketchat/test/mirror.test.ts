@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
@@ -828,10 +829,35 @@ describe("mirroring a chat server", () => {
         const config = stored!.config as Record<string, unknown>;
         expect(config.blocks).toEqual(blocks);
         expect(config.hasText).toBe(true);
-        // The app left `msg` empty, so there is no text of its own to draw above the blocks.
+        // The row draws the blocks and never the text beside them (RocketChat's rule), so none is kept.
         expect(config.lead).toBeUndefined();
         expect(stored!.title).toBe("*Lunch on Friday?*");
         expect(platform.content.get(stored!.id)).toBe("**Lunch on Friday?**\n\nPizza — 1 vote");
+    });
+
+    it("says a real poll's question once, though the app wrote it into `msg` as well", async () => {
+        // The Poll app on the local RocketChat (`fixtures/poll-message.json`): its `msg` is its question,
+        // and so is its first section. Drawn as both, the question was there twice.
+        const recorded = JSON.parse(readFileSync(new URL("./fixtures/poll-message.json", import.meta.url), "utf8")) as {
+            message: { msg: string; blocks: unknown[] };
+        };
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const poll = message("m1", "2026-11-22T10:00:00.000Z", recorded.message.msg, {
+            blocks: readBlocks(recorded.message.blocks)
+        });
+        const { source } = fakeSource([poll]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const [stored] = ofType(platform, "rocketchat-message");
+        expect((stored!.config as Record<string, unknown>).lead).toBeUndefined();
+        expect(stored!.title).toBe("Lunch?");
+        const body = platform.content.get(stored!.id)!;
+        expect(body.split("Lunch?")).toHaveLength(2);
+        expect(body.startsWith("Lunch?\n\nPizza\n\n")).toBe(true);
     });
 
     it("rewrites the body when an app redraws its message, edited or not, and only then", async () => {
@@ -847,7 +873,7 @@ describe("mirroring a chat server", () => {
         await mirror.syncServer(server.id);
         await open(platform, mirror, server);
         const [stored] = ofType(platform, "rocketchat-message");
-        expect((stored!.config as Record<string, unknown>).lead).toBe("Lunch?");
+        expect((stored!.config as Record<string, unknown>).lead).toBeUndefined();
 
         // A vote: the app rewrote the blocks, and the server moved `_updatedAt` without an `editedAt`.
         poll.blocks = tally(2);

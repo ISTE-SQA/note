@@ -533,8 +533,7 @@ function outgoingInfo(entry: Outgoing): MessageInfo {
         editedAt: "",
         viaSearch: false,
         blocks: [],
-        pictures: [],
-        lead: ""
+        pictures: []
     };
 }
 

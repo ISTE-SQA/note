@@ -745,7 +745,6 @@ const GLYPH = "size-[15px]";
                 :has-file="info.hasFile"
                 :people="people"
                 :blocks="info.blocks"
-                :lead="info.lead"
                 :pictures="info.pictures"
                 :class="pending && pending.state !== 'sent' && pending.state !== 'failed' && 'opacity-70'"
                 @shown="emit('shown')"

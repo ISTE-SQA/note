@@ -1,0 +1,191 @@
+{
+    "recorded": "Poll Plus 3.0.0 on RocketChat 8.9.0, 2026-11-22: chat.getMessage of a poll in #poll-probe after one vote (admin, option 0). `msg` is the question and so is the first section; RocketChat draws `msg` only when there are no blocks (RoomMessageContent.tsx).",
+    "message": {
+        "_id": "DoSzhhv6pBKK8gjPj",
+        "rid": "6aeeefd2bc51c6f6bad569e5",
+        "u": {
+            "_id": "L7FsxebPyANvxdyed",
+            "username": "poll.bot",
+            "name": "Poll Plus"
+        },
+        "msg": "Lunch?",
+        "ts": "2026-11-07T09:31:33.391Z",
+        "_updatedAt": "2026-11-22T02:54:43.880Z",
+        "blocks": [
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "Lunch?"
+                },
+                "accessory": {
+                    "type": "overflow",
+                    "actionId": "finish",
+                    "options": [
+                        {
+                            "text": {
+                                "type": "plain_text",
+                                "text": "Finish poll",
+                                "emoji": false
+                            },
+                            "value": "finish"
+                        }
+                    ]
+                },
+                "blockId": "11632c10-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "divider",
+                "blockId": "11637a30-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Pizza",
+                    "emoji": false
+                },
+                "accessory": {
+                    "type": "button",
+                    "actionId": "vote",
+                    "text": {
+                        "type": "plain_text",
+                        "text": "Vote",
+                        "emoji": false
+                    },
+                    "value": "0"
+                },
+                "blockId": "11637a31-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "`🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦` 100.00% (1)",
+                        "actionId": "5ad9fe74-0044-48d2-8338-683cb15bf68f"
+                    }
+                ],
+                "blockId": "118a8a30-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "1 vote - admin",
+                        "actionId": "96783284-bae4-4948-87c7-e0fdf4f1dbe6"
+                    }
+                ],
+                "blockId": "118ab140-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "divider",
+                "blockId": "118ab141-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Sushi",
+                    "emoji": false
+                },
+                "accessory": {
+                    "type": "button",
+                    "actionId": "vote",
+                    "text": {
+                        "type": "plain_text",
+                        "text": "Vote",
+                        "emoji": false
+                    },
+                    "value": "1"
+                },
+                "blockId": "118ab142-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "`                    ` 0.00% (0)",
+                        "actionId": "25c89d11-a615-4e61-92f0-601460e36635"
+                    }
+                ],
+                "blockId": "118ad850-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "divider",
+                "blockId": "118b2670-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "plain_text",
+                    "text": "Salad",
+                    "emoji": false
+                },
+                "accessory": {
+                    "type": "button",
+                    "actionId": "vote",
+                    "text": {
+                        "type": "plain_text",
+                        "text": "Vote",
+                        "emoji": false
+                    },
+                    "value": "2"
+                },
+                "blockId": "118b4d80-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "`                    ` 0.00% (0)",
+                        "actionId": "bada4b5f-9135-4649-9850-bf597cf03263"
+                    }
+                ],
+                "blockId": "118bc2b0-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "divider",
+                "blockId": "118bc2b1-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "*1* total votes | *1* users voted ",
+                        "actionId": "77940f5f-be95-4688-8393-f52e128c8874"
+                    }
+                ],
+                "blockId": "118c10d0-e620-11f1-b7c7-973b45a16cc4",
+                "appId": "0a63d0d1-42a1-4951-80ed-023b89352473"
+            }
+        ],
+        "md": [
+            {
+                "type": "PARAGRAPH",
+                "value": [
+                    {
+                        "type": "PLAIN_TEXT",
+                        "value": "Lunch?"
+                    }
+                ]
+            }
+        ]
+    }
+}

@@ -22,7 +22,6 @@ function info(overrides: Partial<MessageInfo>): MessageInfo {
         viaSearch: false,
         blocks: [],
         pictures: [],
-        lead: "",
         ...overrides
     };
 }

@@ -37,11 +37,12 @@ const props = defineProps<{
     people?: ReadonlyMap<string, { containerId: string; name?: string }>;
     /**
      * What an app drew in the message (ADR 0230). When there are any, the body — which is the text
-     * and what the blocks say, for search — gives way to `lead` and the blocks themselves.
+     * and what the blocks say, for search — gives way to the blocks alone, and the message's own text
+     * is not drawn at all. That is RocketChat's rule (`RoomMessageContent`: the text only when
+     * `!blocks?.length`), and apps rely on it: the Poll app puts its question in `msg` **and** in its
+     * first section, for notifications and the room's preview, so drawing both said it twice.
      */
     blocks?: UiBlock[];
-    /** The message's own text without what its blocks say. Read only when there are blocks. */
-    lead?: string;
     /** Drawn where an app's buttons should not be pressed. */
     still?: boolean;
     /**
@@ -200,8 +201,8 @@ function isInvitation(file: Attachment): boolean {
 }
 
 const hasBlocks = computed(() => (props.blocks?.length ?? 0) > 0);
-/** The words drawn as markdown: the body, or for a message with blocks, the text that came before them. */
-const said = computed(() => (hasBlocks.value ? (props.lead ?? "") : props.body));
+/** The words drawn as markdown: the body, or nothing for a message with blocks, which draw themselves. */
+const said = computed(() => (hasBlocks.value ? "" : props.body));
 
 /** The image blocks' addresses: those pictures are drawn inside the blocks, not under them. */
 const blockImages = computed(

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { RocketChatSource } from "../service/rocketchat.js";
 import { previewFor, readSettings, wordsOf } from "../service/source.js";
 import { BLOCKS_LIMIT, blocksText, findAction, readAnswer, readBlocks } from "../src/lib/uikit.js";
@@ -122,6 +123,10 @@ describe("what an app's message says", () => {
         expect(wordsOf({ markdown: "Poll time ", blocks: readBlocks(poll.slice(0, 1)) })).toBe(
             "Poll time\n\n*Lunch on Friday?*"
         );
+        // Text the blocks already say is not said again in front of them.
+        expect(wordsOf({ markdown: "Lunch on Friday?", blocks: readBlocks(poll.slice(0, 1)) })).toBe(
+            "*Lunch on Friday?*"
+        );
         expect(wordsOf({ markdown: "  as it was  " })).toBe("  as it was  ");
     });
 
@@ -225,6 +230,23 @@ describe("the wire", () => {
 
         expect((await source("blocks.test").fetchMessage("m1"))?.blocks).toEqual(readBlocks(poll));
         expect((await source("blocks.test").fetchMessage("big"))?.blocks).toBeUndefined();
+    });
+
+    it("reads a real poll's question once, though the app wrote it into `msg` as well", async () => {
+        // The message as the Poll app left it on the local RocketChat (`fixtures/poll-message.json`).
+        // Its `msg` is the question and so is its first section; RocketChat draws `msg` only when there
+        // are no blocks, and Note once drew both — the question twice, the second beside the "…" menu.
+        const recorded = JSON.parse(readFileSync(new URL("./fixtures/poll-message.json", import.meta.url), "utf8")) as {
+            message: { _id: string; msg: string; blocks: unknown[] };
+        };
+        vi.stubGlobal("fetch", server(() => new Response(JSON.stringify({ message: recorded.message }))).fetch);
+
+        const message = (await source("poll.test").fetchMessage(recorded.message._id))!;
+        expect(message.markdown).toBe("Lunch?");
+        expect(message.blocks?.[0]).toMatchObject({ type: "section", text: { type: "mrkdwn", text: "Lunch?" } });
+        const words = wordsOf(message);
+        expect(words.split("Lunch?")).toHaveLength(2);
+        expect(words.startsWith("Lunch?\n\nPizza\n\n`🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦` 100.00% (1)\n\n1 vote - admin")).toBe(true);
     });
 
     it("presses as RocketChat's own client does, on the app's own router", async () => {

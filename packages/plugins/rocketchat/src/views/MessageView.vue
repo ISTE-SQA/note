@@ -265,7 +265,6 @@ onMounted(async () => {
                 :has-file="info.hasFile"
                 :people="people"
                 :blocks="info.blocks"
-                :lead="info.lead"
                 :pictures="info.pictures"
                 @jump="ctx.ui.open($event)"
                 @person="card = $event"

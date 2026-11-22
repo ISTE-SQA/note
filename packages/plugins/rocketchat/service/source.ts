@@ -64,14 +64,20 @@ export function previewFor(message: ChatMessage): { lastText: string; lastBy: st
 /**
  * Everything a message says in words: its text, then what an app's blocks say (ADR 0230).
  *
- * A poll's question is in its blocks and its `msg` is usually empty, so a reader of `markdown` alone —
- * a title, a preview, a search, the agent — found a message with nothing in it. Still RocketChat's
+ * A poll's question is in its blocks, and an app may leave `msg` empty, so a reader of `markdown`
+ * alone — a title, a preview, a search, the agent — could find a message with nothing in it. Still RocketChat's
  * dialect, as `markdown` is; whoever stores it translates both together.
  */
 export function wordsOf(message: Pick<ChatMessage, "markdown" | "blocks">): string {
     const blocks = message.blocks ? blocksText(message.blocks) : "";
     // Untouched when there is nothing to add, so no ordinary message reads any differently.
-    return blocks ? [message.markdown.trim(), blocks].filter(Boolean).join("\n\n") : message.markdown;
+    if (!blocks) {
+        return message.markdown;
+    }
+    // The Poll app writes its question into `msg` as well as its first section, so the text is left
+    // out when the blocks already say it — or the title, the preview and search read it twice.
+    const said = message.markdown.trim();
+    return said && !blocks.includes(said) ? `${said}\n\n${blocks}` : blocks;
 }
 
 export interface ChatRoom {

@@ -75,6 +75,7 @@ export function inLine<T>(line: Map<string, Promise<unknown>>, serverId: string,
     const next = previous.then(work, work);
     line.set(
         serverId,
+        // The caller holds `next` and sees its failure; the line only keeps the order.
         next.catch(() => undefined)
     );
     return next;

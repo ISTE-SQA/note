@@ -93,6 +93,9 @@ function fakePlatform() {
         async getContainer(id: string) {
             return containers.get(id)!;
         },
+        async findContainer(id: string) {
+            return containers.get(id);
+        },
         async getSecrets() {
             // Both, because which one is used is the account's `auth` setting and not the platform's
             // business — a server holds whatever it was configured with (ADR 0010).

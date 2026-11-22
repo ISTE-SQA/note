@@ -118,7 +118,10 @@ const command = computed(() =>
 );
 
 async function load(): Promise<void> {
-    const found = await props.ctx.containers.get(props.draftId).catch(() => undefined);
+    const found = await props.ctx.containers.get(props.draftId).catch((error: unknown) => {
+        props.ctx.log.debug("could not read a command's draft", { error: String(error) });
+        return undefined;
+    });
     if (!found || found.deletedAt) {
         draft.value = undefined;
         if (props.open) {

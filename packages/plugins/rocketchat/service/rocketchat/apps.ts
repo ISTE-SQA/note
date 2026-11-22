@@ -93,6 +93,7 @@ async function uiInteraction(rest: RocketChatRest, appId: string, body: Record<s
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body)
     });
+    // A body that is not JSON says nothing: a refusal falls back to its status, an answer to no answer.
     const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
     if (!response.ok) {
         const said = typeof answer?.error === "string" ? answer.error : "";
@@ -126,6 +127,7 @@ export async function listCommands(rest: RocketChatRest): Promise<ChatCommand[]>
     }
     let languages: Map<string, Record<string, string>> | undefined;
     if (raw.some((entry) => typeof entry.appId === "string")) {
+        // best-effort: without the apps' strings their commands are listed without descriptions.
         languages = await appLanguages(rest).catch(() => undefined);
     }
     const translate = (value: unknown, appId: string): string | undefined => {
@@ -159,7 +161,7 @@ export async function listCommands(rest: RocketChatRest): Promise<ChatCommand[]>
 async function appLanguages(rest: RocketChatRest): Promise<Map<string, Record<string, string>>> {
     const response = await rest.request("api/apps/languages");
     if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
+        await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
         throw new Error(`RocketChat answered ${response.status} for apps/languages`);
     }
     const answer = (await response.json()) as { apps?: { id?: string; languages?: Record<string, unknown> }[] };
@@ -193,9 +195,10 @@ export async function runSlashCommand(rest: RocketChatRest, request: CommandRequ
         })
     });
     if (!response.ok) {
+        // A body that is not JSON says nothing, and the refusal is told by its status instead.
         const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
         const said = typeof answer?.error === "string" ? answer.error : "";
         throw new Error(said || `RocketChat did not run /${request.command} (${response.status}).`);
     }
-    await response.body?.cancel().catch(() => undefined);
+    await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
 }

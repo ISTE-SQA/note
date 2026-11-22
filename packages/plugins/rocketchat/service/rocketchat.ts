@@ -309,7 +309,11 @@ export class RocketChatSource implements ChatSource {
         const query = new URLSearchParams({ msgId: messageId });
         const result = await this.rest
             .call<{ message?: RawMessage }>(`chat.getMessage?${query}`)
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                // Any refusal reads as "not there", an outage included — which the callers act on.
+                this.log?.(`could not fetch message ${messageId}`, error);
+                return undefined;
+            });
         return result?.message ? toMessage(result.message) : undefined;
     }
 
@@ -405,7 +409,7 @@ export class RocketChatSource implements ChatSource {
             });
         }
         if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined);
+            await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
             return undefined;
         }
         const content = await readCapped(response, PICTURE_MAX_BYTES);
@@ -454,7 +458,7 @@ export class RocketChatSource implements ChatSource {
             30_000
         );
         if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined);
+            await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
             return undefined;
         }
         const content = await readCapped(response, CUSTOM_EMOJI_MAX_BYTES);
@@ -546,7 +550,11 @@ export class RocketChatSource implements ChatSource {
                     method: "POST",
                     body: JSON.stringify({ roomId, topic: request.topic })
                 })
-                .catch(() => undefined);
+                .catch((error: unknown) => {
+                    // The room is made, and a room without its topic is still the room that was asked for.
+                    this.log?.(`could not set the topic of ${request.name}`, error);
+                    return undefined;
+                });
         }
         return roomId;
     }
@@ -665,6 +673,7 @@ export class RocketChatSource implements ChatSource {
         if (!sent.ok) {
             throw new Error(`RocketChat refused the upload (${await refusal(sent)})`);
         }
+        // An unreadable body is one that names no file, which throws just below.
         const stored = (await sent.json().catch(() => undefined)) as { file?: { _id?: string } } | undefined;
         const fileId = stored?.file?._id;
         if (!fileId) {
@@ -957,6 +966,7 @@ export class RocketChatSource implements ChatSource {
  * there is the difference between "the server said no, and why" and "something said 404".
  */
 async function refusal(response: Response): Promise<string> {
+    // A body that is not JSON is the bare page of a missing route: the status alone is the answer.
     const body = (await response.json().catch(() => undefined)) as { error?: unknown; errorType?: unknown } | undefined;
     const said = [body?.errorType, body?.error].find((part) => typeof part === "string" && part.trim());
     return said ? `${response.status} ${String(said).trim()}` : String(response.status);

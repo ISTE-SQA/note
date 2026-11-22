@@ -238,7 +238,9 @@ function roomChanged(state: ListingState, event: RoomChange): void {
                     box.draftNow.value = fresh;
                 }
             })
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                props.ctx.log.debug("could not read the attached draft again", { error: String(error) });
+            });
         return;
     }
     // A sibling appearing or going: the one that is attached is unaffected, but the row of arrows

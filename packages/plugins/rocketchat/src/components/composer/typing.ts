@@ -39,6 +39,7 @@ function sayTyping(state: TypingState, target: TypingTarget, on: boolean): void 
             action: "typing",
             payload: { on, ...(target.threadId ? { threadId: target.threadId } : {}) }
         })
+        // best-effort: said again within seconds while typing goes on, and RocketChat times it out.
         .catch(() => undefined);
 }
 

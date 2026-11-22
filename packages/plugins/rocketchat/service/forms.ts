@@ -46,6 +46,8 @@ export interface SurfaceWatch {
 
 interface FormClient {
     getContainer(id: string): Promise<Container>;
+    /** `undefined` for a container that is gone (404); every other failure throws. */
+    findContainer(id: string): Promise<Container | undefined>;
     getContainerText(id: string): Promise<{ text: string }>;
     writeContent(id: string, text: string, mode?: "replace" | "append"): Promise<number>;
     updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container>;

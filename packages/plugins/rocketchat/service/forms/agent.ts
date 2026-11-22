@@ -327,7 +327,11 @@ async function pressStep(
 
 /** What a form draft holds now, for the agent: each field and its value, and what still waits. */
 async function formState(ctx: FormContext, draftId: string): Promise<Record<string, unknown>> {
-    const draft = await ctx.deps.client.getContainer(draftId).catch(() => undefined);
+    // Gone is routine here (the app closed the form); anything else is logged, and what was done still answers.
+    const draft = await ctx.deps.client.findContainer(draftId).catch((error: unknown) => {
+        ctx.deps.logger.warn("could not read a form draft back for the agent", error);
+        return undefined;
+    });
     const form = draft ? readForm(configOf(draft)) : undefined;
     if (!draft || !form) {
         return {};

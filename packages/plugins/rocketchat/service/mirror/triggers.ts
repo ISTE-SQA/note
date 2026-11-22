@@ -137,6 +137,7 @@ async function readOut(
     for (const embed of findEmbeds(markdown).slice(0, 8)) {
         const id = embed.ref.containerId;
         if (!titles.has(id)) {
+            // Gone, not this owner's to read, or unreachable: the embed goes unnamed, the trigger still fires.
             const found = await io.client.getContainer(id).catch(() => undefined);
             titles.set(id, found && !found.deletedAt ? found.title : "");
         }

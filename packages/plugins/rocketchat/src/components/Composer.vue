@@ -784,7 +784,11 @@ async function takeFormDraft(current: Container, holder: string): Promise<void> 
     if (holder === current.id) {
         draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
     } else {
-        const made = await props.ctx.containers.get(holder).catch(() => undefined);
+        // The room's listing brings it in when it does not come here; the read failing is only logged.
+        const made = await props.ctx.containers.get(holder).catch((error: unknown) => {
+            props.ctx.log.debug("could not read the draft a command's form went into", { error: String(error) });
+            return undefined;
+        });
         if (made && !drafts.value.some((candidate) => candidate.id === made.id)) {
             drafts.value = [...drafts.value, made];
         }
@@ -895,7 +899,10 @@ function phoneShell(): boolean {
  * message on its way and is a draft again, attached here with its text as it was.
  */
 async function take(draftId: string): Promise<void> {
-    const container = await props.ctx.containers.get(draftId).catch(() => undefined);
+    const container = await props.ctx.containers.get(draftId).catch((error: unknown) => {
+        props.ctx.log.debug("could not read a sent draft to take it back", { error: String(error) });
+        return undefined;
+    });
     if (!container || container.deletedAt) {
         dropOutgoing(props.roomId, draftId);
         return;

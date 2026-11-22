@@ -357,7 +357,8 @@ export class ChatMirror {
         const key = `${serverId} ${roomId}`;
         const known = this.roomIds.get(key);
         if (known) {
-            const container = await this.deps.client.getContainer(known).catch(() => undefined);
+            // Only "gone" forgets the room: an outage throws, as `accountOf` before this already does.
+            const container = await this.deps.client.findContainer(known);
             if (container && !container.deletedAt && textAt(container, "channelId") === roomId) {
                 return container;
             }
@@ -396,7 +397,7 @@ export class ChatMirror {
                 // has any more: every direct message drew this account as a second person, and every
                 // reaction it made as somebody else's. The last answer the server gave stands instead.
                 const asked = await source.whoami().catch(() => undefined);
-                const askedId = await source.whoamiId?.().catch(() => undefined);
+                const askedId = await source.whoamiId?.().catch(() => undefined); // as above: the stored id stands
                 const self = asked ?? (textAt(server, "selfUsername") || settings.username);
                 doing(`faces and people for ${speakers.size} speaker(s)`);
                 const avatars = await syncAvatars(this.deps, source, server, speakers);
@@ -800,7 +801,8 @@ export class ChatMirror {
         unopenedOnly: boolean | undefined
     ): Promise<{ settings: ChatAccountSettings; container: Container; room: ChatRoom } | undefined> {
         const { settings } = await this.accountOf(serverId);
-        const container = await this.deps.client.getContainer(roomContainerId).catch(() => undefined);
+        // Only "gone" is an answer here; any other failure is the import's, and its caller's to report.
+        const container = await this.deps.client.findContainer(roomContainerId);
         if (unopenedOnly && (!container || textAt(container, "lastSync"))) {
             return undefined;
         }

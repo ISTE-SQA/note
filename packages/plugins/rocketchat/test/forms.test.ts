@@ -88,6 +88,9 @@ function world(options: {
                 }
                 return found;
             },
+            async findContainer(id) {
+                return store.get(id);
+            },
             async updateContainer(id, patch) {
                 const updated = { ...store.get(id)!, ...(patch.config ? { config: patch.config } : {}) } as Container;
                 store.set(id, updated);

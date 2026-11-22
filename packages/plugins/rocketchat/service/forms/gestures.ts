@@ -58,7 +58,8 @@ export async function draftIn(
     if (typeof draftId !== "string" || !draftId) {
         return "Which draft?";
     }
-    const draft = await ctx.deps.client.getContainer(draftId).catch(() => undefined);
+    // Only "gone" is said as gone; any other failure reaches the person as the RPC's error.
+    const draft = await ctx.deps.client.findContainer(draftId);
     if (!draft || draft.deletedAt) {
         return "That draft is gone.";
     }
@@ -245,7 +246,11 @@ export async function pressOn(
         }
         const settled = await settle(ctx, draft, form, answer, values, watch, triggerId);
         if (settled === "closed") {
-            await ctx.deps.client.deleteContainer(draft.id).catch(() => undefined);
+            await ctx.deps.client
+                .deleteContainer(draft.id)
+                .catch((error: unknown) =>
+                    ctx.deps.logger.warn("could not remove a draft after its form closed", error)
+                );
             return { closed: true };
         }
         if (typeof settled === "object") {
@@ -320,7 +325,9 @@ async function sendCommand(
         await leaveText(ctx, draft.id, text, call.rest);
         return { ran: true, rest: true, ...surface };
     }
-    await ctx.deps.client.deleteContainer(draft.id).catch(() => undefined);
+    await ctx.deps.client
+        .deleteContainer(draft.id)
+        .catch((error: unknown) => ctx.deps.logger.warn("could not remove a draft after its command ran", error));
     return { ran: true, ...surface };
 }
 
@@ -439,7 +446,9 @@ export async function submitForm(ctx: FormContext, envelope: PluginRpcEnvelope):
             return { form: true };
         }
         const said = watch.notices(roomId);
-        await ctx.deps.client.deleteContainer(draft.id).catch(() => undefined);
+        await ctx.deps.client
+            .deleteContainer(draft.id)
+            .catch((error: unknown) => ctx.deps.logger.warn("could not remove a draft after its form was sent", error));
         return { done: true, ...(said.length > 0 ? { said } : {}) };
     });
     if ("done" in answer) {

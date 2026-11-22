@@ -35,14 +35,17 @@ watchEffect(() => {
  * command it is and opens its form here — reviewing it is the reason somebody opened it on its own.
  */
 const commands = shallowRef<ChatCommand[]>([]);
+/** A step up that failed: logged, and the draft is shown without the server's commands. */
+function unclimbed(error: unknown): undefined {
+    props.ctx.log.debug("could not walk up from a draft to its server", { error: String(error) });
+    return undefined;
+}
 watch(
     roomId,
     async (room) => {
-        let current = room ? await props.ctx.containers.get(room).catch(() => undefined) : undefined;
+        let current = room ? await props.ctx.containers.get(room).catch(unclimbed) : undefined;
         for (let step = 0; step < 4 && current && current.type !== "rocketchat-server"; step += 1) {
-            current = current.parentId
-                ? await props.ctx.containers.get(current.parentId).catch(() => undefined)
-                : undefined;
+            current = current.parentId ? await props.ctx.containers.get(current.parentId).catch(unclimbed) : undefined;
         }
         commands.value =
             current?.type === "rocketchat-server" ? readCommands(current.config as Record<string, unknown>) : [];

@@ -29,7 +29,8 @@ export class PeopleIndex {
         if (!personId) {
             return;
         }
-        const person = await this.io.client.getContainer(personId).catch(() => undefined);
+        // Only "gone" re-reads the folder; any other failure goes to the socket's handler, which logs it.
+        const person = await this.io.client.findContainer(personId);
         if (!person) {
             this.people.delete(serverId);
             return;

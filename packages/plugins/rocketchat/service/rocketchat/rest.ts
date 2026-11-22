@@ -40,7 +40,7 @@ interface LoginResult {
 export async function readCapped(response: Response, max: number): Promise<Uint8Array | "too-big"> {
     const declared = Number(response.headers.get("content-length") ?? "");
     if (Number.isFinite(declared) && declared > max) {
-        await response.body?.cancel().catch(() => undefined);
+        await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
         return "too-big";
     }
     if (!response.body) {
@@ -197,7 +197,7 @@ export class RocketChatRest {
     async callCapped<T>(path: string, max: number): Promise<T | "too-big"> {
         const response = await this.request(`api/v1/${path}`);
         if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined);
+            await response.body?.cancel().catch(() => undefined); // best-effort: a body nobody reads
             throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
         }
         const bytes = await readCapped(response, max);

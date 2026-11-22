@@ -597,6 +597,7 @@ async function load(): Promise<void> {
     // Asked for alongside the room's own row rather than after it: the page needs only the id, and
     // the two reads are the start of everything the reader is waiting to see.
     const reading = readPage({});
+    // Only so it is not unhandled while the room is read: awaited below, where a failure is reported.
     reading.catch(() => undefined);
     try {
         const container = await props.ctx.containers.get(roomId.value);

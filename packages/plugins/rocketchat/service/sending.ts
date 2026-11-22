@@ -242,7 +242,8 @@ function courierDeps(ctx: ServiceContext, key: string): CourierDeps {
     return {
         logger: ctx.logger,
         key,
-        getDraft: (draftId) => ctx.client.getContainer(draftId).catch(() => undefined),
+        // Only "gone" ends a run quietly; any other failure lands in the courier's "could not deliver".
+        getDraft: (draftId) => ctx.client.findContainer(draftId),
         async writeSending(draftId: string, sending: Sending) {
             // Over what the draft says *now*, and replacing `sending` whole, so a cleared error is cleared.
             const current = await ctx.client.getContainer(draftId);
@@ -304,7 +305,8 @@ export async function acceptDraft(
     envelope: PluginRpcEnvelope,
     payload: SendPayload & { draftId: string }
 ): Promise<Record<string, unknown>> {
-    const draft = await ctx.client.getContainer(payload.draftId).catch(() => undefined);
+    // Only "gone" means sent: an outage is not, and answering "sent already" for one let the draft go.
+    const draft = await ctx.client.findContainer(payload.draftId);
     if (!draft || draft.deletedAt) {
         // Sent already — by another window, or by an earlier attempt whose answer was lost.
         return { sent: true, already: true };
@@ -391,7 +393,7 @@ function handOver(
 ): Promise<HandedOver> {
     const before = handingOver.get(draftId) ?? Promise.resolve(undefined);
     const run = before
-        .catch(() => undefined)
+        .catch(() => undefined) // the earlier hand-over's failure is its own caller's; this one only waits
         .then(() => adopt(ctx, channel, draftId, posted, payload))
         .finally(() => {
             if (handingOver.get(draftId) === run) {

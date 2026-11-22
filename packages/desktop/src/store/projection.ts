@@ -691,100 +691,126 @@ export class Projection {
             // described the parent itself, and the mark has to survive that order.
             await this.markManyListed([...levels]);
 
-            for (const batch of inBatches([...texts])) {
-                const params: unknown[] = [];
-                const tuples = batch.map(([id, projected]) => {
-                    const at = params.length;
-                    params.push(id, projected.text, projected.source, projected.truncated);
-                    return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
-                });
-                await this.db.write(
-                    `insert into container_text (container_id, text, source, truncated)
+            await this.writeTexts(texts);
+
+            if (attachments.length > 0) {
+                await this.writeAttachments(attachments);
+            }
+
+            // After the listings, so a blob's own newer answer wins over a listing in the same burst.
+            // See {@link blobRows}.
+            await this.writeBlobRows(blobRows);
+
+            await this.writeBodies(stale);
+        } catch (error) {
+            // A projection that cannot be written is a search that finds less, not an app that stops.
+            this.log.warn({ err: error }, "could not write part of the projection");
+        }
+    }
+
+    /** The projected texts, upserted only where something actually changed. */
+    private async writeTexts(
+        texts: readonly [string, { text: string; source: string; truncated: boolean }][]
+    ): Promise<void> {
+        for (const batch of inBatches([...texts])) {
+            const params: unknown[] = [];
+            const tuples = batch.map(([id, projected]) => {
+                const at = params.length;
+                params.push(id, projected.text, projected.source, projected.truncated);
+                return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+            });
+            await this.db.write(
+                `insert into container_text (container_id, text, source, truncated)
                      values ${tuples.join(", ")}
                      on conflict (container_id) do update set
                         text = excluded.text, source = excluded.source, truncated = excluded.truncated
                      where (container_text.text, container_text.source, container_text.truncated)
                            is distinct from (excluded.text, excluded.source, excluded.truncated)`,
-                    params
-                );
-            }
+                params
+            );
+        }
+    }
 
-            if (attachments.length > 0) {
-                // Replaced whole rather than merged: the listing *is* the set, and a row left behind
-                // is a card for an attachment somebody removed. Both statements, always, so that an
-                // empty listing clears the container out.
-                for (const batch of inBatches(attachments.map(([id]) => id))) {
-                    await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [batch]);
-                    // And that a listing was taken at all, which an empty one cannot say through
-                    // `container_blob`. See `database.ts` on `container_blob_listed`.
-                    await this.db.write(
-                        `insert into container_blob_listed (container_id)
+    /** Attachment listings, each replaced whole and marked listed; a batch that fails goes row by row. */
+    private async writeAttachments(attachments: readonly [string, { id: string; body: string }[]][]): Promise<void> {
+        // Replaced whole rather than merged: the listing *is* the set, and a row left behind
+        // is a card for an attachment somebody removed. Both statements, always, so that an
+        // empty listing clears the container out.
+        for (const batch of inBatches(attachments.map(([id]) => id))) {
+            await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [batch]);
+            // And that a listing was taken at all, which an empty one cannot say through
+            // `container_blob`. See `database.ts` on `container_blob_listed`.
+            await this.db.write(
+                `insert into container_blob_listed (container_id)
                          select unnest($1::uuid[]) on conflict (container_id) do nothing`,
-                        [batch]
-                    );
-                }
-                const rows = attachments.flatMap(([id, listing]) =>
-                    listing.map((row, position) => ({ id, position, blob: row }))
-                );
-                for (const batch of inBatches(rows)) {
+                [batch]
+            );
+        }
+        const rows = attachments.flatMap(([id, listing]) =>
+            listing.map((row, position) => ({ id, position, blob: row }))
+        );
+        for (const batch of inBatches(rows)) {
+            try {
+                await this.attach(batch);
+            } catch (error) {
+                /*
+                 * **The batch is the optimisation; the row is the behaviour** — the rule the
+                 * container rows above already follow, and the one this write was missing.
+                 *
+                 * The deletes have all run by now, so anything this statement will not take is
+                 * a container whose files have just been removed from the copy and not put
+                 * back. Batched, one row Postgres refused cost the *whole* batch and then
+                 * threw past the search bodies below: a finished copy with no attachments in
+                 * it and one warning to say so. Row by row, it costs itself.
+                 */
+                this.log.debug({ err: error, rows: batch.length }, "a batch of blobs went in one at a time");
+                for (const row of batch) {
                     try {
-                        await this.attach(batch);
-                    } catch (error) {
-                        /*
-                         * **The batch is the optimisation; the row is the behaviour** — the rule the
-                         * container rows above already follow, and the one this write was missing.
-                         *
-                         * The deletes have all run by now, so anything this statement will not take is
-                         * a container whose files have just been removed from the copy and not put
-                         * back. Batched, one row Postgres refused cost the *whole* batch and then
-                         * threw past the search bodies below: a finished copy with no attachments in
-                         * it and one warning to say so. Row by row, it costs itself.
-                         */
-                        this.log.debug({ err: error, rows: batch.length }, "a batch of blobs went in one at a time");
-                        for (const row of batch) {
-                            try {
-                                await this.attach([row]);
-                            } catch (rowError) {
-                                this.log.warn(
-                                    { err: rowError, containerId: row.id, blobId: row.blob.id },
-                                    "could not keep which blob a container references"
-                                );
-                            }
-                        }
+                        await this.attach([row]);
+                    } catch (rowError) {
+                        this.log.warn(
+                            { err: rowError, containerId: row.id, blobId: row.blob.id },
+                            "could not keep which blob a container references"
+                        );
                     }
                 }
             }
+        }
+    }
 
-            // After the listings, so a blob's own newer answer wins over a listing in the same burst.
-            // See {@link blobRows}.
-            for (const batch of inBatches(blobRows)) {
-                await this.db.write(
-                    `update container_blob set body = fresh.body
+    /** A blob's own newer row, over every listing that names it. */
+    private async writeBlobRows(blobRows: readonly [string, string][]): Promise<void> {
+        for (const batch of inBatches(blobRows)) {
+            await this.db.write(
+                `update container_blob set body = fresh.body
                        from (select unnest($1::uuid[]) as blob_id, unnest($2::text[]) as body) fresh
                       where container_blob.blob_id = fresh.blob_id`,
-                    [batch.map(([blobId]) => blobId), batch.map(([, body]) => body)]
-                );
-            }
+                [batch.map(([blobId]) => blobId), batch.map(([, body]) => body)]
+            );
+        }
+    }
 
-            // `insert … on conflict` rather than an update: the CRDT can reach this peer before any
-            // listing mentions the container, and text with no row to put it in is text that is not
-            // findable until something else happens to mention it.
-            const bodies = stale
-                .map((id) => ({ id, text: this.body(id) }))
-                .filter((row): row is { id: string; text: string } => row.text !== undefined);
-            for (const batch of inBatches(bodies)) {
-                const params: unknown[] = [];
-                const tuples = batch.map((row) => {
-                    const at = params.length;
-                    params.push(row.id, row.text);
-                    return `($${at + 1}::uuid, $${at + 2}::text)`;
-                });
-                // With its dates, as every other write here does: the open used to fill a null in on
-                // every launch, and no longer does (see `additions` in `database-engine.ts`). The
-                // container's own when this machine holds it, and the column's default otherwise —
-                // which is what that fill used to write.
-                await this.db.write(
-                    `insert into search_document (container_id, type, title, body, shown_created_at, shown_updated_at)
+    /** Search bodies from the CRDT, for containers that may not have a row yet. */
+    private async writeBodies(stale: readonly string[]): Promise<void> {
+        // `insert … on conflict` rather than an update: the CRDT can reach this peer before any
+        // listing mentions the container, and text with no row to put it in is text that is not
+        // findable until something else happens to mention it.
+        const bodies = stale
+            .map((id) => ({ id, text: this.body(id) }))
+            .filter((row): row is { id: string; text: string } => row.text !== undefined);
+        for (const batch of inBatches(bodies)) {
+            const params: unknown[] = [];
+            const tuples = batch.map((row) => {
+                const at = params.length;
+                params.push(row.id, row.text);
+                return `($${at + 1}::uuid, $${at + 2}::text)`;
+            });
+            // With its dates, as every other write here does: the open used to fill a null in on
+            // every launch, and no longer does (see `additions` in `database-engine.ts`). The
+            // container's own when this machine holds it, and the column's default otherwise —
+            // which is what that fill used to write.
+            await this.db.write(
+                `insert into search_document (container_id, type, title, body, shown_created_at, shown_updated_at)
                      select v.id, '', '', v.body,
                             coalesce(c.source_created_at, c.created_at, '-infinity'),
                             coalesce(c.source_updated_at, c.source_created_at, c.updated_at, '-infinity')
@@ -792,12 +818,8 @@ export class Projection {
                        left join container c on c.id = v.id
                      on conflict (container_id) do update set body = excluded.body
                      where search_document.body is distinct from excluded.body`,
-                    params
-                );
-            }
-        } catch (error) {
-            // A projection that cannot be written is a search that finds less, not an app that stops.
-            this.log.warn({ err: error }, "could not write part of the projection");
+                params
+            );
         }
     }
 

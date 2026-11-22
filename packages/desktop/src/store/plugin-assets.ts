@@ -174,6 +174,20 @@ interface RecordedBundle {
 }
 
 /** How many files are fetched at once. The same six the container walk uses, for the same reason. */
+/** One stale plugin's part of a pass: what it should hold, and what of that is missing now. */
+interface BundleWork {
+    bundle: PluginBundle;
+    files: readonly string[];
+    missing: string[];
+}
+
+/** What a pass's copying has come to so far, and the reason it stopped early, if it did. */
+interface CopyTally {
+    bytes: number;
+    failed: number;
+    stop: string | undefined;
+}
+
 const concurrency = 6;
 
 export class PluginAssets {
@@ -288,27 +302,7 @@ export class PluginAssets {
         const answer = await this.warm(url("pluginBundles"));
         const bundles = bundlesFrom(answer);
         if (!bundles) {
-            // No server, or a route that did not answer. There is still a true answer to "how much of
-            // this is here" — what the last pass learned — and a panel that cannot say it is a panel
-            // that goes blank exactly when somebody is checking whether they can work.
-            const counts = totals(recorded);
-            const known = Object.keys(recorded.bundles).length > 0;
-            // Everything the last pass knew about is here, so this machine *is* complete — which is
-            // the question the panel is asking, and answering "incomplete" because a fetch failed
-            // would report a copy that can work offline as one that cannot.
-            const whole = known && counts.total > 0 && counts.held === counts.total;
-            this.progressState = {
-                state: whole ? "complete" : known ? "incomplete" : "unknown",
-                ...counts,
-                bytes: 0,
-                checkedAt: new Date().toISOString(),
-                bundles: listing(recorded.bundles),
-                ...(!whole && {
-                    message: known
-                        ? "The rest needs the server. It carries on when there is one."
-                        : "Waiting until the app has a signed-in window to copy through."
-                })
-            };
+            this.settleWithoutRegistry(recorded);
             return;
         }
 
@@ -320,18 +314,7 @@ export class PluginAssets {
         this.progressState = { ...this.progressState, phase: "comparing", checked };
 
         if (stale.length === 0) {
-            // Every fingerprint matched. Nothing was fetched, nothing was looked up, and the registry
-            // version this was true at is written down so the next pass does not even ask this much.
-            const kept = keptFor(bundles, recorded);
-            this.remember({ version, bundles: kept });
-            this.progressState = {
-                state: "complete",
-                ...totals({ bundles: kept }),
-                bytes: 0,
-                checkedAt: new Date().toISOString(),
-                bundles: listing(kept),
-                checked
-            };
+            this.settleUnchanged(bundles, recorded, version, checked);
             return;
         }
 
@@ -355,105 +338,9 @@ export class PluginAssets {
         // again — and the pass does not call itself complete on the strength of what it skipped.
         const answered = detailed.length === stale.length;
         // What each stale plugin should hold, and what is missing from it now.
-        const work = detailed.map((bundle) => {
-            const files = bundle.files ?? [];
-            const missing = files.filter((path) => !this.options.holds(path));
-            kept[bundle.id] = {
-                fingerprint: bundle.fingerprint,
-                name: bundle.name,
-                declared: bundle.declared,
-                files: files.length,
-                held: files.length - missing.length
-            };
-            return { bundle, files, missing };
-        });
+        const work = this.planWork(detailed, kept);
 
-        this.progressState = {
-            state: "copying",
-            ...totals({ bundles: kept }),
-            undeclared,
-            bytes: 0,
-            checkedAt: new Date().toISOString(),
-            bundles: listing(kept),
-            checked,
-            phase: "fetching"
-        };
-
-        const missingTotal = work.reduce((count, item) => count + item.missing.length, 0);
-        if (missingTotal > 0) {
-            this.options.log.info(
-                { plugins: work.length, missing: missingTotal },
-                "copying plugin code for offline use"
-            );
-        }
-
-        let bytes = 0;
-        let failed = 0;
-        let stop: string | undefined;
-        for (const { bundle, files, missing } of work) {
-            if (missing.length > 0) {
-                // Which plugin, by name, and how much of it is left — the answer to "it says copying,
-                // copying what?" A pass over fifteen bundles spends minutes here and used to say the
-                // same four words throughout.
-                this.progressState = {
-                    ...this.progressState,
-                    phase: "fetching",
-                    current: {
-                        id: bundle.id,
-                        name: bundle.name,
-                        done: files.length - missing.length,
-                        total: files.length
-                    }
-                };
-            }
-            for (let at = 0; at < missing.length && !stop; at += concurrency) {
-                const chunk = missing.slice(at, at + concurrency);
-                const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
-                const arrived = answers.filter((one): one is { bytes: number } => typeof one === "object");
-                failed += chunk.length - arrived.length;
-                bytes += arrived.reduce((total, one) => total + one.bytes, 0);
-                kept[bundle.id]!.held += arrived.length;
-                if (answers.includes("limited")) {
-                    /*
-                     * The asset route has a budget of its own — address-keyed, because it is
-                     * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending
-                     * the rest of it on requests that will be refused would take the *shell's* plugin
-                     * loading down with it, in the window somebody is using right now.
-                     *
-                     * So the pass gives up its turn rather than grinding through, and the timer brings
-                     * it back a few minutes later to a fresh minute's budget. What it copied stays
-                     * copied, so each pass starts further on than the last.
-                     */
-                    stop = "The server's limit for plugin files was reached. It carries on in a few minutes.";
-                } else if (arrived.length === 0) {
-                    // Six in a row and not one arrived: the network went, rather than one file being
-                    // missing. Being refused another thousand times tells nobody anything.
-                    stop = "The server stopped answering. It carries on from here when there is one.";
-                }
-                this.progressState = {
-                    ...this.progressState,
-                    ...totals({ bundles: kept }),
-                    bytes,
-                    bundles: listing(kept),
-                    current: {
-                        id: bundle.id,
-                        name: bundle.name,
-                        done: kept[bundle.id]!.held,
-                        total: files.length
-                    }
-                };
-            }
-            // Per plugin, and only for one that is now whole: its superseded generation is exactly
-            // what this pass replaced, and a plugin whose files did not all arrive has an idea of what
-            // it wants that is not to be pruned against.
-            if (kept[bundle.id]!.held === files.length && bundle.declared) {
-                this.progressState = { ...this.progressState, phase: "pruning" };
-                this.prune(bundle.id, files);
-            }
-            if (stop) {
-                break;
-            }
-        }
+        const { bytes, failed, stop } = await this.copyAll(work, kept, { undeclared, checked });
 
         const complete = answered && Object.values(kept).every((one) => one.held === one.files);
         this.remember({
@@ -476,6 +363,177 @@ export class PluginAssets {
                     `${failed} of ${totals({ bundles: kept }).total} files could not be fetched. It tries again later.`
             })
         };
+    }
+
+    /** What each stale plugin should hold and is missing, with its record in `kept` brought up to date. */
+    private planWork(detailed: readonly PluginBundle[], kept: Record<string, RecordedBundle>): BundleWork[] {
+        return detailed.map((bundle) => {
+            const files = bundle.files ?? [];
+            const missing = files.filter((path) => !this.options.holds(path));
+            kept[bundle.id] = {
+                fingerprint: bundle.fingerprint,
+                name: bundle.name,
+                declared: bundle.declared,
+                files: files.length,
+                held: files.length - missing.length
+            };
+            return { bundle, files, missing };
+        });
+    }
+
+    /** The copying phase of a pass, plugin by plugin, until it is done or a plugin says to stop. */
+    private async copyAll(
+        work: readonly BundleWork[],
+        kept: Record<string, RecordedBundle>,
+        pass: { undeclared: number; checked: { plugins: number; moved: number } }
+    ): Promise<CopyTally> {
+        const { undeclared, checked } = pass;
+        this.progressState = {
+            state: "copying",
+            ...totals({ bundles: kept }),
+            undeclared,
+            bytes: 0,
+            checkedAt: new Date().toISOString(),
+            bundles: listing(kept),
+            checked,
+            phase: "fetching"
+        };
+
+        const missingTotal = work.reduce((count, item) => count + item.missing.length, 0);
+        if (missingTotal > 0) {
+            this.options.log.info(
+                { plugins: work.length, missing: missingTotal },
+                "copying plugin code for offline use"
+            );
+        }
+
+        const tally: CopyTally = { bytes: 0, failed: 0, stop: undefined };
+        for (const item of work) {
+            await this.copyBundle(item, kept, tally);
+            if (tally.stop) {
+                break;
+            }
+        }
+        return tally;
+    }
+
+    /**
+     * The pass's end when the registry could not be asked: what the last pass learned, which is
+     * complete when everything it knew about is here.
+     */
+    private settleWithoutRegistry(recorded: Recorded): void {
+        // No server, or a route that did not answer. There is still a true answer to "how much of
+        // this is here" — what the last pass learned — and a panel that cannot say it is a panel
+        // that goes blank exactly when somebody is checking whether they can work.
+        const counts = totals(recorded);
+        const known = Object.keys(recorded.bundles).length > 0;
+        // Everything the last pass knew about is here, so this machine *is* complete — which is
+        // the question the panel is asking, and answering "incomplete" because a fetch failed
+        // would report a copy that can work offline as one that cannot.
+        const whole = known && counts.total > 0 && counts.held === counts.total;
+        this.progressState = {
+            state: whole ? "complete" : known ? "incomplete" : "unknown",
+            ...counts,
+            bytes: 0,
+            checkedAt: new Date().toISOString(),
+            bundles: listing(recorded.bundles),
+            ...(!whole && {
+                message: known
+                    ? "The rest needs the server. It carries on when there is one."
+                    : "Waiting until the app has a signed-in window to copy through."
+            })
+        };
+    }
+
+    /** The pass's end when every fingerprint matched, with the registry version written down. */
+    private settleUnchanged(
+        bundles: readonly PluginBundle[],
+        recorded: Recorded,
+        version: number | undefined,
+        checked: { plugins: number; moved: number }
+    ): void {
+        // Every fingerprint matched. Nothing was fetched, nothing was looked up, and the registry
+        // version this was true at is written down so the next pass does not even ask this much.
+        const kept = keptFor(bundles, recorded);
+        this.remember({ version, bundles: kept });
+        this.progressState = {
+            state: "complete",
+            ...totals({ bundles: kept }),
+            bytes: 0,
+            checkedAt: new Date().toISOString(),
+            bundles: listing(kept),
+            checked
+        };
+    }
+
+    /**
+     * One plugin's missing files, fetched a few at a time until they are all here or `tally.stop`
+     * says why the pass gives up its turn; a plugin that is now whole has its last generation pruned.
+     */
+    private async copyBundle(
+        { bundle, files, missing }: BundleWork,
+        kept: Record<string, RecordedBundle>,
+        tally: CopyTally
+    ): Promise<void> {
+        if (missing.length > 0) {
+            // Which plugin, by name, and how much of it is left — the answer to "it says copying,
+            // copying what?" A pass over fifteen bundles spends minutes here and used to say the
+            // same four words throughout.
+            this.progressState = {
+                ...this.progressState,
+                phase: "fetching",
+                current: {
+                    id: bundle.id,
+                    name: bundle.name,
+                    done: files.length - missing.length,
+                    total: files.length
+                }
+            };
+        }
+        for (let at = 0; at < missing.length && !tally.stop; at += concurrency) {
+            const chunk = missing.slice(at, at + concurrency);
+            const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
+            const arrived = answers.filter((one): one is { bytes: number } => typeof one === "object");
+            tally.failed += chunk.length - arrived.length;
+            tally.bytes += arrived.reduce((total, one) => total + one.bytes, 0);
+            kept[bundle.id]!.held += arrived.length;
+            if (answers.includes("limited")) {
+                /*
+                 * The asset route has a budget of its own — address-keyed, because it is
+                 * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending
+                 * the rest of it on requests that will be refused would take the *shell's* plugin
+                 * loading down with it, in the window somebody is using right now.
+                 *
+                 * So the pass gives up its turn rather than grinding through, and the timer brings
+                 * it back a few minutes later to a fresh minute's budget. What it copied stays
+                 * copied, so each pass starts further on than the last.
+                 */
+                tally.stop = "The server's limit for plugin files was reached. It carries on in a few minutes.";
+            } else if (arrived.length === 0) {
+                // Six in a row and not one arrived: the network went, rather than one file being
+                // missing. Being refused another thousand times tells nobody anything.
+                tally.stop = "The server stopped answering. It carries on from here when there is one.";
+            }
+            this.progressState = {
+                ...this.progressState,
+                ...totals({ bundles: kept }),
+                bytes: tally.bytes,
+                bundles: listing(kept),
+                current: {
+                    id: bundle.id,
+                    name: bundle.name,
+                    done: kept[bundle.id]!.held,
+                    total: files.length
+                }
+            };
+        }
+        // Per plugin, and only for one that is now whole: its superseded generation is exactly
+        // what this pass replaced, and a plugin whose files did not all arrive has an idea of what
+        // it wants that is not to be pruned against.
+        if (kept[bundle.id]!.held === files.length && bundle.declared) {
+            this.progressState = { ...this.progressState, phase: "pruning" };
+            this.prune(bundle.id, files);
+        }
     }
 
     /** Whether a bundle needs looking at: same fingerprint, and this machine has all of it. */

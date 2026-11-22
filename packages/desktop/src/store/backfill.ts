@@ -1010,6 +1010,59 @@ export class Backfill {
         }
     }
 
+    /** One page of the first copy, counted as discovered; the bodies phase begins with the first. */
+    private reportFirstCopyPage(answer: FirstCopy): void {
+        /*
+         * **`containers` is not touched here, and that is the fix rather than an omission.**
+         *
+         * It means "containers this pass has finished with", which is what `walkFrom` has
+         * always counted. This path set it to the number of *rows* fetched instead, so it
+         * reached the full count while the slow half had not started: `10111 of 10111` was
+         * displayed for the whole of the part somebody is actually waiting on. Rows heard of
+         * are `discovered`; rows finished with are counted by the consumers below.
+         */
+        this.report({
+            ...this.progressState,
+            discovered: this.progressState.discovered + answer.rows.length,
+            // The one number here that is not a count of what has already happened. Taken
+            // from the first page that carries one and then left alone: the server derives
+            // it per page from a set it holds for five minutes, so a copy that outlives that
+            // cache would otherwise watch its own denominator change underneath it.
+            ...(this.progressState.total === undefined && typeof answer.total === "number" && { total: answer.total }),
+            // The bodies begin with the first page, so this is what the pass is doing from
+            // the moment it has anything at all.
+            phase: "bodies"
+        });
+    }
+
+    /**
+     * One consumer of the first copy's queue: takes a chunk, fetches its bodies and counts it, until
+     * the queue is empty and `listing` says no more chunks are coming.
+     */
+    private async copyQueued(queue: WalkedContainer[][], wake: Signal, listing: () => boolean): Promise<void> {
+        while (!this.cancelled) {
+            const chunk = queue.shift();
+            if (!chunk) {
+                if (!listing()) {
+                    return;
+                }
+                await wake.wait();
+                continue;
+            }
+            // There is room on the queue now, which is what the pager may be waiting for.
+            wake.raise();
+            const first = chunk[0];
+            if (first) {
+                this.report({
+                    ...this.progressState,
+                    current: { id: first.id, ...(first.title && { title: first.title }) }
+                });
+            }
+            await this.bodies(chunk);
+            this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
+        }
+    }
+
     /**
      * **The first copy, asked of the ACL rather than discovered by descending** (ADR 0103).
      *
@@ -1091,28 +1144,7 @@ export class Backfill {
                 for (const chunk of inChunks(answer.rows)) {
                     queue.push(chunk);
                 }
-                /*
-                 * **`containers` is not touched here, and that is the fix rather than an omission.**
-                 *
-                 * It means "containers this pass has finished with", which is what `walkFrom` has
-                 * always counted. This path set it to the number of *rows* fetched instead, so it
-                 * reached the full count while the slow half had not started: `10111 of 10111` was
-                 * displayed for the whole of the part somebody is actually waiting on. Rows heard of
-                 * are `discovered`; rows finished with are counted by the consumers below.
-                 */
-                this.report({
-                    ...this.progressState,
-                    discovered: this.progressState.discovered + answer.rows.length,
-                    // The one number here that is not a count of what has already happened. Taken
-                    // from the first page that carries one and then left alone: the server derives
-                    // it per page from a set it holds for five minutes, so a copy that outlives that
-                    // cache would otherwise watch its own denominator change underneath it.
-                    ...(this.progressState.total === undefined &&
-                        typeof answer.total === "number" && { total: answer.total }),
-                    // The bodies begin with the first page, so this is what the pass is doing from
-                    // the moment it has anything at all.
-                    phase: "bodies"
-                });
+                this.reportFirstCopyPage(answer);
                 wake.raise();
                 if (typeof answer.nextCursor !== "string") {
                     // Anything that is not a cursor ends the paging, and only `null` — the shape the
@@ -1124,29 +1156,7 @@ export class Backfill {
             }
         };
 
-        const copy = async (): Promise<void> => {
-            while (!this.cancelled) {
-                const chunk = queue.shift();
-                if (!chunk) {
-                    if (!listing) {
-                        return;
-                    }
-                    await wake.wait();
-                    continue;
-                }
-                // There is room on the queue now, which is what the pager may be waiting for.
-                wake.raise();
-                const first = chunk[0];
-                if (first) {
-                    this.report({
-                        ...this.progressState,
-                        current: { id: first.id, ...(first.title && { title: first.title }) }
-                    });
-                }
-                await this.bodies(chunk);
-                this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
-            }
-        };
+        const copy = (): Promise<void> => this.copyQueued(queue, wake, () => listing);
 
         /*
          * The pager is awaited alongside the consumers rather than before them, and whatever it does

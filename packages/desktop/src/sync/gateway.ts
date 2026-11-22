@@ -128,6 +128,18 @@ const noticeAfterMs = 150;
 /** Documents per notice, so a first copy's thousands of snapshots are not one enormous frame. */
 const noticeBatch = 500;
 
+/** The fields of a JSON frame from the server that this process reads. */
+interface UpstreamFrame {
+    channel?: string;
+    type?: string;
+    containerId?: string;
+    kind?: DocKind;
+    version?: string;
+    pluginRegistryVersion?: number;
+    registryVersion?: number;
+    code?: string;
+}
+
 /** The gateway's clocks, overridable so a test can run them in milliseconds rather than seconds. */
 export interface GatewayTiming {
     heartbeatMs: number;
@@ -502,28 +514,14 @@ export class SyncGateway {
         socket.on("error", () => socket.close());
     }
 
+    /**
+     * One JSON frame from a window: the frames this process answers itself — hello, ping, reauth,
+     * subscriptions, refused writes — and the rest forwarded, or held for a server when it is the
+     * agent's.
+     */
     private fromWindowJson(window: Downstream, message: ClientMessage): void {
         if (message.channel === "system" && message.type === "hello") {
-            window.token = message.accessToken;
-            window.tokenAt = Date.now();
-            window.clientId = message.clientId;
-            // Answered here rather than waited for. Upstream may be minutes away and the shell will
-            // not send a single frame until it has been welcomed — so offline, the socket would hang
-            // open and useless, which is the one state this whole design exists to remove.
-            window.socket.send(
-                JSON.stringify({
-                    channel: "system",
-                    type: "welcome",
-                    userId: message.clientId,
-                    serverTime: new Date().toISOString(),
-                    // The last one the server named, not zero. The shell's service worker treats a
-                    // change in this number as "the plugins moved" and drops its asset cache; a
-                    // launch that says zero and is then corrected by the upstream welcome makes it
-                    // do that twice, every time, for nothing.
-                    pluginRegistryVersion: this.knownRegistryVersion ?? 0
-                })
-            );
-            this.connectUpstream();
+            this.welcomeWindow(window, message);
             return;
         }
 
@@ -553,21 +551,7 @@ export class SyncGateway {
          * `reauthRequired` is the protocol's way of asking, and the shell has always answered it.
          */
         if (message.channel === "system" && message.type === "reauth") {
-            const fresh = message.accessToken !== window.token;
-            window.token = message.accessToken;
-            window.tokenAt = Date.now();
-            if (this.upstreamReady) {
-                // The server asked for this one; pass it on and leave the socket alone.
-                this.toUpstream(JSON.stringify(message));
-                return;
-            }
-            // Only when it is actually a different credential. Dialling again with the token that
-            // was just refused is how a rejection becomes a loop.
-            if (fresh && !isOfflineToken(message.accessToken)) {
-                this.attempt = 0;
-                clearTimeout(this.retry);
-                this.connectUpstream();
-            }
+            this.reauthWindow(window, message);
             return;
         }
 
@@ -604,33 +588,7 @@ export class SyncGateway {
         }
 
         if (message.channel === "sync" && message.type === "subscribe") {
-            const { containerId, kind } = message;
-            window.subscriptions.add(docKey(containerId, kind));
-            const from = message.version ? decodeVersion(message.version) : undefined;
-            const payload = this.options.documents.since(containerId, kind, from);
-            const version = this.options.documents.version(containerId, kind);
-            // The document this process holds, handed over exactly as the server would hand it over.
-            window.socket.send(
-                encodeBinaryFrame(
-                    { channel: "sync", type: "snapshot", containerId, kind, version: encodeVersion(version) },
-                    payload
-                ),
-                { binary: true }
-            );
-            window.socket.send(
-                JSON.stringify({
-                    channel: "sync",
-                    type: "subscribed",
-                    containerId,
-                    kind,
-                    // What this peer may do with it is the server's decision, and it has not been
-                    // asked yet. `edit` is what a local copy is for; the server refuses the update
-                    // when it arrives if it disagrees, and that refusal is what the shell surfaces.
-                    permission: "edit",
-                    version: encodeVersion(version)
-                })
-            );
-            this.subscribeUpstream(containerId, kind);
+            this.subscribeWindow(window, message);
             return;
         }
 
@@ -669,6 +627,83 @@ export class SyncGateway {
             return;
         }
         this.toUpstream(JSON.stringify(message));
+    }
+
+    /** A window's hello, answered at once from here, and the upstream dialled with its token. */
+    private welcomeWindow(window: Downstream, message: Extract<ClientMessage, { type: "hello" }>): void {
+        window.token = message.accessToken;
+        window.tokenAt = Date.now();
+        window.clientId = message.clientId;
+        // Answered here rather than waited for. Upstream may be minutes away and the shell will
+        // not send a single frame until it has been welcomed — so offline, the socket would hang
+        // open and useless, which is the one state this whole design exists to remove.
+        window.socket.send(
+            JSON.stringify({
+                channel: "system",
+                type: "welcome",
+                userId: message.clientId,
+                serverTime: new Date().toISOString(),
+                // The last one the server named, not zero. The shell's service worker treats a
+                // change in this number as "the plugins moved" and drops its asset cache; a
+                // launch that says zero and is then corrected by the upstream welcome makes it
+                // do that twice, every time, for nothing.
+                pluginRegistryVersion: this.knownRegistryVersion ?? 0
+            })
+        );
+        this.connectUpstream();
+    }
+
+    /** A window's fresh credential: passed on when connected, and otherwise the reason to dial again. */
+    private reauthWindow(window: Downstream, message: Extract<ClientMessage, { type: "reauth" }>): void {
+        const fresh = message.accessToken !== window.token;
+        window.token = message.accessToken;
+        window.tokenAt = Date.now();
+        if (this.upstreamReady) {
+            // The server asked for this one; pass it on and leave the socket alone.
+            this.toUpstream(JSON.stringify(message));
+            return;
+        }
+        // Only when it is actually a different credential. Dialling again with the token that
+        // was just refused is how a rejection becomes a loop.
+        if (fresh && !isOfflineToken(message.accessToken)) {
+            this.attempt = 0;
+            clearTimeout(this.retry);
+            this.connectUpstream();
+        }
+    }
+
+    /**
+     * A window's subscription, answered from the document this process holds — snapshot, then
+     * `subscribed` — and passed upstream so this peer stays current.
+     */
+    private subscribeWindow(window: Downstream, message: Extract<ClientMessage, { type: "subscribe" }>): void {
+        const { containerId, kind } = message;
+        window.subscriptions.add(docKey(containerId, kind));
+        const from = message.version ? decodeVersion(message.version) : undefined;
+        const payload = this.options.documents.since(containerId, kind, from);
+        const version = this.options.documents.version(containerId, kind);
+        // The document this process holds, handed over exactly as the server would hand it over.
+        window.socket.send(
+            encodeBinaryFrame(
+                { channel: "sync", type: "snapshot", containerId, kind, version: encodeVersion(version) },
+                payload
+            ),
+            { binary: true }
+        );
+        window.socket.send(
+            JSON.stringify({
+                channel: "sync",
+                type: "subscribed",
+                containerId,
+                kind,
+                // What this peer may do with it is the server's decision, and it has not been
+                // asked yet. `edit` is what a local copy is for; the server refuses the update
+                // when it arrives if it disagrees, and that refusal is what the shell surfaces.
+                permission: "edit",
+                version: encodeVersion(version)
+            })
+        );
+        this.subscribeUpstream(containerId, kind);
     }
 
     private fromWindowBinary(window: Downstream, data: Buffer): void {
@@ -805,19 +840,15 @@ export class SyncGateway {
         });
     }
 
+    /**
+     * One JSON frame from the server: what this process keeps of it — the welcome, a subscription's
+     * answer, pushed containers and files, answers to its own calls — and what it passes on to the
+     * windows, in the order the copy needs them told.
+     */
     private fromUpstreamJson(raw: string): void {
-        let parsed: {
-            channel?: string;
-            type?: string;
-            containerId?: string;
-            kind?: DocKind;
-            version?: string;
-            pluginRegistryVersion?: number;
-            registryVersion?: number;
-            code?: string;
-        };
+        let parsed: UpstreamFrame;
         try {
-            parsed = JSON.parse(raw) as typeof parsed;
+            parsed = JSON.parse(raw) as UpstreamFrame;
         } catch {
             return;
         }
@@ -830,68 +861,7 @@ export class SyncGateway {
         }
 
         if (parsed.channel === "system" && parsed.type === "welcome") {
-            this.upstreamReady = true;
-            this.attempt = 0;
-            clearTimeout(this.openTimer);
-            this.openTimer = undefined;
-            this.startHeartbeat();
-            this.options.log.info(
-                { handshakeMs: Date.now() - this.lastAttemptAt, sinceLaunchMs: Math.round(process.uptime() * 1000) },
-                "connected to the server"
-            );
-            this.options.onChange?.(true);
-            // The container operations that were waiting for this welcome.
-            this.sendCalls();
-            /*
-             * **Everything this machine has that the server may not**, before anything else.
-             *
-             * The set below is built by windows subscribing, so a process that has just started is
-             * watching nothing at all — and a document holding a week of offline typing had no
-             * reason to be offered to anybody. Worse for a tree document, which no window ever
-             * subscribes to: a move or a deletion made with no server (ADR 0042 writes both there
-             * and queues neither) had no path back across a restart.
-             *
-             * Subscribing is the whole of the fix. The server answers with its version vector and
-             * `reconcile` sends the difference, which is the same exchange a reconnection already
-             * is; and the mark is cleared the moment that difference turns out to be nothing.
-             */
-            for (const held of this.options.documents.unsent()) {
-                this.upstreamSubscriptions.add(docKey(held.containerId, held.kind));
-            }
-            // Re-establish everything this process was watching, each with its own version vector.
-            for (const key of [...this.upstreamSubscriptions]) {
-                const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];
-                this.sendSubscribe(containerId, kind);
-            }
-            /*
-             * **Ask once, and then stop asking** (ADR 0103).
-             *
-             * One frame per connection is the whole of the container read path now: this machine
-             * says where it stands and the server pushes until it is level, then keeps pushing as
-             * things change. `since: 0` — a machine holding nothing — is answered from the
-             * ACL-scoped scan rather than the feed, and which of the two it is is the server's
-             * decision, not this one's.
-             *
-             * Sent on every welcome, including a reconnection, because a reconnection is exactly when
-             * a copy has fallen behind and does not know by how much.
-             */
-            this.askForContainers();
-            this.catchUpOnLaunchReads();
-            // And what an earlier connection never finished fetching (ADR 0103). After the frame
-            // above rather than instead of it: this connection's own listings are the fresher answer
-            // and go on the front of the queue, and this fills in behind them.
-            void this.options.blobs?.sweep().catch((error: unknown) => {
-                this.options.log.warn({ err: error }, "could not work out which files are still missing");
-            });
-            // And whatever somebody asked for while there was nobody to ask. After the subscriptions,
-            // so that an agent turn opens against a document this peer is already watching.
-            const held = this.held.splice(0);
-            if (held.length > 0) {
-                this.options.log.info({ frames: held.length }, "sending what was written with no server");
-                for (const frame of held) {
-                    this.toUpstream(frame);
-                }
-            }
+            this.welcomed();
         }
 
         if (parsed.channel === "sync" && parsed.type === "subscribed" && parsed.containerId) {
@@ -903,26 +873,7 @@ export class SyncGateway {
         }
 
         if (parsed.channel === "sync" && parsed.type === "subscribed" && parsed.containerId && parsed.version) {
-            const kind = parsed.kind ?? "content";
-            const serverVersion = decodeVersion(parsed.version);
-            if (serverVersion) {
-                // The other half of the reconnect: whatever this peer has that the server does not,
-                // in one export. This is where a week of offline edits goes back.
-                const missing = this.options.documents.reconcile(parsed.containerId, kind, serverVersion);
-                if (missing && missing.length > 0) {
-                    this.options.log.info(
-                        { containerId: parsed.containerId, bytes: missing.length },
-                        "sending work done while disconnected"
-                    );
-                    this.toUpstream(
-                        encodeBinaryFrame(
-                            { channel: "sync", type: "update", containerId: parsed.containerId, kind },
-                            missing
-                        ),
-                        true
-                    );
-                }
-            }
+            this.reconcileSubscribed(parsed.containerId, parsed.kind ?? "content", parsed.version);
             // Not forwarded: the window was answered when it subscribed, and a second `subscribed`
             // for the same document would have it reconcile against a version vector that is this
             // process's business rather than its own.
@@ -943,49 +894,138 @@ export class SyncGateway {
         if (parsed.channel === "sync" && parsed.type === "containers") {
             const copy = this.options.containers;
             if (copy) {
-                const batch = parsed as unknown as SyncContainers;
-                this.applying = this.applying
-                    .then(() => copy.apply(batch))
-                    .catch((error: unknown) => {
-                        this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
-                    });
-                /*
-                 * **Forwarded once it is applied, not before** (ADR 0135).
-                 *
-                 * The copy answers a window's reads now, connected or not, so a frame that reached a
-                 * window ahead of the copy had it re-read the container and get the state from before
-                 * the change — the race ADR 0103 closed between the row and the nudge, one hop further
-                 * in. The documents it names are left out: {@link documentChanged} says those, once
-                 * their updates are here. A frame that named nothing else is not forwarded at all.
-                 */
-                const forwarded = { ...batch, rows: copy.asHeld?.(batch.rows) ?? batch.rows, documents: [] };
-                if (
-                    forwarded.rows.length > 0 ||
-                    forwarded.removed.length > 0 ||
-                    (forwarded.unreadable?.length ?? 0) > 0 ||
-                    !batch.live
-                ) {
-                    this.toWindowsInOrder(JSON.stringify(forwarded));
-                }
+                this.takeContainers(parsed as unknown as SyncContainers, copy);
                 return;
             }
         }
 
-        /*
-         * The files those containers hold (ADR 0103). Taken here and **not** forwarded: a listing is
-         * for the copy, and a window that wanted one would ask the proxy, which answers it out of what
-         * this just wrote down.
-         */
-        if (parsed.channel === "sync" && parsed.type === "blobs") {
-            this.options.blobs?.listings((parsed as unknown as SyncBlobs).items);
+        if (this.takenOrRelayed(parsed, raw)) {
             return;
         }
-        if (parsed.channel === "sync" && parsed.type === "blobMissing" && parsed.containerId) {
-            const blobId = (parsed as { blobId?: string }).blobId;
-            if (blobId) {
-                this.options.blobs?.missing(blobId, parsed.containerId);
+
+        this.toWindows(raw);
+    }
+
+    /**
+     * The server's welcome: the connection is up, and everything that was waiting for one goes —
+     * subscriptions, the container ask, the launch-read check, the file sweep and held frames.
+     */
+    private welcomed(): void {
+        this.upstreamReady = true;
+        this.attempt = 0;
+        clearTimeout(this.openTimer);
+        this.openTimer = undefined;
+        this.startHeartbeat();
+        this.options.log.info(
+            { handshakeMs: Date.now() - this.lastAttemptAt, sinceLaunchMs: Math.round(process.uptime() * 1000) },
+            "connected to the server"
+        );
+        this.options.onChange?.(true);
+        // The container operations that were waiting for this welcome.
+        this.sendCalls();
+        /*
+         * **Everything this machine has that the server may not**, before anything else.
+         *
+         * The set below is built by windows subscribing, so a process that has just started is
+         * watching nothing at all — and a document holding a week of offline typing had no
+         * reason to be offered to anybody. Worse for a tree document, which no window ever
+         * subscribes to: a move or a deletion made with no server (ADR 0042 writes both there
+         * and queues neither) had no path back across a restart.
+         *
+         * Subscribing is the whole of the fix. The server answers with its version vector and
+         * `reconcile` sends the difference, which is the same exchange a reconnection already
+         * is; and the mark is cleared the moment that difference turns out to be nothing.
+         */
+        for (const held of this.options.documents.unsent()) {
+            this.upstreamSubscriptions.add(docKey(held.containerId, held.kind));
+        }
+        // Re-establish everything this process was watching, each with its own version vector.
+        for (const key of [...this.upstreamSubscriptions]) {
+            const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];
+            this.sendSubscribe(containerId, kind);
+        }
+        /*
+         * **Ask once, and then stop asking** (ADR 0103).
+         *
+         * One frame per connection is the whole of the container read path now: this machine
+         * says where it stands and the server pushes until it is level, then keeps pushing as
+         * things change. `since: 0` — a machine holding nothing — is answered from the
+         * ACL-scoped scan rather than the feed, and which of the two it is is the server's
+         * decision, not this one's.
+         *
+         * Sent on every welcome, including a reconnection, because a reconnection is exactly when
+         * a copy has fallen behind and does not know by how much.
+         */
+        this.askForContainers();
+        this.catchUpOnLaunchReads();
+        // And what an earlier connection never finished fetching (ADR 0103). After the frame
+        // above rather than instead of it: this connection's own listings are the fresher answer
+        // and go on the front of the queue, and this fills in behind them.
+        void this.options.blobs?.sweep().catch((error: unknown) => {
+            this.options.log.warn({ err: error }, "could not work out which files are still missing");
+        });
+        // And whatever somebody asked for while there was nobody to ask. After the subscriptions,
+        // so that an agent turn opens against a document this peer is already watching.
+        const held = this.held.splice(0);
+        if (held.length > 0) {
+            this.options.log.info({ frames: held.length }, "sending what was written with no server");
+            for (const frame of held) {
+                this.toUpstream(frame);
             }
-            return;
+        }
+    }
+
+    /** A `subscribed` answer that carries the server's version vector, reconciled against this peer. */
+    private reconcileSubscribed(containerId: string, kind: DocKind, version: string): void {
+        const serverVersion = decodeVersion(version);
+        if (serverVersion) {
+            // The other half of the reconnect: whatever this peer has that the server does not,
+            // in one export. This is where a week of offline edits goes back.
+            const missing = this.options.documents.reconcile(containerId, kind, serverVersion);
+            if (missing && missing.length > 0) {
+                this.options.log.info({ containerId, bytes: missing.length }, "sending work done while disconnected");
+                this.toUpstream(
+                    encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind }, missing),
+                    true
+                );
+            }
+        }
+    }
+
+    /** A pushed batch of containers, applied to the copy in order and passed on once it is. */
+    private takeContainers(batch: SyncContainers, copy: NonNullable<GatewayOptions["containers"]>): void {
+        this.applying = this.applying
+            .then(() => copy.apply(batch))
+            .catch((error: unknown) => {
+                this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
+            });
+        /*
+         * **Forwarded once it is applied, not before** (ADR 0135).
+         *
+         * The copy answers a window's reads now, connected or not, so a frame that reached a
+         * window ahead of the copy had it re-read the container and get the state from before
+         * the change — the race ADR 0103 closed between the row and the nudge, one hop further
+         * in. The documents it names are left out: {@link documentChanged} says those, once
+         * their updates are here. A frame that named nothing else is not forwarded at all.
+         */
+        const forwarded = { ...batch, rows: copy.asHeld?.(batch.rows) ?? batch.rows, documents: [] };
+        if (
+            forwarded.rows.length > 0 ||
+            forwarded.removed.length > 0 ||
+            (forwarded.unreadable?.length ?? 0) > 0 ||
+            !batch.live
+        ) {
+            this.toWindowsInOrder(JSON.stringify(forwarded));
+        }
+    }
+
+    /**
+     * The frames with a destination of their own: files for the copy, answers to this process's
+     * calls, and changes the windows are told of only once the copy is level. True when handled.
+     */
+    private takenOrRelayed(parsed: UpstreamFrame, raw: string): boolean {
+        if (this.takeBlobFrame(parsed)) {
+            return true;
         }
 
         // An answer to one of this process's own container operations (ADR 0138).
@@ -994,7 +1034,7 @@ export class SyncGateway {
             (parsed.type === "response" || parsed.type === "responsePart" || parsed.type === "error") &&
             this.answeredCall(parsed as Parameters<SyncGateway["answeredCall"]>[0])
         ) {
-            return;
+            return true;
         }
 
         /*
@@ -1007,7 +1047,7 @@ export class SyncGateway {
                 { replyTo: (parsed as { replyTo?: string }).replyTo },
                 "an addressed answer arrived that nothing had asked for"
             );
-            return;
+            return true;
         }
 
         if (parsed.channel === "system" && parsed.type === "containerChanged" && parsed.containerId) {
@@ -1018,27 +1058,47 @@ export class SyncGateway {
             if (change === "aclChanged") {
                 // A grant moved, and the shares listing with it: refreshed before any window is told.
                 this.toWindowsOnceRefreshed(["shares"], raw);
-                return;
+                return true;
             }
             // Behind the row it is about, which may still be on its way into the copy (ADR 0103, 0135).
             this.toWindowsInOrder(raw);
-            return;
+            return true;
         }
 
         // The registry moved, and with it the container types (ADR 0135).
         if (parsed.channel === "system" && parsed.type === "pluginChanged") {
             this.toWindowsOnceRefreshed(["plugins", "containerTypes"], raw);
-            return;
+            return true;
         }
         if (parsed.channel === "notify" && parsed.type === "readChanged") {
             const read = launchReadSchema.safeParse((parsed as { read?: unknown }).read);
             if (read.success) {
                 this.toWindowsOnceRefreshed([read.data], raw);
-                return;
+                return true;
             }
         }
+        return false;
+    }
 
-        this.toWindows(raw);
+    /** A frame about files, which is the copy's and is never passed on. True when it was one. */
+    private takeBlobFrame(parsed: UpstreamFrame): boolean {
+        /*
+         * The files those containers hold (ADR 0103). Taken here and **not** forwarded: a listing is
+         * for the copy, and a window that wanted one would ask the proxy, which answers it out of what
+         * this just wrote down.
+         */
+        if (parsed.channel === "sync" && parsed.type === "blobs") {
+            this.options.blobs?.listings((parsed as unknown as SyncBlobs).items);
+            return true;
+        }
+        if (parsed.channel === "sync" && parsed.type === "blobMissing" && parsed.containerId) {
+            const blobId = (parsed as { blobId?: string }).blobId;
+            if (blobId) {
+                this.options.blobs?.missing(blobId, parsed.containerId);
+            }
+            return true;
+        }
+        return false;
     }
 
     /**

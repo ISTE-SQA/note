@@ -93,8 +93,13 @@ const maxBackoffMs = 5 * 60_000;
 /** How many times one request may be told "too many" before it is reported as a failure. */
 const maxAttempts = 10;
 
+/**
+ * Pushes a snapshot's containers, their colours and their files into a server, parents first,
+ * waiting out the server's rate limit rather than failing on it (ADR 0045). Answers with what was
+ * made, skipped and refused; a container that cannot be made does not stop the rest.
+ */
 export async function restore(options: RestoreOptions): Promise<RestoreProgress> {
-    const { serverUrl, token, rootId, log } = options;
+    const { rootId, log } = options;
     const byId = new Map(options.containers.map((container) => [container.id, container]));
     const ordered = order(options.containers, byId);
     const progress: RestoreProgress = {
@@ -125,6 +130,7 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
      * lands both at the root instead of neither.
      */
     const present = new Set<string>([rootId]);
+    const run: RestoreRun = { options, budget, progress, present, filesFor };
 
     for (const container of ordered) {
         if (container.id === rootId) {
@@ -139,83 +145,7 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
         progress.current = { id: container.id, ...(container.title && { title: container.title }), step: "container" };
         options.onProgress?.(progress);
 
-        try {
-            const response = await budget.send(() =>
-                fetch(new URL(url("containerCreate"), serverUrl), {
-                    method: "POST",
-                    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-                    body: JSON.stringify({
-                        id: container.id,
-                        type: container.type,
-                        parentId,
-                        title: container.title,
-                        icon: container.icon,
-                        config: container.config,
-                        linkTo: container.linkTo,
-                        // What the thing is really dated by, put back as it was. A snapshot written
-                        // before these existed carries neither, and the restored row is dated by the
-                        // restore — which is what every restore did until now (ADR 0184).
-                        ...(container.sourceCreatedAt ? { sourceCreatedAt: container.sourceCreatedAt } : {}),
-                        ...(container.sourceUpdatedAt ? { sourceUpdatedAt: container.sourceUpdatedAt } : {})
-                    })
-                })
-            );
-
-            if (response.ok) {
-                progress.created += 1;
-            } else if (response.status === 409) {
-                // Already there: a restore that was interrupted and started again. Its document is
-                // still pushed, because "the row exists" says nothing about what is in it.
-                progress.skipped += 1;
-            } else {
-                progress.failed.push({ id: container.id, reason: await refusal(response) });
-                options.onProgress?.(progress);
-                continue;
-            }
-
-            present.add(container.id);
-            if (options.account && container.ownerId !== null && container.ownerId !== options.account) {
-                progress.inherited += 1;
-            }
-            // Not part of `create`, and not worth a route of its own: a colour is set on the handful
-            // of containers that have one, and a failure to set it is not a container lost.
-            if (container.color) {
-                const coloured = await budget.send(() =>
-                    fetch(new URL(url("containerUpdate", { id: container.id }), serverUrl), {
-                        method: "PATCH",
-                        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-                        body: JSON.stringify({ color: container.color })
-                    })
-                );
-                if (!coloured.ok) {
-                    log.warn({ containerId: container.id, status: coloured.status }, "a colour did not restore");
-                }
-            }
-            options.onRestored?.(container.id);
-            const files = filesFor.get(container.id) ?? [];
-            if (files.length > 0) {
-                progress.current = {
-                    id: container.id,
-                    ...(container.title && { title: container.title }),
-                    step: "files"
-                };
-                options.onProgress?.(progress);
-            }
-            for (const blob of files) {
-                try {
-                    await upload(blob, options, budget);
-                    progress.files += 1;
-                } catch (error) {
-                    progress.failed.push({
-                        id: container.id,
-                        reason: `A file could not be restored: ${(error as Error).message}`
-                    });
-                }
-            }
-        } catch (error) {
-            progress.failed.push({ id: container.id, reason: (error as Error).message });
-        }
-        options.onProgress?.(progress);
+        await restoreOne(container, parentId, run);
     }
 
     progress.waitingUntil = undefined;
@@ -233,6 +163,116 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
         "restored a copy into a server"
     );
     return progress;
+}
+
+/** What one restore run carries from container to container. */
+interface RestoreRun {
+    options: RestoreOptions;
+    budget: Budget;
+    progress: RestoreProgress;
+    /** What the new server is known to hold. See {@link restore}. */
+    present: Set<string>;
+    filesFor: Map<string, StoredBlob[]>;
+}
+
+/**
+ * One container: made (or found already there), coloured, announced and given its files, with
+ * the progress counted as it goes and reported at the end.
+ */
+async function restoreOne(container: StoredContainer, parentId: string, run: RestoreRun): Promise<void> {
+    const { options, progress, present } = run;
+    try {
+        const response = await createContainer(container, parentId, run);
+
+        if (response.ok) {
+            progress.created += 1;
+        } else if (response.status === 409) {
+            // Already there: a restore that was interrupted and started again. Its document is
+            // still pushed, because "the row exists" says nothing about what is in it.
+            progress.skipped += 1;
+        } else {
+            progress.failed.push({ id: container.id, reason: await refusal(response) });
+            options.onProgress?.(progress);
+            return;
+        }
+
+        present.add(container.id);
+        if (options.account && container.ownerId !== null && container.ownerId !== options.account) {
+            progress.inherited += 1;
+        }
+        await restoreColour(container, run);
+        options.onRestored?.(container.id);
+        await restoreFiles(container, run);
+    } catch (error) {
+        progress.failed.push({ id: container.id, reason: (error as Error).message });
+    }
+    options.onProgress?.(progress);
+}
+
+/** The create call for one container, as the platform's own route takes it. */
+function createContainer(container: StoredContainer, parentId: string, run: RestoreRun): Promise<Response> {
+    return run.budget.send(() =>
+        fetch(new URL(url("containerCreate"), run.options.serverUrl), {
+            method: "POST",
+            headers: { authorization: `Bearer ${run.options.token}`, "content-type": "application/json" },
+            body: JSON.stringify({
+                id: container.id,
+                type: container.type,
+                parentId,
+                title: container.title,
+                icon: container.icon,
+                config: container.config,
+                linkTo: container.linkTo,
+                // What the thing is really dated by, put back as it was. A snapshot written
+                // before these existed carries neither, and the restored row is dated by the
+                // restore — which is what every restore did until now (ADR 0184).
+                ...(container.sourceCreatedAt ? { sourceCreatedAt: container.sourceCreatedAt } : {}),
+                ...(container.sourceUpdatedAt ? { sourceUpdatedAt: container.sourceUpdatedAt } : {})
+            })
+        })
+    );
+}
+
+/** A container's colour, which `create` does not take; a failure is logged, not counted. */
+async function restoreColour(container: StoredContainer, run: RestoreRun): Promise<void> {
+    // Not part of `create`, and not worth a route of its own: a colour is set on the handful
+    // of containers that have one, and a failure to set it is not a container lost.
+    if (container.color) {
+        const coloured = await run.budget.send(() =>
+            fetch(new URL(url("containerUpdate", { id: container.id }), run.options.serverUrl), {
+                method: "PATCH",
+                headers: { authorization: `Bearer ${run.options.token}`, "content-type": "application/json" },
+                body: JSON.stringify({ color: container.color })
+            })
+        );
+        if (!coloured.ok) {
+            run.options.log.warn({ containerId: container.id, status: coloured.status }, "a colour did not restore");
+        }
+    }
+}
+
+/** A container's files, each uploaded on its own so one that fails does not lose the rest. */
+async function restoreFiles(container: StoredContainer, run: RestoreRun): Promise<void> {
+    const files = run.filesFor.get(container.id) ?? [];
+    if (files.length > 0) {
+        run.progress.current = {
+            id: container.id,
+            ...(container.title && { title: container.title }),
+            step: "files"
+        };
+        run.options.onProgress?.(run.progress);
+    }
+    for (const blob of files) {
+        try {
+            await upload(blob, run.options, run.budget);
+            run.progress.files += 1;
+        } catch (error) {
+            run.progress.failed.push({
+                id: container.id,
+                reason: `A file could not be restored: ${(error as Error).message}`
+            });
+        }
+    }
 }
 
 /**

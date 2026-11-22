@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KeyboardBarButton from "@/components/mobile/KeyboardBarButton.vue";
 import KeyboardEmbedPanel from "@/components/mobile/KeyboardEmbedPanel.vue";
 import KeyboardEmojiPanel from "@/components/mobile/KeyboardEmojiPanel.vue";
 import KeyboardMentionPanel from "@/components/mobile/KeyboardMentionPanel.vue";
@@ -275,15 +276,6 @@ function release(event: PointerEvent): void {
 }
 
 onBeforeUnmount(() => cancelAnimationFrame(settling));
-
-/** Each button keeps the bar's whole height to be pressed in; what is drawn is a circle inside it. */
-const BUTTON = cn(
-    "group flex size-11 shrink-0 items-center justify-center text-muted-foreground outline-none",
-    "[-webkit-tap-highlight-color:transparent] focus-visible:[&>span]:ring-3 focus-visible:[&>span]:ring-ring/50"
-);
-const ICON =
-    "flex size-9 items-center justify-center rounded-full transition-colors group-active:bg-accent [&>svg]:size-5";
-const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
 </script>
 
 <template>
@@ -329,50 +321,33 @@ const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
             @mousedown.prevent
         >
             <template v-if="rail === 'tools'">
-                <button
+                <KeyboardBarButton
                     v-for="button in tools"
                     :key="button.tool"
-                    type="button"
-                    tabindex="-1"
-                    :class="BUTTON"
-                    :aria-label="button.label"
-                    :aria-pressed="button.panel ? keyboardPanel === button.panel : undefined"
+                    :label="button.label"
+                    :pressed="button.panel ? keyboardPanel === button.panel : undefined"
                     :data-testid="`keyboard-tool-${button.tool}`"
                     @click="press(button)"
                 >
-                    <span :class="cn(ICON, button.panel && keyboardPanel === button.panel && PRESSED)">
-                        <component :is="button.icon" />
-                    </span>
-                </button>
+                    <component :is="button.icon" />
+                </KeyboardBarButton>
             </template>
             <template v-else>
-                <button
-                    type="button"
-                    tabindex="-1"
-                    :class="BUTTON"
-                    aria-label="Back to the tools"
-                    data-testid="keyboard-format-back"
-                    @click="rail = 'tools'"
-                >
-                    <span :class="ICON"><ChevronLeft /></span>
-                </button>
+                <KeyboardBarButton label="Back to the tools" data-testid="keyboard-format-back" @click="rail = 'tools'">
+                    <ChevronLeft />
+                </KeyboardBarButton>
                 <ScrollArea class="min-w-0 flex-1" data-slot="keyboard-format-scroll">
                     <div class="flex items-center pr-1">
-                        <button
+                        <KeyboardBarButton
                             v-for="button in FORMATS"
                             :key="button.label"
-                            type="button"
-                            tabindex="-1"
-                            :class="BUTTON"
-                            :aria-label="button.label"
-                            :aria-pressed="button.active ? button.active(formats) : undefined"
+                            :label="button.label"
+                            :pressed="button.active ? button.active(formats) : undefined"
                             :data-testid="`keyboard-format-${button.label.toLowerCase().replace(/ /g, '-')}`"
                             @click="button.run()"
                         >
-                            <span :class="cn(ICON, button.active?.(formats) && PRESSED)">
-                                <component :is="button.icon" />
-                            </span>
-                        </button>
+                            <component :is="button.icon" />
+                        </KeyboardBarButton>
                     </div>
                     <ScrollBar orientation="horizontal" />
                 </ScrollArea>
@@ -381,17 +356,15 @@ const PRESSED = "bg-brand/15 text-brand dark:bg-brand/25";
                 The way back to typing, in the same place whatever the bar is showing: lit while the
                 keyboard is what is up, and a press with a panel open puts the panel away for it.
             -->
-            <button
-                type="button"
-                tabindex="-1"
-                :class="cn(BUTTON, 'ml-auto')"
-                aria-label="Keyboard"
-                :aria-pressed="!keyboardPanel"
+            <KeyboardBarButton
+                class="ml-auto"
+                label="Keyboard"
+                :pressed="!keyboardPanel"
                 data-testid="keyboard-tool-keyboard"
                 @click="keyboardPanel && backToKeyboard()"
             >
-                <span :class="cn(ICON, !keyboardPanel && PRESSED)"><Keyboard /></span>
-            </button>
+                <Keyboard />
+            </KeyboardBarButton>
         </div>
         <div
             v-if="keyboardPanel"

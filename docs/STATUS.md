@@ -27,7 +27,9 @@ failing type registry let a derived container be deleted. All 118 silent `.catch
 or let only a 404 through (`findContainer` in the SDK, `absentIfNotFound` on the server) — which
 fixed, among others, a Drafts link deleted on any 500, a draft duplicated on a failed read, a cancel
 answering "stopped" during an outage, and a one-time mending mark written after a failed pass.
-Left: `mediawiki` reads a failed `getSecrets` as "no credential".
+MediaWiki no longer reads a failed `getSecrets` as "no credential" (an outage started a pass per
+event), and RocketChat's composer no longer hides a message on its way, or closes a command's form,
+when a read fails (`maybeContainer`).
 
 **2026-11-22 (later) — the code was refactored for the ICSA showcase; behaviour is meant to be unchanged.**
 Every function outside the tests is ≤ 50 lines (`max-lines-per-function`, an error now; it was 254

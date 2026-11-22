@@ -30,7 +30,7 @@ import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { registerShelf } from "../lib/shelves";
-import { carriesFiles } from "../lib/files";
+import { carriesFiles, leftDropTarget } from "../lib/files";
 import { importBibtexFiles } from "../lib/import";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
@@ -228,7 +228,7 @@ function onDragOver(event: DragEvent): void {
 }
 
 function onDragLeave(event: DragEvent): void {
-    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+    if (leftDropTarget(event)) {
         dropping.value = false;
     }
 }

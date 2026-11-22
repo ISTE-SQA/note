@@ -3,7 +3,7 @@ import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
 import { parseBibtex, type BibtexEntry } from "../lib/bibtex";
-import { carriesFiles } from "../lib/files";
+import { carriesFiles, leftDropTarget } from "../lib/files";
 import { importBibtexFiles, isBibtexFile } from "../lib/import";
 import { fromBibtex, type SourceFields } from "../lib/model";
 import type { ContainerContext } from "@note/plugin-api";
@@ -324,7 +324,7 @@ function onDragOver(event: DragEvent): void {
 
 function onDragLeave(event: DragEvent): void {
     // Moving onto the textarea inside is a `dragleave` too; only leaving the box ends the highlight.
-    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+    if (leftDropTarget(event)) {
         dropping.value = false;
     }
 }

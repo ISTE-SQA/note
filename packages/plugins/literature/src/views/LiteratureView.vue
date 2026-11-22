@@ -4,7 +4,7 @@ import SourceReader from "../components/SourceReader.vue";
 import { findHost, type LibraryHost, type TitleFit } from "../lib/host";
 import { autosave } from "@note/ui/lib/autosave";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { carriesFiles, uploadInto } from "../lib/files";
+import { carriesFiles, leftDropTarget, uploadInto } from "../lib/files";
 import {
     entryTypes,
     formatCitation,
@@ -238,7 +238,7 @@ function onDragOver(event: DragEvent): void {
 
 /** Crossing onto a field inside the page is a `dragleave` too; only leaving the page ends the highlight. */
 function onDragLeave(event: DragEvent): void {
-    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+    if (leftDropTarget(event)) {
         dropping.value = false;
     }
 }

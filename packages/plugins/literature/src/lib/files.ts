@@ -55,6 +55,11 @@ export async function uploadInto(ctx: ContainerContext, files: readonly File[]):
     return { added, failed, unsupported: false };
 }
 
+/** Whether a `dragleave` left the element listening for it, rather than moving onto something inside it. */
+export function leftDropTarget(event: DragEvent): boolean {
+    return !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null);
+}
+
 /** `dataTransfer.files` is empty during `dragover`; `types` is the only thing readable that early. */
 export function carriesFiles(transfer: DataTransfer | null): boolean {
     return transfer ? [...transfer.types].includes("Files") : false;

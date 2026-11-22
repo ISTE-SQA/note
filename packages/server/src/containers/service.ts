@@ -691,7 +691,9 @@ export class ContainerService {
     async remove(actor: Actor, containerId: string, options: RemoveOptions = {}): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
         const row = await this.row(containerId);
-        const descriptor = await this.types.describeType(row.type).catch(() => undefined);
+        // A type nothing registers any more (its plugin uninstalled) has no rule to keep the row, so it
+        // may go; a registry that could not be read is not that, and the delete waits for it.
+        const descriptor = (await this.types.knownTypes()).find((known) => known.type === row.type);
         const byUser = typeof actor === "string";
 
         if (byUser && descriptor?.derived) {

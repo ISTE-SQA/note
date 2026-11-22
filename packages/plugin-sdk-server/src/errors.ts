@@ -30,6 +30,7 @@ export class PluginApiError extends Error {
     }
 }
 
+/** Whether a failed request is worth retrying: no answer at all, a server error, a timeout or a rate limit. */
 export function isRetryableStatus(status: number): boolean {
     // Status 0 is our own marker for "the request never got an answer", which is the retryable case.
     return status === 0 || status >= 500 || status === 408 || status === 429;

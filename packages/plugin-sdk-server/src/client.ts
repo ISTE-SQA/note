@@ -95,6 +95,7 @@ interface RequestSpec {
     contentType?: string;
 }
 
+/** A plugin service's client for the platform API, under its service token, with timeouts and retries. */
 export class PluginServiceClient {
     private readonly baseUrl: string;
     private readonly token: string;

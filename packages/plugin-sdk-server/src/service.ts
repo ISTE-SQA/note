@@ -35,6 +35,10 @@ export interface PluginService {
     stop(): void;
 }
 
+/**
+ * A plugin service's two halves to the platform — its API client and its event stream — wired to the
+ * handlers the options name.
+ */
 export function definePluginService(options: PluginServiceOptions): PluginService {
     const logger = options.logger ?? silentLogger;
     const client = new PluginServiceClient({ ...options, logger });

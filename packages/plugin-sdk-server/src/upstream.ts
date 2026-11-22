@@ -68,6 +68,7 @@ export function readSearchInput(envelope: PluginRpcEnvelope, maxLimit = 50): Ups
     };
 }
 
+/** An upstream-mirror request's envelope and payload, read into what the mirror handler needs. */
 export function readMirrorInput(envelope: PluginRpcEnvelope): UpstreamMirrorInput {
     const payload = (envelope.payload ?? {}) as { locator?: unknown; upstreamId?: unknown };
     return {

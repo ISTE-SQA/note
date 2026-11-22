@@ -70,6 +70,10 @@ async function readBody(request: IncomingMessage): Promise<string> {
     return Buffer.concat(chunks).toString("utf8");
 }
 
+/**
+ * The HTTP server a plugin service answers the platform's RPC calls on, with an unauthenticated
+ * `/health` beside it.
+ */
 export function serveRpc(options: RpcServerOptions): RpcServer {
     const logger = options.logger ?? silentLogger;
 

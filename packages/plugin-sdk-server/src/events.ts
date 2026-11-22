@@ -63,6 +63,10 @@ type MessageListener = (message: ServerMessage) => void;
 type ContainerListener = (event: ContainerChanged) => void;
 type StateListener = (state: EventStreamState) => void;
 
+/**
+ * A plugin service's socket to the platform's event stream: connects, reconnects with backoff, and
+ * hands each container change to the handlers registered for it.
+ */
 export class PluginEventStream {
     readonly clientId: string;
 

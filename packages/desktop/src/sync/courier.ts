@@ -59,6 +59,12 @@ function deadlineFor(bytes: number): number {
     return 30_000 + Math.ceil(bytes / 50);
 }
 
+/** What goes on the wire for one item: its body, if it has one, and that body's content type. */
+interface Outgoing {
+    body?: Uint8Array<ArrayBuffer> | string;
+    contentType?: string;
+}
+
 /** Delivers what the outbox is holding, in order, once there is a server. See the module comment. */
 export class Courier {
     private timer: ReturnType<typeof setInterval> | undefined;
@@ -131,9 +137,7 @@ export class Courier {
      * keeping for it. `undefined` when those bytes are gone, which is a failure and not a wait: the
      * copy was cleared, and no amount of retrying brings a file back.
      */
-    private async bodyOf(
-        item: OutboxItem
-    ): Promise<{ body?: Uint8Array<ArrayBuffer> | string; contentType?: string } | undefined> {
+    private async bodyOf(item: OutboxItem): Promise<Outgoing | undefined> {
         if (isStoredBody(item.payload)) {
             const held = await this.options.store?.getAsync(item.payload.storedBody, { touch: false });
             return held ? { body: new Uint8Array(held.body), contentType: item.payload.contentType } : undefined;
@@ -157,24 +161,7 @@ export class Courier {
         }
         let response: Response;
         try {
-            const target = new URL(item.path, server);
-            const headers = new Headers({
-                authorization: `Bearer ${token}`,
-                ...(outgoing.contentType && { "content-type": outgoing.contentType }),
-                // The same key on every attempt, which is what makes a replay interrupted halfway
-                // a replay rather than a second send.
-                "idempotency-key": item.key
-            });
-            const signal = AbortSignal.timeout(deadlineFor(outgoing.body?.length ?? 0));
-            const bytes = typeof outgoing.body === "string" ? new TextEncoder().encode(outgoing.body) : outgoing.body;
-            response =
-                (await this.options.upstream?.(item.method, target, headers, bytes, signal)) ??
-                (await fetch(target, {
-                    method: item.method,
-                    headers,
-                    ...(outgoing.body !== undefined && { body: outgoing.body }),
-                    signal
-                }));
+            response = await this.transmit(server, token, item, outgoing);
         } catch {
             // Still no network. Nothing is said and nothing is marked: this is the ordinary state of
             // an outbox on a train.
@@ -207,6 +194,32 @@ export class Courier {
         this.options.log.warn({ path: item.path, status: response.status, message }, "a queued call was refused");
         this.options.onChange?.();
         return "failed";
+    }
+
+    /**
+     * One attempt at an item: over the socket when the upstream caller carries it, by `fetch` when it
+     * does not. Throws when the server cannot be reached; any answer at all is returned.
+     */
+    private async transmit(server: string, token: string, item: OutboxItem, outgoing: Outgoing): Promise<Response> {
+        const target = new URL(item.path, server);
+        const headers = new Headers({
+            authorization: `Bearer ${token}`,
+            ...(outgoing.contentType && { "content-type": outgoing.contentType }),
+            // The same key on every attempt, which is what makes a replay interrupted halfway
+            // a replay rather than a second send.
+            "idempotency-key": item.key
+        });
+        const signal = AbortSignal.timeout(deadlineFor(outgoing.body?.length ?? 0));
+        const bytes = typeof outgoing.body === "string" ? new TextEncoder().encode(outgoing.body) : outgoing.body;
+        return (
+            (await this.options.upstream?.(item.method, target, headers, bytes, signal)) ??
+            (await fetch(target, {
+                method: item.method,
+                headers,
+                ...(outgoing.body !== undefined && { body: outgoing.body }),
+                signal
+            }))
+        );
     }
 }
 

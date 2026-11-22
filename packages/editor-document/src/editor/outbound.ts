@@ -349,33 +349,20 @@ async function storeOutbound(
     return { containerId: options.storeIn, blobId: stored.id, filename, contentType };
 }
 
-/**
- * Turns a draft into what actually goes out: the text with links in place of embeds, and one rendered
- * file per embed — or, for a caller that asks for {@link ExportOptions.inline}, an HTML body with the
- * containers that can be written in written in, and a file only for the rest.
- *
- * Pure functions cannot do this — a title is a request, a render is a job, and an upload is bytes —
- * so this is the async half, and the syntax conversion each integration needs on top of it stays in
- * that integration (RocketChat's dialect is not markdown; SMTP's is).
- */
-export async function exportEmbeds(ctx: ContainerContext, markdown: string, options: ExportOptions): Promise<Outbound> {
-    const accepts = options.accepts ?? ["image/png"];
-    const rejects = options.rejects ?? [];
-    const labels = await labelEmbeds(ctx, markdown);
-    const embeds = findEmbeds(markdown);
-    const parts = options.inline
-        ? await messageParts(
-              ctx,
-              embeds.map((embed) => embed.ref)
-          )
-        : new Map<string, MessagePart>();
-    // A format chosen on the card is a request for a file, so it is never written in.
-    const inlined = (ref: EmbedRef): MessagePart | undefined =>
-        ref.mode === "embed" && !ref.exportAs ? parts.get(ref.containerId) : undefined;
-    // A reference to a file is the file being handed over (see the top of this file).
-    const sendsFile = (ref: EmbedRef): boolean =>
-        ref.mode === "link" && labels.get(ref.containerId)?.type === FILE_TYPE;
+/** What the export knows about a draft's embeds once every question about them has been answered. */
+interface EmbedPlan {
+    markdown: string;
+    embeds: FoundEmbed[];
+    labels: Map<string, ContainerLabel>;
+    /** The part this embed's type writes into the body, when it is written in rather than attached. */
+    inlined: (ref: EmbedRef) => MessagePart | undefined;
+    /** Whether this is a reference to a file, which is the file being handed over. */
+    sendsFile: (ref: EmbedRef) => boolean;
+}
 
+/** The plain-text body: each embed replaced by what it leaves behind, widths stripped, empty lines folded. */
+function outboundText(plan: EmbedPlan): string {
+    const { markdown, embeds, labels, inlined, sendsFile } = plan;
     let text = markdown;
     // From the end, so each replacement leaves every earlier offset valid.
     for (const embed of [...embeds].reverse()) {
@@ -399,28 +386,43 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // And a picture leaves at whatever width the recipient's client draws it. `{width=40}` is this
     // dialect's, not markdown's (`options.ts`), so anywhere else it is four visible words of
     // punctuation under a photograph — the same reason nothing else about this instance travels.
-    text = stripWidths(text);
+    return stripWidths(text);
+}
 
+/** The HTML body, with each embed written in, named, or left out where it stood. */
+function outboundHtml(plan: EmbedPlan): string {
+    const { labels, inlined, sendsFile } = plan;
     // The same source, drawn by the same projection the service would have used, with each embed
     // replaced at the node it is: written in, its title for a reference, or nothing for an attachment.
-    const html = options.inline
-        ? astToHtml(toAst(markdown), {
-              embed: (ref, block) => {
-                  if (ref.mode !== "embed") {
-                      // A referenced file standing as its own block is attached and nothing else.
-                      if (block && sendsFile(ref)) {
-                          return "";
-                      }
-                      const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
-                      return block ? `<p>${title}</p>` : title;
-                  }
-                  // A plugin's own drawing of itself, held to what a message body may contain: this
-                  // goes out of the instance, where nothing of ours is checking it any more.
-                  return sanitiseMessageFragment(inlined(ref)?.html ?? "");
-              }
-          })
-        : undefined;
+    return astToHtml(toAst(plan.markdown), {
+        embed: (ref, block) => {
+            if (ref.mode !== "embed") {
+                // A referenced file standing as its own block is attached and nothing else.
+                if (block && sendsFile(ref)) {
+                    return "";
+                }
+                const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
+                return block ? `<p>${title}</p>` : title;
+            }
+            // A plugin's own drawing of itself, held to what a message body may contain: this
+            // goes out of the instance, where nothing of ours is checking it any more.
+            return sanitiseMessageFragment(inlined(ref)?.html ?? "");
+        }
+    });
+}
 
+/**
+ * Stores every file the draft hands over, in order: each embed's export (or the bytes a written-in
+ * part names) and each referenced file once.
+ */
+async function outboundAttachments(
+    ctx: ContainerContext,
+    options: ExportOptions,
+    plan: EmbedPlan
+): Promise<OutboundAttachment[]> {
+    const { embeds, labels, inlined, sendsFile } = plan;
+    const accepts = options.accepts ?? ["image/png"];
+    const rejects = options.rejects ?? [];
     const attachments: OutboundAttachment[] = [];
     const sentCids = new Set<string>();
     // A file referenced twice in one message is still one file handed over.
@@ -457,11 +459,42 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         const offer = await offerFor(ctx, containerId, accepts, rejects, embed.ref.exportAs);
         const filename = exportFilename(title, offer);
         options.onProgress?.(title);
-
         const rendered = await ctx.exports.render(containerId, { mimeType: offer.mimeType });
         const bytes = await ctx.blobs.bytes(rendered.blobId, containerId);
         attachments.push(await storeOutbound(ctx, options, bytes, filename, rendered.contentType));
     }
+    return attachments;
+}
+
+/**
+ * Turns a draft into what actually goes out: the text with links in place of embeds, and one rendered
+ * file per embed — or, for a caller that asks for {@link ExportOptions.inline}, an HTML body with the
+ * containers that can be written in written in, and a file only for the rest.
+ *
+ * Pure functions cannot do this — a title is a request, a render is a job, and an upload is bytes —
+ * so this is the async half, and the syntax conversion each integration needs on top of it stays in
+ * that integration (RocketChat's dialect is not markdown; SMTP's is).
+ */
+export async function exportEmbeds(ctx: ContainerContext, markdown: string, options: ExportOptions): Promise<Outbound> {
+    const labels = await labelEmbeds(ctx, markdown);
+    const embeds = findEmbeds(markdown);
+    const parts = options.inline
+        ? await messageParts(
+              ctx,
+              embeds.map((embed) => embed.ref)
+          )
+        : new Map<string, MessagePart>();
+    // A format chosen on the card is a request for a file, so it is never written in.
+    const inlined = (ref: EmbedRef): MessagePart | undefined =>
+        ref.mode === "embed" && !ref.exportAs ? parts.get(ref.containerId) : undefined;
+    // A reference to a file is the file being handed over (see the top of this file).
+    const sendsFile = (ref: EmbedRef): boolean =>
+        ref.mode === "link" && labels.get(ref.containerId)?.type === FILE_TYPE;
+    const plan: EmbedPlan = { markdown, embeds, labels, inlined, sendsFile };
+
+    const text = outboundText(plan);
+    const html = options.inline ? outboundHtml(plan) : undefined;
+    const attachments = await outboundAttachments(ctx, options, plan);
 
     return html === undefined ? { text, attachments } : { text, html, attachments };
 }

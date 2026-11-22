@@ -548,6 +548,48 @@ function groupByStoredPath(messages: Container[]): Map<string, Container[]> {
     return byPath;
 }
 
+/**
+ * Mail by the mailbox it was read from — `fallbackPath` for one with none recorded — leaving out mail
+ * with no mailbox or no uid on the server; each group in the order given.
+ */
+function groupByUpstreamPath(messages: Container[], fallbackPath: string | undefined): Map<string, Container[]> {
+    const byPath = new Map<string, Container[]>();
+    for (const message of messages) {
+        const path = textAt(message, "path") ?? fallbackPath;
+        const uid = numberAt(message, "uid");
+        if (!path || uid === undefined || uid <= 0) {
+            continue;
+        }
+        byPath.set(path, [...(byPath.get(path) ?? []), message]);
+    }
+    return byPath;
+}
+
+/** The uid of every draft here that this side last saw at `path`. */
+function upstreamUidsAt(drafts: Map<string, Container>, path: string): Set<number> {
+    const known = new Set<number>();
+    for (const draft of drafts.values()) {
+        const upstream = upstreamOf(draft);
+        if (upstream?.path === path && upstream.uid !== undefined) {
+            known.add(upstream.uid);
+        }
+    }
+    return known;
+}
+
+/** The newest copy of each draft by `Message-ID`; a copy with none is left out. */
+function newestByMessageId(messages: MailMessage[]): Map<string, MailMessage> {
+    // The newest copy of each: a draft saved twice between two passes briefly has two.
+    const newest = new Map<string, MailMessage>();
+    for (const message of messages) {
+        const previous = newest.get(message.messageId);
+        if (message.messageId && (!previous || message.uid > previous.uid)) {
+            newest.set(message.messageId, message);
+        }
+    }
+    return newest;
+}
+
 /** What {@link MailMirror.mendAccount}'s walk of the folders found. */
 interface MendingWalk {
     /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
@@ -1691,15 +1733,7 @@ export class MailMirror {
                     throw new Error("This account has no Junk folder");
                 }
 
-                const byPath = new Map<string, Container[]>();
-                for (const message of messages) {
-                    const path = textAt(message, "path") ?? fallbackPath;
-                    const uid = numberAt(message, "uid");
-                    if (!path || uid === undefined || uid <= 0) {
-                        continue;
-                    }
-                    byPath.set(path, [...(byPath.get(path) ?? []), message]);
-                }
+                const byPath = groupByUpstreamPath(messages, fallbackPath);
 
                 if (
                     to === "trash" &&
@@ -1804,22 +1838,9 @@ export class MailMirror {
         const listing = await provider.listUids(path);
         const present = new Set(listing.uids);
         const local = await this.localDrafts(folder);
-        const known = new Set<number>();
-        for (const draft of local.values()) {
-            const upstream = upstreamOf(draft);
-            if (upstream?.path === path && upstream.uid !== undefined) {
-                known.add(upstream.uid);
-            }
-        }
+        const known = upstreamUidsAt(local, path);
         const unknown = listing.uids.filter((uid) => !known.has(uid));
-        // The newest copy of each: a draft saved twice between two passes briefly has two.
-        const newest = new Map<string, MailMessage>();
-        for (const message of await provider.fetchUids(path, unknown.slice(-draftWindow))) {
-            const previous = newest.get(message.messageId);
-            if (message.messageId && (!previous || message.uid > previous.uid)) {
-                newest.set(message.messageId, message);
-            }
-        }
+        const newest = newestByMessageId(await provider.fetchUids(path, unknown.slice(-draftWindow)));
 
         for (const message of newest.values()) {
             const existing = local.get(message.messageId);
@@ -1848,21 +1869,34 @@ export class MailMirror {
         // Past the window, a draft not read this pass may only not have been reached, and nothing is
         // taken to be gone on the strength of a partial reading.
         if (unknown.length <= draftWindow) {
-            for (const draft of local.values()) {
-                const upstream = upstreamOf(draft);
-                if (!upstream || upstream.path !== path || newest.has(upstream.messageId)) {
-                    continue;
-                }
-                if (upstream.uid !== undefined && present.has(upstream.uid)) {
-                    continue;
-                }
-                // Forgotten before it is removed, so that the deletion does not ask the server to take
-                // out a draft it has just said is not there.
-                await this.deps.client.updateContainer(draft.id, { config: { ...configOf(draft), upstream: null } });
-                await this.deps.client.deleteContainer(draft.id);
-            }
+            await this.dropVanishedDrafts(local, path, present, newest);
         }
         return listing.uids.length;
+    }
+
+    /**
+     * Each draft here last seen at `path` that is neither in `newest` nor still listed under its uid:
+     * its upstream forgotten, then the draft deleted.
+     */
+    private async dropVanishedDrafts(
+        local: Map<string, Container>,
+        path: string,
+        present: Set<number>,
+        newest: Map<string, MailMessage>
+    ): Promise<void> {
+        for (const draft of local.values()) {
+            const upstream = upstreamOf(draft);
+            if (!upstream || upstream.path !== path || newest.has(upstream.messageId)) {
+                continue;
+            }
+            if (upstream.uid !== undefined && present.has(upstream.uid)) {
+                continue;
+            }
+            // Forgotten before it is removed, so that the deletion does not ask the server to take
+            // out a draft it has just said is not there.
+            await this.deps.client.updateContainer(draft.id, { config: { ...configOf(draft), upstream: null } });
+            await this.deps.client.deleteContainer(draft.id);
+        }
     }
 
     /**

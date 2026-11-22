@@ -151,6 +151,56 @@ type PathRow = {
     type: string;
 };
 
+/** Everything one pass over the index needs, fixed for the whole of one search. */
+interface ScanContext {
+    userId: string;
+    words: string;
+    excerptTypes: SQL;
+    subtree: { cte?: SQL; filter: SQL } | undefined;
+    filters: SQL[];
+    matches: SQL;
+    ranking: SQL;
+    /** How many readable ids the page needs: `offset + limit + 1`. */
+    needed: number;
+    batch: number;
+}
+
+/** The `where` that matches what was typed and the `order by` that ranks it, for the text scan. */
+function matchAndRank(words: string): { matches: SQL; ranking: SQL } {
+    // Without words there is nothing to match and nothing to rank by, so the filters stand alone
+    // and the order is the only one that means anything: most recently changed first.
+    // A name is also matched as a run of characters (`notes` in `meeting-notes.md`), and any name
+    // hit ranks above every body hit: `nameTierSql` has the measurement that made that a tier.
+    const pattern = nameContainsPattern(words);
+    // Whether a row's title is an excerpt, read against the `excerpt_types` the query carries.
+    const excerpt = excerptTitleSql("sd.type", "query.excerpt_types");
+    // A folder's name counts towards finding what is in it (`test note`), but only inside a tree
+    // this person owns: the names of the folders above something shared with them were not shared
+    // with them (`searchMatchSql`). `owner.owned` is the lateral join in the scan below.
+    const pathAllowed = "owner.owned";
+    const textMatch = sql.raw(searchMatchSql("sd.tsv", "query.tsq", pathAllowed));
+    const matches =
+        words === ""
+            ? sql`true`
+            : pattern === ""
+              ? textMatch
+              : sql`(${textMatch} or (not ${sql.raw(excerpt)} and ${bound(nameContainsSql("sd.title", "\u0000"), pattern)}))`;
+    const tier = nameTierSql(
+        "sd.title",
+        "query.needle",
+        "query.tsq",
+        { vectorColumn: "sd.tsv", allowedSql: pathAllowed },
+        excerpt
+    );
+    // A name first, then text that matched about as well, then what happened most recently.
+    const ranking =
+        words === ""
+            ? sql`sd.shown_updated_at desc, sd.container_id desc`
+            : sql`${sql.raw(tier)} asc, ${sql.raw(rankOrderSql("sd.tsv", "query.tsq", excerpt))} desc, sd.shown_updated_at desc, sd.container_id desc`;
+    return { matches, ranking };
+}
+
+/** Maintains the `search_document` index and answers searches over it; the file comment above is the design. */
 export class SearchService {
     constructor(
         private readonly db: Database,
@@ -228,6 +278,10 @@ export class SearchService {
         };
     }
 
+    /**
+     * One page of hits for a person: the ranked, ACL-filtered scan, a spelling correction only when
+     * the text found nothing, and the details of the page that survives.
+     */
     async search(userId: string, query: SearchQuery): Promise<SearchResponse> {
         // Parsed rather than trusted: the route has already validated its querystring, but the agent
         // (§8) will call this directly, and the defaults for `limit` and `offset` live in the schema.
@@ -242,6 +296,48 @@ export class SearchService {
             return { hits: [], hasMore: false };
         }
 
+        const { filters, subtree } = await this.searchFilters({ type, container, from, to, createdFrom, createdTo });
+
+        // Which word is still being typed, and what to fall back to if the strict answer is empty.
+        const parsed = parseSearchWords(words);
+
+        // A chat message's title is its first line, not a name, and is ranked as the text it is
+        // (`titleIsExcerpt`): no name tier, no title weight, and no run of characters matched in it.
+        const excerptTypes = await this.excerptTypes();
+        const { matches, ranking } = matchAndRank(words);
+
+        // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
+        // page that survives, and the ACL filter needs nothing but the ids.
+        const needed = offset + limit + 1;
+        const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
+        const context: ScanContext = { userId, words, excerptTypes, subtree, filters, matches, ranking, needed, batch };
+        const { result, corrected, tsq } = await this.scanWithCorrection(context, parsed);
+        const { readableIds, exhausted } = result;
+
+        const page = readableIds.slice(offset, offset + limit + 1);
+        const pageIds = page.slice(0, limit);
+        // Either another readable hit is already in hand, or the scan gave up with candidates left —
+        // in which case saying "there may be more" is the honest answer, and the next page proves it.
+        const hasMore = page.length > limit || (!exhausted && readableIds.length < needed);
+
+        if (pageIds.length === 0) {
+            return { hits: [], hasMore };
+        }
+
+        const hits = await this.assembleHits(userId, tsq, words !== "" && !corrected, pageIds, excerptTypes);
+        return { hits, hasMore };
+    }
+
+    /** The type, date and subtree conditions of a search, as `and …` fragments for the scan's `where`. */
+    private async searchFilters(query: {
+        type: readonly string[];
+        container?: string;
+        from?: string;
+        to?: string;
+        createdFrom?: string;
+        createdTo?: string;
+    }): Promise<{ filters: SQL[]; subtree: { cte?: SQL; filter: SQL } | undefined }> {
+        const { type, container, from, to, createdFrom, createdTo } = query;
         const filters: SQL[] = [];
         if (type.length > 0) {
             filters.push(
@@ -273,145 +369,114 @@ export class SearchService {
         if (subtree) {
             filters.push(subtree.filter);
         }
+        return { filters, subtree };
+    }
 
-        // Which word is still being typed, and what to fall back to if the strict answer is empty.
-        const parsed = parseSearchWords(words);
-
-        // Without words there is nothing to match and nothing to rank by, so the filters stand alone
-        // and the order is the only one that means anything: most recently changed first.
-        // A name is also matched as a run of characters (`notes` in `meeting-notes.md`), and any name
-        // hit ranks above every body hit: `nameTierSql` has the measurement that made that a tier.
-        const pattern = nameContainsPattern(words);
-        // A chat message's title is its first line, not a name, and is ranked as the text it is
-        // (`titleIsExcerpt`): no name tier, no title weight, and no run of characters matched in it.
-        const excerptTypes = await this.excerptTypes();
-        const excerpt = excerptTitleSql("sd.type", "query.excerpt_types");
-        // A folder's name counts towards finding what is in it (`test note`), but only inside a tree
-        // this person owns: the names of the folders above something shared with them were not shared
-        // with them (`searchMatchSql`). `owner.owned` is the lateral join in the scan below.
-        const pathAllowed = "owner.owned";
-        const textMatch = sql.raw(searchMatchSql("sd.tsv", "query.tsq", pathAllowed));
-        const matches =
-            words === ""
-                ? sql`true`
-                : pattern === ""
-                  ? textMatch
-                  : sql`(${textMatch} or (not ${sql.raw(excerpt)} and ${bound(nameContainsSql("sd.title", "\u0000"), pattern)}))`;
-        const tier = nameTierSql(
-            "sd.title",
-            "query.needle",
-            "query.tsq",
-            { vectorColumn: "sd.tsv", allowedSql: pathAllowed },
-            excerpt
-        );
-        // A name first, then text that matched about as well, then what happened most recently.
-        const ranking =
-            words === ""
-                ? sql`sd.shown_updated_at desc, sd.container_id desc`
-                : sql`${sql.raw(tier)} asc, ${sql.raw(rankOrderSql("sd.tsv", "query.tsq", excerpt))} desc, sd.shown_updated_at desc, sd.container_id desc`;
-
-        // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
-        // page that survives, and the ACL filter needs nothing but the ids.
-        const needed = offset + limit + 1;
-        const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
-
-        /**
-         * One pass over the index: either the text query, or the spelling correction (ADR 0066).
-         *
-         * They differ in what they match on and what they rank by and in nothing else — same filters,
-         * same ACL rounds, same trash rule — so they are one scan with two `where`s rather than two
-         * scans that have to be kept in step.
-         */
-        const scan = async (tsq: SQL, fuzzy?: string): Promise<{ readableIds: string[]; exhausted: boolean }> => {
-            // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
-            // harmless when the subtree walk is absent — which it is for a root scope and for none.
-            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle, ${userId}::uuid as searcher, ${excerptTypes} as excerpt_types)`;
-            const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
-            const readableIds: string[] = [];
-            let scanned = 0;
-            let exhausted = false;
-            const alike = fuzzy === undefined ? undefined : similarityTo(fuzzy);
-            const where = alike ? sql`${alike} >= ${fuzzyThreshold}` : matches;
-            // Ranked by how close the title is, not by `ts_rank_cd`: nothing matched the text, so
-            // there is no cover density to measure and the whole claim being made is about the title.
-            const order = alike ? sql`${alike} desc, sd.shown_updated_at desc, sd.container_id desc` : ranking;
-
-            for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
-                const candidates = await this.db.execute<CandidateRow>(sql`
-                    ${prelude}
-                    select sd.container_id as container_id
-                    from ${searchDocuments} sd
-                    join ${containers} c on c.id = sd.container_id
-                    cross join query
-                    cross join lateral (
-                        select exists (
-                            select 1 from ${containers} r where r.id = sd.root_id and r.owner_id = query.searcher
-                        ) as owned
-                    ) owner
-                    where ${where}
-                        -- A container in the trash keeps its row until a sweep notices; hiding it here
-                        -- as well means the trash never leaks into a result set even for that window.
-                        and c.deleted_at is null
-                        ${sql.join(filters, sql` `)}
-                    order by ${order}
-                    limit ${batch} offset ${scanned}
-                `);
-                scanned += candidates.length;
-                exhausted = candidates.length < batch;
-
-                // One ACL query per round, never one per hit: `filterReadable` resolves the whole
-                // batch in a single recursive walk, with the guard every read applies.
-                const readable = await this.acl.filterReadable(
-                    userId,
-                    candidates.map((row) => row.container_id)
-                );
-                for (const row of candidates) {
-                    if (readable.has(row.container_id)) {
-                        readableIds.push(row.container_id);
-                    }
-                }
-            }
-            return { readableIds, exhausted };
-        };
-
-        /**
-         * The text answer, and — **only when there is none at all** — what the reader might have meant.
-         *
-         * The order is the decision, not an optimisation. A correction is a guess about somebody's
-         * spelling, and a guess has no business displacing or diluting an answer: where the text query
-         * has hits it is the whole answer and the second query is never run. Where it has none, the
-         * alternative to the guess is an empty list.
-         *
-         * `corrected` is carried out of here because the snippet depends on it. Nothing in a fuzzy
-         * hit's *body* matched, so `ts_headline` would have nothing to mark and would hand back the
-         * head of the body dressed as a match — which is the same problem a wordless search has, and
-         * gets the same answer.
-         */
+    /**
+     * The text answer, and — **only when there is none at all** — what the reader might have meant.
+     *
+     * The order is the decision, not an optimisation. A correction is a guess about somebody's
+     * spelling, and a guess has no business displacing or diluting an answer: where the text query
+     * has hits it is the whole answer and the second query is never run. Where it has none, the
+     * alternative to the guess is an empty list.
+     *
+     * `corrected` is carried out of here because the snippet depends on it. Nothing in a fuzzy
+     * hit's *body* matched, so `ts_headline` would have nothing to mark and would hand back the
+     * head of the body dressed as a match — which is the same problem a wordless search has, and
+     * gets the same answer.
+     */
+    private async scanWithCorrection(
+        context: ScanContext,
+        parsed: SearchWords
+    ): Promise<{ result: { readableIds: string[]; exhausted: boolean }; corrected: boolean; tsq: SQL }> {
         const tsq = tsQueryFor(parsed);
-        let result = await scan(tsq);
+        let result = await this.scanIndex(context, tsq);
         let corrected = false;
-        const needle = fuzzyCandidate(words);
+        const needle = fuzzyCandidate(context.words);
         if (result.readableIds.length === 0 && needle !== "") {
-            const second = await scan(tsq, needle);
+            const second = await this.scanIndex(context, tsq, needle);
             if (second.readableIds.length > 0) {
                 result = second;
                 corrected = true;
             }
         }
-        const { readableIds, exhausted } = result;
+        return { result, corrected, tsq };
+    }
 
-        const page = readableIds.slice(offset, offset + limit + 1);
-        const pageIds = page.slice(0, limit);
-        // Either another readable hit is already in hand, or the scan gave up with candidates left —
-        // in which case saying "there may be more" is the honest answer, and the next page proves it.
-        const hasMore = page.length > limit || (!exhausted && readableIds.length < needed);
+    /**
+     * One pass over the index: either the text query, or the spelling correction (ADR 0066).
+     *
+     * They differ in what they match on and what they rank by and in nothing else — same filters,
+     * same ACL rounds, same trash rule — so they are one scan with two `where`s rather than two
+     * scans that have to be kept in step.
+     */
+    private async scanIndex(
+        context: ScanContext,
+        tsq: SQL,
+        fuzzy?: string
+    ): Promise<{ readableIds: string[]; exhausted: boolean }> {
+        const { userId, words, excerptTypes, subtree, filters, matches, ranking, needed, batch } = context;
+        // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
+        // harmless when the subtree walk is absent — which it is for a root scope and for none.
+        const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle, ${userId}::uuid as searcher, ${excerptTypes} as excerpt_types)`;
+        const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
+        const readableIds: string[] = [];
+        let scanned = 0;
+        let exhausted = false;
+        const alike = fuzzy === undefined ? undefined : similarityTo(fuzzy);
+        const where = alike ? sql`${alike} >= ${fuzzyThreshold}` : matches;
+        // Ranked by how close the title is, not by `ts_rank_cd`: nothing matched the text, so
+        // there is no cover density to measure and the whole claim being made is about the title.
+        const order = alike ? sql`${alike} desc, sd.shown_updated_at desc, sd.container_id desc` : ranking;
 
-        if (pageIds.length === 0) {
-            return { hits: [], hasMore };
+        for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
+            const candidates = await this.db.execute<CandidateRow>(sql`
+                ${prelude}
+                select sd.container_id as container_id
+                from ${searchDocuments} sd
+                join ${containers} c on c.id = sd.container_id
+                cross join query
+                cross join lateral (
+                    select exists (
+                        select 1 from ${containers} r where r.id = sd.root_id and r.owner_id = query.searcher
+                    ) as owned
+                ) owner
+                where ${where}
+                    -- A container in the trash keeps its row until a sweep notices; hiding it here
+                    -- as well means the trash never leaks into a result set even for that window.
+                    and c.deleted_at is null
+                    ${sql.join(filters, sql` `)}
+                order by ${order}
+                limit ${batch} offset ${scanned}
+            `);
+            scanned += candidates.length;
+            exhausted = candidates.length < batch;
+
+            // One ACL query per round, never one per hit: `filterReadable` resolves the whole
+            // batch in a single recursive walk, with the guard every read applies.
+            const readable = await this.acl.filterReadable(
+                userId,
+                candidates.map((row) => row.container_id)
+            );
+            for (const row of candidates) {
+                if (readable.has(row.container_id)) {
+                    readableIds.push(row.container_id);
+                }
+            }
         }
+        return { readableIds, exhausted };
+    }
 
+    /** The page's detail rows and paths, as hits in the scan's order. */
+    private async assembleHits(
+        userId: string,
+        tsq: SQL,
+        hasWords: boolean,
+        pageIds: readonly string[],
+        excerptTypes: SQL
+    ): Promise<SearchHit[]> {
         const [rows, paths] = await Promise.all([
-            this.hitRows(tsq, words !== "" && !corrected, pageIds, excerptTypes),
+            this.hitRows(tsq, hasWords, pageIds, excerptTypes),
             this.paths(userId, pageIds)
         ]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));
@@ -438,7 +503,7 @@ export class SearchService {
                 createdAt: new Date(row.created_at).toISOString()
             });
         }
-        return { hits, hasMore };
+        return hits;
     }
 
     /** Recomputes one container's index row. Safe to run again at any time. */

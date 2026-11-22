@@ -1,4 +1,4 @@
-import { appendAfter, between } from "@note/container-model";
+import { appendAfter } from "@note/container-model";
 import type {
     ChildrenSort,
     Container,
@@ -10,19 +10,32 @@ import type {
     SortDirection,
     UpdateContainerRequest
 } from "@note/protocol";
-import { and, asc, count, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
-import { LoroDoc } from "loro-crdt";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
-import type { Database, Queryable, Transaction } from "../db/index.js";
+import type { Database, Queryable } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { ContentWriter } from "./content.js";
 import type { TreeService } from "./tree.js";
-import type { ContainerTypeDescriptor, ContainerTypeRegistry } from "./registry.js";
+import type { ContainerTypeRegistry } from "./registry.js";
 import { splitSecrets, type SecretStore } from "./secrets.js";
+import {
+    assertContentWritable,
+    assertIdUnused,
+    assertServiceMayCreateIn,
+    firstDocument,
+    writeFirstContent
+} from "./service/creation.js";
+import { assertMayConfigure, forgetSecrets, writeSecrets } from "./service/credentials.js";
+import { destroyRows, discardedRegion, purgeRegion, type DoomedRow } from "./service/demolition.js";
+import { asInstant, childCounts, toDto } from "./service/dto.js";
+import { childConditions, matchedWithinReach, sortExpression } from "./service/listing.js";
+import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
+
+export { childCounts, toDto } from "./service/dto.js";
 
 /**
  * Container CRUD and the containment tree (Note.md §3.1).
@@ -36,9 +49,6 @@ import { splitSecrets, type SecretStore } from "./secrets.js";
 /** The one type that points somewhere else instead of holding something. See {@link linkTarget}. */
 const linkType = "link";
 
-/** The options of one page of `ContainerService.children`. */
-type ChildrenOptions = Parameters<ContainerService["children"]>[2];
-
 /**
  * How many live containers a purge will lift out of the way before refusing to run at all.
  *
@@ -47,100 +57,6 @@ type ChildrenOptions = Parameters<ContainerService["children"]>[2];
  * see {@link ContainerService.purgeSubtree}.
  */
 const rescueLimit = 50;
-
-/**
- * How many levels {@link ContainerService.discardChildren} descends before it refuses.
- *
- * A mirror's own subtree is shallow by construction — a message, its uploads, and nothing below that
- * — so this is not a limit anything legitimate approaches. It is here because the walk is a loop over
- * a frontier the database fills in, and a loop like that with no bound is one cycle away from never
- * returning.
- */
-const maxDiscardDepth = 32;
-
-/**
- * A listing filter on the title a reader actually **sees**.
- *
- * A `link` stores no title of its own and shows its target's (§2.3, and `ContainerRow` in the shell
- * resolves it exactly this way round: the target's, always, never the empty string underneath). A
- * folder of links is not a corner case here — a wiki category is nothing but links — so a filter on
- * `container.title` alone would answer "no matches" for every row on the screen.
- *
- * The subquery is correlated on a column with its own partial index (`container_link_target_idx`),
- * and runs only for rows that got this far: the parent is already fixed by the keyset conditions
- * beside this one, so the scan is over one level rather than the table.
- *
- * `%` and `_` are escaped, because a search box is a text field and somebody typing `100%` means the
- * three characters rather than "anything at all".
- */
-function displayedTitle(): SQL {
-    return sql`(case
-        when ${containers.linkTargetId} is null then ${containers.title}
-        else coalesce((select target.title from ${containers} as target where target.id = ${containers.linkTargetId}), '')
-    end)`;
-}
-
-/** The `ilike` pattern for a filter box's text: `%` and `_` are characters somebody typed. */
-function likePattern(query: string): string {
-    return `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-}
-
-/**
- * The expression a listing is ordered by, per {@link ChildrenSort}.
- *
- * `tree` is the fractional index, which is what every listing was ordered by before there was a
- * choice — and it is the only one of the four that is a *decision somebody made* rather than a fact
- * about the row.
- *
- * **`title` reads through a link, exactly as the filter above does**, because a wiki category is
- * nothing but links and ordering four hundred of them by the empty string they each store is not an
- * ordering. Note what that costs, because it is not nothing and the filter does not pay it: a link
- * whose *target* this reader may not see still takes its place in the order, so its position is a
- * weak statement about a title nobody granted them. `matchedWithinReach` can undo the filter's
- * version of this by dropping the row after the ACL has answered; an ordering has no such move —
- * the row is legitimately in the listing, and only its index leaks. It is worth knowing about the
- * day a sharing UI ships; today no user can hold a link to something they cannot read.
- */
-function sortExpression(sort: ChildrenSort): SQL {
-    switch (sort) {
-        case "title":
-            return displayedTitle();
-        case "updated":
-            return shownUpdatedSql();
-        case "created":
-            return shownCreatedSql();
-        case "tree":
-            return sql`${containers.sortKey}`;
-    }
-}
-
-/**
- * The two date orderings, as the reader means them (ADR 0184).
- *
- * `coalesce` in the `order by` rather than a column, because these are the only two queries in the
- * server that ask a container for a date and neither has ever had an index to lose: a level is paged
- * under `container_parent_sort_idx` and then ordered within the parent. The search index, where the
- * same dates carry every filter in the instance, stores them resolved instead.
- *
- * {@link shownCursorValue} has to agree with this exactly — a keyset cursor compared against a
- * different expression from the one the page was ordered by is a page boundary that skips rows.
- */
-function shownUpdatedSql(): SQL {
-    return sql`coalesce(${containers.sourceUpdatedAt}, ${containers.sourceCreatedAt}, ${containers.updatedAt})`;
-}
-
-function shownCreatedSql(): SQL {
-    return sql`coalesce(${containers.sourceCreatedAt}, ${containers.createdAt})`;
-}
-
-/** The same two expressions evaluated in TypeScript, for the row the cursor names. */
-function shownCursorValue(row: ContainerRow, sort: "updated" | "created"): string {
-    const shown =
-        sort === "updated"
-            ? (row.sourceUpdatedAt ?? row.sourceCreatedAt ?? row.updatedAt)
-            : (row.sourceCreatedAt ?? row.createdAt);
-    return shown.toISOString();
-}
 
 export interface ContainerChangeEvent {
     containerId: string;
@@ -154,6 +70,40 @@ export interface RemoveOptions {
      * See {@link ContainerService.remove}.
      */
     subject?: boolean;
+}
+
+/**
+ * The collaborators a {@link ContainerService} is given after construction, held in one object so the
+ * modules it delegates to read each one at the moment they use it.
+ */
+export interface ServiceAttachments {
+    /**
+     * The tree documents (ADR 0003). Attached rather than injected because the tree service needs the
+     * CRDT service and the sync hub, and both are built after this one — and because the unit suites
+     * that exercise containment on its own have no CRDT service to give it.
+     *
+     * With one attached, the document decides where a container sits and the columns are written from
+     * it. Without one, the columns decide, which is what they did before ADR 0003 and is still correct
+     * for a single writer; the app always attaches one, so a running server is never in that state.
+     */
+    tree: TreeService | undefined;
+
+    /**
+     * How {@link ContainerService.purgeSubtree} drops the blob references of what it is about to delete.
+     *
+     * Attached rather than injected for the same reason as the tree: `BlobService` is built after
+     * this one and needs the ACL guard this one shares. Absent — the unit suites — a purge still
+     * deletes the rows, and the reference rows go with them by cascade; the count they leave behind
+     * is the reason a running server always attaches this.
+     */
+    dereferenceBlobs: ((tx: Queryable, containerIds: readonly string[]) => Promise<number>) | undefined;
+
+    /**
+     * What writes a new container's markdown when the request carries it (`content`). Attached for the
+     * same reason as the tree: the writer publishes through the sync hub, which is built after this.
+     * Absent — the unit suites — a create that asks for content is refused rather than made blank.
+     */
+    content: ContentWriter | undefined;
 }
 
 /** Containers as rows: create, read, move, trash and restore, behind the ACL, announcing every change. */
@@ -173,44 +123,23 @@ export class ContainerService {
         return () => this.listeners.delete(listener);
     }
 
-    /**
-     * The tree documents (ADR 0003). Attached rather than injected because the tree service needs the
-     * CRDT service and the sync hub, and both are built after this one — and because the unit suites
-     * that exercise containment on its own have no CRDT service to give it.
-     *
-     * With one attached, the document decides where a container sits and the columns are written from
-     * it. Without one, the columns decide, which is what they did before ADR 0003 and is still correct
-     * for a single writer; the app always attaches one, so a running server is never in that state.
-     */
-    private tree: TreeService | undefined;
+    /** The collaborators attached after construction; see {@link ServiceAttachments}. */
+    private readonly attached: ServiceAttachments = {
+        tree: undefined,
+        dereferenceBlobs: undefined,
+        content: undefined
+    };
 
     attachTree(tree: TreeService): void {
-        this.tree = tree;
+        this.attached.tree = tree;
     }
 
-    /**
-     * How {@link purgeSubtree} drops the blob references of what it is about to delete.
-     *
-     * Attached rather than injected for the same reason as the tree: `BlobService` is built after
-     * this one and needs the ACL guard this one shares. Absent — the unit suites — a purge still
-     * deletes the rows, and the reference rows go with them by cascade; the count they leave behind
-     * is the reason a running server always attaches this.
-     */
-    private dereferenceBlobs: ((tx: Queryable, containerIds: readonly string[]) => Promise<number>) | undefined;
-
-    /**
-     * What writes a new container's markdown when the request carries it (`content`). Attached for the
-     * same reason as the tree: the writer publishes through the sync hub, which is built after this.
-     * Absent — the unit suites — a create that asks for content is refused rather than made blank.
-     */
-    private content: ContentWriter | undefined;
-
     attachContent(content: ContentWriter): void {
-        this.content = content;
+        this.attached.content = content;
     }
 
     attachBlobDereference(dereference: (tx: Queryable, containerIds: readonly string[]) => Promise<number>): void {
-        this.dereferenceBlobs = dereference;
+        this.attached.dereferenceBlobs = dereference;
     }
 
     /**
@@ -335,7 +264,7 @@ export class ContainerService {
         const sort = options.sort ?? "tree";
         const ascending = (options.dir ?? "asc") === "asc";
         const order = sortExpression(sort);
-        const conditions = await this.childConditions(parentId, options, sort, order, ascending);
+        const conditions = await childConditions(this.db, parentId, options, sort, order, ascending);
 
         const rows = await this.db
             .select()
@@ -358,89 +287,13 @@ export class ContainerService {
         // A child the user cannot read is omitted entirely rather than shown as a placeholder: the
         // sidebar must not leak the existence of siblings, only embeds do that deliberately (§3.3).
         const readable = page.filter((row) => permissions.has(row.id));
-        const visible = options.query ? await this.matchedWithinReach(actor, readable, options.query) : readable;
+        const visible = options.query ? await matchedWithinReach(this.acl, actor, readable, options.query) : readable;
         const childCounts = await this.childCounts(visible.map((row) => row.id));
 
         return {
             items: visible.map((row) => toDto(row, permissions.get(row.id)!, childCounts.get(row.id) ?? false)),
             nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
         };
-    }
-
-    /**
-     * The WHERE of one page of {@link children}: the parent, the trash, the keyset cursor under this
-     * order, the type and the filter, in that order.
-     */
-    private async childConditions(
-        parentId: string,
-        options: ChildrenOptions,
-        sort: ChildrenSort,
-        order: SQL,
-        ascending: boolean
-    ): Promise<SQL[]> {
-        const cursor = options.after ? await this.cursorRow(parentId, options.after) : undefined;
-        const conditions = [eq(containers.parentId, parentId)];
-        if (!options.includeDeleted) {
-            conditions.push(isNull(containers.deletedAt));
-        }
-        if (cursor) {
-            // The cursor's *own* value under this order, so that a page boundary means the same thing
-            // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
-            // the row is already in hand — only a link's displayed title needs a second lookup.
-            const at = await this.cursorValue(cursor, sort);
-            conditions.push(
-                ascending
-                    ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
-                    : sql`(${order}, ${containers.id}) < (${at}, ${cursor.id})`
-            );
-        }
-        if (options.type) {
-            conditions.push(eq(containers.type, options.type));
-        }
-        if (options.query) {
-            conditions.push(this.filterMatches(options.query, conditions, order, ascending, options.limit + 1));
-        }
-        return conditions;
-    }
-
-    /**
-     * Drops a link that matched only because of a title its reader may not see.
-     *
-     * {@link filterMatches} deliberately reaches through a link to the container it points at, because
-     * that is the title on the screen and a folder of links — a wiki category is nothing else — would
-     * otherwise match nothing at all. Reaching through it in SQL means reaching past the guard, and a
-     * filter that can be typed at repeatedly is an oracle: ask for "acquisition", "acquisitions",
-     * "acquisition of" and a row that appears and disappears has told you a word from a title nobody
-     * granted you.
-     *
-     * So the reach is undone here, where the ACL has already answered for the page. A link whose own
-     * title matches is kept on its own merit; one that matched through its target is kept only if the
-     * reader can reach the target. The listing is shorter than the page it came from either way,
-     * which is already true of every row the ACL removed above, and the cursor is unaffected because
-     * it is taken from the SQL page rather than from what survives this.
-     *
-     * A **service** is not filtered: its authority is its type list rather than a tree walk (ADR 0010),
-     * and `resolveServiceChildren` has already applied it to these rows.
-     */
-    private async matchedWithinReach(actor: Actor, rows: ContainerRow[], query: string): Promise<ContainerRow[]> {
-        if (typeof actor !== "string") {
-            return rows;
-        }
-        const needle = query.toLowerCase();
-        const throughTarget = rows.filter(
-            (row) => row.linkTargetId !== null && !row.title.toLowerCase().includes(needle)
-        );
-        if (throughTarget.length === 0) {
-            return rows;
-        }
-        const reachable = await this.acl.filterReadable(
-            actor,
-            throughTarget.map((row) => row.linkTargetId!)
-        );
-        return rows.filter(
-            (row) =>
-                row.linkTargetId === null || row.title.toLowerCase().includes(needle) || reachable.has(row.linkTargetId)
-        );
     }
 
     /**
@@ -494,12 +347,12 @@ export class ContainerService {
             throw conflict("Cannot create inside a deleted container");
         }
         const descriptor = await this.types.assertCreatableIn(request.type, parent.type);
-        await this.assertServiceMayCreateIn(actor, parent.id, descriptor.type);
+        await assertServiceMayCreateIn(this.acl, actor, parent.id, descriptor.type);
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
         // Asked before anything is written, so a text that cannot go in is a refusal, not a blank row.
         const content = request.content;
-        await this.assertContentWritable(content, descriptor.type);
-        const seed = this.firstDocument(actor, descriptor, request);
+        await assertContentWritable(this.attached, content, descriptor.type);
+        const seed = firstDocument(this.attached, actor, descriptor, request);
 
         /*
          * **A container belongs to whoever owns the tree it is in** — always the parent's owner, for a
@@ -536,7 +389,7 @@ export class ContainerService {
         // to the primary key so the answer is a conflict a caller can act on, not a 500.
         const id = request.id ?? uuidv7();
         if (request.id) {
-            await this.assertIdUnused(request.id);
+            await assertIdUnused(this.db, request.id);
         }
         const [created] = await this.db
             .insert(containers)
@@ -560,137 +413,15 @@ export class ContainerService {
             })
             .returning();
 
-        await this.writeSecrets(id, descriptor.pluginId, secrets);
+        await writeSecrets(this.secrets, id, descriptor.pluginId, secrets);
         try {
-            await this.writeFirstContent(actor, id, content, seed);
+            await writeFirstContent(this.attached, actor, id, content, seed);
         } finally {
             // Announced even when the text failed: the row exists either way, and a tree that was
             // never told about it would be wrong about more than one message.
             this.emit({ containerId: id, parentId: parent.id, change: "created" });
         }
         return toDto(created!, permission);
-    }
-
-    /**
-     * Refuses a service creating a type it does not declare, except inside a container that is one of
-     * its own types. A person passes untouched.
-     */
-    private async assertServiceMayCreateIn(actor: Actor, parentId: string, type: string): Promise<void> {
-        if (typeof actor !== "string" && !actor.service.containerTypes.includes(type)) {
-            // A type the service does not declare is allowed inside a container that *is* one of its
-            // types — a mail attachment is a `file` in a `mail-message` — and nowhere else. See
-            // `AclService.resolveService`, where the same rule governs reading it afterwards; without
-            // both halves a service could create a child and then not be able to fill it.
-            if (!(await this.acl.serviceMayReachInside(actor.service, parentId, type))) {
-                this.acl.requireServiceType(actor.service, type);
-            }
-        }
-    }
-
-    /** Refuses a create's markdown `content` when this type's content is not something the platform writes. */
-    private async assertContentWritable(content: string | undefined, type: string): Promise<void> {
-        if (content !== undefined && !(this.content && (await this.content.writable(type)))) {
-            throw badRequest(`A ${type} container's content is not markdown, so the platform cannot write it`);
-        }
-    }
-
-    /** A conflict when a caller-chosen container id is already taken (ADR 0045). */
-    private async assertIdUnused(id: string): Promise<void> {
-        const [existing] = await this.db
-            .select({ id: containers.id })
-            .from(containers)
-            .where(eq(containers.id, id))
-            .limit(1);
-        if (existing) {
-            throw conflict("A container with that id already exists");
-        }
-    }
-
-    /** Writes a new container's markdown or first document, both already checked as writable by `create`. */
-    private async writeFirstContent(
-        actor: Actor,
-        id: string,
-        content: string | undefined,
-        seed: Uint8Array | undefined
-    ): Promise<void> {
-        if (content !== undefined && content.length > 0) {
-            // Before the event, which is the point: whoever hears "created" and reads the text
-            // finds it there.
-            await this.content!.apply(id, content, "replace");
-        }
-        if (seed) {
-            // The same before-the-event, for a layout only its plugin knows (ADR 0223).
-            await this.content!.seed(
-                id,
-                seed,
-                typeof actor === "string" ? undefined : `plugin:${actor.service.pluginId}`
-            );
-        }
-    }
-
-    /**
-     * The bytes of a create's `crdt`, or a refusal — asked before the row is written, like `content`,
-     * so a document that cannot go in is an error and not an empty container (ADR 0223).
-     *
-     * A person who may create here could have opened the new container and written the same bytes
-     * over the socket a moment later, so this grants nothing that create and `edit` did not already.
-     * The refusals are the ones that write keeps: a type the platform authors, and for a service, any
-     * type but its own (`PUT /api/containers/:id/crdt`). The bytes are imported into a scratch document
-     * first, so garbage is a 400 here rather than a row whose document fails to load.
-     */
-    private firstDocument(
-        actor: Actor,
-        descriptor: ContainerTypeDescriptor,
-        request: CreateContainerRequest
-    ): Uint8Array | undefined {
-        if (request.crdt === undefined) {
-            return undefined;
-        }
-        if (request.content !== undefined) {
-            throw badRequest("A container is created with `content` or with `crdt`, not both");
-        }
-        if (request.linkTo) {
-            throw badRequest("A link has no document of its own");
-        }
-        if (descriptor.serverAuthored) {
-            throw badRequest(`A ${descriptor.type} container's content is written by the platform`);
-        }
-        if (typeof actor !== "string" && !actor.service.containerTypes.includes(descriptor.type)) {
-            throw forbidden(`A service writes the document of its own types only, and ${descriptor.type} is not one`);
-        }
-        if (!this.content) {
-            throw badRequest("This server cannot write a document as the container is created");
-        }
-        const bytes = Buffer.from(request.crdt, "base64");
-        if (bytes.length === 0) {
-            throw badRequest("`crdt` was empty or not base64");
-        }
-        try {
-            new LoroDoc().import(bytes);
-        } catch {
-            throw badRequest("`crdt` is not a Loro update");
-        }
-        return bytes;
-    }
-
-    /**
-     * Stores the credential half of a configuration, if there is one and there is somewhere to put it.
-     *
-     * Refusing loudly when there is not is the point: a deployment with no secret store that silently
-     * dropped the password would produce an account that exists, looks configured, and cannot log in.
-     */
-    private async writeSecrets(
-        containerId: string,
-        pluginId: string,
-        secrets: Record<string, string | null>
-    ): Promise<void> {
-        if (Object.keys(secrets).length === 0) {
-            return;
-        }
-        if (!this.secrets) {
-            throw badRequest("This server cannot store credentials for containers");
-        }
-        await this.secrets.set(containerId, pluginId, secrets);
     }
 
     async update(actor: Actor, containerId: string, patch: UpdateContainerRequest): Promise<Container> {
@@ -701,10 +432,10 @@ export class ContainerService {
         if (patch.config !== undefined) {
             const existing = await this.row(containerId);
             const descriptor = await this.types.describeType(existing.type);
-            this.assertMayConfigure(actor, existing, descriptor.secrets);
+            assertMayConfigure(actor, existing, descriptor.secrets);
             const split = splitSecrets(patch.config, descriptor.secrets);
             config = split.config;
-            await this.writeSecrets(containerId, descriptor.pluginId, split.secrets);
+            await writeSecrets(this.secrets, containerId, descriptor.pluginId, split.secrets);
         }
         const [updated] = await this.db
             .update(containers)
@@ -729,37 +460,11 @@ export class ContainerService {
         return toDto(updated, permission, await this.hasChildren(containerId));
     }
 
-    /**
-     * **The configuration of a container that holds a credential is its owner's** (ADR 0112), and so
-     * is the credential.
-     *
-     * A stored secret is used wherever the configuration beside it says: a mail account's password is
-     * sent to `host`, a wiki's to `url`, a chat server's token to `url`. `edit` on the container was
-     * enough to change any of those fields, and `SecretStore.set` leaves a credential that is not
-     * mentioned alone — which is what lets an owner change a host without retyping a password, and
-     * is exactly what let a collaborator point the owner's account at a server of their own and have
-     * the owner's password delivered to it on the next pass. The same shape ADR 0112 closed elsewhere:
-     * a grant meant as access carrying the owner's authority — here, their credential.
-     *
-     * So for a type that declares secrets, `config` and the secrets themselves are written by the
-     * owner or by the plugin's own service, and by nobody a grant names. A **service** is exempt
-     * because it is the thing the credential was given to: the mirror writes `lastCheckedAt` and a
-     * refreshed token back through this same door, and a service has no ACL to be a grantee of. A type
-     * with no secrets is untouched: a calendar event's dates and a file's metadata are ordinary content,
-     * and `edit` is what editing content costs.
-     */
-    private assertMayConfigure(actor: Actor, row: ContainerRow, secrets: readonly string[]): void {
-        if (typeof actor !== "string" || secrets.length === 0 || row.ownerId === actor) {
-            return;
-        }
-        throw forbidden("Only the owner may change the configuration or credentials of this account");
-    }
-
     /** {@link assertMayConfigure}, for the route that writes a credential on its own. */
     async requireMayConfigure(actor: Actor, containerId: string): Promise<void> {
         const row = await this.row(containerId);
         const descriptor = await this.types.describeType(row.type);
-        this.assertMayConfigure(actor, row, descriptor.secrets);
+        assertMayConfigure(actor, row, descriptor.secrets);
     }
 
     /**
@@ -828,7 +533,7 @@ export class ContainerService {
             if (parent.deletedAt !== null) {
                 throw conflict("That folder is in the trash. Restore it first.");
             }
-            await this.assertNotInOwnSubtree(tx, container.id, parent.id);
+            await assertNotInOwnSubtree(tx, container.id, parent.id);
 
             await this.types.assertCreatableIn(container.type, parent.type);
 
@@ -836,9 +541,9 @@ export class ContainerService {
             // refuses (because it would swallow the mover) must not reach the columns. If the
             // transaction below then fails, the reconciler brings SQL back to what the document says
             // — which is the right direction for the two to disagree in.
-            const sortKey = this.tree
-                ? await this.tree.relocate(containerId, parent.id, request.index)
-                : await this.positionKey(tx, parent.id, request.index, container.id);
+            const sortKey = this.attached.tree
+                ? await this.attached.tree.relocate(containerId, parent.id, request.index)
+                : await positionKey(tx, parent.id, request.index, container.id);
             const [row] = await tx
                 .update(containers)
                 .set({ parentId: parent.id, rootId: parent.rootId, sortKey, updatedAt: new Date() })
@@ -847,41 +552,13 @@ export class ContainerService {
 
             // The subtree follows its new root, otherwise subtree queries would answer wrongly.
             if (row!.rootId !== container.rootId) {
-                await this.rerootSubtree(tx, containerId, row!.rootId);
+                await rerootSubtree(tx, containerId, row!.rootId);
             }
             return row!;
         });
 
         this.emit({ containerId, parentId: moved.parentId, change: "moved" });
         return toDto(moved, permission, await this.hasChildren(containerId));
-    }
-
-    /** Refuses a move whose new parent is the container itself or one of its descendants. */
-    private async assertNotInOwnSubtree(tx: Transaction, containerId: string, parentId: string): Promise<void> {
-        const ancestry = await tx.execute<{ id: string }>(sql`
-            with recursive chain as (
-                select id, parent_id from ${containers} where id = ${parentId}
-                union all
-                select c.id, c.parent_id from ${containers} c join chain on c.id = chain.parent_id
-            )
-            select id from chain where id = ${containerId}
-        `);
-        if (ancestry.length > 0) {
-            throw badRequest("A container cannot be moved into its own subtree");
-        }
-    }
-
-    /** Sets `root_id` on a container and every row beneath it. */
-    private async rerootSubtree(tx: Transaction, containerId: string, rootId: string): Promise<void> {
-        await tx.execute(sql`
-            with recursive subtree as (
-                select id from ${containers} where id = ${containerId}
-                union all
-                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
-            )
-            update ${containers} set root_id = ${rootId}
-            where id in (select id from subtree)
-        `);
     }
 
     /**
@@ -1031,7 +708,7 @@ export class ContainerService {
         }
 
         const deletedAt = row.deletedAt ?? new Date();
-        await this.tree?.setDeleted(containerId, deletedAt);
+        await this.attached.tree?.setDeleted(containerId, deletedAt);
         // Cast rather than bound as a Date: a raw `sql` template has no column type to infer from,
         // and the driver will not serialise a bare Date.
         await this.db.execute(sql`
@@ -1064,7 +741,7 @@ export class ContainerService {
         // password too, and a week of "deleted" during which the credential is still sealed on the
         // server is not what they were told. The container comes back if it is restored; the account
         // has to be signed into again, and the dialog says so before any of this runs.
-        await this.forgetSecrets(containerId);
+        await forgetSecrets(this.db, this.log, this.secrets, containerId);
 
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
     }
@@ -1112,7 +789,7 @@ export class ContainerService {
             await this.types.assertCreatableIn(before.type, parent.type);
         }
 
-        await this.tree?.setDeleted(containerId, null);
+        await this.attached.tree?.setDeleted(containerId, null);
         const deletedAt = before.deletedAt.toISOString();
         await this.db.execute(sql`
             with recursive subtree as (
@@ -1208,42 +885,7 @@ export class ContainerService {
      */
     async purgeSubtree(containerId: string): Promise<number> {
         const subject = await this.row(containerId);
-
-        /*
-         * **The walk stops at anything still alive**, which is the difference between deleting a
-         * subtree and deleting whatever happens to be under one.
-         *
-         * A delete marks its whole subtree, so in the ordinary case there is nothing live in here and
-         * this changes nothing. It is not the only case. Measured on the development instance while
-         * this was being written: 29,937 **live** containers sitting under a trashed parent, 28,286 of
-         * them under one trashed folder called "Tests" — reachable by id and findable by search, so
-         * not "already gone" in any sense that would make deleting them free. A purge that walked
-         * past them would have been a silent hard delete of live rows, on a timer, and its own log
-         * line would have said "purged the trash".
-         *
-         * So a live descendant is **rescued** rather than deleted — lifted to the nearest surviving
-         * ancestor, exactly as `DocumentProjection` rescues the children of a section it is about to
-         * remove. Anything trashed *below* a rescued row goes up with it and becomes the top of its
-         * own trashed region, which the sweep collects on its own clock.
-         *
-         * `depth = 0 or deleted_at is not null` is the whole of it: descend from the subject whatever
-         * state it is in — an `immediate` delete's subject is alive by definition — and thereafter only
-         * through rows that are in the trash.
-         */
-        const rows = await this.db.execute<{ id: string; parent_id: string | null; live: boolean }>(sql`
-            with recursive subtree as (
-                select id, parent_id, deleted_at, 0 as depth from ${containers} where id = ${containerId}
-                union all
-                select c.id, c.parent_id, c.deleted_at, subtree.depth + 1
-                from ${containers} c
-                join subtree on c.parent_id = subtree.id
-                where subtree.depth = 0 or subtree.deleted_at is not null
-            )
-            select id, parent_id, (depth > 0 and deleted_at is null) as live from subtree
-        `);
-
-        const doomed = rows.filter((row) => !row.live);
-        const rescued = rows.filter((row) => row.live);
+        const { doomed, rescued } = await purgeRegion(this.db, containerId);
         if (doomed.length === 0) {
             return 0;
         }
@@ -1286,48 +928,9 @@ export class ContainerService {
         return this.destroy(doomed);
     }
 
-    /**
-     * Destroys rows, with the links that point at them — **the only place a container row is
-     * destroyed**, which is what ADR 0103's promise rests on.
-     *
-     * Its callers decide *which* rows; the difference between them is entirely in that choice, and
-     * none of it belongs here. {@link purgeSubtree} descends only through the trash and rescues what
-     * is alive underneath; {@link discardChildren} takes a mirror's own children whole. Both then
-     * need the same five things done in the same order — the links collected, the tree documents told,
-     * the blobs dereferenced, the tombstones written inside the delete's own transaction, and the
-     * events emitted afterwards — and a second copy of that list is a second chance to leave one out.
-     */
-    private async destroy(doomed: { id: string; parent_id: string | null }[]): Promise<number> {
-        if (doomed.length === 0) {
-            return 0;
-        }
-
-        // The links that point at what is going. `link_target_id` is `on delete cascade`, so these
-        // would be deleted by the database whether or not they were named here — collecting them is
-        // what lets them be detached from **their** documents and announced to their own owners.
-        const doomedIds = doomed.map((row) => row.id);
-        const links = await this.db
-            .select({ id: containers.id, parentId: containers.parentId })
-            .from(containers)
-            .where(and(inArray(containers.linkTargetId, doomedIds), notInArray(containers.id, doomedIds)));
-
-        const ids = [...doomedIds, ...links.map((link) => link.id)];
-        await this.tree?.forgetMany(ids);
-        await this.db.transaction(async (tx) => {
-            await this.dereferenceBlobs?.(tx, ids);
-            // The tombstones are the `container_removed` trigger's, in this same transaction (ADR 0103,
-            // `drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`): a copy that has read the
-            // removals up to `rev` has been told about every container that has ever gone.
-            await tx.delete(containers).where(inArray(containers.id, ids));
-        });
-
-        for (const row of doomed) {
-            this.emit({ containerId: row.id, parentId: row.parent_id, change: "deleted" });
-        }
-        for (const link of links) {
-            this.emit({ containerId: link.id, parentId: link.parentId, change: "deleted" });
-        }
-        return ids.length;
+    /** Destroys rows through {@link destroyRows}, with this service's database, attachments and events. */
+    private async destroy(doomed: DoomedRow[]): Promise<number> {
+        return destroyRows({ db: this.db, attached: this.attached, emit: (event) => this.emit(event) }, doomed);
     }
 
     /**
@@ -1354,42 +957,7 @@ export class ContainerService {
         }
         await this.acl.requireActor(actor, parentId, "edit");
 
-        const seeds = await this.db
-            .select({ id: containers.id, parentId: containers.parentId })
-            .from(containers)
-            .where(and(eq(containers.parentId, parentId), inArray(containers.type, types)));
-
-        /*
-         * **Descended one level at a time in the application, not with a recursive CTE.**
-         *
-         * Postgres estimates a recursive term at ten times its seed, and the seed here is every message
-         * in the room — eight thousand of them on the instance this was written for. Against an
-         * estimate like that the planner stops using the index on `parent_id` and sequentially scans
-         * the container table once per level, which is a cliff rather than a slope: the identical
-         * query is fast for a room with one message and slow only for the rooms this feature exists
-         * for. A frontier bound as a single array (`sql.param`, not a spread) is costed for what it
-         * actually is at each level.
-         *
-         * `deleted_at` is not consulted anywhere in the walk. A message the mirror soft-deleted when
-         * it went upstream is still the mirror's, still a parent, and still going.
-         */
-        const doomed = seeds.map((row) => ({ id: row.id, parent_id: row.parentId }));
-        let frontier = seeds.map((row) => row.id);
-        for (let depth = 0; depth < maxDiscardDepth && frontier.length > 0; depth += 1) {
-            const below = await this.db
-                .select({ id: containers.id, parentId: containers.parentId })
-                .from(containers)
-                .where(sql`${containers.parentId} = any(${sql.param(frontier)})`);
-            doomed.push(...below.map((row) => ({ id: row.id, parent_id: row.parentId })));
-            frontier = below.map((row) => row.id);
-        }
-        if (frontier.length > 0) {
-            this.log.error(
-                { parentId, types },
-                "refusing to discard: the children are nested deeper than the walk goes"
-            );
-            throw badRequest("Those children are nested too deeply to discard");
-        }
+        const doomed = await discardedRegion(this.db, this.log, parentId, types);
 
         const discarded = await this.destroy(doomed);
         if (discarded > 0) {
@@ -1399,102 +967,6 @@ export class ContainerService {
             );
         }
         return discarded;
-    }
-
-    /** Destroys the credentials held anywhere under a container. See {@link SecretStore.forget}. */
-    private async forgetSecrets(containerId: string): Promise<void> {
-        if (!this.secrets) {
-            return;
-        }
-        const rows = await this.db.execute<{ id: string }>(sql`
-            with recursive subtree as (
-                select id from ${containers} where id = ${containerId}
-                union all
-                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
-            )
-            select id from subtree
-        `);
-        const forgotten = await this.secrets.forget(rows.map((row) => row.id));
-        if (forgotten > 0) {
-            this.log.info({ containerId, forgotten }, "destroyed the credentials of a container being deleted");
-        }
-    }
-
-    /** The keyset cursor, which must be a child of the page being listed. See {@link children}. */
-    /**
-     * Where the cursor row sits in this order, as a term the keyset comparison can hold.
-     *
-     * SQL rather than a bare value, and the two timestamps carry a `::timestamptz` of their own. A
-     * row constructor gives the driver no column to infer a parameter's type from, so a `Date` handed
-     * to it went out as an untyped bind and the connection refused it — `ERR_INVALID_ARG_TYPE`, at
-     * the socket, with a query that reads perfectly. The cast is what says which of the two it is.
-     */
-    private async cursorValue(row: ContainerRow, sort: ChildrenSort): Promise<SQL> {
-        switch (sort) {
-            case "title":
-                return sql`${await this.shownTitle(row)}`;
-            case "updated":
-                return sql`${shownCursorValue(row, "updated")}::timestamptz`;
-            case "created":
-                return sql`${shownCursorValue(row, "created")}::timestamptz`;
-            case "tree":
-                return sql`${row.sortKey}`;
-        }
-    }
-
-    /**
-     * A listing's filter: what the row's type declared in `filter_text` — the title and the fields the
-     * manifest names (a mail's sender and recipients) — or, for a row with none, the title a reader
-     * sees, which for a link is its target's (§2.3).
-     *
-     * **Two halves of a `union`, each limited to a page, and that is the whole of the speed.** The
-     * first is answered by the trigram index on `filter_text` (`container_filter_text_trgm_idx`): a
-     * "contains" match cannot use any other kind, and without one a filter reads every row of the
-     * folder — 89 ms for a folder of 50,000 mails measured against 17 ms with it, on 400,000 rows. The
-     * second is the old title match, over the rows the index leaves out. Written as one predicate
-     * with an `or`, the planner can use no index for either half and scans the folder; written as a
-     * `union` without the inner limits, a common word fetches every match twice (96 ms against 47).
-     *
-     * The halves carry the listing's own conditions — parent, cursor, type — and order, so each is a
-     * page of the answer, and the outer query orders the two pages together. Inside them `container`
-     * is the inner table, which is what makes `conditions` and `order` mean the same thing there.
-     */
-    private filterMatches(query: string, conditions: SQL[], order: SQL, ascending: boolean, limit: number): SQL {
-        const pattern = likePattern(query);
-        const direction = ascending ? sql`asc` : sql`desc`;
-        const half = (match: SQL): SQL =>
-            sql`(select ${containers.id} from ${containers} where ${and(...conditions, match)}
-                 order by ${order} ${direction}, ${containers.id} ${direction} limit ${limit})`;
-        return sql`${containers.id} in (
-            ${half(sql`${containers.filterText} ilike ${pattern} escape '\\'`)}
-            union all
-            ${half(sql`${containers.filterText} is null and ${displayedTitle()} ilike ${pattern} escape '\\'`)}
-        )`;
-    }
-
-    /** A row's title as a listing shows it: a link's is its target's (§2.3). See {@link displayedTitle}. */
-    private async shownTitle(row: ContainerRow): Promise<string> {
-        if (row.linkTargetId === null) {
-            return row.title;
-        }
-        const [target] = await this.db
-            .select({ title: containers.title })
-            .from(containers)
-            .where(eq(containers.id, row.linkTargetId))
-            .limit(1);
-        return target?.title ?? "";
-    }
-
-    private async cursorRow(parentId: string, cursorId: string): Promise<ContainerRow> {
-        const [row] = await this.db
-            .select()
-            .from(containers)
-            .where(and(eq(containers.id, cursorId), eq(containers.parentId, parentId)))
-            .limit(1);
-        if (!row) {
-            throw badRequest("That cursor does not belong to this listing");
-        }
-        return row;
     }
 
     async row(containerId: string): Promise<ContainerRow> {
@@ -1561,105 +1033,8 @@ export class ContainerService {
      * pays for that as a whole-region rebuild.
      */
     async placeOnInsert(containerId: string, parentId: string): Promise<string> {
-        return this.tree ? await this.tree.place(containerId, parentId) : await this.appendKey(parentId);
+        return this.attached.tree
+            ? await this.attached.tree.place(containerId, parentId)
+            : await appendKey(this.db, parentId);
     }
-
-    private async appendKey(parentId: string): Promise<string> {
-        const [last] = await this.db
-            .select({ sortKey: containers.sortKey })
-            .from(containers)
-            .where(eq(containers.parentId, parentId))
-            .orderBy(sql`${containers.sortKey} desc`)
-            .limit(1);
-        return appendAfter(last?.sortKey ?? null);
-    }
-
-    /** The fractional key for dropping a container at `index` among a parent's children. */
-    private async positionKey(
-        tx: Queryable,
-        parentId: string,
-        index: number | undefined,
-        excludeId: string
-    ): Promise<string> {
-        if (index === undefined) {
-            const [last] = await tx
-                .select({ sortKey: containers.sortKey })
-                .from(containers)
-                .where(and(eq(containers.parentId, parentId), sql`${containers.id} <> ${excludeId}`))
-                .orderBy(sql`${containers.sortKey} desc`)
-                .limit(1);
-            return appendAfter(last?.sortKey ?? null);
-        }
-
-        const siblings = await tx
-            .select({ id: containers.id, sortKey: containers.sortKey })
-            .from(containers)
-            .where(and(eq(containers.parentId, parentId), sql`${containers.id} <> ${excludeId}`))
-            .orderBy(asc(containers.sortKey), asc(containers.id));
-
-        const before = index > 0 ? (siblings[index - 1]?.sortKey ?? null) : null;
-        const after = siblings[index]?.sortKey ?? null;
-        return between(before, after);
-    }
-}
-
-/**
- * Which of these parents have a live child — the `hasChildren` every DTO carries.
- *
- * A free function rather than a method because the change feed builds DTOs too (ADR 0103) and a
- * second implementation of this would drift from the sidebar's expander in a way nothing would catch:
- * a container that claims no children and has some draws no chevron, and the only symptom is a folder
- * nobody can open.
- */
-export async function childCounts(db: Database, parentIds: readonly string[]): Promise<Map<string, boolean>> {
-    const result = new Map<string, boolean>();
-    if (parentIds.length === 0) {
-        return result;
-    }
-    const rows = await db
-        .select({ parentId: containers.parentId, total: count() })
-        .from(containers)
-        .where(and(inArray(containers.parentId, [...parentIds]), isNull(containers.deletedAt)))
-        .groupBy(containers.parentId);
-
-    for (const row of rows) {
-        if (row.parentId) {
-            result.set(row.parentId, row.total > 0);
-        }
-    }
-    return result;
-}
-
-/** A container row as the wire's `Container`, with the caller's permission and whether it has children. */
-export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildren = false): Container {
-    return {
-        id: row.id,
-        type: row.type,
-        pluginId: row.pluginId,
-        parentId: row.parentId,
-        sortKey: row.sortKey,
-        title: row.title,
-        icon: row.icon,
-        color: (row.color as Container["color"]) ?? null,
-        ownerId: row.ownerId,
-        config: (row.config as Record<string, unknown> | null) ?? null,
-        linkTo: row.linkTargetId,
-        hasChildren,
-        permission,
-        createdAt: row.createdAt.toISOString(),
-        updatedAt: row.updatedAt.toISOString(),
-        sourceCreatedAt: row.sourceCreatedAt?.toISOString() ?? null,
-        sourceUpdatedAt: row.sourceUpdatedAt?.toISOString() ?? null,
-        deletedAt: row.deletedAt?.toISOString() ?? null
-    };
-}
-
-/**
- * An ISO instant from the wire as a `Date`, and null for null.
- *
- * The schema has already refused anything that is not an instant, so this is a conversion and not a
- * check — drizzle wants a `Date` for a `timestamptz` and a string would go out as an untyped bind.
- */
-function asInstant(value: string | null | undefined): Date | null {
-    return value === null || value === undefined ? null : new Date(value);
 }

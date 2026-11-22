@@ -19,6 +19,7 @@ import {
     trustsFiles,
     wordsOf,
     type ChatAccountSettings,
+    type ChatAttachment,
     type ChatMessage,
     type ChatRoom,
     type ChatSource,
@@ -2614,27 +2615,7 @@ export class ChatMirror {
                     this.deps.logger.warn(`a picture in message ${message.id} could not be kept (${picture.url})`);
                     continue;
                 }
-                const size = sniffImage(fetched.content);
-                const file = await this.deps.client.createContainer({
-                    type: "file",
-                    parentId: container.id,
-                    title: picture.title || fetched.filename,
-                    ...sourceDates(message)
-                });
-                const blob = await this.deps.client.uploadBlob(file.id, fetched.content, {
-                    contentType: fetched.contentType,
-                    safety
-                });
-                await this.deps.client.updateContainer(file.id, {
-                    config: {
-                        blobId: blob.id,
-                        filename: fetched.filename,
-                        contentType: fetched.contentType,
-                        size: fetched.content.byteLength,
-                        ...(size?.width && size.height ? { width: size.width, height: size.height } : {}),
-                        remoteUrl: picture.url
-                    }
-                });
+                await this.filePicture(container, message, picture, fetched, safety);
                 filed.add(picture.url);
             } catch (error) {
                 // One picture that will not load is one picture; the message and the rest of the room
@@ -2642,6 +2623,40 @@ export class ChatMirror {
                 this.deps.logger.warn(`could not fetch a picture for message ${message.id}`, error);
             }
         }
+    }
+
+    /**
+     * One fetched picture filed under its message: the file container (titled by the picture, dated
+     * by the message), its blob uploaded with `safety`, then its config naming the blob and the URL.
+     */
+    private async filePicture(
+        container: Container,
+        message: ChatMessage,
+        picture: ChatPicture,
+        fetched: ChatAttachment,
+        safety: BlobSafety
+    ): Promise<void> {
+        const size = sniffImage(fetched.content);
+        const file = await this.deps.client.createContainer({
+            type: "file",
+            parentId: container.id,
+            title: picture.title || fetched.filename,
+            ...sourceDates(message)
+        });
+        const blob = await this.deps.client.uploadBlob(file.id, fetched.content, {
+            contentType: fetched.contentType,
+            safety
+        });
+        await this.deps.client.updateContainer(file.id, {
+            config: {
+                blobId: blob.id,
+                filename: fetched.filename,
+                contentType: fetched.contentType,
+                size: fetched.content.byteLength,
+                ...(size?.width && size.height ? { width: size.width, height: size.height } : {}),
+                remoteUrl: picture.url
+            }
+        });
     }
 
     /** The file a message carried, fetched and filed under it. */

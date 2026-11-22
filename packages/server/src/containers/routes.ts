@@ -464,47 +464,48 @@ function registerAclRoutes(app: FastifyInstance): void {
 
 // --- container types ------------------------------------------------------------------------------
 
+/** One entry of `GET /api/container-types`. */
+const containerTypeSchema = z.object({
+    type: z.string(),
+    pluginId: z.string(),
+    label: z.string(),
+    icon: z.string(),
+    /** A glyph the plugin ships, as lucide-grid path data. Null for the types that use a name. */
+    iconPaths: z.array(z.string()).nullable(),
+    requiresConfiguration: z.boolean(),
+    /** The questions to ask before creating one, and which of the answers are credentials. */
+    configSchema: z.record(z.string(), z.unknown()).nullable(),
+    secrets: z.array(z.string()),
+    structural: z.boolean(),
+    // Something other than the user decides this container's name and place — a mirrored mail, a
+    // wiki page, a section of a document. The sidebar offers no rename, appearance, cut or delete
+    // over one; see the manifest's `derived`.
+    derived: z.boolean(),
+    // The config key that hides a row from the sidebar (ADR 0155). Null for nearly every type.
+    hiddenBy: z.string().nullable(),
+    openCapture: z.boolean(),
+    // The title is the opening of the text, not a name (the manifest's `titleIsExcerpt`). Sent
+    // because the desktop copy ranks its offline search by the same rule, from this listing.
+    titleIsExcerpt: z.boolean(),
+    // Config paths the listing filter matches besides the title (`filterFields`). Sent because the
+    // desktop copy filters a folder offline by the same rule, from this listing.
+    filterFields: z.array(z.string()),
+    // Sent so the client can answer "what may be put here" for every level of the tree from one
+    // listing, instead of a request per menu. The filtering it does with these is cosmetic:
+    // `assertCreatableIn` on the create and move routes is what actually decides.
+    creatableIn: z.array(z.string()),
+    contains: z.array(z.string()),
+    offered: z.boolean(),
+    referencable: z.boolean(),
+    copyable: z.boolean(),
+    // The plugin's own context-menu items for this type (ADR 0023). Sent with the listing the
+    // sidebar already has, so a row can draw its menu without a request per right-click.
+    actions: z.array(containerActionSchema)
+});
+
 /** `GET /api/container-types`: every known type, or those creatable under one parent. */
 function registerContainerTypeRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
-
-    const typeSchema = z.object({
-        type: z.string(),
-        pluginId: z.string(),
-        label: z.string(),
-        icon: z.string(),
-        /** A glyph the plugin ships, as lucide-grid path data. Null for the types that use a name. */
-        iconPaths: z.array(z.string()).nullable(),
-        requiresConfiguration: z.boolean(),
-        /** The questions to ask before creating one, and which of the answers are credentials. */
-        configSchema: z.record(z.string(), z.unknown()).nullable(),
-        secrets: z.array(z.string()),
-        structural: z.boolean(),
-        // Something other than the user decides this container's name and place — a mirrored mail, a
-        // wiki page, a section of a document. The sidebar offers no rename, appearance, cut or delete
-        // over one; see the manifest's `derived`.
-        derived: z.boolean(),
-        // The config key that hides a row from the sidebar (ADR 0155). Null for nearly every type.
-        hiddenBy: z.string().nullable(),
-        openCapture: z.boolean(),
-        // The title is the opening of the text, not a name (the manifest's `titleIsExcerpt`). Sent
-        // because the desktop copy ranks its offline search by the same rule, from this listing.
-        titleIsExcerpt: z.boolean(),
-        // Config paths the listing filter matches besides the title (`filterFields`). Sent because the
-        // desktop copy filters a folder offline by the same rule, from this listing.
-        filterFields: z.array(z.string()),
-        // Sent so the client can answer "what may be put here" for every level of the tree from one
-        // listing, instead of a request per menu. The filtering it does with these is cosmetic:
-        // `assertCreatableIn` on the create and move routes is what actually decides.
-        creatableIn: z.array(z.string()),
-        contains: z.array(z.string()),
-        offered: z.boolean(),
-        referencable: z.boolean(),
-        copyable: z.boolean(),
-        // The plugin's own context-menu items for this type (ADR 0023). Sent with the listing the
-        // sidebar already has, so a row can draw its menu without a request per right-click.
-        actions: z.array(containerActionSchema)
-    });
 
     routes.get(
         "/api/container-types",
@@ -513,7 +514,7 @@ function registerContainerTypeRoutes(app: FastifyInstance): void {
             schema: {
                 tags: ["containers"],
                 querystring: z.object({ parentType: z.string().optional() }),
-                response: { 200: z.array(typeSchema) }
+                response: { 200: z.array(containerTypeSchema) }
             }
         },
         async (request) => {

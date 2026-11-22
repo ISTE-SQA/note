@@ -319,6 +319,22 @@ export class MediaWikiSource implements WikiSource {
     }
 
     /**
+     * The pages the wiki answers for `titles` under the query `params`, asked fifty titles at a time,
+     * in order.
+     */
+    private async queryPages(titles: string[], params: Record<string, string>): Promise<ApiPage[]> {
+        const pages: ApiPage[] = [];
+        // Fifty is the API's batch limit for anonymous callers; asking for more is an error, not a
+        // truncation, so the batching is not optional.
+        for (let start = 0; start < titles.length; start += 50) {
+            const batch = titles.slice(start, start + 50);
+            const response = await this.call({ action: "query", titles: batch.join("|"), ...params });
+            pages.push(...pagesOf(response));
+        }
+        return pages;
+    }
+
+    /**
      * One API call, with the session recovered underneath it.
      *
      * `assert=user` goes on every request made while signed in, and it is the reason a dropped session
@@ -775,29 +791,24 @@ export class MediaWikiSource implements WikiSource {
         }
         await this.ensureLogin();
         const out: WikiCategoryPageStub[] = [];
-        for (let start = 0; start < names.length; start += 50) {
-            const batch = names.slice(start, start + 50);
-            const response = await this.call({
-                action: "query",
-                titles: batch.map((name) => `Category:${name}`).join("|"),
-                prop: "revisions",
-                rvprop: "ids|timestamp"
-            });
-            for (const page of pagesOf(response)) {
-                const revision = page.revisions?.[0];
-                if (page.missing !== undefined || page.pageid === undefined || !page.title) {
-                    continue;
-                }
-                if (revision?.revid === undefined) {
-                    continue;
-                }
-                out.push({
-                    name: page.title.replace(/^[^:]*:/, ""),
-                    pageId: page.pageid,
-                    revisionId: revision.revid,
-                    editedAt: revision.timestamp ?? ""
-                });
+        const pages = await this.queryPages(
+            names.map((name) => `Category:${name}`),
+            { prop: "revisions", rvprop: "ids|timestamp" }
+        );
+        for (const page of pages) {
+            const revision = page.revisions?.[0];
+            if (page.missing !== undefined || page.pageid === undefined || !page.title) {
+                continue;
             }
+            if (revision?.revid === undefined) {
+                continue;
+            }
+            out.push({
+                name: page.title.replace(/^[^:]*:/, ""),
+                pageId: page.pageid,
+                revisionId: revision.revid,
+                editedAt: revision.timestamp ?? ""
+            });
         }
         return out;
     }
@@ -856,30 +867,21 @@ export class MediaWikiSource implements WikiSource {
         await this.ensureLogin();
         const out: WikiPageStub[] = [];
         // Fifty per request, the API's batch limit, exactly as `fetchPages` below.
-        for (let start = 0; start < titles.length; start += 50) {
-            const batch = titles.slice(start, start + 50);
-            const response = await this.call({
-                action: "query",
-                titles: batch.join("|"),
-                prop: "revisions|info",
-                rvprop: "ids|timestamp"
-            });
-            for (const page of pagesOf(response)) {
-                const revision = page.revisions?.[0];
-                if (page.missing !== undefined || page.pageid === undefined || !page.title) {
-                    continue;
-                }
-                if (revision?.revid === undefined) {
-                    continue;
-                }
-                out.push({
-                    pageId: page.pageid,
-                    title: page.title,
-                    revisionId: revision.revid,
-                    editedAt: revision.timestamp ?? "",
-                    redirect: page.redirect !== undefined
-                });
+        for (const page of await this.queryPages(titles, { prop: "revisions|info", rvprop: "ids|timestamp" })) {
+            const revision = page.revisions?.[0];
+            if (page.missing !== undefined || page.pageid === undefined || !page.title) {
+                continue;
             }
+            if (revision?.revid === undefined) {
+                continue;
+            }
+            out.push({
+                pageId: page.pageid,
+                title: page.title,
+                revisionId: revision.revid,
+                editedAt: revision.timestamp ?? "",
+                redirect: page.redirect !== undefined
+            });
         }
         return out;
     }
@@ -887,31 +889,24 @@ export class MediaWikiSource implements WikiSource {
     async fetchPages(titles: string[]): Promise<WikiPageContent[]> {
         await this.ensureLogin();
         const out: WikiPageContent[] = [];
-        // Fifty is the API's batch limit for anonymous callers; asking for more is an error, not a
-        // truncation, so the batching is not optional.
-        for (let start = 0; start < titles.length; start += 50) {
-            const batch = titles.slice(start, start + 50);
-            const response = await this.call({
-                action: "query",
-                titles: batch.join("|"),
-                prop: "revisions",
-                rvprop: "ids|timestamp|content",
-                rvslots: "main"
-            });
-            for (const page of pagesOf(response)) {
-                const revision = page.revisions?.[0];
-                const text = revision?.slots?.main?.["*"];
-                if (page.missing !== undefined || page.pageid === undefined || !page.title || text === undefined) {
-                    continue;
-                }
-                out.push({
-                    pageId: page.pageid,
-                    title: page.title,
-                    revisionId: revision?.revid ?? 0,
-                    editedAt: revision?.timestamp ?? "",
-                    wikitext: text
-                });
+        const pages = await this.queryPages(titles, {
+            prop: "revisions",
+            rvprop: "ids|timestamp|content",
+            rvslots: "main"
+        });
+        for (const page of pages) {
+            const revision = page.revisions?.[0];
+            const text = revision?.slots?.main?.["*"];
+            if (page.missing !== undefined || page.pageid === undefined || !page.title || text === undefined) {
+                continue;
             }
+            out.push({
+                pageId: page.pageid,
+                title: page.title,
+                revisionId: revision?.revid ?? 0,
+                editedAt: revision?.timestamp ?? "",
+                wikitext: text
+            });
         }
         return out;
     }
@@ -947,31 +942,26 @@ export class MediaWikiSource implements WikiSource {
     async listFiles(names: string[]): Promise<WikiFileInfo[]> {
         await this.ensureLogin();
         const out: WikiFileInfo[] = [];
-        for (let start = 0; start < names.length; start += 50) {
-            const batch = names.slice(start, start + 50);
-            const response = await this.call({
-                action: "query",
-                titles: batch.map((name) => `File:${name}`).join("|"),
-                prop: "imageinfo",
-                iiprop: "url|timestamp|mime|sha1|size"
-            });
-            for (const page of pagesOf(response)) {
-                const info = page.imageinfo?.[0];
-                // A red-linked picture — described on the page, never uploaded — is missing here and
-                // stays a link on ours. It is not an error; wikis are full of them.
-                if (page.missing !== undefined || !page.title || !info?.url) {
-                    continue;
-                }
-                out.push({
-                    name: page.title.replace(/^[^:]*:/, ""),
-                    url: info.url,
-                    contentType: info.mime ?? "application/octet-stream",
-                    sha1: info.sha1 ?? "",
-                    size: info.size ?? 0,
-                    uploadedAt: info.timestamp ?? "",
-                    ...(info.width && info.height ? { width: info.width, height: info.height } : {})
-                });
+        const pages = await this.queryPages(
+            names.map((name) => `File:${name}`),
+            { prop: "imageinfo", iiprop: "url|timestamp|mime|sha1|size" }
+        );
+        for (const page of pages) {
+            const info = page.imageinfo?.[0];
+            // A red-linked picture — described on the page, never uploaded — is missing here and
+            // stays a link on ours. It is not an error; wikis are full of them.
+            if (page.missing !== undefined || !page.title || !info?.url) {
+                continue;
             }
+            out.push({
+                name: page.title.replace(/^[^:]*:/, ""),
+                url: info.url,
+                contentType: info.mime ?? "application/octet-stream",
+                sha1: info.sha1 ?? "",
+                size: info.size ?? 0,
+                uploadedAt: info.timestamp ?? "",
+                ...(info.width && info.height ? { width: info.width, height: info.height } : {})
+            });
         }
         return out;
     }

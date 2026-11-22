@@ -129,6 +129,18 @@ async function siteOf(containerId: string): Promise<string> {
  * the kind of thing that decision is about). The outcome of a job is a log line here and the tree
  * there; a person who wants to be told can wire a workflow that watches the site.
  */
+/** The titles of a container's first `maxCategoryMembers` children, in order, each as `line` writes it. */
+async function memberLines(containerId: string, line: (title: string) => string): Promise<string[]> {
+    const lines: string[] = [];
+    for await (const child of service.client.iterateChildren(containerId, { limit: 200 })) {
+        if (lines.length >= maxCategoryMembers) {
+            break;
+        }
+        lines.push(line(child.title));
+    }
+    return lines;
+}
+
 function startFetch(siteId: string, withFiles: boolean): { message: string } {
     // Asked before starting rather than caught after: a second job for a site already being fetched
     // is not twice the speed, and the useful answer to the person who pressed it is that it is
@@ -275,26 +287,14 @@ const rpc = serveRpc({
             // platform lists by itself: and what it answers is still what the platform's listing said,
             // the site's name and the pages under it. The main page's words are that page's own row.
             if (container.type === "mediawiki-site") {
-                const titles: string[] = [];
-                for await (const child of service.client.iterateChildren(container.id, { limit: 200 })) {
-                    if (titles.length >= maxCategoryMembers) {
-                        break;
-                    }
-                    titles.push(child.title);
-                }
+                const titles = await memberLines(container.id, (title) => title);
                 return { text: [container.title, ...titles].join("\n") };
             }
             const config = (container.config as Record<string, unknown> | null) ?? {};
             const description = typeof config.description === "string" ? config.description.trim() : "";
             const size = typeof config.size === "number" ? config.size : 0;
 
-            const titles: string[] = [];
-            for await (const child of service.client.iterateChildren(container.id, { limit: 200 })) {
-                if (titles.length >= maxCategoryMembers) {
-                    break;
-                }
-                titles.push(`- ${child.title || "(untitled)"}`);
-            }
+            const titles = await memberLines(container.id, (title) => `- ${title || "(untitled)"}`);
 
             // Said plainly, because it is the truth about every folder in this drawer: the mirror
             // keeps a window of the wiki and a category spans the whole of it.

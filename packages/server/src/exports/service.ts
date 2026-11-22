@@ -235,17 +235,7 @@ export class ExportService {
             return;
         }
 
-        const [user] = await this.db
-            .select({ displayName: users.displayName, email: users.email })
-            .from(users)
-            .where(eq(users.id, requestedBy))
-            .limit(1);
-        const request: ContainerExportRequest = {
-            mimeType: row.mimeType,
-            // What a page reads as `ctx.platform.user`: an appointment of ours is organised by us, and
-            // the envelope carries only an id.
-            requestedBy: { displayName: user?.displayName ?? "", email: user?.email ?? "" }
-        };
+        const request = await this.exportRequest(requestedBy, row.mimeType);
 
         await this.mark(jobId, { status: "running" });
         try {
@@ -272,6 +262,21 @@ export class ExportService {
             await this.mark(jobId, { status: "queued" });
             await this.jobs.enqueue("export", { exportJobId: jobId });
         }
+    }
+
+    /** What the plugin's service is asked for: the type, and who asked as a page would see them. */
+    private async exportRequest(requestedBy: string, mimeType: string): Promise<ContainerExportRequest> {
+        const [user] = await this.db
+            .select({ displayName: users.displayName, email: users.email })
+            .from(users)
+            .where(eq(users.id, requestedBy))
+            .limit(1);
+        return {
+            mimeType,
+            // What a page reads as `ctx.platform.user`: an appointment of ours is organised by us, and
+            // the envelope carries only an id.
+            requestedBy: { displayName: user?.displayName ?? "", email: user?.email ?? "" }
+        };
     }
 
     /** Which producer this export goes to — the first declaration of the type's that fits. */

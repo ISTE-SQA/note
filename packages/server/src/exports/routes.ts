@@ -48,33 +48,18 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
     await app.register(internalRenderRoutes);
 }
 
+/** The preHandler every render callback runs behind. */
+type RenderServiceGuard = (request: FastifyRequest) => Promise<void>;
+
 /**
- * The render service's callbacks, in their own encapsulated context so that the raw body parser
- * registered below applies to these three routes and to nothing else in the application.
+ * The shared secret the render service authenticates with (ADR 0006). It is not a user and holds
+ * no ACL: it may report the outcome of a job the platform itself created, and nothing else. This is
+ * the preHandler of the three callbacks: the caller's address first, then the bearer secret.
  */
-async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
-    const routes = app.withTypeProvider<ZodTypeProvider>();
-    const exports = app.exportService;
-
-    /**
-     * The rendered file arrives as `application/octet-stream` rather than base64 in JSON: a PDF is
-     * megabytes, and base64 would cost a third more of them plus two more copies in memory on each
-     * side. Its type is not read from the request — the export service stores it as the MIME type the
-     * job asked for, so the bytes are what the platform requested rather than what the renderer
-     * claims. That rule survives a plugin-produced export unchanged: the container type declared the
-     * type by offering it, and the job recorded that offer.
-     */
-    app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
-        done(null, body);
-    });
-
-    /**
-     * The shared secret the render service authenticates with (ADR 0006). It is not a user and holds
-     * no ACL: it may report the outcome of a job the platform itself created, and nothing else.
-     */
+function renderServiceGuard(app: FastifyInstance): RenderServiceGuard {
     const secret = app.config.RENDER_SERVICE_TOKEN;
     const allowedAddresses = app.config.RENDER_SERVICE_ALLOWED_IPS;
-    const requireRenderService = async (request: FastifyRequest) => {
+    return async (request: FastifyRequest) => {
         // Where the call came from, before what it presents. These routes live on the same listener
         // as the rest of the API, and the one below hands back a token scoped to somebody's
         // container — so an operator who can say which network the renderer runs in should be able
@@ -97,7 +82,36 @@ async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
             throw forbidden("Invalid render service token");
         }
     };
+}
 
+/**
+ * The render service's callbacks, in their own encapsulated context so that the raw body parser
+ * registered below applies to these three routes and to nothing else in the application.
+ */
+async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
+    /**
+     * The rendered file arrives as `application/octet-stream` rather than base64 in JSON: a PDF is
+     * megabytes, and base64 would cost a third more of them plus two more copies in memory on each
+     * side. Its type is not read from the request — the export service stores it as the MIME type the
+     * job asked for, so the bytes are what the platform requested rather than what the renderer
+     * claims. That rule survives a plugin-produced export unchanged: the container type declared the
+     * type by offering it, and the job recorded that offer.
+     */
+    app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
+        done(null, body);
+    });
+
+    const requireRenderService = renderServiceGuard(app);
+
+    registerRenderJobDetailsRoute(app, requireRenderService);
+    registerRenderResultRoute(app, requireRenderService);
+    registerRenderFailureRoute(app, requireRenderService);
+}
+
+/** `GET /api/internal/render/jobs/:id`: what the render service needs to render one job. */
+function registerRenderJobDetailsRoute(app: FastifyInstance, requireRenderService: RenderServiceGuard): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const exports = app.exportService;
     routes.get(
         "/api/internal/render/jobs/:id",
         {
@@ -110,7 +124,12 @@ async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => exports.renderDetails(request.params.id)
     );
+}
 
+/** `POST /api/internal/render/jobs/:id/result`: the rendered bytes, which complete the job. */
+function registerRenderResultRoute(app: FastifyInstance, requireRenderService: RenderServiceGuard): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const exports = app.exportService;
     routes.post(
         "/api/internal/render/jobs/:id/result",
         {
@@ -133,7 +152,12 @@ async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
             return exports.complete(request.params.id, new Uint8Array(body));
         }
     );
+}
 
+/** `POST /api/internal/render/jobs/:id/failure`: the render could not produce a file. */
+function registerRenderFailureRoute(app: FastifyInstance, requireRenderService: RenderServiceGuard): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const exports = app.exportService;
     routes.post(
         "/api/internal/render/jobs/:id/failure",
         {

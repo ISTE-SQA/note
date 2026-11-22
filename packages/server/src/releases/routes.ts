@@ -10,6 +10,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { registerRawBodyScope } from "../http/raw-body.js";
 
 /**
  * Desktop releases (ADR 0101): published with a token, read by everybody signed in.
@@ -25,6 +26,14 @@ import { z } from "zod";
  * version it runs, which is the first half of an exploit for a version they can then look up.
  */
 export async function registerReleaseRoutes(app: FastifyInstance): Promise<void> {
+    registerReleaseListRoute(app);
+    registerUpdateFeedRoute(app);
+    registerReleaseTicketRoute(app);
+    await registerReleaseArtifactRoute(app);
+}
+
+/** `GET /api/desktop/releases`: the latest release of each platform, for anybody signed in. */
+function registerReleaseListRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const releases = app.releases;
 
@@ -36,6 +45,12 @@ export async function registerReleaseRoutes(app: FastifyInstance): Promise<void>
         },
         async () => ({ releases: await releases.latestPerPlatform() })
     );
+}
+
+/** `GET /api/desktop/updates/:platform/:file`: the electron-updater feed and the artefacts it names. */
+function registerUpdateFeedRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const releases = app.releases;
 
     /**
      * The update feed, exactly as electron-updater's generic provider expects to find it: a channel
@@ -69,6 +84,12 @@ export async function registerReleaseRoutes(app: FastifyInstance): Promise<void>
                 .send(artifact.body);
         }
     );
+}
+
+/** `POST /api/desktop/releases`: a release described, answered with a ticket to upload it by. */
+function registerReleaseTicketRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const releases = app.releases;
 
     /**
      * Describe a release, and get a ticket to send it with.
@@ -95,6 +116,11 @@ export async function registerReleaseRoutes(app: FastifyInstance): Promise<void>
         },
         async (request, reply) => reply.code(201).send(await releases.issueTicket(request.token!.userId, request.body))
     );
+}
+
+/** `PUT /api/desktop/releases/artifact`: a ticket's bytes, streamed in its own parser scope. */
+async function registerReleaseArtifactRoute(app: FastifyInstance): Promise<void> {
+    const releases = app.releases;
 
     /**
      * The bytes.
@@ -104,12 +130,7 @@ export async function registerReleaseRoutes(app: FastifyInstance): Promise<void>
      * installer is 200 MB of this process. Removing them and declining to parse is what makes the
      * upload a stream.
      */
-    await app.register(async (scope) => {
-        scope.removeAllContentTypeParsers();
-        scope.addContentTypeParser("*", (_request, payload, done) => {
-            done(null, payload);
-        });
-
+    await registerRawBodyScope(app, (scope) => {
         scope.withTypeProvider<ZodTypeProvider>().put(
             "/api/desktop/releases/artifact",
             {

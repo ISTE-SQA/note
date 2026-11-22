@@ -12,6 +12,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { registerRawBodyScope } from "../http/raw-body.js";
 import { behindAppProxy } from "../http/transport.js";
 import type { Actor } from "../auth/principal.js";
 
@@ -84,16 +85,7 @@ async function registerUploadRoutes(app: FastifyInstance): Promise<void> {
      * enforced by `BlobService` as it counts the bytes past, which is the only place that knows how
      * many were promised.
      */
-    await app.register(async (scope) => {
-        // Every parser, not just a catch-all: Fastify ships parsers for JSON and text, and those
-        // *consume* the request before the handler runs. A `text/plain` upload would otherwise arrive
-        // here already drained — which it did, and the store rejected a zero-byte body while the
-        // client believed it had sent a file.
-        scope.removeAllContentTypeParsers();
-        scope.addContentTypeParser("*", (_request, payload, done) => {
-            done(null, payload);
-        });
-
+    await registerRawBodyScope(app, (scope) => {
         scope.withTypeProvider<ZodTypeProvider>().put(
             "/api/blobs/:id/content",
             {

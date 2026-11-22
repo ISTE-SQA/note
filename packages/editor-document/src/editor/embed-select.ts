@@ -399,6 +399,85 @@ export function selectEmbed(view: EditorView, line: Line, options: { focus?: boo
     }
 }
 
+/** The view half of {@link touchSelectsFirst}: a touch on a card that is not selected selects it instead. */
+class TouchSelectsFirst {
+    /** The card a touch landed on and is being kept from, until its tap arrives or it scrolls. */
+    held: Line | null = null;
+
+    constructor(readonly view: EditorView) {
+        view.dom.addEventListener("pointerdown", this.down, true);
+        view.dom.addEventListener("touchstart", this.hide, true);
+        view.dom.addEventListener("mousedown", this.hide, true);
+        view.dom.addEventListener("click", this.click, true);
+    }
+
+    cardAt(target: EventTarget | null): Line | null {
+        const block = target instanceof Element ? target.closest(".cm-note-embed-block") : null;
+        if (!block || !this.view.dom.contains(block)) {
+            return null;
+        }
+        let pos: number;
+        try {
+            pos = this.view.posAtDOM(block);
+        } catch {
+            return null;
+        }
+        return blockEmbedLine(this.view.state.doc, pos);
+    }
+
+    down = (event: PointerEvent): void => {
+        this.held = null;
+        if (event.pointerType !== "touch") {
+            return;
+        }
+        const card = this.cardAt(event.target);
+        if (!card || selectedEmbed(this.view.state)?.from === card.from) {
+            return;
+        }
+        this.held = card;
+        // Kept from the card's content, and from the mouse events a touch is followed by. Not
+        // from the browser: the page still scrolls under this finger.
+        event.stopPropagation();
+        event.preventDefault();
+    };
+
+    hide = (event: Event): void => {
+        if (this.held) {
+            event.stopPropagation();
+        }
+    };
+
+    click = (event: MouseEvent): void => {
+        const card = this.held;
+        this.held = null;
+        if (!card || this.cardAt(event.target)?.from !== card.from) {
+            return;
+        }
+        event.stopPropagation();
+        event.preventDefault();
+        // The ring and the size grips are only drawn while the focus is in this editor
+        // (`focusIsInside`), and the text is not where it should be: that is the keyboard.
+        // The card itself is in the editor and types nothing, so it takes the focus instead.
+        const block =
+            event.target instanceof Element ? event.target.closest<HTMLElement>(".cm-note-embed-block") : null;
+        if (block) {
+            if (!block.hasAttribute("tabindex")) {
+                block.tabIndex = -1;
+            }
+            block.focus({ preventScroll: true });
+        }
+        // After the focus, so the ring is drawn by the transaction that selects the card.
+        selectEmbed(this.view, card, { focus: false });
+    };
+
+    destroy(): void {
+        this.view.dom.removeEventListener("pointerdown", this.down, true);
+        this.view.dom.removeEventListener("touchstart", this.hide, true);
+        this.view.dom.removeEventListener("mousedown", this.hide, true);
+        this.view.dom.removeEventListener("click", this.click, true);
+    }
+}
+
 /**
  * **On a touch screen, the first tap on a card selects it; only a tap on a selected card reaches it.**
  *
@@ -415,85 +494,7 @@ export function selectEmbed(view: EditorView, line: Line, options: { focus?: boo
  * scrolling past cards is untouched. Once the card is selected, touches go through as they always did.
  */
 function touchSelectsFirst(): Extension {
-    return ViewPlugin.fromClass(
-        class {
-            /** The card a touch landed on and is being kept from, until its tap arrives or it scrolls. */
-            held: Line | null = null;
-
-            constructor(readonly view: EditorView) {
-                view.dom.addEventListener("pointerdown", this.down, true);
-                view.dom.addEventListener("touchstart", this.hide, true);
-                view.dom.addEventListener("mousedown", this.hide, true);
-                view.dom.addEventListener("click", this.click, true);
-            }
-
-            cardAt(target: EventTarget | null): Line | null {
-                const block = target instanceof Element ? target.closest(".cm-note-embed-block") : null;
-                if (!block || !this.view.dom.contains(block)) {
-                    return null;
-                }
-                let pos: number;
-                try {
-                    pos = this.view.posAtDOM(block);
-                } catch {
-                    return null;
-                }
-                return blockEmbedLine(this.view.state.doc, pos);
-            }
-
-            down = (event: PointerEvent): void => {
-                this.held = null;
-                if (event.pointerType !== "touch") {
-                    return;
-                }
-                const card = this.cardAt(event.target);
-                if (!card || selectedEmbed(this.view.state)?.from === card.from) {
-                    return;
-                }
-                this.held = card;
-                // Kept from the card's content, and from the mouse events a touch is followed by. Not
-                // from the browser: the page still scrolls under this finger.
-                event.stopPropagation();
-                event.preventDefault();
-            };
-
-            hide = (event: Event): void => {
-                if (this.held) {
-                    event.stopPropagation();
-                }
-            };
-
-            click = (event: MouseEvent): void => {
-                const card = this.held;
-                this.held = null;
-                if (!card || this.cardAt(event.target)?.from !== card.from) {
-                    return;
-                }
-                event.stopPropagation();
-                event.preventDefault();
-                // The ring and the size grips are only drawn while the focus is in this editor
-                // (`focusIsInside`), and the text is not where it should be: that is the keyboard.
-                // The card itself is in the editor and types nothing, so it takes the focus instead.
-                const block =
-                    event.target instanceof Element ? event.target.closest<HTMLElement>(".cm-note-embed-block") : null;
-                if (block) {
-                    if (!block.hasAttribute("tabindex")) {
-                        block.tabIndex = -1;
-                    }
-                    block.focus({ preventScroll: true });
-                }
-                // After the focus, so the ring is drawn by the transaction that selects the card.
-                selectEmbed(this.view, card, { focus: false });
-            };
-
-            destroy(): void {
-                this.view.dom.removeEventListener("pointerdown", this.down, true);
-                this.view.dom.removeEventListener("touchstart", this.hide, true);
-                this.view.dom.removeEventListener("mousedown", this.hide, true);
-                this.view.dom.removeEventListener("click", this.click, true);
-            }
-        }
-    );
+    return ViewPlugin.fromClass(TouchSelectsFirst);
 }
 
 /**

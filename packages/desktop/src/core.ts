@@ -917,35 +917,8 @@ function startBackground(
      */
     /** Whether a pass has run to the end since this copy was opened. See `consider` below. */
     let walkedThisLaunch = false;
-    backfill = new Backfill({
-        warm: (path) => attachedTo.warm(path),
-        // Not `warm` with a flag: see `LocalOrigin.peek` for the release that flag spent being dropped.
-        peek: (path) => attachedTo.peek(path),
-        held: (path) => attachedTo.held(path),
-        keep: (path, contentType, body) => attachedTo.keep(path, contentType, body),
-        store: openedStore,
-        documents: docs,
-        log,
-        // What the change feed's removals drop. See `forgetContainer`.
-        forget: forgetContainer,
-        // And what a withdrawn share drops, which is the one disappearance no feed reports.
-        levelsKnown: async (containerIds) => projection?.markManyListed(containerIds),
-        descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [containerId],
-        // A share appeared: a picture that traced to nothing this account could read may trace now.
-        accessGained: () => {
-            const forgotten = forgetUntracedSources(openedStore);
-            log.info({ forgotten }, "let go of blob sources that named nothing, after a share appeared");
-        },
-        // Only the ends of a pass: `report` fires on every request, and a line per request in
-        // the log would be the copy's own noise drowning out everything it was copying past.
-        onProgress: (progress) => {
-            if (progress.state === "done") {
-                walkedThisLaunch = true;
-            }
-            if (progress.state !== "running") {
-                log.info({ ...progress }, "the local copy's pass ended");
-            }
-        }
+    backfill = newBackfill(openedStore, docs, attachedTo, () => {
+        walkedThisLaunch = true;
     });
     /*
      * And what no frame can carry: a share withdrawn, or a container moved out of one, while this
@@ -1018,6 +991,45 @@ function startBackground(
     setTimeout(copyPlugins, 25_000).unref?.();
     copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
     copyingPlugins.unref?.();
+}
+
+/** The "Everything" walk over this copy (ADR 0041); `walked` is called each time a pass runs to the end. */
+function newBackfill(
+    openedStore: LocalStore,
+    docs: LocalDocuments,
+    attachedTo: LocalOrigin,
+    walked: () => void
+): Backfill {
+    return new Backfill({
+        warm: (path) => attachedTo.warm(path),
+        // Not `warm` with a flag: see `LocalOrigin.peek` for the release that flag spent being dropped.
+        peek: (path) => attachedTo.peek(path),
+        held: (path) => attachedTo.held(path),
+        keep: (path, contentType, body) => attachedTo.keep(path, contentType, body),
+        store: openedStore,
+        documents: docs,
+        log,
+        // What the change feed's removals drop. See `forgetContainer`.
+        forget: forgetContainer,
+        // And what a withdrawn share drops, which is the one disappearance no feed reports.
+        levelsKnown: async (containerIds) => projection?.markManyListed(containerIds),
+        descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [containerId],
+        // A share appeared: a picture that traced to nothing this account could read may trace now.
+        accessGained: () => {
+            const forgotten = forgetUntracedSources(openedStore);
+            log.info({ forgotten }, "let go of blob sources that named nothing, after a share appeared");
+        },
+        // Only the ends of a pass: `report` fires on every request, and a line per request in
+        // the log would be the copy's own noise drowning out everything it was copying past.
+        onProgress: (progress) => {
+            if (progress.state === "done") {
+                walked();
+            }
+            if (progress.state !== "running") {
+                log.info({ ...progress }, "the local copy's pass ended");
+            }
+        }
+    });
 }
 
 /** The reconnect's access sweep over what this copy holds (ADR 0103). See `store/access-sweep.ts`. */
@@ -1189,23 +1201,7 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
     // Asked before it is stored: a typo saved is a typo the next launch inherits, and "is there a
     // Note server here" is one request. The health probe is unauthenticated by design — it is
     // what the container orchestrator reads — so this works before anybody has signed in.
-    const reach = async (): Promise<{ ok: boolean; message?: string }> => {
-        try {
-            const response = await fetch(new URL("/api/health", url), { signal: AbortSignal.timeout(8000) });
-            if (!response.ok) {
-                return {
-                    ok: false,
-                    message: `The server answered ${response.status}. Is that the right address?`
-                };
-            }
-            return { ok: true };
-        } catch (error) {
-            log.warn({ err: error, url: url.origin }, "could not reach the configured server");
-            return { ok: false, message: "Could not reach a Note server at that address." };
-        }
-    };
-
-    const reached = await reach();
+    const reached = await reachNoteServer(url);
     if (!reached.ok) {
         return reached;
     }
@@ -1244,6 +1240,23 @@ export async function configure(value: unknown, asking?: unknown): Promise<{ ok:
     return { ok: true };
 }
 
+/** Whether `url` answers the unauthenticated health probe, or the sentence that says why not. */
+async function reachNoteServer(url: URL): Promise<{ ok: boolean; message?: string }> {
+    try {
+        const response = await fetch(new URL("/api/health", url), { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) {
+            return {
+                ok: false,
+                message: `The server answered ${response.status}. Is that the right address?`
+            };
+        }
+        return { ok: true };
+    } catch (error) {
+        log.warn({ err: error, url: url.origin }, "could not reach the configured server");
+        return { ok: false, message: "Could not reach a Note server at that address." };
+    }
+}
+
 /**
  * Writing the copy out, reading it back, and pushing it into a fresh installation (ADR 0045).
  *
@@ -1271,82 +1284,96 @@ export async function survival(command: unknown): Promise<unknown> {
     }
 
     if (request.action === "restore") {
-        const chosen = await host.chooseDirectory("restore");
-        if (!chosen) {
-            return { ok: true, cancelled: true };
-        }
-        const token = gateway?.token;
-        const server = session?.serverUrl();
-        if (!token || !server || !request.rootId) {
-            // The shell knows which root it is signed into; this process does not, and guessing
-            // would put somebody's whole instance in the wrong place.
-            return { ok: false, message: "Sign in to the server you are restoring into first." };
-        }
-        /*
-         * A folder that is not a snapshot is refused, in a sentence.
-         *
-         * "Restore this" on the wrong directory is a likely mistake — the parent of the one that
-         * was meant, most often — and reading one is three files that must all be there. Left to
-         * throw, the renderer's own catch reported it as "The desktop app did not answer", which
-         * names neither what happened nor what to do about it.
-         */
-        let read: ReturnType<typeof Snapshots.read>;
-        try {
-            read = Snapshots.read(chosen);
-        } catch (error) {
-            log.warn({ err: error, directory: chosen }, "that folder could not be read");
-            return {
-                ok: false,
-                // A snapshot this app is too old to read already says so in words; anything else
-                // is a folder that is not one, and the useful answer is which folder to pick.
-                message:
-                    error instanceof UnreadableSnapshot
-                        ? error.message
-                        : "That folder is not a snapshot. Choose the one a snapshot was written into."
-            };
-        }
-        /*
-         * The documents, into this machine's peer, **before** anything is pushed (ADR 0045).
-         *
-         * `onRestored` below hands each container to the peer and the peer sends what the server
-         * is missing — so what is not in the peer is not restored. On the machine that wrote the
-         * snapshot everything already is; on a machine that has only the directory — a
-         * reinstall, a new laptop, an external drive, which is the case this whole feature is
-         * for — this is the only thing that puts it there. Without it a restore reported every
-         * container created and every document lost, and said nothing about it.
-         */
-        const absorbed = snapshots.absorb(chosen);
-        restoring = { created: 0, skipped: 0, files: 0, inherited: 0, failed: [], total: read.containers.length };
-        const progress = await restore({
-            serverUrl: server,
-            token,
-            containers: read.containers,
-            blobs: read.blobs,
-            account: read.account,
-            rootId: request.rootId,
-            log,
-            // Every container that now exists gets its document pushed by the ordinary peer
-            // machinery: subscribe, be told what the server has, send the difference (ADR 0042).
-            onRestored: (containerId) => gateway?.adopt(containerId),
-            // Read back off the `note:offline` answer the settings panel already polls, so a push
-            // that takes an hour is visibly a thing that is happening. A bridge method would have
-            // cost a raised `nativeContract`, which is a new installer for everybody.
-            onProgress: (current) => {
-                restoring = { ...current };
-            }
-        });
-        restoring = undefined;
-        return {
-            ok: true,
-            restore: {
-                ...progress,
-                documents: absorbed.documents,
-                damaged: [...read.damaged, ...absorbed.unreadable]
-            }
-        };
+        return restoreSnapshot(request.rootId);
     }
 
     return { ok: false, message: "Unknown request." };
+}
+
+/**
+ * Pushes a snapshot the person picks into the server this app is signed in to, under `rootId`,
+ * after absorbing its documents into this machine's peer (ADR 0045). Called by `survival` only once
+ * it has checked there is a copy, so `snapshots` is set.
+ */
+async function restoreSnapshot(rootId: string | undefined): Promise<unknown> {
+    const chosen = await host.chooseDirectory("restore");
+    if (!chosen) {
+        return { ok: true, cancelled: true };
+    }
+    const token = gateway?.token;
+    const server = session?.serverUrl();
+    if (!token || !server || !rootId) {
+        // The shell knows which root it is signed into; this process does not, and guessing
+        // would put somebody's whole instance in the wrong place.
+        return { ok: false, message: "Sign in to the server you are restoring into first." };
+    }
+    /*
+     * A folder that is not a snapshot is refused, in a sentence.
+     *
+     * "Restore this" on the wrong directory is a likely mistake — the parent of the one that
+     * was meant, most often — and reading one is three files that must all be there. Left to
+     * throw, the renderer's own catch reported it as "The desktop app did not answer", which
+     * names neither what happened nor what to do about it.
+     */
+    let read: ReturnType<typeof Snapshots.read>;
+    try {
+        read = Snapshots.read(chosen);
+    } catch (error) {
+        return refuseUnreadableSnapshot(error, chosen);
+    }
+    /*
+     * The documents, into this machine's peer, **before** anything is pushed (ADR 0045).
+     *
+     * `onRestored` below hands each container to the peer and the peer sends what the server
+     * is missing — so what is not in the peer is not restored. On the machine that wrote the
+     * snapshot everything already is; on a machine that has only the directory — a
+     * reinstall, a new laptop, an external drive, which is the case this whole feature is
+     * for — this is the only thing that puts it there. Without it a restore reported every
+     * container created and every document lost, and said nothing about it.
+     */
+    const absorbed = snapshots!.absorb(chosen);
+    restoring = { created: 0, skipped: 0, files: 0, inherited: 0, failed: [], total: read.containers.length };
+    const progress = await restore({
+        serverUrl: server,
+        token,
+        containers: read.containers,
+        blobs: read.blobs,
+        account: read.account,
+        rootId,
+        log,
+        // Every container that now exists gets its document pushed by the ordinary peer
+        // machinery: subscribe, be told what the server has, send the difference (ADR 0042).
+        onRestored: (containerId) => gateway?.adopt(containerId),
+        // Read back off the `note:offline` answer the settings panel already polls, so a push
+        // that takes an hour is visibly a thing that is happening. A bridge method would have
+        // cost a raised `nativeContract`, which is a new installer for everybody.
+        onProgress: (current) => {
+            restoring = { ...current };
+        }
+    });
+    restoring = undefined;
+    return {
+        ok: true,
+        restore: {
+            ...progress,
+            documents: absorbed.documents,
+            damaged: [...read.damaged, ...absorbed.unreadable]
+        }
+    };
+}
+
+/** The answer for a folder `Snapshots.read` threw on, logged: the snapshot's own words, or which folder to pick. */
+function refuseUnreadableSnapshot(error: unknown, chosen: string): { ok: false; message: string } {
+    log.warn({ err: error, directory: chosen }, "that folder could not be read");
+    return {
+        ok: false,
+        // A snapshot this app is too old to read already says so in words; anything else
+        // is a folder that is not one, and the useful answer is which folder to pick.
+        message:
+            error instanceof UnreadableSnapshot
+                ? error.message
+                : "That folder is not a snapshot. Choose the one a snapshot was written into."
+    };
 }
 
 /**

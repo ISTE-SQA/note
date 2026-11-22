@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
     canonical,
+    courierRetryDelay,
     courierRetryDelays,
     sealHolds as sealOver,
     sealRequest,
@@ -362,7 +363,7 @@ export class DraftCourier {
             });
             return;
         }
-        const delay = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)]!;
+        const delay = courierRetryDelay(attempts);
         this.deps.logger.info(
             `draft ${draftId} not sent yet (${message}); trying again in ${Math.round(delay / 1000)}s`
         );

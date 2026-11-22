@@ -415,13 +415,13 @@ function settler(active) {
     let settling;
 
     return function changed(label, why) {
-        touched.add(`${label} ${why}`);
+        touched.add(`${label}\u0000${why}`);
         clearTimeout(settling);
         settling = setTimeout(() => {
             const batch = touched;
             touched = new Set();
             for (const item of batch) {
-                const [label, why] = item.split(" ");
+                const [label, why] = item.split("\u0000");
                 const target = active.find((candidate) => candidate.label === label);
                 if (target) {
                     enqueue(target, why);

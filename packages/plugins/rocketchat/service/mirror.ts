@@ -2459,20 +2459,7 @@ export class ChatMirror {
             byId.set(config.messageId, kept);
         }
         if (parked.length > 0) {
-            holder ??= await this.deps.client.createContainer({
-                type: "rocketchat-draft",
-                parentId: room.id,
-                title: "Set aside while importing",
-                config: { threadId: "", draft: true, sending: { at: new Date().toISOString(), adoptedAs: asideMark } }
-            });
-            // The map first, so an import that stops halfway through the moves still knows whose
-            // each one is.
-            await this.deps.client.updateContainer(holder.id, {
-                config: { ...configOf(holder), aside: Object.fromEntries(byId) }
-            });
-            for (const { inner } of parked) {
-                await this.deps.client.moveContainer(inner, { parentId: holder.id });
-            }
+            holder = await this.parkWritten(room, holder, byId, parked);
         }
         for (const kept of byId.values()) {
             for (const also of kept.alsoMessageIds) {
@@ -2480,6 +2467,33 @@ export class ChatMirror {
             }
         }
         return { byId, absorbed, holder };
+    }
+
+    /**
+     * Moves the `parked` children of messages sent from Note into the room's holder — `holder`, or a
+     * new one — after recording on it whose each one is (`byId`). Answers the holder.
+     */
+    private async parkWritten(
+        room: Container,
+        holder: Container | undefined,
+        byId: Map<string, WrittenMessage>,
+        parked: { inner: string; messageId: string }[]
+    ): Promise<Container> {
+        holder ??= await this.deps.client.createContainer({
+            type: "rocketchat-draft",
+            parentId: room.id,
+            title: "Set aside while importing",
+            config: { threadId: "", draft: true, sending: { at: new Date().toISOString(), adoptedAs: asideMark } }
+        });
+        // The map first, so an import that stops halfway through the moves still knows whose
+        // each one is.
+        await this.deps.client.updateContainer(holder.id, {
+            config: { ...configOf(holder), aside: Object.fromEntries(byId) }
+        });
+        for (const { inner } of parked) {
+            await this.deps.client.moveContainer(inner, { parentId: holder.id });
+        }
+        return holder;
     }
 
     /**

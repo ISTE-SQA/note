@@ -183,43 +183,6 @@ export function monarchLanguage(
     const start = stateName(grammar.start ?? Object.keys(grammar.tokenizer)[0]!);
     const fallback = grammar.defaultToken;
 
-    /** The rule that matches at `pos`, or undefined. `input` is the whole line. */
-    function match(
-        state: MonarchState,
-        input: string,
-        pos: number
-    ): { rule: CompiledRule; length: number } | undefined {
-        const rules = states.get(state.stack[state.stack.length - 1]!) ?? [];
-        for (const rule of rules) {
-            rule.regex.lastIndex = pos;
-            const found = rule.regex.exec(input);
-            if (found !== null) {
-                return { rule, length: found[0].length };
-            }
-        }
-        return undefined;
-    }
-
-    /**
-     * The state change the newline at the end of the previous line would have caused.
-     *
-     * Run for its transition only: the token it would have produced covers a character CodeMirror
-     * does not give a parser, and `white` is unstyled anyway.
-     */
-    function applyNewline(state: MonarchState): void {
-        for (let attempt = 0; attempt < maxRematch; attempt++) {
-            const found = match(state, "\n", 0);
-            if (found === undefined) {
-                return;
-            }
-            const rematch = found.rule.token === "@rematch";
-            const moved = transition(state, found.rule);
-            if (!rematch || !moved) {
-                return;
-            }
-        }
-    }
-
     return {
         name: "syncscript",
 
@@ -233,11 +196,11 @@ export function monarchLanguage(
 
         token(stream: StringStream, state: MonarchState): string | null {
             if (stream.sol()) {
-                applyNewline(state);
+                applyNewline(states, state);
             }
             const input = stream.string;
             for (let attempt = 0; attempt < maxRematch; attempt++) {
-                const found = match(state, input, stream.pos);
+                const found = match(states, state, input, stream.pos);
                 if (found === undefined) {
                     break;
                 }
@@ -271,7 +234,7 @@ export function monarchLanguage(
         blankLine(state: MonarchState): void {
             // `token` is never called for a line with no characters, so this is the only place the
             // newline before it can be accounted for.
-            applyNewline(state);
+            applyNewline(states, state);
         },
 
         /**
@@ -293,4 +256,45 @@ export function monarchLanguage(
             indentOnInput: /^\s*\}$/
         }
     };
+}
+
+/** A grammar's states, compiled: each state's rules in the order they are tried. */
+type CompiledStates = ReturnType<typeof compile>;
+
+/** The rule that matches at `pos`, or undefined. `input` is the whole line. */
+function match(
+    states: CompiledStates,
+    state: MonarchState,
+    input: string,
+    pos: number
+): { rule: CompiledRule; length: number } | undefined {
+    const rules = states.get(state.stack[state.stack.length - 1]!) ?? [];
+    for (const rule of rules) {
+        rule.regex.lastIndex = pos;
+        const found = rule.regex.exec(input);
+        if (found !== null) {
+            return { rule, length: found[0].length };
+        }
+    }
+    return undefined;
+}
+
+/**
+ * The state change the newline at the end of the previous line would have caused.
+ *
+ * Run for its transition only: the token it would have produced covers a character CodeMirror
+ * does not give a parser, and `white` is unstyled anyway.
+ */
+function applyNewline(states: CompiledStates, state: MonarchState): void {
+    for (let attempt = 0; attempt < maxRematch; attempt++) {
+        const found = match(states, state, "\n", 0);
+        if (found === undefined) {
+            return;
+        }
+        const rematch = found.rule.token === "@rematch";
+        const moved = transition(state, found.rule);
+        if (!rematch || !moved) {
+            return;
+        }
+    }
 }

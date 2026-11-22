@@ -5,9 +5,9 @@
         "arm64-v8a": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.2-1",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2-1_aarch64.deb",
-                "sha256": "837bbc7e422ef44583d590b7735c8736916183a185fc6f8c547c42b44cabfd01"
+                "version": "24.22.3",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.3_aarch64.deb",
+                "sha256": "80edcc73db025db0baa09be27e3d65a16e6f2a72ab925f1873a1b808ab857c28"
             },
             {
                 "package": "zlib",
@@ -49,9 +49,9 @@
         "x86_64": [
             {
                 "package": "nodejs-lts",
-                "version": "24.22.2-1",
-                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.2-1_x86_64.deb",
-                "sha256": "7c9a48bae81d469e87b7e9c162acaf2360e70a7e0530fd9d42e47e83d892592d"
+                "version": "24.22.3",
+                "file": "pool/main/n/nodejs-lts/nodejs-lts_24.22.3_x86_64.deb",
+                "sha256": "d73ab1303aa1a8ecca188795f536279c7ef196c4e3f72b645e443501b03247e4"
             },
             {
                 "package": "zlib",

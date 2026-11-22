@@ -128,35 +128,15 @@ async function* slowly(text: string, signal: AbortSignal): AsyncIterable<Provide
 function scriptedCall(request: LlmRequest, rules: PromptRules): ProviderEvent[] | undefined {
     const { create, remember, append } = rules;
     if (remember && request.tools.some((tool) => tool.name === "remember")) {
-        return [
-            {
-                type: "toolCalls",
-                calls: [
-                    {
-                        id: "mock_remember_1",
-                        name: "remember",
-                        arguments: JSON.stringify({ text: remember[1]!.trim() })
-                    }
-                ]
-            }
-        ];
+        return [oneCall("mock_remember_1", "remember", { text: remember[1]!.trim() })];
     }
 
     if (append && request.tools.some((tool) => tool.name === "edit_container")) {
         return [
-            {
-                type: "toolCalls",
-                calls: [
-                    {
-                        id: "mock_append_1",
-                        name: "edit_container",
-                        arguments: JSON.stringify({
-                            containerId: append[1],
-                            fields: { append: append[2]!.trim() }
-                        })
-                    }
-                ]
-            }
+            oneCall("mock_append_1", "edit_container", {
+                containerId: append[1],
+                fields: { append: append[2]!.trim() }
+            })
         ];
     }
 
@@ -170,24 +150,20 @@ function scriptedCall(request: LlmRequest, rules: PromptRules): ProviderEvent[] 
                 // Named before its arguments, the way a streaming model announces a call it is still
                 // writing — so the row that says what is coming has something exercising it.
                 { type: "toolStart", id: "mock_create_1", name: "create_container" },
-                {
-                    type: "toolCalls",
-                    calls: [
-                        {
-                            id: "mock_create_1",
-                            name: "create_container",
-                            arguments: JSON.stringify({
-                                parentId: root[1],
-                                type: "directory",
-                                title: create[1]!.trim()
-                            })
-                        }
-                    ]
-                }
+                oneCall("mock_create_1", "create_container", {
+                    parentId: root[1],
+                    type: "directory",
+                    title: create[1]!.trim()
+                })
             ];
         }
     }
     return undefined;
+}
+
+/** A round's one tool call, its arguments as the JSON a model would have written. */
+function oneCall(id: string, name: string, args: Record<string, unknown>): ProviderEvent {
+    return { type: "toolCalls", calls: [{ id, name, arguments: JSON.stringify(args) }] };
 }
 
 /** The default first round: a word of narration, then a search for the prompt's keywords. */
@@ -199,16 +175,7 @@ function* searchFirst(prompt: string, thinks: boolean): Generator<ProviderEvent>
     // in a tool call is narration and belongs on the rail, not appended to the answer. A real
     // model does this in most rounds; a mock that never did left the whole path untested.
     yield* words("Let me look for that first. ", "text");
-    yield {
-        type: "toolCalls",
-        calls: [
-            {
-                id: "mock_search_1",
-                name: "search_containers",
-                arguments: JSON.stringify({ q: keywords(prompt) })
-            }
-        ]
-    };
+    yield oneCall("mock_search_1", "search_containers", { q: keywords(prompt) });
 }
 
 /** The answering round: the echo, or what the tool results said, signed as the mock's. */

@@ -175,6 +175,76 @@ function coast(state: SheetDragState, scroller: HTMLElement, speed: number): voi
     state.coasting = { frame: requestAnimationFrame(step) };
 }
 
+/** A finger landed: stops a coasting list and, when the touch is on a panel, starts a pending gesture. */
+function onTouchStart(state: SheetDragState, root: Document, event: TouchEvent): void {
+    state.drag = undefined;
+    const stopped = state.coasting !== undefined;
+    if (state.coasting) {
+        cancelAnimationFrame(state.coasting.frame);
+        state.coasting = undefined;
+    }
+    if (event.touches.length !== 1) {
+        return;
+    }
+    const under = sheetUnder(event, root);
+    if (!under) {
+        return;
+    }
+    state.drag = pendingDrag(under.sheet, under.scroller, event.touches[0]!, stopped);
+}
+
+/** The finger moved: decides a pending gesture, and pans the panel and its list once it is ours. */
+function onTouchMove(state: SheetDragState, event: TouchEvent): void {
+    const current = state.drag;
+    const touch = event.touches[0];
+    if (!current || !touch) {
+        return;
+    }
+    if (current.mode === "pending") {
+        const decision = decide(current, touch, event);
+        if (decision === "wait") {
+            return;
+        }
+        if (decision === "drop") {
+            state.drag = undefined;
+            return;
+        }
+        current.mode = "drag";
+        // From here, so nothing jumps by the slop.
+        current.lastY = touch.clientY;
+        current.sheet.style.transition = "none";
+    }
+    event.preventDefault();
+    sample(current, touch.clientY, performance.now());
+    const delta = touch.clientY - current.lastY;
+    current.lastY = touch.clientY;
+    pan(current, delta);
+}
+
+/** The finger lifted: settles a moved panel, or lets a list that was only scrolled coast on. */
+function onTouchEnd(state: SheetDragState): void {
+    const current = state.drag;
+    state.drag = undefined;
+    if (!current) {
+        return;
+    }
+    if (current.mode !== "drag") {
+        if (current.stopped) {
+            swallowNextClick();
+        }
+        return;
+    }
+    swallowNextClick();
+    const velocity = releaseVelocity(current.samples);
+    if (!current.moved) {
+        if (current.scroller && Math.abs(velocity) > 0.05) {
+            coast(state, current.scroller, -velocity);
+        }
+        return;
+    }
+    settle(current, target(current, velocity));
+}
+
 /**
  * Installs the one document listener set that moves every bottom panel (see the module comment),
  * and returns what removes it.
@@ -182,72 +252,9 @@ function coast(state: SheetDragState, scroller: HTMLElement, speed: number): voi
 export function installSheetDrag(root: Document = document): () => void {
     const state: SheetDragState = { drag: undefined, coasting: undefined };
 
-    const start = (event: TouchEvent): void => {
-        state.drag = undefined;
-        const stopped = state.coasting !== undefined;
-        if (state.coasting) {
-            cancelAnimationFrame(state.coasting.frame);
-            state.coasting = undefined;
-        }
-        if (event.touches.length !== 1) {
-            return;
-        }
-        const under = sheetUnder(event, root);
-        if (!under) {
-            return;
-        }
-        state.drag = pendingDrag(under.sheet, under.scroller, event.touches[0]!, stopped);
-    };
-
-    const move = (event: TouchEvent): void => {
-        const current = state.drag;
-        const touch = event.touches[0];
-        if (!current || !touch) {
-            return;
-        }
-        if (current.mode === "pending") {
-            const decision = decide(current, touch, event);
-            if (decision === "wait") {
-                return;
-            }
-            if (decision === "drop") {
-                state.drag = undefined;
-                return;
-            }
-            current.mode = "drag";
-            // From here, so nothing jumps by the slop.
-            current.lastY = touch.clientY;
-            current.sheet.style.transition = "none";
-        }
-        event.preventDefault();
-        sample(current, touch.clientY, performance.now());
-        const delta = touch.clientY - current.lastY;
-        current.lastY = touch.clientY;
-        pan(current, delta);
-    };
-
-    const end = (): void => {
-        const current = state.drag;
-        state.drag = undefined;
-        if (!current) {
-            return;
-        }
-        if (current.mode !== "drag") {
-            if (current.stopped) {
-                swallowNextClick();
-            }
-            return;
-        }
-        swallowNextClick();
-        const velocity = releaseVelocity(current.samples);
-        if (!current.moved) {
-            if (current.scroller && Math.abs(velocity) > 0.05) {
-                coast(state, current.scroller, -velocity);
-            }
-            return;
-        }
-        settle(current, target(current, velocity));
-    };
+    const start = (event: TouchEvent): void => onTouchStart(state, root, event);
+    const move = (event: TouchEvent): void => onTouchMove(state, event);
+    const end = (): void => onTouchEnd(state);
 
     root.addEventListener("touchstart", start, { capture: true, passive: true });
     root.addEventListener("touchmove", move, { capture: true, passive: false });

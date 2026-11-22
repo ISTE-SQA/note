@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { containerIcon } from "@/components/sidebar/icons";
 import { formatBytes } from "@/lib/offline";
+import StorageFigures from "@/components/settings/StorageFigures.vue";
 import { barSegments, restKey, totalOf, type StorageSegment } from "@/lib/storage";
 import { Box, ChevronDown, ChevronRight, Puzzle, Trash2 } from "@lucide/vue";
 import { computed, ref, type Component } from "vue";
@@ -106,9 +107,6 @@ function iconOf(segment: StorageSegment): Component {
 }
 
 const hasContainers = computed(() => props.segments.some((segment) => segment.containers !== undefined));
-
-/** Padding rather than a grid gap between cells, so a lit row is one band and not five patches. */
-const cell = "px-2 py-1 text-right tabular-nums";
 </script>
 
 <template>
@@ -164,16 +162,14 @@ const cell = "px-2 py-1 text-right tabular-nums";
                         <component :is="iconOf(row)" class="size-3.5 shrink-0 text-muted-foreground" />
                         <span class="truncate">{{ row.label }}</span>
                     </span>
-                    <span :class="[cell, lit(row) && 'bg-accent']" role="cell">{{ row.containers ?? "" }}</span>
-                    <span :class="[cell, lit(row) && 'bg-accent']" role="cell">
-                        {{ formatBytes(row.documentBytes) }}
-                    </span>
-                    <span :class="[cell, lit(row) && 'bg-accent']" role="cell">
-                        {{ row.fileBytes > 0 ? formatBytes(row.fileBytes) : "—" }}
-                    </span>
-                    <span :class="[cell, 'rounded-r font-medium', lit(row) && 'bg-accent']" role="cell">
-                        {{ formatBytes(totalOf(row)) }}
-                    </span>
+                    <StorageFigures
+                        :containers="row.containers"
+                        :document-bytes="row.documentBytes"
+                        :file-bytes="row.fileBytes"
+                        :total="totalOf(row)"
+                        :lit="lit(row)"
+                        strong
+                    />
                 </div>
             </template>
 
@@ -198,16 +194,13 @@ const cell = "px-2 py-1 text-right tabular-nums";
                         <component :is="showRest ? ChevronDown : ChevronRight" class="size-3.5 shrink-0" />
                         <span class="truncate">Everything else · {{ uncoloured.length }}</span>
                     </button>
-                    <span :class="[cell, hovered === restKey && 'bg-accent']" role="cell" />
-                    <span :class="[cell, hovered === restKey && 'bg-accent']" role="cell">
-                        {{ formatBytes(restTotal.documentBytes) }}
-                    </span>
-                    <span :class="[cell, hovered === restKey && 'bg-accent']" role="cell">
-                        {{ restTotal.fileBytes > 0 ? formatBytes(restTotal.fileBytes) : "—" }}
-                    </span>
-                    <span :class="[cell, 'rounded-r font-medium', hovered === restKey && 'bg-accent']" role="cell">
-                        {{ formatBytes(totalOf(restTotal)) }}
-                    </span>
+                    <StorageFigures
+                        :document-bytes="restTotal.documentBytes"
+                        :file-bytes="restTotal.fileBytes"
+                        :total="totalOf(restTotal)"
+                        :lit="hovered === restKey"
+                        strong
+                    />
                 </div>
                 <template v-if="showRest">
                     <div
@@ -222,12 +215,12 @@ const cell = "px-2 py-1 text-right tabular-nums";
                             <component :is="iconOf(row)" class="size-3.5 shrink-0" />
                             <span class="truncate">{{ row.label }}</span>
                         </span>
-                        <span :class="cell" role="cell">{{ row.containers ?? "" }}</span>
-                        <span :class="cell" role="cell">{{ formatBytes(row.documentBytes) }}</span>
-                        <span :class="cell" role="cell">{{
-                            row.fileBytes > 0 ? formatBytes(row.fileBytes) : "—"
-                        }}</span>
-                        <span :class="cell" role="cell">{{ formatBytes(totalOf(row)) }}</span>
+                        <StorageFigures
+                            :containers="row.containers"
+                            :document-bytes="row.documentBytes"
+                            :file-bytes="row.fileBytes"
+                            :total="totalOf(row)"
+                        />
                     </div>
                 </template>
             </template>

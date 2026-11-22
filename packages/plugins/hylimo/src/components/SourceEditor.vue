@@ -110,86 +110,97 @@ function editing(): Extension {
     return collab.extension;
 }
 
+/**
+ * The code-editor half of the editor's extensions, in the order they are installed: gutters, the
+ * selection, brackets, indentation, folding, the language, completion and tooltips. None of it reads
+ * this editor's props.
+ */
+function codeEditorBasics(): Extension[] {
+    return [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        drawSelection(),
+        /**
+         * The selection, in the colour every other editor in this product draws it.
+         *
+         * It has to be a *theme* and cannot be a rule in `style.css`: `drawSelection` paints its
+         * rectangles from CodeMirror's base theme — a lilac chosen against CodeMirror's own light
+         * theme — through a selector four classes deep, and a shadow root orders its adopted
+         * sheets before the base theme's `<style>`. Shared with the document editor rather than
+         * restated, because which colour a selection is is a decision about the product.
+         */
+        selectionTheme,
+        /**
+         * The selection drawn as tall as the line it is on, the current line highlighted only
+         * while there is not one, and the other occurrences of the selected word (`lib/selection.ts`).
+         * CodeMirror's own rectangles are the height of the *text*, which beside a full-height
+         * current-line band reads as two different ideas of what a line is.
+         */
+        selectionLayers(),
+        rectangularSelection(),
+        highlightSelectionMatches(),
+        bracketMatching(),
+        /**
+         * And the pair of them drawn in this product's colours and at this line's height
+         * (`lib/brackets.ts`) — the base theme's is a hard-coded teal on a text-tall box.
+         */
+        bracketTheme,
+        closeBrackets(),
+        indentOnInput(),
+        indentUnit.of("    "),
+        /**
+         * The vertical rules down each level of indentation, which is what makes a nested
+         * `layout { }` inside a `class { }` inside a `classDiagram { }` readable at a glance.
+         * CodeMirror has no such thing of its own; this is the CM6 package that does it.
+         */
+        indentationMarkers({
+            hideFirstIndent: true,
+            highlightActiveBlock: true,
+            thickness: 1,
+            // The same token in both, because the package picks between them on CodeMirror's own
+            // dark-theme flag and this editor has none: the shell's theme is a custom property
+            // that has already crossed into the shadow root by the time this is painted.
+            colors: {
+                light: "var(--border)",
+                dark: "var(--border)",
+                activeLight: "var(--muted-foreground)",
+                activeDark: "var(--muted-foreground)"
+            }
+        }),
+        /**
+         * Folding, by braces (`lib/fold.ts`) — the state, the gutter and the ranges together.
+         *
+         * A `StreamLanguage` has no syntax tree for `foldNodeProp` to hang on, so the range comes
+         * from reading the text — which for a language whose only block is `{ }` is both cheap
+         * and exact.
+         */
+        syncScriptFolding(),
+        /*
+         * No `lineWrapping`, and that is the decision rather than the omission.
+         *
+         * This is a program. A wrapped line of prose is still one thought, but a wrapped line of
+         * SyncScript loses the one thing its indentation was carrying — which level of `{ }` it
+         * is inside — and the guides down each level (above) then point at a line that starts
+         * halfway across the pane. Every code editor anybody reaches for scrolls instead, and the
+         * pane is narrow here by design: it is half of a split with a picture in the other half.
+         */
+        syncScript(),
+        completion(),
+        /**
+         * Every tooltip's card, and the diagnostic drawn on one (`lib/tooltips.ts`). The base
+         * theme's is `#f5f5f5` under CodeMirror's *own* light/dark flag, which this editor does
+         * not set — so a diagnostic on a dark diagram was white text on a white card.
+         */
+        tooltipTheme
+    ];
+}
+
 onMounted(() => {
     const state = EditorState.create({
         doc: sourceText(props.handle.doc).toString(),
         extensions: [
-            lineNumbers(),
-            highlightActiveLineGutter(),
-            highlightSpecialChars(),
-            drawSelection(),
-            /**
-             * The selection, in the colour every other editor in this product draws it.
-             *
-             * It has to be a *theme* and cannot be a rule in `style.css`: `drawSelection` paints its
-             * rectangles from CodeMirror's base theme — a lilac chosen against CodeMirror's own light
-             * theme — through a selector four classes deep, and a shadow root orders its adopted
-             * sheets before the base theme's `<style>`. Shared with the document editor rather than
-             * restated, because which colour a selection is is a decision about the product.
-             */
-            selectionTheme,
-            /**
-             * The selection drawn as tall as the line it is on, the current line highlighted only
-             * while there is not one, and the other occurrences of the selected word (`lib/selection.ts`).
-             * CodeMirror's own rectangles are the height of the *text*, which beside a full-height
-             * current-line band reads as two different ideas of what a line is.
-             */
-            selectionLayers(),
-            rectangularSelection(),
-            highlightSelectionMatches(),
-            bracketMatching(),
-            /**
-             * And the pair of them drawn in this product's colours and at this line's height
-             * (`lib/brackets.ts`) — the base theme's is a hard-coded teal on a text-tall box.
-             */
-            bracketTheme,
-            closeBrackets(),
-            indentOnInput(),
-            indentUnit.of("    "),
-            /**
-             * The vertical rules down each level of indentation, which is what makes a nested
-             * `layout { }` inside a `class { }` inside a `classDiagram { }` readable at a glance.
-             * CodeMirror has no such thing of its own; this is the CM6 package that does it.
-             */
-            indentationMarkers({
-                hideFirstIndent: true,
-                highlightActiveBlock: true,
-                thickness: 1,
-                // The same token in both, because the package picks between them on CodeMirror's own
-                // dark-theme flag and this editor has none: the shell's theme is a custom property
-                // that has already crossed into the shadow root by the time this is painted.
-                colors: {
-                    light: "var(--border)",
-                    dark: "var(--border)",
-                    activeLight: "var(--muted-foreground)",
-                    activeDark: "var(--muted-foreground)"
-                }
-            }),
-            /**
-             * Folding, by braces (`lib/fold.ts`) — the state, the gutter and the ranges together.
-             *
-             * A `StreamLanguage` has no syntax tree for `foldNodeProp` to hang on, so the range comes
-             * from reading the text — which for a language whose only block is `{ }` is both cheap
-             * and exact.
-             */
-            syncScriptFolding(),
-            /*
-             * No `lineWrapping`, and that is the decision rather than the omission.
-             *
-             * This is a program. A wrapped line of prose is still one thought, but a wrapped line of
-             * SyncScript loses the one thing its indentation was carrying — which level of `{ }` it
-             * is inside — and the guides down each level (above) then point at a line that starts
-             * halfway across the pane. Every code editor anybody reaches for scrolls instead, and the
-             * pane is narrow here by design: it is half of a split with a picture in the other half.
-             */
-            syncScript(),
-            completion(),
-            /**
-             * Every tooltip's card, and the diagnostic drawn on one (`lib/tooltips.ts`). The base
-             * theme's is `#f5f5f5` under CodeMirror's *own* light/dark flag, which this editor does
-             * not set — so a diagnostic on a dark diagram was white text on a white card.
-             */
-            tooltipTheme,
+            ...codeEditorBasics(),
             // `plugin` is what opens the document on the server: it sends `textDocument/didOpen` and
             // carries the completion source, the diagnostics and the formatting command with it.
             props.server.client.plugin(props.uri, "syncscript"),

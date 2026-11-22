@@ -92,7 +92,13 @@ const quoted = props.ctx.mode !== "full";
  */
 const picking: ContainerPicking = {
     pick: (options) => props.ctx.ui.pickContainer(options),
-    title: async (id) => (await props.ctx.containers.get(id).catch(() => undefined))?.title
+    title: async (id) =>
+        (
+            await props.ctx.containers.get(id).catch((error: unknown) => {
+                props.ctx.log.debug("could not look up a container's title", { containerId: id, error: String(error) });
+                return undefined;
+            })
+        )?.title
 };
 
 const templates = ref<WorkflowNodeTemplate[]>([]);

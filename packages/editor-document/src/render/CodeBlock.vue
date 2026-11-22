@@ -99,6 +99,7 @@ async function highlight(): Promise<void> {
 }
 
 function run(): void {
+    // best-effort: a grammar that does not load leaves the block as the plain text already drawn
     const task = highlight().catch(() => undefined);
     pending.add(task);
     void task.finally(() => pending.delete(task));

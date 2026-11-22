@@ -19,6 +19,7 @@ export async function readUpTo(
         }
         total += value.byteLength;
         if (total > limit) {
+            // best-effort: nobody reads the rest of this body, and a stream already broken is as good
             await reader.cancel().catch(() => undefined);
             return undefined;
         }

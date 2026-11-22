@@ -37,6 +37,7 @@ function drain(): void {
         running += 1;
         void idle()
             .then(() => Promise.race([task(), new Promise<void>((resolve) => setTimeout(resolve, MOUNT_BUDGET_MS))]))
+            // Each task logs its own failure; this only keeps the lane turning.
             .catch(() => undefined)
             .finally(() => {
                 running -= 1;

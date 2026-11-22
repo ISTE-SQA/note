@@ -628,6 +628,8 @@ export class EmbedWidget extends WidgetType {
         this.unwatch = undefined;
         const pending = this.dispose;
         this.dispose = undefined;
+        // best-effort: a render that failed already said so in the card, and a teardown that throws
+        // has nothing left to tear down for
         void pending?.then((dispose) => dispose()).catch(() => undefined);
     }
 

@@ -10,7 +10,7 @@ import {
 } from "@note/ui/dropdown-menu";
 import { newChat, recentChats, refreshRecentChats, showChat } from "../lib/agent-tab.js";
 import { chatSession } from "../lib/state.js";
-import { platform } from "../lib/context.js";
+import { logger, platform } from "../lib/context.js";
 import { Check, FolderCog, History, MessageSquare, Plus, Settings2, Zap } from "@lucide/vue";
 import type { AgentMode } from "@note/protocol";
 import { computed, ref } from "vue";
@@ -92,7 +92,10 @@ async function loadChatFolder(open: boolean): Promise<void> {
         chatFolder.value = (
             await platform()
                 .containers.get(id)
-                .catch(() => undefined)
+                .catch((error: unknown) => {
+                    logger.debug("could not read the folder new chats go to", error);
+                    return undefined;
+                })
         )?.title;
     }
 }
@@ -105,7 +108,10 @@ async function chooseChatFolder(): Promise<void> {
     await platform().core.preferences.set({ defaultChatFolderId: picked });
     const container = await platform()
         .containers.get(picked)
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+            logger.debug("could not read the folder just chosen for new chats", error);
+            return undefined;
+        });
     chatFolder.value = container?.title;
     platform().ui.toast(`New chats go to “${container?.title ?? "that folder"}”`, { kind: "success" });
 }

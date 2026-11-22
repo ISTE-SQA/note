@@ -417,7 +417,9 @@ async function importAs(parentId: string, type: string, file: File, title: strin
     try {
         await importInto(created.id, type, file);
     } catch (error) {
-        await api.deleteContainer(created.id).catch(() => undefined);
+        await api.deleteContainer(created.id).catch((cleanup: unknown) => {
+            logger.warn(`could not trash the empty ${type} a failed import of ${file.name} left behind`, cleanup);
+        });
         throw error;
     }
     return created.id;

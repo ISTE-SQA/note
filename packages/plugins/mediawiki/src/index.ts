@@ -88,7 +88,11 @@ const site: ContainerTypeImpl = {
                 .then((found) =>
                     found.items.find((child) => normaliseTitle(readPage(child).wikiTitle || child.title) === wanted)
                 )
-                .catch(() => undefined);
+                .catch((error: unknown) => {
+                    // Mirroring by title below finds the page anyway, only more slowly.
+                    ctx.log.debug("could not look among the mirrored pages", { error: String(error) });
+                    return undefined;
+                });
             if (page) {
                 return page.id;
             }

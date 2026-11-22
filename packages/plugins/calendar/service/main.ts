@@ -80,7 +80,15 @@ const service: TextProjectionService = serveTextProjection({
                 notes: notesUnder(
                     children,
                     async (containerId) =>
-                        (await client.getContainerText(containerId).catch(() => undefined))?.text ?? ""
+                        (
+                            await client.getContainerText(containerId).catch((error: unknown) => {
+                                logger.warn("could not read an event's notes for its export", {
+                                    containerId,
+                                    error: String(error)
+                                });
+                                return undefined;
+                            })
+                        )?.text ?? ""
                 )
             };
             const container = await client.getContainer(envelope.containerId);

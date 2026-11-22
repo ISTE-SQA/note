@@ -196,6 +196,7 @@ watch(
     linkTo,
     (id) => {
         if (id && !containersById.has(id)) {
+            // best-effort cache warm: a target that cannot be read leaves the row drawn from the link itself
             void ensureContainer(id).catch(() => undefined);
         }
     },

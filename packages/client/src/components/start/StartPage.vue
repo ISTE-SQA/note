@@ -138,6 +138,7 @@ onMounted(() => {
         .map((entry) => entry.id)
         .filter((id) => !containersById.has(id));
     if (unknown.length > 0) {
+        // best-effort cache warm: a suggestion not in the cache is left out, and the next visit asks again
         void findContainers(unknown).catch(() => undefined);
     }
     if (props.autofocus) {

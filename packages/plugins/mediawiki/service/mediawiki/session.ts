@@ -160,6 +160,7 @@ export class MediaWikiSession {
                 if (!response.ok) {
                     continue;
                 }
+                // A body that is not JSON is not the API, and the next candidate is asked.
                 if (looksLikeApi(await response.json().catch(() => undefined))) {
                     resolvedEndpoints.set(this.settings.url, candidate);
                     this.endpointUrl = candidate;
@@ -437,6 +438,7 @@ export class MediaWikiSession {
      * login methods it has, so the failure path asks and turns "wrong password" into the real reason.
      */
     private async passwordAdvice(): Promise<string> {
+        // An optional probe: a wiki that does not answer it gets no advice, and the login error stands.
         const info = (await this.call({
             action: "query",
             meta: "authmanagerinfo",

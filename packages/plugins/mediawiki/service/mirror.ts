@@ -265,6 +265,7 @@ export class WikiMirror {
     private serialize<T>(siteId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.chain.get(siteId) ?? Promise.resolve();
         const next = previous.then(work, work);
+        // The caller holds `next` and sees its failure; the queue only waits for it to end.
         this.chain.set(
             siteId,
             next.catch(() => undefined)

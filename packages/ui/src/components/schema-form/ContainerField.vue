@@ -40,6 +40,7 @@ watch(
                         chosen.value = title;
                     }
                 })
+                // The caller's lookup logs its own failures; the field then says "Not available".
                 .catch(() => undefined);
         }
     },

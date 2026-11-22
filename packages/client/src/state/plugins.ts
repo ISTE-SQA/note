@@ -160,6 +160,7 @@ export async function openLinkIn(containerId: string, url: string): Promise<stri
  * nothing inside the pass drops files, so this waits for it to end.
  */
 export async function importingTypes(): Promise<{ type: string; extensions: string[] }[]> {
+    // The pass logs and records its own failures (`runRefresh`); here only its end matters.
     await loadPass.queue.catch(() => undefined);
     return [...byContainerType.values()].flatMap((entry) =>
         entry.manifest?.imports && entry.impl.importFile

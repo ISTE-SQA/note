@@ -386,6 +386,7 @@ watch(currentUser, (now, before) => {
     databases.delete(before.id);
     void (closing ?? Promise.resolve(undefined))
         .then((db) => db?.close())
+        // A store that never opened has nothing to close; it is deleted either way.
         .catch(() => undefined)
         .finally(() => {
             indexedDB.deleteDatabase(databaseName(before.id));

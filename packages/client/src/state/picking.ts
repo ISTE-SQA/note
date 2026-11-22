@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
 import type { ContainerPicking } from "@note/ui/schema-form";
@@ -12,5 +13,11 @@ import type { ContainerPicking } from "@note/ui/schema-form";
  */
 export const shellPicking: ContainerPicking = {
     pick: (options) => requestContainer(options),
-    title: async (id) => (await ensureContainer(id).catch(() => undefined))?.title
+    title: async (id) =>
+        (
+            await ensureContainer(id).catch((error: unknown) => {
+                logger.debug(`could not look up the title of ${id}`, error);
+                return undefined;
+            })
+        )?.title
 };

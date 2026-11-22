@@ -144,7 +144,7 @@ function decorationsFor(state: EditorState, drag: DragState | null): DecorationS
         marks.push(Decoration.widget({ widget: new BlockHandleWidget(), side: -1 }).range(line.from));
     }
     if (drag) {
-        markLineDrag(state, marks, { ...drag, first: state.doc.lineAt(drag.first).number }, BLOCK_DRAG_CLASSES);
+        markLineDrag(state, marks, drag, BLOCK_DRAG_CLASSES);
     }
     return Decoration.set(marks, true);
 }

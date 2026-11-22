@@ -51,6 +51,7 @@ const FRICTION = 0.997;
 const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const DURATION = 240;
 
+/** One touch on a panel, from the moment it lands until it is let go. */
 interface Drag {
     sheet: HTMLElement;
     /** The list the finger is in, which takes what the panel does not. */
@@ -71,74 +72,146 @@ interface Drag {
     samples: { y: number; t: number }[];
 }
 
+/** What one installation holds between events: the gesture under way, and a list still coasting. */
+interface SheetDragState {
+    drag: Drag | undefined;
+    coasting: { frame: number } | undefined;
+}
+
+/**
+ * The panel a touch landed in, and the list inside it the finger is on — or nothing, when the touch
+ * is on no panel this handles.
+ */
+function sheetUnder(event: TouchEvent, root: Document): { sheet: HTMLElement; scroller?: HTMLElement } | undefined {
+    let sheet: HTMLElement | undefined;
+    let scroller: HTMLElement | undefined;
+    for (const node of event.composedPath()) {
+        if (!(node instanceof HTMLElement)) {
+            continue;
+        }
+        // The innermost panel: a submenu over its parent is the one under the finger.
+        if (node.matches(SHEET)) {
+            sheet = node;
+            break;
+        }
+        scroller ??= scrollable(node) ? node : undefined;
+    }
+    if (!sheet || (sheet.matches(".note-phone-sheet") && !root.documentElement.hasAttribute("data-phone"))) {
+        return undefined;
+    }
+    scroller ??= scrollable(sheet) ? sheet : undefined;
+    return { sheet, scroller };
+}
+
+/** A gesture that has not been decided yet, measured from the panel as it stands. */
+function pendingDrag(sheet: HTMLElement, scroller: HTMLElement | undefined, touch: Touch, stopped: boolean): Drag {
+    const height = sheet.getBoundingClientRect().height;
+    const view = sheet.ownerDocument.defaultView;
+    // A `full` sheet opens at its full height (`base.css`), so it has no peek to come to rest at.
+    const peek = sheet.hasAttribute("data-sheet-full") ? 0 : Math.max(0, height - (view?.innerHeight ?? height) * PEEK);
+    return {
+        sheet,
+        scroller,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastY: touch.clientY,
+        mode: "pending",
+        height,
+        offset: offsetOf(sheet, height, peek),
+        peek,
+        moved: false,
+        stopped,
+        samples: [{ y: touch.clientY, t: performance.now() }]
+    };
+}
+
+/**
+ * Decides a pending gesture once the finger has moved past the slop: `"wait"` while it has not,
+ * `"drop"` when it is horizontal or the browser will not let it be taken, `"drag"` when it is ours.
+ */
+function decide(drag: Drag, touch: Touch, event: TouchEvent): "wait" | "drop" | "drag" {
+    const dx = touch.clientX - drag.startX;
+    const dy = touch.clientY - drag.startY;
+    if (Math.abs(dy) < SLOP && Math.abs(dx) < SLOP) {
+        return "wait";
+    }
+    if (Math.abs(dx) > Math.abs(dy) || !event.cancelable) {
+        return "drop";
+    }
+    return "drag";
+}
+
+/** Keeps the last 100 ms of the finger's positions (and at least two), for the release velocity. */
+function sample(drag: Drag, y: number, now: number): void {
+    drag.samples.push({ y, t: now });
+    while (drag.samples.length > 2 && now - drag.samples[0]!.t > 100) {
+        drag.samples.shift();
+    }
+}
+
+/** px/ms over the kept samples, down positive; 0 when they span no time. */
+function releaseVelocity(samples: readonly { y: number; t: number }[]): number {
+    const first = samples[0];
+    const last = samples.at(-1);
+    return first && last && last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0;
+}
+
+/** A list keeps the speed the finger left it with, and slows down. */
+function coast(state: SheetDragState, scroller: HTMLElement, speed: number): void {
+    let velocity = speed;
+    let then = performance.now();
+    const step = (now: number): void => {
+        const elapsed = now - then;
+        then = now;
+        const before = scroller.scrollTop;
+        scroller.scrollTop = before + velocity * elapsed;
+        velocity *= FRICTION ** elapsed;
+        if (Math.abs(velocity) < 0.02 || scroller.scrollTop === before) {
+            state.coasting = undefined;
+            return;
+        }
+        state.coasting = { frame: requestAnimationFrame(step) };
+    };
+    state.coasting = { frame: requestAnimationFrame(step) };
+}
+
+/**
+ * Installs the one document listener set that moves every bottom panel (see the module comment),
+ * and returns what removes it.
+ */
 export function installSheetDrag(root: Document = document): () => void {
-    let drag: Drag | undefined;
-    let coasting: { frame: number } | undefined;
+    const state: SheetDragState = { drag: undefined, coasting: undefined };
 
     const start = (event: TouchEvent): void => {
-        drag = undefined;
-        const stopped = coasting !== undefined;
-        if (coasting) {
-            cancelAnimationFrame(coasting.frame);
-            coasting = undefined;
+        state.drag = undefined;
+        const stopped = state.coasting !== undefined;
+        if (state.coasting) {
+            cancelAnimationFrame(state.coasting.frame);
+            state.coasting = undefined;
         }
         if (event.touches.length !== 1) {
             return;
         }
-        let sheet: HTMLElement | undefined;
-        let scroller: HTMLElement | undefined;
-        for (const node of event.composedPath()) {
-            if (!(node instanceof HTMLElement)) {
-                continue;
-            }
-            // The innermost panel: a submenu over its parent is the one under the finger.
-            if (node.matches(SHEET)) {
-                sheet = node;
-                break;
-            }
-            scroller ??= scrollable(node) ? node : undefined;
-        }
-        if (!sheet || (sheet.matches(".note-phone-sheet") && !root.documentElement.hasAttribute("data-phone"))) {
+        const under = sheetUnder(event, root);
+        if (!under) {
             return;
         }
-        scroller ??= scrollable(sheet) ? sheet : undefined;
-        const touch = event.touches[0]!;
-        const height = sheet.getBoundingClientRect().height;
-        const view = sheet.ownerDocument.defaultView;
-        // A `full` sheet opens at its full height (`base.css`), so it has no peek to come to rest at.
-        const peek = sheet.hasAttribute("data-sheet-full")
-            ? 0
-            : Math.max(0, height - (view?.innerHeight ?? height) * PEEK);
-        drag = {
-            sheet,
-            scroller,
-            startX: touch.clientX,
-            startY: touch.clientY,
-            lastY: touch.clientY,
-            mode: "pending",
-            height,
-            offset: offsetOf(sheet, height, peek),
-            peek,
-            moved: false,
-            stopped,
-            samples: [{ y: touch.clientY, t: performance.now() }]
-        };
+        state.drag = pendingDrag(under.sheet, under.scroller, event.touches[0]!, stopped);
     };
 
     const move = (event: TouchEvent): void => {
-        const current = drag;
+        const current = state.drag;
         const touch = event.touches[0];
         if (!current || !touch) {
             return;
         }
         if (current.mode === "pending") {
-            const dx = touch.clientX - current.startX;
-            const dy = touch.clientY - current.startY;
-            if (Math.abs(dy) < SLOP && Math.abs(dx) < SLOP) {
+            const decision = decide(current, touch, event);
+            if (decision === "wait") {
                 return;
             }
-            if (Math.abs(dx) > Math.abs(dy) || !event.cancelable) {
-                drag = undefined;
+            if (decision === "drop") {
+                state.drag = undefined;
                 return;
             }
             current.mode = "drag";
@@ -147,19 +220,15 @@ export function installSheetDrag(root: Document = document): () => void {
             current.sheet.style.transition = "none";
         }
         event.preventDefault();
-        const now = performance.now();
-        current.samples.push({ y: touch.clientY, t: now });
-        while (current.samples.length > 2 && now - current.samples[0]!.t > 100) {
-            current.samples.shift();
-        }
+        sample(current, touch.clientY, performance.now());
         const delta = touch.clientY - current.lastY;
         current.lastY = touch.clientY;
         pan(current, delta);
     };
 
     const end = (): void => {
-        const current = drag;
-        drag = undefined;
+        const current = state.drag;
+        state.drag = undefined;
         if (!current) {
             return;
         }
@@ -170,35 +239,14 @@ export function installSheetDrag(root: Document = document): () => void {
             return;
         }
         swallowNextClick();
-        const first = current.samples[0];
-        const last = current.samples.at(-1);
-        const velocity = first && last && last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0;
+        const velocity = releaseVelocity(current.samples);
         if (!current.moved) {
             if (current.scroller && Math.abs(velocity) > 0.05) {
-                coast(current.scroller, -velocity);
+                coast(state, current.scroller, -velocity);
             }
             return;
         }
         settle(current, target(current, velocity));
-    };
-
-    /** A list keeps the speed the finger left it with, and slows down. */
-    const coast = (scroller: HTMLElement, speed: number): void => {
-        let velocity = speed;
-        let then = performance.now();
-        const step = (now: number): void => {
-            const elapsed = now - then;
-            then = now;
-            const before = scroller.scrollTop;
-            scroller.scrollTop = before + velocity * elapsed;
-            velocity *= FRICTION ** elapsed;
-            if (Math.abs(velocity) < 0.02 || scroller.scrollTop === before) {
-                coasting = undefined;
-                return;
-            }
-            coasting = { frame: requestAnimationFrame(step) };
-        };
-        coasting = { frame: requestAnimationFrame(step) };
     };
 
     root.addEventListener("touchstart", start, { capture: true, passive: true });
@@ -213,6 +261,7 @@ export function installSheetDrag(root: Document = document): () => void {
     };
 }
 
+/** Whether the element scrolls vertically and has something to scroll. */
 function scrollable(element: HTMLElement): boolean {
     if (element.scrollHeight <= element.clientHeight + 1) {
         return false;
@@ -234,6 +283,7 @@ function offsetOf(sheet: HTMLElement, height: number, peek: number): number {
     return menu(sheet) && sheet.querySelector(".note-phone-sheet") ? 0 : Math.min(peek, height);
 }
 
+/** Whether the panel is a restyled menu rather than a `BottomSheet`. */
 function menu(sheet: HTMLElement): boolean {
     return sheet.matches(".note-phone-sheet");
 }
@@ -300,6 +350,7 @@ function target(drag: Drag, velocity: number): number | "gone" {
     return stops.reduce((best, stop) => (Math.abs(stop - projected) < Math.abs(best - projected) ? stop : best));
 }
 
+/** Animates a let-go panel to its resting place, or off the screen and closed with an Escape. */
 function settle(drag: Drag, to: number | "gone"): void {
     const { sheet } = drag;
     const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DURATION;

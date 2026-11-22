@@ -158,7 +158,16 @@ const ok = (body: unknown): Answer => ({ status: 200, body });
 
 /** A comma-separated list of ids, deduplicated and capped as every batched read is. */
 function askedFor(list: string): string[] {
-    return [...new Set(list.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
+    return [...new Set(list.split(",").filter((id) => isContainerId(id)))].slice(0, CONTENTS_LIMIT);
+}
+
+/**
+ * Whether a batch entry can name a container at all. Anything else is left out like an id that
+ * names nothing: put in the query it is not a miss but a malformed uuid, which the database refuses
+ * for the whole batch.
+ */
+function isContainerId(id: string): boolean {
+    return idSchema.safeParse(id).success;
 }
 
 /**

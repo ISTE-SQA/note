@@ -540,6 +540,16 @@ describe("content written by a service", () => {
                 .sort()
         ).toEqual(["First", "Second"]);
 
+        // An entry that cannot be an id at all is left out the same way, rather than failing the
+        // whole batch on the database refusing a malformed uuid.
+        const malformed = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/batch?ids=${ids.join(",")},not-an-id`,
+            headers: auth(owner.token)
+        });
+        expect(malformed.statusCode).toBe(200);
+        expect(malformed.json().items).toHaveLength(2);
+
         const refused = await app.server.inject({
             method: "GET",
             url: `/api/containers/batch?ids=${ids.join(",")}`,

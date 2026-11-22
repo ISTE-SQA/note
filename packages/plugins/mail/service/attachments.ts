@@ -156,7 +156,12 @@ export async function checkAttachments(
     envelope: PluginRpcEnvelope
 ): Promise<void> {
     for (const id of ids) {
-        const holder = await context.client.getContainer(id).catch(() => undefined);
+        // Fails open on a read error: `readAttachments` reads the file again and checks it with
+        // `mayAttach` before it reads any bytes, and skips one it cannot read.
+        const holder = await context.client.getContainer(id).catch((error: unknown) => {
+            context.logger.warn(`could not check the attachment ${id} before sending`, error);
+            return undefined;
+        });
         if (holder && !(await mayAttach(context, holder, envelope))) {
             context.logger.warn(
                 `refused attachment ${id}: not ${envelope.userId}'s to send from ${envelope.containerId}`

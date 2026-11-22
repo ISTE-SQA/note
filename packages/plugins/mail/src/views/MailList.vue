@@ -115,7 +115,10 @@ watch(
     (id) => {
         const attempt = (folderRead += 1);
         folderReady = (async () => {
-            const folder = await props.ctx.containers.get(id).catch(() => undefined);
+            const folder = await props.ctx.containers.get(id).catch((error: unknown) => {
+                props.ctx.log.debug("could not read the folder", { error: String(error) });
+                return undefined;
+            });
             const address = folder ? await ownAddress(props.ctx, folder).catch(() => "") : "";
             if (attempt !== folderRead) {
                 return;

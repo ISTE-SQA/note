@@ -254,7 +254,7 @@ export class MailFiler {
             }
         }
         for (const threadId of threads) {
-            const thread = await this.deps.client.getContainer(threadId).catch(() => undefined);
+            const thread = await this.deps.client.findContainer(threadId);
             if (thread?.type !== "mail-thread" || thread.deletedAt) {
                 continue;
             }

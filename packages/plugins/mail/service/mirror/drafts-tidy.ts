@@ -53,7 +53,7 @@ export async function tidyDrafts(ctx: MirrorContext, folder: Container, folders:
                 }
             }
         } else if (child.type === "link" && child.linkTo) {
-            const target = await ctx.deps.client.getContainer(child.linkTo).catch(() => undefined);
+            const target = await ctx.deps.client.findContainer(child.linkTo);
             if (target?.type === "mail-message" && !target.deletedAt) {
                 reachable.push(target);
             }
@@ -76,9 +76,9 @@ export async function tidyDrafts(ctx: MirrorContext, folder: Container, folders:
         if (child.type !== "link") {
             continue;
         }
-        const target = child.linkTo
-            ? await ctx.deps.client.getContainer(child.linkTo).catch(() => undefined)
-            : undefined;
+        // Only "not there" means the link is stale: an outage throws, and the pass stops before it
+        // removes the link to a draft it merely could not read.
+        const target = child.linkTo ? await ctx.deps.client.findContainer(child.linkTo) : undefined;
         if (target?.type === "mail-draft" && !target.deletedAt) {
             continue;
         }
@@ -105,7 +105,7 @@ export async function tidyDrafts(ctx: MirrorContext, folder: Container, folders:
  * guess with.
  */
 async function rehome(ctx: MirrorContext, thread: Container, from: Container, folders: Container[]): Promise<void> {
-    const current = await ctx.deps.client.getContainer(thread.id).catch(() => undefined);
+    const current = await ctx.deps.client.findContainer(thread.id);
     if (!current || current.deletedAt || current.parentId !== from.id) {
         return;
     }

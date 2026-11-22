@@ -828,6 +828,7 @@ export class ImapMailProvider implements MailProvider {
         const client = this.client;
         this.client = undefined;
         if (client?.usable) {
+            // best-effort: the connection is being dropped either way, and a refused LOGOUT changes nothing.
             await client.logout().catch(() => undefined);
         }
     }

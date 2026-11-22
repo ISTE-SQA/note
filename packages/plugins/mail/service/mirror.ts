@@ -337,6 +337,7 @@ export class MailMirror {
     async exclusive<T>(accountId: string, work: () => Promise<T>): Promise<T> {
         let result: T | undefined;
         const pass = (this.running.get(accountId) ?? Promise.resolve())
+            // Only waited for: the previous work's failure was already answered to whoever started it.
             .catch(() => undefined)
             .then(async () => {
                 result = await work();

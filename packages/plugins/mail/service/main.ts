@@ -114,7 +114,11 @@ const service = definePluginService({
 
         // A draft sent or thrown away here is taken out of the server's drafts mailbox too (ADR 0164).
         if (event.change === "deleted") {
-            const gone = await client.getContainer(event.containerId).catch(() => undefined);
+            // Any container's deletion arrives here, most of them not this service's to read.
+            const gone = await client.getContainer(event.containerId).catch((error: unknown) => {
+                logger.debug(`could not read the deleted container ${event.containerId}`, error);
+                return undefined;
+            });
             if (gone?.type === "mail-draft") {
                 await mirror.discardDraft(gone).catch((error: unknown) => {
                     logger.warn(`could not remove the draft ${gone.id} from the server`, error);

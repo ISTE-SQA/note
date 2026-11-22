@@ -339,6 +339,7 @@ function sameList(left: string[], right: string[]): boolean {
  * book it sent was cut short and does not have enough here.
  */
 async function suggest(query: string): Promise<AddressSuggestion[]> {
+    // Never fires: the walk answers `undefined` for a parent it cannot read, and offers nothing then.
     account ??= ancestorOfType(props.ctx, props.draft, "mail-account").catch(() => undefined);
     const found = await account;
     if (!found) {
@@ -692,7 +693,10 @@ async function queuedForLater(): Promise<void> {
     fields.value = { ...fields.value, queuedAt: new Date().toISOString() };
     await props.ctx.containers
         .update(props.draft.id, { config: { ...(props.draft.config ?? {}), ...draftConfig(fields.value) } })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+            // The outbox holds the mail either way; only the draft's "waiting" mark is missing.
+            props.ctx.log.warn("could not mark the draft as waiting to send", { error: String(error) });
+        });
     props.ctx.ui.toast("Waiting to send", {
         kind: "info",
         description: "It goes when this machine can reach the server."
@@ -710,7 +714,10 @@ async function sentNow(answer: SendAnswer): Promise<void> {
     // The service deletes it with the send now, so that a send nobody is waiting for — one the
     // desktop app delivered later — does not leave its draft behind. An older service does not.
     if (!answer?.draftRemoved) {
-        await props.ctx.containers.remove(props.draft.id).catch(() => undefined);
+        await props.ctx.containers.remove(props.draft.id).catch((error: unknown) => {
+            // The mail has gone; a draft left behind is not a reason to say it did not.
+            props.ctx.log.warn("could not remove the sent draft", { error: String(error) });
+        });
     }
     props.ctx.ui.toast("Sent", { kind: "success" });
     // In that order: the reader is moved once the mail has gone and the draft with it, so nothing

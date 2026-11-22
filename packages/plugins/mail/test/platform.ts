@@ -72,6 +72,10 @@ export function fakePlatform() {
         async getContainer(id: string) {
             return containers.get(id)!;
         },
+        /** `undefined` for an id this platform never had, as the real one answers a 404. */
+        async findContainer(id: string) {
+            return containers.get(id);
+        },
         async getSecrets() {
             return { password: "hunter2" };
         },

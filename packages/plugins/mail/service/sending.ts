@@ -195,7 +195,7 @@ async function acceptMail(
     payload: SendPayload,
     draftId: string
 ): Promise<Record<string, unknown>> {
-    const draft = await context.client.getContainer(draftId).catch(() => undefined);
+    const draft = await context.client.findContainer(draftId);
     if (!draft || draft.deletedAt) {
         // Gone with its send — an earlier request whose answer was lost, a queued one delivered twice —
         // or thrown away. Only the first is a mail that went.
@@ -350,7 +350,9 @@ export function makeCourier(context: MailContext): MailCourier {
     return new MailCourier({
         logger: context.logger,
         key: context.token,
-        getDraft: (draftId) => context.client.getContainer(draftId).catch(() => undefined),
+        // An outage throws: a run is then logged by `start` and picked up by the sweep, and a cancel
+        // reports the failure instead of saying a send was stopped that may not have been.
+        getDraft: (draftId) => context.client.findContainer(draftId),
         writeSending: (draftId, sending) => writeSending(context, draftId, sending),
         listDrafts: () => everyDraft(context),
         submit: (draft, request, submitted, signal) => submitRequest(context, draft, request, submitted, signal),

@@ -35,7 +35,7 @@ function uidsByUpstreamPath(
 /** Each conversation's row counted again from what is in it (ADR 0027); an id no longer a thread is skipped. */
 async function recountThreads(context: MailContext, threadIds: Iterable<string>): Promise<void> {
     for (const threadId of threadIds) {
-        const thread = await context.client.getContainer(threadId).catch(() => undefined);
+        const thread = await context.client.findContainer(threadId);
         if (thread?.type !== "mail-thread") {
             continue;
         }

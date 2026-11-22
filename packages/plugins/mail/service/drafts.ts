@@ -53,7 +53,12 @@ export class DraftIndex {
         if (event.change !== "created" && event.change !== "deleted") {
             return;
         }
-        const container = await this.deps.client.getContainer(event.containerId).catch(() => undefined);
+        // Every container's change arrives here, most of them not this service's to read, and raising
+        // would stop the mirror's handling of the event (see the catch below).
+        const container = await this.deps.client.getContainer(event.containerId).catch((error: unknown) => {
+            this.deps.logger.debug(`could not read the changed container ${event.containerId}`, error);
+            return undefined;
+        });
         if (container?.type !== "mail-draft") {
             return;
         }
@@ -197,7 +202,7 @@ export class DraftIndex {
         if (!draft.parentId) {
             return;
         }
-        const thread = await this.deps.client.getContainer(draft.parentId).catch(() => undefined);
+        const thread = await this.deps.client.findContainer(draft.parentId);
         if (thread?.type !== "mail-thread") {
             return;
         }
@@ -277,9 +282,7 @@ export class DraftIndex {
             if (current.type === "mail-account") {
                 return current;
             }
-            current = current.parentId
-                ? await this.deps.client.getContainer(current.parentId).catch(() => undefined)
-                : undefined;
+            current = current.parentId ? await this.deps.client.findContainer(current.parentId) : undefined;
         }
         return undefined;
     }

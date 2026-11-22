@@ -186,10 +186,7 @@ async function localDrafts(ctx: MirrorContext, folder: Container): Promise<Map<s
     }
     const found = new Map<string, Container>();
     for (const child of children) {
-        const draft =
-            child.type === "link" && child.linkTo
-                ? await ctx.deps.client.getContainer(child.linkTo).catch(() => undefined)
-                : child;
+        const draft = child.type === "link" && child.linkTo ? await ctx.deps.client.findContainer(child.linkTo) : child;
         if (child.type === "link" && draft?.deletedAt) {
             // A link to a draft that was sent or thrown away. The platform trashes these with the
             // draft, and until the tree's settle stopped restoring them a second later every one
@@ -220,10 +217,8 @@ async function createDraft(
     // The index is built once a pass, and a conversation in it may have gone since: the pass that
     // turns drafts mirrored as mail into drafts deletes the threads it empties, and those are
     // exactly the conversations these drafts answer. Creating inside one is a 409.
-    const thread =
-        indexed && !(await ctx.deps.client.getContainer(indexed.id).catch(() => undefined))?.deletedAt
-            ? indexed
-            : undefined;
+    const live = indexed ? await ctx.deps.client.findContainer(indexed.id) : undefined;
+    const thread = live && !live.deletedAt ? indexed : undefined;
     const draft = await ctx.deps.client.createContainer({
         type: "mail-draft",
         parentId: thread?.id ?? folder.id,

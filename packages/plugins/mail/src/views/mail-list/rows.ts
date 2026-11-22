@@ -324,6 +324,7 @@ export async function readAhead(source: RowSource, items: readonly Container[]):
         }
     }
     if (ids.size > 0) {
+        // best-effort: a warm-up; each row asks again for itself.
         await source.containers.many([...ids]).catch(() => undefined);
     }
 }

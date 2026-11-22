@@ -422,7 +422,13 @@ async function mendLinkDates(ctx: MirrorContext, links: Map<string, Container[]>
             return false;
         }
         looked += 1;
-        const target = await ctx.deps.client.getContainer(targetId).catch(() => undefined);
+        // A target that has gone is skipped; one that could not be read leaves the repair unfinished,
+        // so the next pass dates its links rather than the mark saying they are done.
+        const target = await ctx.deps.client.findContainer(targetId).catch((error: unknown) => {
+            ctx.deps.logger.warn(`could not read the mail ${targetId} to date its links`, error);
+            failed = true;
+            return undefined;
+        });
         if (!target || target.deletedAt) {
             continue;
         }
@@ -533,7 +539,7 @@ async function relink(
 ): Promise<void> {
     for (const message of moved) {
         for (const link of links.get(message.id) ?? []) {
-            const current = await ctx.deps.client.getContainer(link.id).catch(() => undefined);
+            const current = await ctx.deps.client.findContainer(link.id);
             if (current) {
                 await ctx.deps.client.updateContainer(link.id, {
                     config: { ...configOf(current), conversation: target.id }

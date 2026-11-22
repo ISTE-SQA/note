@@ -57,7 +57,10 @@ async function loadHistory(): Promise<void> {
     const draft = props.ctx.container.value;
     if (inThread.value === undefined) {
         const parent = draft.parentId
-            ? await maybeContainer(props.ctx.containers, draft.parentId).catch(() => undefined)
+            ? await maybeContainer(props.ctx.containers, draft.parentId).catch((error: unknown) => {
+                  props.ctx.log.debug("could not read the draft's parent", { error: String(error) });
+                  return undefined;
+              })
             : undefined;
         threadId = parent?.type === "mail-thread" ? parent.id : undefined;
         inThread.value = threadId !== undefined;

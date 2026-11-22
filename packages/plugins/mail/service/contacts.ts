@@ -241,6 +241,7 @@ async function bookFor(client: PluginServiceClient, account: Container): Promise
     const cached = books.get(account.id);
     if (cached) {
         if (Date.now() - cached.builtAt >= ttlMs) {
+            // best-effort: the old book is still answered, and the next search walks again.
             void walk(client, account).catch(() => undefined);
         }
         return cached;

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fuzzyExtensionSql, fuzzyIndexSql, refreshPathsSql, searchVectorSql } from "@note/search-sql";
 import { SealedFilesystem, sealedDatabaseExists } from "./sealed-fs.js";
 import { readWarmList, warm, writeWarmList } from "./warm.js";
+import type { Warming } from "./warm.js";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
@@ -540,17 +541,7 @@ export class DatabaseEngine {
                     at = Date.now();
                     await db.exec(additions);
                     details.additionsMs = Date.now() - at;
-                    const read = fs.recorded();
-                    details.read = { files: Object.keys(read).length, blocks: countBlocks(read) };
-                    if (warming) {
-                        warming.stop();
-                        details.warmed = warming.summary();
-                    }
-                    // Not after a replay: what that open read was the log and everything it touched,
-                    // and the next open — a clean one, now — reads none of it.
-                    if (!details.unclean) {
-                        writeWarmList(this.warmList, read);
-                    }
+                    this.keepWhatWasRead(fs, warming, details);
                     this.db = db;
                     if (importing) {
                         // Only once it has opened and answered: a dump deleted before that is a copy
@@ -572,23 +563,62 @@ export class DatabaseEngine {
                 rmSync(this.data, { recursive: true, force: true });
                 rmSync(this.dump, { force: true });
             } catch (error) {
-                // A database that will not open was written by a different key, a different build, a
-                // half-finished write — or, until ADR 0041, by this very build on Windows, every launch.
-                // **The reason is what Postgres printed**, not the error: a PANIC reaches JavaScript
-                // as `RuntimeError: Aborted()` and nothing else, which is all 1.0.12's log could say.
-                this.log.warn(
-                    { err: error, postgres: fs?.output() ?? [], files: shapeOf(this.data) },
-                    "the local database could not be opened; starting again"
-                );
-                // Its descriptors first. An aborted Postgres never closes what it opened, and on
-                // Windows a directory with an open file in it can be neither renamed nor removed.
-                warming?.stop();
-                await fs?.closeFs().catch(() => undefined);
-                this.setAside();
-                rmSync(this.dump, { force: true });
+                await this.setAsideUnopenable(error, fs, warming);
             }
         }
 
+        return this.startEmpty();
+    }
+
+    /**
+     * After an open that worked: stops the warm-up, puts what the open read into `details`, and
+     * keeps it as the next launch's warm list unless this open replayed a log.
+     */
+    private keepWhatWasRead(
+        fs: SealedFilesystem,
+        warming: Warming | undefined,
+        details: Record<string, unknown>
+    ): void {
+        const read = fs.recorded();
+        details.read = { files: Object.keys(read).length, blocks: countBlocks(read) };
+        if (warming) {
+            warming.stop();
+            details.warmed = warming.summary();
+        }
+        // Not after a replay: what that open read was the log and everything it touched,
+        // and the next open — a clean one, now — reads none of it.
+        if (!details.unclean) {
+            writeWarmList(this.warmList, read);
+        }
+    }
+
+    /**
+     * After an open that threw: logs what Postgres printed, releases the files it held, sets the
+     * database directory aside and deletes the dump, so that an empty database can take its place.
+     */
+    private async setAsideUnopenable(
+        error: unknown,
+        fs: SealedFilesystem | undefined,
+        warming: Warming | undefined
+    ): Promise<void> {
+        // A database that will not open was written by a different key, a different build, a
+        // half-finished write — or, until ADR 0041, by this very build on Windows, every launch.
+        // **The reason is what Postgres printed**, not the error: a PANIC reaches JavaScript
+        // as `RuntimeError: Aborted()` and nothing else, which is all 1.0.12's log could say.
+        this.log.warn(
+            { err: error, postgres: fs?.output() ?? [], files: shapeOf(this.data) },
+            "the local database could not be opened; starting again"
+        );
+        // Its descriptors first. An aborted Postgres never closes what it opened, and on
+        // Windows a directory with an open file in it can be neither renamed nor removed.
+        warming?.stop();
+        await fs?.closeFs().catch(() => undefined);
+        this.setAside();
+        rmSync(this.dump, { force: true });
+    }
+
+    /** Creates an empty database with the current schema, records the schema's version, and makes it the engine's. */
+    private async startEmpty(): Promise<{ loaded: boolean }> {
         const db = this.pglite().db;
         await db.waitReady;
         await db.exec(schema);

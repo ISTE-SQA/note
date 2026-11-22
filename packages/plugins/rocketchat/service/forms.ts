@@ -595,6 +595,26 @@ async function formOpened(ctx: FormContext, run: CommandRun, view: UiView, said:
     return { form: true, draftId: held.id, rest: true, ...told };
 }
 
+/**
+ * The draft a gesture on a form is about ({@link draftIn}) with the form it holds, or the refusal the
+ * browser is answered with when the draft is gone or its form has closed.
+ */
+async function openFormIn(
+    ctx: FormContext,
+    envelope: PluginRpcEnvelope,
+    draftId: unknown
+): Promise<{ draft: Container; form: StoredForm } | { refused: string }> {
+    const draft = await draftIn(ctx, envelope, draftId);
+    if (typeof draft === "string") {
+        return { refused: draft };
+    }
+    const form = readForm(configOf(draft));
+    if (!form) {
+        return { refused: "That form is not open any more." };
+    }
+    return { draft, form };
+}
+
 async function formAction(ctx: FormContext, envelope: PluginRpcEnvelope): Promise<FormAnswer> {
     const payload = (envelope.payload ?? {}) as {
         draftId?: unknown;
@@ -603,14 +623,11 @@ async function formAction(ctx: FormContext, envelope: PluginRpcEnvelope): Promis
         value?: unknown;
         values?: unknown;
     };
-    const draft = await draftIn(ctx, envelope, payload.draftId);
-    if (typeof draft === "string") {
-        return { refused: draft };
+    const open = await openFormIn(ctx, envelope, payload.draftId);
+    if ("refused" in open) {
+        return open;
     }
-    const form = readForm(configOf(draft));
-    if (!form) {
-        return { refused: "That form is not open any more." };
-    }
+    const { draft, form } = open;
     const press = {
         blockId: typeof payload.blockId === "string" ? payload.blockId : "",
         actionId: typeof payload.actionId === "string" ? payload.actionId : "",
@@ -625,14 +642,11 @@ async function formAction(ctx: FormContext, envelope: PluginRpcEnvelope): Promis
 
 async function submitForm(ctx: FormContext, envelope: PluginRpcEnvelope): Promise<FormAnswer> {
     const payload = (envelope.payload ?? {}) as { draftId?: unknown; values?: unknown };
-    const draft = await draftIn(ctx, envelope, payload.draftId);
-    if (typeof draft === "string") {
-        return { refused: draft };
+    const open = await openFormIn(ctx, envelope, payload.draftId);
+    if ("refused" in open) {
+        return open;
     }
-    const form = readForm(configOf(draft));
-    if (!form) {
-        return { refused: "That form is not open any more." };
-    }
+    const { draft, form } = open;
     const values = readFormValues({ formValues: payload.values });
     const { room, roomId, server } = await placeOf(ctx, envelope);
     const answer = await listening(ctx, server, async (source, watch, triggerId): Promise<FormAnswer> => {

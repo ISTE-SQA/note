@@ -37,9 +37,8 @@
  * one is left alone.
  */
 
-const BASE = (process.env.SEED_NOTE_URL ?? "http://127.0.0.1:4242").replace(/\/+$/, "");
-const EMAIL = process.env.SEED_NOTE_EMAIL ?? "admin@note.local";
-const PASSWORD = process.env.SEED_NOTE_PASSWORD ?? "admin";
+import { api, signIn } from "./lib/note-api.mjs";
+
 /** Only the folder *labels*; the plugin matches folders on their config, not on these. */
 const LOCALE = process.env.SEED_NOTE_LOCALE ?? "en-US";
 
@@ -47,35 +46,6 @@ const LOCALE = process.env.SEED_NOTE_LOCALE ?? "en-US";
 const CALENDAR = "Work calendar";
 const PERIOD = "calendar-period";
 const EVENT = "calendar-event";
-
-let accessToken = "";
-
-async function api(path, init = {}) {
-    const response = await fetch(`${BASE}${path}`, {
-        ...init,
-        headers: {
-            authorization: `Bearer ${accessToken}`,
-            ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
-            ...init.headers
-        }
-    });
-    if (!response.ok) {
-        throw new Error(`${init.method ?? "GET"} ${path} -> ${response.status} ${await response.text()}`);
-    }
-    return response.status === 204 ? undefined : response.json();
-}
-
-async function signIn() {
-    const response = await fetch(`${BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: EMAIL, password: PASSWORD })
-    });
-    if (!response.ok) {
-        throw new Error(`could not sign in as ${EMAIL}: ${response.status} ${await response.text()}`);
-    }
-    accessToken = (await response.json()).accessToken;
-}
 
 async function children(id) {
     const items = [];

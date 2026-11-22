@@ -24,11 +24,7 @@
  * are matched by citation key inside the seeded library.
  */
 
-import { createHash } from "node:crypto";
-
-const BASE = (process.env.SEED_NOTE_URL ?? "http://127.0.0.1:4242").replace(/\/+$/, "");
-const EMAIL = process.env.SEED_NOTE_EMAIL ?? "admin@note.local";
-const PASSWORD = process.env.SEED_NOTE_PASSWORD ?? "admin";
+import { api, ensure as ensureChild, signIn, upload } from "./lib/note-api.mjs";
 
 /**
  * The library everything below goes into, so one deletion undoes the whole run.
@@ -103,66 +99,9 @@ const PDF = Buffer.from(
     "base64"
 );
 
-let accessToken = "";
-
-async function api(path, init = {}) {
-    const response = await fetch(`${BASE}${path}`, {
-        ...init,
-        headers: {
-            authorization: `Bearer ${accessToken}`,
-            ...(init.body !== undefined && !(init.body instanceof Uint8Array)
-                ? { "content-type": "application/json" }
-                : {}),
-            ...init.headers
-        }
-    });
-    if (!response.ok) {
-        throw new Error(`${init.method ?? "GET"} ${path} -> ${response.status} ${await response.text()}`);
-    }
-    return response.status === 204 ? undefined : response.json();
-}
-
-async function signIn() {
-    const response = await fetch(`${BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: EMAIL, password: PASSWORD })
-    });
-    if (!response.ok) {
-        throw new Error(`could not sign in as ${EMAIL}: ${response.status} ${await response.text()}`);
-    }
-    accessToken = (await response.json()).accessToken;
-}
-
-async function ensure(type, title, parentId, config) {
-    const children = await api(`/api/containers/${parentId}/children?limit=200`);
-    const existing = children.items.find((child) => child.title === title && child.type === type);
-    if (existing) {
-        return { container: existing, created: false };
-    }
-    const container = await api("/api/containers", {
-        method: "POST",
-        body: JSON.stringify({ type, parentId, title, config: config ?? null })
-    });
-    return { container, created: true };
-}
-
-/** Uploads bytes as a blob of `container`, in the two steps §3.4 describes. */
-async function upload(containerId, bytes, contentType) {
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const ticket = await api("/api/blobs", {
-        method: "POST",
-        body: JSON.stringify({ containerId, sha256, size: bytes.length, contentType, role: "content" })
-    });
-    if (!ticket.upload) {
-        return ticket.blob.id;
-    }
-    const stored = await api(`/api/blobs/${ticket.blob.id}/content?containerId=${containerId}`, {
-        method: "PUT",
-        headers: { "content-type": contentType },
-        body: bytes
-    });
-    return stored.id;
+/** The child with this title, created with `config` — `null` when there is none — if it is not there yet. */
+function ensure(type, title, parentId, config) {
+    return ensureChild(type, title, parentId, config ?? null);
 }
 
 /**
@@ -243,7 +182,7 @@ async function main() {
         if (source.citationKey === "shapiro2011") {
             const { container: file, created: madeFile } = await ensure("file", "shapiro2011.pdf", container.id, null);
             if (madeFile) {
-                const blobId = await upload(file.id, PDF, "application/pdf");
+                const blobId = await upload(file.id, PDF, "application/pdf", "content");
                 await api(`/api/containers/${file.id}`, {
                     method: "PATCH",
                     body: JSON.stringify({

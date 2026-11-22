@@ -36,11 +36,9 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LoroDoc } from "loro-crdt";
+import { BASE, api, ensure as ensureChild, signIn, upload } from "./lib/note-api.mjs";
+import { withDocument } from "./lib/note-sync.mjs";
 
-const BASE = (process.env.SEED_NOTE_URL ?? "http://127.0.0.1:4242").replace(/\/+$/, "");
-const EMAIL = process.env.SEED_NOTE_EMAIL ?? "admin@note.local";
-const PASSWORD = process.env.SEED_NOTE_PASSWORD ?? "admin";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -52,120 +50,19 @@ const TRANSPARENT = "transparent";
 /** The directory everything below is created in, so one deletion undoes the whole run. */
 const HOME = "Drawing samples";
 
-// --- the platform's REST half -------------------------------------------------------------------
-
-let accessToken = "";
-
-async function api(path, init = {}) {
-    const response = await fetch(`${BASE}${path}`, {
-        ...init,
-        headers: {
-            authorization: `Bearer ${accessToken}`,
-            ...(init.body !== undefined && !(init.body instanceof Uint8Array)
-                ? { "content-type": "application/json" }
-                : {}),
-            ...init.headers
-        }
-    });
-    if (!response.ok) {
-        throw new Error(`${init.method ?? "GET"} ${path} -> ${response.status} ${await response.text()}`);
-    }
-    return response.status === 204 ? undefined : response.json();
-}
-
-async function signIn() {
-    const response = await fetch(`${BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: EMAIL, password: PASSWORD })
-    });
-    if (!response.ok) {
-        throw new Error(`could not sign in as ${EMAIL}: ${response.status} ${await response.text()}`);
-    }
-    accessToken = (await response.json()).accessToken;
-}
-
 /** The container with this title under `parentId`, created if it is not there yet. */
 async function ensure(type, title, parentId) {
-    const children = await api(`/api/containers/${parentId}/children?limit=200`);
-    const existing = children.items.find((child) => child.title === title && child.type === type);
-    if (existing) {
-        return existing;
-    }
-    return api("/api/containers", { method: "POST", body: JSON.stringify({ type, parentId, title }) });
-}
-
-/** Uploads bytes as a blob of `container`, in the two steps §3.4 describes. Returns the blob id. */
-async function upload(containerId, bytes, contentType, role) {
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const ticket = await api("/api/blobs", {
-        method: "POST",
-        body: JSON.stringify({ containerId, sha256, size: bytes.length, contentType, role })
-    });
-    if (!ticket.upload) {
-        // The instance already had these bytes; the reference has been recorded and there is nothing
-        // to send. That is what makes a second run of this script cost no upload.
-        return ticket.blob.id;
-    }
-    const stored = await api(`/api/blobs/${ticket.blob.id}/content?containerId=${containerId}`, {
-        method: "PUT",
-        headers: { "content-type": contentType },
-        body: bytes
-    });
-    return stored.id;
+    return (await ensureChild(type, title, parentId)).container;
 }
 
 // --- the platform's CRDT half -------------------------------------------------------------------
 
 /**
- * Opens the container's document over the `sync` channel, lets `write` change it, and sends what
- * changed.
- *
- * The socket is the only way in: a CRDT document is not a row the API can `PUT`, and the server is
- * the one holding the authoritative copy. So this does exactly what a browser does — hello, subscribe,
- * import the snapshot it is given, make its edits, and send back an update computed against the
- * version it started from.
+ * Opens the container's document, lets `write` change it, and sends what changed — answering whether
+ * anything was sent.
  */
-async function editDocument(containerId, write) {
-    const socket = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/ws`);
-    socket.binaryType = "arraybuffer";
-    const doc = new LoroDoc();
-    try {
-        await new Promise((resolve, reject) => {
-            socket.addEventListener("open", resolve, { once: true });
-            socket.addEventListener("error", () => reject(new Error("the socket would not open")), { once: true });
-        });
-        socket.send(
-            JSON.stringify({
-                channel: "system",
-                type: "hello",
-                accessToken,
-                clientId: `seed-drawings-${process.pid}`
-            })
-        );
-        await waitFor(socket, (message) => message.type === "welcome");
-        socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
-
-        // The snapshot arrives as a binary frame *before* the `subscribed` acknowledgement, so waiting
-        // for the acknowledgement is enough to know the bytes are already in hand.
-        const snapshots = [];
-        const collect = (event) => {
-            if (typeof event.data !== "string") {
-                const frame = decodeFrame(new Uint8Array(event.data));
-                if (frame?.header.containerId === containerId) {
-                    snapshots.push(frame.payload);
-                }
-            }
-        };
-        socket.addEventListener("message", collect);
-        await waitFor(socket, (message) => message.type === "subscribed" && message.containerId === containerId);
-        socket.removeEventListener("message", collect);
-        for (const payload of snapshots) {
-            if (payload.length > 0) {
-                doc.import(payload);
-            }
-        }
-
+function editDocument(containerId, write) {
+    return withDocument(containerId, "seed-drawings", async (doc, send) => {
         const before = doc.version();
         write(doc);
         doc.commit();
@@ -173,64 +70,9 @@ async function editDocument(containerId, write) {
         if (update.length === 0) {
             return false;
         }
-        socket.send(encodeFrame({ channel: "sync", type: "update", containerId }, update));
-        // Nothing acknowledges an update, by design (§4). A short wait is enough for the server to have
-        // read the frame off the socket before it is closed under it.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await send(update);
         return true;
-    } finally {
-        socket.close();
-    }
-}
-
-function waitFor(socket, matches, timeout = 15000) {
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-            socket.removeEventListener("message", listener);
-            reject(new Error("the server said nothing in time"));
-        }, timeout);
-        const listener = (event) => {
-            if (typeof event.data !== "string") {
-                return;
-            }
-            const message = JSON.parse(event.data);
-            if (message.type === "error" || message.type === "syncError") {
-                clearTimeout(timer);
-                socket.removeEventListener("message", listener);
-                reject(new Error(`${message.code}: ${message.message}`));
-                return;
-            }
-            if (matches(message)) {
-                clearTimeout(timer);
-                socket.removeEventListener("message", listener);
-                resolve(message);
-            }
-        };
-        socket.addEventListener("message", listener);
     });
-}
-
-/** `packages/protocol/src/frames.ts`, in the twenty lines of it this script needs. */
-function encodeFrame(header, payload) {
-    const headerBytes = new TextEncoder().encode(JSON.stringify(header));
-    const frame = new Uint8Array(3 + headerBytes.length + payload.length);
-    frame[0] = 1;
-    frame[1] = (headerBytes.length >> 8) & 0xff;
-    frame[2] = headerBytes.length & 0xff;
-    frame.set(headerBytes, 3);
-    frame.set(payload, 3 + headerBytes.length);
-    return frame;
-}
-
-function decodeFrame(data) {
-    if (data.length < 3 || data[0] !== 1) {
-        return undefined;
-    }
-    const length = (data[1] << 8) | data[2];
-    return {
-        header: JSON.parse(new TextDecoder().decode(data.subarray(3, 3 + length))),
-        payload: data.subarray(3 + length)
-    };
 }
 
 // --- scenes ---------------------------------------------------------------------------------------

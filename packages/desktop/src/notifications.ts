@@ -117,6 +117,10 @@ const repeatMs = 15_000;
 const maxTitle = 200;
 const maxBody = 500;
 
+/**
+ * The operating system's notifications (ADR 0053, 0210): shows a toast the shell asked for, takes
+ * it down again, and hands a click back to the shell.
+ */
 export class NativeNotifications {
     private readonly live = new Map<string, NativeToast>();
     /** When each of the last {@link maxPerWindow} toasts was shown, oldest first. */

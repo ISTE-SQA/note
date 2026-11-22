@@ -82,6 +82,10 @@ function bodiless(status: number): boolean {
     return status === 204 || status === 304 || (status >= 100 && status < 200);
 }
 
+/**
+ * An {@link UpstreamCaller} that sends a container operation over the gateway's socket (ADR 0138),
+ * or answers undefined so the caller uses `fetch` instead.
+ */
 export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCaller {
     return async (method, url, headers, body, signal, progress) => {
         const socket = gateway();

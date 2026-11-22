@@ -29,6 +29,7 @@ export interface SystemClock {
 
 let cached: SystemClock | undefined;
 
+/** This machine's clock settings, read once and kept for the life of the process. */
 export function systemClock(): SystemClock {
     cached ??= read();
     return cached;

@@ -78,6 +78,10 @@ export interface AccessSweepOptions {
     now?: () => number;
 }
 
+/**
+ * The reconnect's check of what this account may still read (ADR 0103), for the changes no frame
+ * carries.
+ */
 export class AccessSweep {
     private running = false;
     /** When a sweep last got an answer. A sweep that could not reach the server does not count. */

@@ -112,6 +112,10 @@ interface Arriving {
     bytes: number;
 }
 
+/**
+ * The files half of the copy (ADR 0103): asks the socket for the bytes of every file a listing
+ * names and the copy does not hold.
+ */
 export class BlobCopy {
     /** `blobId|containerId` for everything wanted and not yet asked for, oldest first. */
     private readonly queue: { blobId: string; containerId: string }[] = [];

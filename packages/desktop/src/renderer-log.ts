@@ -24,6 +24,10 @@ import type { Logger } from "./logger.js";
 /** Warnings and errors let through per window per minute; one line then says how many were not. */
 const PER_MINUTE = 60;
 
+/**
+ * Copies a window's console warnings and errors, and its crashes, into this process's log, at a
+ * bounded rate per window.
+ */
 export function watchRenderer(window: BrowserWindow, log: Logger, sinceLaunch: () => number): void {
     const contents = window.webContents;
     let windowStart = Date.now();

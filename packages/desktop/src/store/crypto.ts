@@ -45,6 +45,7 @@ const tagBytes = 16;
  */
 const noncePool = 4096 - (4096 % nonceBytes);
 
+/** Seals and opens what the copy writes, with the store's key (AES-GCM). */
 export class Sealer {
     /**
      * The key as a `KeyObject`, made once.

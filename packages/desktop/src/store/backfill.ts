@@ -458,6 +458,10 @@ function reserveFor(limit: number): number {
     return Math.max(20, Math.floor(limit * 0.1));
 }
 
+/**
+ * The "Everything" walk (ADR 0041): copies every container this account can read, and what each
+ * is made of, and keeps the copy current on later passes.
+ */
 export class Backfill {
     private progressState: BackfillProgress = {
         state: "idle",

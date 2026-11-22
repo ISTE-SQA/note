@@ -111,6 +111,10 @@ export function onScreen(bounds: WindowBounds | undefined): Partial<WindowBounds
     return visible ? { ...size, x: bounds.x, y: bounds.y } : size;
 }
 
+/**
+ * Makes one application window: no menu bar on Windows and Linux, a hidden title bar over which the
+ * platform's own controls sit, the sandboxed preload, and the size and place `options` give it.
+ */
 export function createWindow(options: WindowOptions): BrowserWindow {
     // On Windows and Linux this removes the File/Edit/View bar entirely. macOS keeps an application
     // menu because the platform's own shortcuts (copy, paste, quit, hide) live in it and a Mac with

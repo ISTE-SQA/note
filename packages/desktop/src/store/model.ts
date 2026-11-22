@@ -217,6 +217,10 @@ export function filterFieldsIn(held: { body: Buffer } | undefined): Record<strin
     }
 }
 
+/**
+ * Container reads answered from the copy's rows (ADR 0135): a container, a level, a batch, a
+ * text, a blob — each the way the server would answer it, or undefined.
+ */
 export class ContainerModel {
     constructor(
         private readonly db: LocalDatabase,

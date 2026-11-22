@@ -49,6 +49,7 @@ export interface LocalStorageReport {
     measuredAt: string;
 }
 
+/** What the copy holds, broken down by container type, for Settings → Storage. */
 export function byType(held: LocalHeld, typeOf: ReadonlyMap<string, string>, now = new Date()): LocalStorageReport {
     const types = new Map<string, LocalTypeUsage>();
     const unplaced = { containers: 0, documentBytes: 0, fileBytes: 0 };

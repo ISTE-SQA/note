@@ -66,6 +66,7 @@ const configSchema = z.object({
 
 export type Config = z.infer<typeof configSchema>;
 
+/** The service's configuration from the environment; throws with every problem named. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const result = configSchema.safeParse(env);
     if (!result.success) {

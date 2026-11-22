@@ -59,6 +59,7 @@ function deadlineFor(bytes: number): number {
     return 30_000 + Math.ceil(bytes / 50);
 }
 
+/** Delivers what the outbox is holding, in order, once there is a server. See the module comment. */
 export class Courier {
     private timer: ReturnType<typeof setInterval> | undefined;
     /** The pass under way, if one is. */

@@ -166,6 +166,7 @@ interface Held {
     refs: number;
 }
 
+/** PGlite's filesystem with every block sealed on disk (ADR 0041). */
 export class SealedFilesystem extends BaseFilesystem {
     private readonly open_ = new Map<number, Held>();
     /** By real path, so two descriptors on one file share a size — and one of them extending it is seen by the other. */

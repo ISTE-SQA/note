@@ -46,6 +46,7 @@ export type OfflinePolicy =
     /** Everything the account can read, no eviction. */
     | { mode: "all" };
 
+/** What a new installation keeps offline: what was used recently, up to 2 GB. */
 export const defaultPolicy: OfflinePolicy = { mode: "recent", limitBytes: 2 * 1024 * 1024 * 1024 };
 
 /** A plugin's frontend bundle, which the size limit does not evict. See {@link LocalStore.enforce}. */
@@ -229,6 +230,10 @@ const additions: { table: string; column: string; definition: string }[] = [
     { table: "response", column: "etag", definition: "text" }
 ];
 
+/**
+ * The response cache: what the server answered, sealed and keyed by the URL a window asks with,
+ * evicted by the offline policy's limit.
+ */
 export class LocalStore {
     private readonly db: DatabaseSync;
     /** The last number handed out by {@link LocalStore.stamp}. */

@@ -225,6 +225,10 @@ function strict(parts: SearchWords): (bind: (value: unknown) => string) => strin
     };
 }
 
+/**
+ * Search over the copy's index, by the server's rules (`@note/search-sql`), for when there is no
+ * server to ask.
+ */
 export class LocalSearch {
     constructor(
         private readonly db: LocalDatabase,

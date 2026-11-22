@@ -312,6 +312,10 @@ export function extensionOf(filename: string): string {
     return extname(filename).toLowerCase();
 }
 
+/**
+ * How risky it is to open a file of this name: a program (no extension counts as one), a format
+ * this app knows, or one it does not.
+ */
 export function openRisk(filename: string): OpenRisk {
     const extension = extensionOf(filename);
     if (extension === "" || programs.has(extension)) {
@@ -326,6 +330,10 @@ export interface OpenAnswer {
     remember: boolean;
 }
 
+/**
+ * The download list (ADR 0194): tracks each download into the Downloads folder, keeps the list on
+ * disk, and opens, reveals, cancels and clears rows on the page's request.
+ */
 export class Downloads {
     private readonly entries: Stored[] = [];
     private readonly items = new Map<string, DownloadItemLike>();

@@ -417,6 +417,7 @@ function sessionAnswer(url: URL): boolean {
 
 /** The header the preload adds, and the cookie this origin sets so plain navigations carry it too. */
 export const launchHeader = "x-note-desktop";
+/** See {@link launchHeader}. */
 export const launchCookie = "note_desktop";
 
 /**
@@ -455,6 +456,10 @@ function opensWithoutSecret(request: IncomingMessage, url: URL): boolean {
     return url.pathname.startsWith("/sandbox/") || /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname);
 }
 
+/**
+ * The loopback origin the window loads (ADR 0002): serves the shell, answers `/api/*` out of the
+ * local copy or by proxying to the configured server, and holds the session. See the module comment.
+ */
 export class LocalOrigin {
     private server: Server | undefined;
     /** For `Server-Timing: stalled` — see {@link LocalOrigin.timeRequest}. */

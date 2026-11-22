@@ -86,6 +86,10 @@ export interface UpdaterOptions {
     onChange: (state: UpdateState) => void;
 }
 
+/**
+ * The native half's updater (ADR 0101): checks the configured server's feed, downloads on request
+ * and installs on the way out, and reports every change as a whole {@link UpdateState}.
+ */
 export class Updater {
     private state: UpdateState = { state: "idle" };
     private updater: AppUpdater | undefined;

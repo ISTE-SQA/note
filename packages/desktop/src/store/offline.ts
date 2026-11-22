@@ -62,6 +62,7 @@ export type OfflineAnswer =
      */
     | "server";
 
+/** The answer for a route only the server can give. */
 export const needsServer = "server" satisfies OfflineAnswer;
 
 /**

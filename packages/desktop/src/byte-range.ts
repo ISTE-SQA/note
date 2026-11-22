@@ -26,6 +26,10 @@ export interface RangedAnswer {
     body: Buffer;
 }
 
+/**
+ * The answer to a `Range` request over bytes this process holds: the whole body as a 200 when
+ * there is no range or one it does not take, the slice as a 206, and a 416 for one past the end.
+ */
 export function answerRange(body: Buffer, header: string | undefined): RangedAnswer {
     const whole: RangedAnswer = {
         status: 200,

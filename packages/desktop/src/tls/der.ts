@@ -209,6 +209,7 @@ function within(name: GeneralName, base: GeneralName): boolean {
     return false;
 }
 
+/** A subject alternative name as a person would read it. */
 export function describeName(name: GeneralName): string {
     switch (name.kind) {
         case "dns":

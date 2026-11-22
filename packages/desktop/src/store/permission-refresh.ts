@@ -58,6 +58,7 @@ export interface PermissionRefreshOptions {
     log: Logger;
 }
 
+/** Reads a subtree again when a grant above it moved, and drops what is no longer readable (ADR 0103). */
 export class PermissionRefresh {
     /** Refreshes run one after another: two grant changes in a row are one subtree read twice, not at once. */
     private running: Promise<void> = Promise.resolve();

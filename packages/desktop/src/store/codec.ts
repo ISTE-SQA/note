@@ -26,6 +26,7 @@ export type CodecReply =
     | { id: number; encoding?: StoredEncoding; bytes: Uint8Array }
     | { id: number; error: string; bytes?: undefined };
 
+/** A row's bytes compressed and sealed, or opened and decompressed, on a worker thread. See above. */
 export class RowCodec {
     private worker: Worker | undefined;
     private readonly pending = new Map<number, { resolve(reply: CodecReply): void; reject(error: Error): void }>();

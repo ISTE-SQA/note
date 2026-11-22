@@ -55,6 +55,10 @@ export interface OfflineContainer {
     deletedAt: string | null;
 }
 
+/**
+ * Making, renaming, moving and deleting containers with no server (ADR 0042): the copy changed
+ * at once and the call queued.
+ */
 export class OfflineContainers {
     /**
      * The projection is optional and, where it is present, **not** optional to keep in step.

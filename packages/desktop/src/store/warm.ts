@@ -46,6 +46,7 @@ export interface Warming {
     summary(): { files: number; bytes: number; ms: number; done: boolean };
 }
 
+/** The warm list written at the last launch, or undefined when there is none that can be read. */
 export function readWarmList(file: string): WarmList | undefined {
     try {
         const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -56,6 +57,7 @@ export function readWarmList(file: string): WarmList | undefined {
     }
 }
 
+/** Writes the warm list for the next launch, renamed into place. */
 export function writeWarmList(file: string, list: WarmList): void {
     try {
         // Renamed into place, so that a crash mid-write leaves the old list and not half of one.
@@ -88,6 +90,7 @@ export function rangesOf(blocks: readonly number[]): Array<[number, number]> {
     return ranges;
 }
 
+/** Reads the listed files ahead of need, so the next launch finds them in the page cache. */
 export function warm(root: string, list: WarmList | undefined): Warming {
     const started = Date.now();
     let stopped = false;

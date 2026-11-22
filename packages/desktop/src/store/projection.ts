@@ -126,6 +126,10 @@ const unchangedContainer = `(container.parent_id, container.type, container.plug
                     excluded.updated_at, excluded.source_created_at, excluded.source_updated_at,
                     excluded.deleted_at)`;
 
+/**
+ * Turns what the server answered into the copy's rows and search index, batched off the request
+ * path.
+ */
 export class Projection {
     private readonly queued = new Map<string, Harvested>();
     /** Containers whose text has changed under us and whose row needs its body read again. */

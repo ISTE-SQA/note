@@ -54,6 +54,10 @@ const hopByHop = new Set([
     "upgrade"
 ]);
 
+/**
+ * The loopback origin described above: `/api` (upgrades included) from the API's in-cluster address,
+ * everything else from the shell's, so an export page loads without the public address.
+ */
 export class ShellProxy {
     private server: Server | undefined;
     /** Upgraded sockets are not the HTTP server's any more, so closing it would leave them open. */

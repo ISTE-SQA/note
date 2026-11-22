@@ -42,6 +42,7 @@ export interface StoredBody {
     contentType: string;
 }
 
+/** Whether an outbox payload is a file's bytes kept in the copy rather than a JSON body. */
 export function isStoredBody(payload: unknown): payload is StoredBody {
     return (
         typeof payload === "object" &&
@@ -89,6 +90,10 @@ interface Ticketed {
 /** Ids are uuids, so a body names one only where these 36 characters appear in it. */
 const uuidPattern = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 
+/**
+ * Files taken on this machine and delivered from it (ADR 0227): tickets, the bytes in the copy,
+ * and the outbox items that send them.
+ */
 export class LocalUploads {
     /**
      * Tickets issued this session, by blob id, for the `PUT` that follows a moment later.

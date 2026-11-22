@@ -82,6 +82,7 @@ export function listShares(): unknown[] {
     }));
 }
 
+/** The shell has placed a share: forgotten here, and the folder its files were copied into removed. */
 export async function finishShare(id: unknown): Promise<void> {
     const share = typeof id === "string" ? shares.get(id) : undefined;
     if (!share) {

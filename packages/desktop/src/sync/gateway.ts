@@ -308,6 +308,10 @@ interface UpstreamPending {
     reject(error: Error): void;
 }
 
+/**
+ * The peer in the middle (ADR 0042): the windows' sync socket ends here, and this process keeps its
+ * own socket to the server, applying what is pushed to the copy before the windows are told.
+ */
 export class SyncGateway {
     private readonly server: WebSocketServer;
     private readonly windows = new Set<Downstream>();

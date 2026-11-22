@@ -45,6 +45,7 @@ export interface RequestCost {
     done: boolean;
 }
 
+/** An empty tally for one request. */
 export function newRequestCost(): RequestCost {
     return {
         db: 0,
@@ -58,6 +59,7 @@ export function newRequestCost(): RequestCost {
     };
 }
 
+/** The tally of the request being answered, carried through its awaits. */
 export const requestCost = new AsyncLocalStorage<RequestCost>();
 
 /** Runs one statement, and adds what it took to the request asking for it, if any is. */

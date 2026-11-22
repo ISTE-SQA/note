@@ -122,6 +122,7 @@ interface ManifestFile {
     files: Record<string, string>;
 }
 
+/** Writes the copy out as a snapshot folder, reads one back, and checks one (ADR 0045). */
 export class Snapshots {
     constructor(
         private readonly store: LocalStore,

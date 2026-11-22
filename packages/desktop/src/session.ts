@@ -86,6 +86,10 @@ export interface WindowBounds {
     maximized?: boolean;
 }
 
+/**
+ * The server this installation talks to and the session that proves who it is, sealed on disk.
+ * See the module comment.
+ */
 export class Session {
     private state: Persisted = {};
     /** Told when the account a session belongs to changes; see {@link onUserChanged}. */
@@ -452,8 +456,10 @@ export function plaintextRefused(address: string | URL): boolean {
     return url.protocol !== "https:" && !loopback(url.hostname);
 }
 
+/** The session file's name inside the app's user-data directory. */
 export const sessionFileName = "session.json";
 
+/** Where the session file lives for this user-data directory. */
 export function sessionFile(userData: string): string {
     return join(userData, sessionFileName);
 }

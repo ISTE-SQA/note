@@ -133,6 +133,10 @@ interface Entry {
     pending: boolean;
 }
 
+/**
+ * This process's Loro peer: the documents it holds, kept on disk and partly in memory. See the
+ * module comment.
+ */
 export class LocalDocuments {
     /**
      * The documents held in memory, coldest first.

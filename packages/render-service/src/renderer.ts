@@ -44,6 +44,7 @@ function readiness(page: Page, timeoutMs: number): Promise<string | undefined> {
     ]);
 }
 
+/** Renders an export page to the file the job asked for, in one shared headless Chromium. */
 export class Renderer {
     private browser: Browser | undefined;
     private launching: Promise<Browser> | undefined;

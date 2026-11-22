@@ -152,6 +152,10 @@ export interface ShellSourceOptions {
  */
 const unreachableFor = 5_000;
 
+/**
+ * Decides which shell the window loads — the server's when it can be had and fits this
+ * installer, the cached or bundled one otherwise — and keeps the cache. See the module comment.
+ */
 export class ShellSource {
     /** Set when the server's shell asked for more than this installer offers. */
     private refused: { needs: number } | undefined;

@@ -36,6 +36,7 @@ export interface Splash {
     close(): void;
 }
 
+/** The small window shown while the app starts, before the first real window paints. */
 export function showSplash(): Splash {
     const background = nativeTheme.shouldUseDarkColors ? colours.dark : colours.light;
     const window = new BrowserWindow({

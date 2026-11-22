@@ -80,6 +80,7 @@ create table if not exists outbox (
 create index if not exists outbox_order_idx on outbox (container_id, queued_at);
 `;
 
+/** What this machine wrote with no server, sealed on disk in order until it is delivered (ADR 0042). */
 export class Outbox {
     private readonly db: DatabaseSync;
 

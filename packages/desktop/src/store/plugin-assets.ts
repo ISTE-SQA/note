@@ -190,6 +190,10 @@ interface CopyTally {
 
 const concurrency = 6;
 
+/**
+ * Copies the plugins' own code into the store (ADR 0102), so what was copied can be opened with
+ * no server, and prunes the generation an upgrade replaced.
+ */
 export class PluginAssets {
     private progressState: PluginCopyProgress = {
         state: "unknown",

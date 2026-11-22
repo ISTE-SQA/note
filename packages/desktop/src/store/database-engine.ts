@@ -451,6 +451,7 @@ function turn(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
 }
 
+/** The copy's PGlite database (see above): opened over the sealed filesystem, written, cleared and closed. */
 export class DatabaseEngine {
     private db: PGlite | undefined;
     /**

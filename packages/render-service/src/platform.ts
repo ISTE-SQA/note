@@ -14,6 +14,7 @@ import type { Config } from "./config.js";
  * photographed (§5.2).
  */
 export const PDF = "application/pdf";
+/** A screenshot. */
 export const PNG = "image/png";
 
 const renderJobDetailsSchema = z.object({
@@ -27,6 +28,7 @@ const renderJobDetailsSchema = z.object({
 
 export type RenderJobDetails = z.infer<typeof renderJobDetailsSchema>;
 
+/** The render service's calls to the platform: a job's details, and its result or failure. */
 export class PlatformClient {
     constructor(private readonly config: Config) {}
 

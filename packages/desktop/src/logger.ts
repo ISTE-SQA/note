@@ -19,6 +19,10 @@ export interface Logger {
 
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
+/**
+ * The process's logger: JSON lines at `level` and above, to a file readable by this account only
+ * when one is named, and to the console unless `console` is false.
+ */
 export function createLogger(options: { level: Level; file?: string; console?: boolean }): Logger {
     /*
      * Readable by this account only, as `session.json` is. The log carries the account's email, paths

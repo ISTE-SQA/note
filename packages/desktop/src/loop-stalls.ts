@@ -36,6 +36,10 @@ export interface LoopStalls {
     stop(): void;
 }
 
+/**
+ * Starts timing the event loop, so a request can say how much of its time this process was busy
+ * with something else.
+ */
 export function watchLoopStalls(now: () => number = () => performance.now()): LoopStalls {
     /** Each stall as [when it ended, how long it was]. Oldest first. */
     const stalls: [number, number][] = [];

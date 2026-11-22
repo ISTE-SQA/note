@@ -1138,6 +1138,11 @@ function setupDefaults(held: Session): () => SetupDefaults {
     };
 }
 
+/**
+ * The first-run question, and a change of server: checks that the address is a Note server and,
+ * when it is a different one and the person agrees, lets go of everything kept for the old one.
+ * Answers `{ ok: false, message }` with the reason it refused.
+ */
 export async function configure(value: unknown, asking?: unknown): Promise<{ ok: boolean; message?: string }> {
     // A bare address, or `{url}`.
     const request = typeof value === "string" ? { url: value } : ((value ?? {}) as { url?: unknown });
@@ -1336,6 +1341,10 @@ export async function survival(command: unknown): Promise<unknown> {
     return { ok: false, message: "Unknown request." };
 }
 
+/**
+ * The outbox panel's commands — `discard` or `retry` one item, `send` everything now, or nothing to
+ * just ask — answered with what is waiting. A refusal when there is no local copy to send from.
+ */
 export async function outboxCommand(command: unknown): Promise<unknown> {
     if (!outbox) {
         return { ok: false, message: "This machine keeps nothing to send later." };

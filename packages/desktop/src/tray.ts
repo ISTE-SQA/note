@@ -47,6 +47,10 @@ function nowhereToLive(): boolean {
     return app.commandLine.getSwitchValue("ozone-platform") === "headless" || !process.env.DBUS_SESSION_BUS_ADDRESS;
 }
 
+/**
+ * The tray icon and its menu, or undefined on a desktop with nowhere to put one — in which case
+ * closing the last window quits.
+ */
 export function createTray(icon: string, options: TrayOptions): Tray | undefined {
     if (nowhereToLive()) {
         options.log.info("no desktop session to put a tray icon in; closing the last window quits");

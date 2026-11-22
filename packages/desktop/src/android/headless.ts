@@ -20,6 +20,7 @@ import { launchCookie, launchHeader } from "../origin.js";
 
 const refreshEveryMs = 10 * 60_000;
 
+/** A window with nothing on screen, for the length of a background pass. See the module comment. */
 export class HeadlessWindow {
     private socket: WebSocket | undefined;
     private timer: ReturnType<typeof setTimeout> | undefined;

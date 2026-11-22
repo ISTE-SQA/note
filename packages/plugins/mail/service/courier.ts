@@ -321,13 +321,7 @@ export class MailCourier {
                 request,
                 async () => {
                     submitted = true;
-                    this.submitted.add(draftId);
-                    // Never raised: the mail has gone, and the copy for `Sent` still has to be filed.
-                    await this.deps
-                        .writeSending(draftId, { ...sending, state: "sent", error: undefined, retryAt: undefined })
-                        .catch((error: unknown) =>
-                            this.deps.logger.warn(`could not mark mail draft ${draftId} sent`, error)
-                        );
+                    await this.markSent(draftId, sending);
                 },
                 attempt.signal
             );
@@ -352,6 +346,18 @@ export class MailCourier {
             return;
         }
         await this.deps.finish(draft, request);
+    }
+
+    /**
+     * The server has taken the draft's mail: remembered for this process, then written on the draft as
+     * sent. The promise never rejects.
+     */
+    private markSent(draftId: string, sending: MailSending): Promise<void> {
+        this.submitted.add(draftId);
+        // Never raised: the mail has gone, and the copy for `Sent` still has to be filed.
+        return this.deps
+            .writeSending(draftId, { ...sending, state: "sent", error: undefined, retryAt: undefined })
+            .catch((error: unknown) => this.deps.logger.warn(`could not mark mail draft ${draftId} sent`, error));
     }
 
     private async failed(draftId: string, sending: MailSending, error: unknown): Promise<void> {

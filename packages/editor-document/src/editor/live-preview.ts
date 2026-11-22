@@ -78,11 +78,13 @@ const HEADING_LEVELS = ["ATXHeading1", "ATXHeading2", "ATXHeading3", "ATXHeading
 
 const hiddenMark = Decoration.replace({});
 
+/** What the host lends live preview. */
 export interface LivePreviewOptions {
     /** Mounts an embedded container. Omitted outside the shell — embeds then show their reference. */
     embed?: EmbedRenderer;
 }
 
+/** The live-preview extension: the block field, the inline view plugin and their caret rules (see the module comment). */
 export function livePreview(options: LivePreviewOptions = {}): Extension {
     const blocks = StateField.define<DecorationSet>({
         create: (state) => buildBlocks(state, options),
@@ -420,6 +422,175 @@ function rule(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[])
 
 // --- everything else --------------------------------------------------------------------------------
 
+/** How one kind of node is decorated. `false` stops the walk descending into it. */
+type NodeDecorator = (
+    node: SyntaxNodeRef,
+    state: EditorState,
+    out: Sink,
+    options: LivePreviewOptions
+) => boolean | void;
+
+/** The quote bar on every line of a blockquote. */
+function decorateBlockquote(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
+    for (let pos = node.from; pos <= node.to;) {
+        const line = state.doc.lineAt(pos);
+        // The bar stands in for the `>` marks. While they are showing it would be saying the
+        // same thing twice, and the indent it comes with shifts the source sideways.
+        const active = lineIsActive(state, line.from);
+        out.style(
+            Decoration.line({ class: active ? "cm-note-quote cm-note-quote-source" : "cm-note-quote" }).range(line.from)
+        );
+        pos = line.to + 1;
+    }
+}
+
+/** A fenced code block: a line class on every line, its fences, and nothing inside it. */
+function decorateFencedCode(node: SyntaxNodeRef, state: EditorState, out: Sink): boolean {
+    const first = state.doc.lineAt(node.from).number;
+    const last = state.doc.lineAt(node.to).number;
+    // A collapsed fence keeps its line — the document still has one there — but not its height:
+    // it becomes the block's padding instead of a blank row of code. Revealed, it is a line of
+    // source like any other.
+    const collapsed = !lineIsActive(state, node.from);
+    // Whether the header will have anything to *say*. The strip above the first line of code is
+    // there to hold the language, and only the language — the copy button floats over the code,
+    // the way the rendered block's does. So a fence written as a bare ``` reserves nothing, and
+    // its block starts where a rendered one starts.
+    const labelled = codeInfo(node, state).length > 0;
+    // The block is drawn as wide as its widest line and no wider (see `style.css`). Measured over
+    // every line including the fences, so that revealing the source does not resize the block
+    // under the pointer.
+    let columns = 0;
+    for (let number = first; number <= last; number++) {
+        columns = Math.max(columns, state.doc.line(number).length);
+    }
+    for (let number = first; number <= last; number++) {
+        const line = state.doc.line(number);
+        const classes = ["cm-note-codeblock"];
+        if (number === first) {
+            classes.push("cm-note-codeblock-open");
+        }
+        if (number === last) {
+            classes.push("cm-note-codeblock-close");
+        }
+        if (collapsed && (number === first || number === last)) {
+            classes.push("cm-note-fence-hidden");
+        }
+        if (collapsed && number === first && labelled) {
+            classes.push("cm-note-code-labelled");
+        }
+        out.style(
+            Decoration.line({
+                class: classes.join(" "),
+                attributes: { style: `--cm-note-cols: ${columns}` }
+            }).range(line.from)
+        );
+    }
+    fences(node, state, out);
+    // Do not descend. The generic `HIDDEN_MARKS` rule would hide every `CodeMark` in the block,
+    // including the backticks of the fence, which `fences` handles per line instead — and the
+    // highlighter's tokens inside `CodeText` are not ours to decorate.
+    return false;
+}
+
+/** A picture drawn in place of its markdown, unless somebody is editing its line. */
+function decorateImage(node: SyntaxNodeRef, state: EditorState, out: Sink): boolean | void {
+    const picture = pictureAt(state, node.from, node.to);
+    if (picture) {
+        // A picture that is **selected** stays a picture. Standing on an object is what a caret is
+        // for something the caret cannot sit inside — it is how a card behaves two branches above
+        // — and revealing the source under a selected picture would answer "select this" by taking
+        // the picture away. Any other reason for the line to be active still shows the markup:
+        // that is somebody editing the line, which is what the source is for.
+        const selected = wholeOf(state, node.from, picture.to);
+        if (selected || !lineIsActive(state, node.from)) {
+            out.solid(
+                Decoration.replace({
+                    widget: new ImageWidget(picture.src, picture.alt, picture.width, selected)
+                }).range(node.from, picture.to)
+            );
+            return false;
+        }
+    }
+}
+
+/** A list item's marker: a task's grip, a bullet, or the number an ordered item shows. */
+function decorateListMark(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
+    if (lineIsActive(state, node.from)) {
+        return;
+    }
+    // `ListItem(ListMark, Task(TaskMarker, …))` — a task item's marker is a checkbox, and GFM
+    // renders those lists without a bullet (`list-style: none`). Showing both is the markdown
+    // leaking through: the `-` is list syntax, not content, and the checkbox already says
+    // "item". Its slot becomes the drag grip instead — see `task-drag.ts`.
+    if (node.node.nextSibling?.name === "Task") {
+        out.solid(Decoration.replace({ widget: new TaskHandleWidget() }).range(node.from, node.to));
+        return;
+    }
+    if (node.node.parent?.parent?.name === "BulletList") {
+        out.solid(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
+        return;
+    }
+    if (node.node.parent?.parent?.name === "OrderedList") {
+        const label = orderedLabel(node, state);
+        if (label !== null) {
+            out.solid(Decoration.replace({ widget: new OrderedMarkWidget(label) }).range(node.from, node.to));
+        }
+    }
+}
+
+/** A task's `[ ]` drawn as a checkbox off the line being edited. */
+function decorateTaskMarker(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
+    if (!lineIsActive(state, node.from)) {
+        const checked = state.doc.sliceString(node.from, node.to).toLowerCase().includes("x");
+        out.solid(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
+    }
+}
+
+/** An emoji shortcode drawn as its character. */
+function decorateEmoji(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
+    // The character everywhere but the line being edited, which shows the shortcode — you have to
+    // be able to see `:tada:` to change it to `:rocket:`.
+    const emoji = lineIsActive(state, node.from) ? undefined : emojiNamed(state.doc.sliceString(node.from, node.to));
+    if (emoji) {
+        out.solid(Decoration.replace({ widget: new EmojiWidget(emoji.char, emoji.name) }).range(node.from, node.to));
+    }
+}
+
+/** A timestamp drawn as words. */
+function decorateTimestamp(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
+    // The same bargain as the emoji: the source on the line being edited, the words everywhere else.
+    const match = lineIsActive(state, node.from) ? null : matchTimestamp(state.doc.sliceString(node.from, node.to));
+    if (match) {
+        out.solid(
+            Decoration.replace({ widget: new TimestampWidget(match.time, match.format, match.to) }).range(
+                node.from,
+                node.to
+            )
+        );
+    }
+}
+
+/**
+ * The nodes with a decorator of their own, by name. Each of them is answered entirely by it: none
+ * falls through to the inline rules in {@link decorateInline}.
+ */
+const NODE_DECORATORS = new Map<string, NodeDecorator>([
+    ["Blockquote", decorateBlockquote],
+    ["FencedCode", decorateFencedCode],
+    // A rule is replaced wholesale by the block field; decorating its insides would be decorating
+    // something nobody can see, and a line decoration inside a replaced block is a conflict rather
+    // than a no-op.
+    ["HorizontalRule", () => false],
+    ["Embed", inlineEmbed],
+    ["Image", decorateImage],
+    ["ListMark", decorateListMark],
+    ["TaskMarker", decorateTaskMarker],
+    ["Emoji", decorateEmoji],
+    ["Timestamp", decorateTimestamp]
+]);
+
+/** Decorates one node of the visible tree; `false` stops the walk descending into it. */
 function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean | void {
     const name = node.name;
 
@@ -429,163 +600,21 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         return;
     }
 
-    if (name === "Blockquote") {
-        for (let pos = node.from; pos <= node.to;) {
-            const line = state.doc.lineAt(pos);
-            // The bar stands in for the `>` marks. While they are showing it would be saying the
-            // same thing twice, and the indent it comes with shifts the source sideways.
-            const active = lineIsActive(state, line.from);
-            out.style(
-                Decoration.line({ class: active ? "cm-note-quote cm-note-quote-source" : "cm-note-quote" }).range(
-                    line.from
-                )
-            );
-            pos = line.to + 1;
-        }
-        return;
+    const own = NODE_DECORATORS.get(name);
+    if (own) {
+        return own(node, state, out, options);
     }
+    return decorateInline(node, state, out, options);
+}
 
-    if (name === "FencedCode") {
-        const first = state.doc.lineAt(node.from).number;
-        const last = state.doc.lineAt(node.to).number;
-        // A collapsed fence keeps its line — the document still has one there — but not its height:
-        // it becomes the block's padding instead of a blank row of code. Revealed, it is a line of
-        // source like any other.
-        const collapsed = !lineIsActive(state, node.from);
-        // Whether the header will have anything to *say*. The strip above the first line of code is
-        // there to hold the language, and only the language — the copy button floats over the code,
-        // the way the rendered block's does. So a fence written as a bare ``` reserves nothing, and
-        // its block starts where a rendered one starts.
-        const labelled = codeInfo(node, state).length > 0;
-        // The block is drawn as wide as its widest line and no wider (see `style.css`). Measured over
-        // every line including the fences, so that revealing the source does not resize the block
-        // under the pointer.
-        let columns = 0;
-        for (let number = first; number <= last; number++) {
-            columns = Math.max(columns, state.doc.line(number).length);
-        }
-        for (let number = first; number <= last; number++) {
-            const line = state.doc.line(number);
-            const classes = ["cm-note-codeblock"];
-            if (number === first) {
-                classes.push("cm-note-codeblock-open");
-            }
-            if (number === last) {
-                classes.push("cm-note-codeblock-close");
-            }
-            if (collapsed && (number === first || number === last)) {
-                classes.push("cm-note-fence-hidden");
-            }
-            if (collapsed && number === first && labelled) {
-                classes.push("cm-note-code-labelled");
-            }
-            out.style(
-                Decoration.line({
-                    class: classes.join(" "),
-                    attributes: { style: `--cm-note-cols: ${columns}` }
-                }).range(line.from)
-            );
-        }
-        fences(node, state, out);
-        // Do not descend. The generic `HIDDEN_MARKS` rule would hide every `CodeMark` in the block,
-        // including the backticks of the fence, which `fences` handles per line instead — and the
-        // highlighter's tokens inside `CodeText` are not ours to decorate.
-        return false;
-    }
-
-    // A rule is replaced wholesale by the block field; decorating its insides would be decorating
-    // something nobody can see, and a line decoration inside a replaced block is a conflict rather
-    // than a no-op.
-    if (name === "HorizontalRule") {
-        return false;
-    }
-
-    if (name === "Embed") {
-        return inlineEmbed(node, state, out, options);
-    }
-
-    if (name === "Image") {
-        const picture = pictureAt(state, node.from, node.to);
-        if (picture) {
-            // A picture that is **selected** stays a picture. Standing on an object is what a caret is
-            // for something the caret cannot sit inside — it is how a card behaves two branches above
-            // — and revealing the source under a selected picture would answer "select this" by taking
-            // the picture away. Any other reason for the line to be active still shows the markup:
-            // that is somebody editing the line, which is what the source is for.
-            const selected = wholeOf(state, node.from, picture.to);
-            if (selected || !lineIsActive(state, node.from)) {
-                out.solid(
-                    Decoration.replace({
-                        widget: new ImageWidget(picture.src, picture.alt, picture.width, selected)
-                    }).range(node.from, picture.to)
-                );
-                return false;
-            }
-        }
-        return;
-    }
-
-    if (name === "ListMark") {
-        if (lineIsActive(state, node.from)) {
-            return;
-        }
-        // `ListItem(ListMark, Task(TaskMarker, …))` — a task item's marker is a checkbox, and GFM
-        // renders those lists without a bullet (`list-style: none`). Showing both is the markdown
-        // leaking through: the `-` is list syntax, not content, and the checkbox already says
-        // "item". Its slot becomes the drag grip instead — see `task-drag.ts`.
-        if (node.node.nextSibling?.name === "Task") {
-            out.solid(Decoration.replace({ widget: new TaskHandleWidget() }).range(node.from, node.to));
-            return;
-        }
-        if (node.node.parent?.parent?.name === "BulletList") {
-            out.solid(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
-            return;
-        }
-        if (node.node.parent?.parent?.name === "OrderedList") {
-            const label = orderedLabel(node, state);
-            if (label !== null) {
-                out.solid(Decoration.replace({ widget: new OrderedMarkWidget(label) }).range(node.from, node.to));
-            }
-        }
-        return;
-    }
-
-    if (name === "TaskMarker") {
-        if (!lineIsActive(state, node.from)) {
-            const checked = state.doc.sliceString(node.from, node.to).toLowerCase().includes("x");
-            out.solid(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
-        }
-        return;
-    }
-
-    if (name === "Emoji") {
-        // The character everywhere but the line being edited, which shows the shortcode — you have to
-        // be able to see `:tada:` to change it to `:rocket:`.
-        const emoji = lineIsActive(state, node.from)
-            ? undefined
-            : emojiNamed(state.doc.sliceString(node.from, node.to));
-        if (emoji) {
-            out.solid(
-                Decoration.replace({ widget: new EmojiWidget(emoji.char, emoji.name) }).range(node.from, node.to)
-            );
-        }
-        return;
-    }
-
-    if (name === "Timestamp") {
-        // The same bargain as the emoji: the source on the line being edited, the words everywhere else.
-        const match = lineIsActive(state, node.from) ? null : matchTimestamp(state.doc.sliceString(node.from, node.to));
-        if (match) {
-            out.solid(
-                Decoration.replace({ widget: new TimestampWidget(match.time, match.format, match.to) }).range(
-                    node.from,
-                    node.to
-                )
-            );
-        }
-        return;
-    }
-
+/** Links, container references, inline styles and the markup that hides off the active line. */
+function decorateInline(
+    node: SyntaxNodeRef,
+    state: EditorState,
+    out: Sink,
+    options: LivePreviewOptions
+): boolean | void {
+    const name = node.name;
     // Every shape a container reference can be written in, before any of them is drawn as a URL.
     if (
         (name === "Link" || name === "Autolink") &&

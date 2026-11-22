@@ -901,16 +901,7 @@ export class LocalOrigin {
          * window's HTTP cache, which outlives this copy — a server switch, a second account — and a
          * 304 about something the store does not hold would leave the store without it for good.
          */
-        // The answer itself and not only its tag, read before asking: a 304 then always has something to
-        // answer with, whatever the store evicts or fails to open while the question is out.
-        const heldBefore = store && request.method === "GET" ? store.get(path, { touch: false }) : undefined;
-        const revalidate = heldBefore?.status === 200 ? heldBefore.etag : undefined;
-        if (store) {
-            headers.delete("if-none-match");
-            if (revalidate) {
-                headers.set("if-none-match", revalidate);
-            }
-        }
+        const { heldBefore, revalidate } = revalidating(request, path, store, headers);
 
         await this.afterUploadsItNames(request, url, url.pathname);
 
@@ -1472,11 +1463,7 @@ export class LocalOrigin {
         }
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         if (learning) {
-            try {
-                this.options.session.rememberUser((JSON.parse(body.toString("utf8")) as { user?: unknown }).user);
-            } catch {
-                // A session answer that is not JSON is the server's business, not this proxy's.
-            }
+            this.learnUser(body);
         }
         if (keeping && store) {
             // Off this thread when it is large (`LocalStore.putAsync`): the window already has these
@@ -1494,6 +1481,15 @@ export class LocalOrigin {
             // And into the projection, from the same bytes rather than by reading the row back: the
             // store seals what it keeps, and this would otherwise unseal every response it just wrote.
             this.options.projection?.absorb(contentType, body, path);
+        }
+    }
+
+    /** Takes the signed-in user out of a session answer into the session file; a body that is not JSON is left. */
+    private learnUser(body: Buffer): void {
+        try {
+            this.options.session.rememberUser((JSON.parse(body.toString("utf8")) as { user?: unknown }).user);
+        } catch {
+            // A session answer that is not JSON is the server's business, not this proxy's.
         }
     }
 
@@ -1587,19 +1583,8 @@ export class LocalOrigin {
          * The parameter does not change the bytes. It changes what the *server* puts in
          * `content-disposition`, which is a header this can write for itself.
          */
-        const plain = withoutDownload(url);
-        if (plain && store) {
-            let bytes: ReturnType<LocalStore["get"]> | undefined;
-            try {
-                bytes = store.get(plain);
-            } catch (storeError) {
-                this.options.log.warn({ err: storeError, path: plain }, "the local copy could not be read");
-            }
-            if (bytes) {
-                this.options.log.debug({ path }, "answered a download from the copy's own bytes");
-                this.answerFromStore(plain, response, bytes, await this.savedAs(url), false, rangeOf(request));
-                return;
-            }
+        if (store && (await this.answerDownloadFromPlain(request, url, response, path, store))) {
+            return;
         }
 
         // The batched reads, composed from rows this machine holds under other keys. See
@@ -1629,6 +1614,35 @@ export class LocalOrigin {
         // work here: "it has not been copied yet" and "this needs the server" are different
         // sentences to put in front of somebody, and only one of them is worth waiting on.
         this.answerJson(response, 503, offlineError(whyUnavailable(route), { copyable }));
+    }
+
+    /**
+     * Answers a `&download=1` read from the bytes the copy holds under the plain URL, named for
+     * saving. False when the URL is not such a read or the copy holds no such bytes.
+     */
+    private async answerDownloadFromPlain(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore
+    ): Promise<boolean> {
+        const plain = withoutDownload(url);
+        if (!plain) {
+            return false;
+        }
+        let bytes: ReturnType<LocalStore["get"]> | undefined;
+        try {
+            bytes = store.get(plain);
+        } catch (storeError) {
+            this.options.log.warn({ err: storeError, path: plain }, "the local copy could not be read");
+        }
+        if (bytes) {
+            this.options.log.debug({ path }, "answered a download from the copy's own bytes");
+            this.answerFromStore(plain, response, bytes, await this.savedAs(url), false, rangeOf(request));
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -3778,6 +3792,29 @@ function applyViewGroupPatch(group: Record<string, unknown>, patch: Record<strin
         group.lastActiveAt = now;
     }
     group.updatedAt = now;
+}
+
+/**
+ * What a read the copy holds goes up with: the stored answer, and its entity tag as the only
+ * `if-none-match` (the window's own is dropped wherever there is a store). Rewrites `headers`.
+ */
+function revalidating(
+    request: IncomingMessage,
+    path: string,
+    store: LocalStore | undefined,
+    headers: Headers
+): { heldBefore: ReturnType<LocalStore["get"]>; revalidate: string | undefined } {
+    // The answer itself and not only its tag, read before asking: a 304 then always has something to
+    // answer with, whatever the store evicts or fails to open while the question is out.
+    const heldBefore = store && request.method === "GET" ? store.get(path, { touch: false }) : undefined;
+    const revalidate = heldBefore?.status === 200 ? heldBefore.etag : undefined;
+    if (store) {
+        headers.delete("if-none-match");
+        if (revalidate) {
+            headers.set("if-none-match", revalidate);
+        }
+    }
+    return { heldBefore, revalidate };
 }
 
 /** Listens on loopback at `port`; rejects with the server's error when it cannot bind there. */

@@ -70,34 +70,50 @@ const searchUpstreamResult: Record<string, unknown> = {
     }
 };
 
+/** What `search_upstream` tells the model it does: search the far side, and what the results are not. */
+const searchUpstreamDescription =
+    "Search the external system a mirror stands for — a mail account's IMAP server, a chat " +
+    "server, a wiki — for things this instance has never copied. Use it when " +
+    "search_containers finds nothing and the container is a mirror of somewhere else, or " +
+    "when the user asks about something older than what is here. The results are not " +
+    "containers and cannot be read: call mirror_upstream on the one that matters to make it " +
+    "one. Fails on a container that has no upstream, which is most of them.";
+
+/** The arguments of `search_upstream`: which mirror, what to look for, how many. */
+const searchUpstreamArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: {
+            type: "string",
+            description:
+                "The mirror to ask: a mail account or folder, a chat server or room, a wiki " +
+                "page or site. What is searched is that system, narrowed where the container " +
+                "is a part of one."
+        },
+        q: { type: "string", description: "What to look for. The upstream's own search syntax works." },
+        limit: { type: "integer", minimum: 1, maximum: 20 }
+    },
+    required: ["containerId", "q"]
+};
+
+/** One `search_upstream` hit as the model reads it: numbered, with who, when, the snippet and its locator. */
+function upstreamHitLine(
+    hit: { title: string; snippet: string; by?: string; at?: string; locator: unknown },
+    index: number
+): string {
+    const who = hit.by ? ` — ${hit.by}` : "";
+    const when = hit.at ? ` (${hit.at})` : "";
+    return `${index + 1}. ${hit.title}${who}${when}\n   ${hit.snippet}\n   locator: ${JSON.stringify(hit.locator)}`;
+}
+
 /** `search_upstream`: the external system behind a mirror, searched for what this instance never copied. One pull. */
 function searchUpstreamOperation(deps: OperationDeps): Operation {
     return {
         name: "search_upstream",
         label: "Search the system behind a mirror",
         risk: "write",
-        description:
-            "Search the external system a mirror stands for — a mail account's IMAP server, a chat " +
-            "server, a wiki — for things this instance has never copied. Use it when " +
-            "search_containers finds nothing and the container is a mirror of somewhere else, or " +
-            "when the user asks about something older than what is here. The results are not " +
-            "containers and cannot be read: call mirror_upstream on the one that matters to make it " +
-            "one. Fails on a container that has no upstream, which is most of them.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: {
-                    type: "string",
-                    description:
-                        "The mirror to ask: a mail account or folder, a chat server or room, a wiki " +
-                        "page or site. What is searched is that system, narrowed where the container " +
-                        "is a part of one."
-                },
-                q: { type: "string", description: "What to look for. The upstream's own search syntax works." },
-                limit: { type: "integer", minimum: 1, maximum: 20 }
-            },
-            required: ["containerId", "q"]
-        },
+        description: searchUpstreamDescription,
+        args: searchUpstreamArgs,
         classify: (ctx) => budgeted(ctx),
         describe: async (ctx, args) =>
             `Search the system behind “${await titleOf(deps, args.containerId)}” for “${String(args.q ?? "")}”${budgetNote(ctx)}`,
@@ -132,13 +148,7 @@ function searchUpstreamOperation(deps: OperationDeps): Operation {
             return {
                 summary: `${value.hits.length} on the server`,
                 detail:
-                    value.hits
-                        .map((hit, index) => {
-                            const who = hit.by ? ` — ${hit.by}` : "";
-                            const when = hit.at ? ` (${hit.at})` : "";
-                            return `${index + 1}. ${hit.title}${who}${when}\n   ${hit.snippet}\n   locator: ${JSON.stringify(hit.locator)}`;
-                        })
-                        .join("\n") +
+                    value.hits.map(upstreamHitLine).join("\n") +
                     (value.truncated ? "\n[…more on the server; narrow the search]" : "") +
                     "\nNone of these is a container yet. mirror_upstream with a locator makes one.",
                 value
@@ -147,33 +157,39 @@ function searchUpstreamOperation(deps: OperationDeps): Operation {
     };
 }
 
+/** What `mirror_upstream` tells the model it does: one hit, filed here, sending nothing. */
+const mirrorUpstreamDescription =
+    "Fetch one result of search_upstream and file it in the tree, so it can be read, quoted " +
+    "and linked like anything else. Takes the locator from that result untouched. Answers " +
+    "with the container's id — which may be one that already existed, because a thing that " +
+    "is already here is not copied twice. Nothing is sent anywhere: this reads from the " +
+    "external system and writes here.";
+
+/** The arguments of `mirror_upstream`: the mirror searched, and the hit's locator as it came back. */
+const mirrorUpstreamArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: {
+            type: "string",
+            description: "The same mirror the search was run against."
+        },
+        locator: {
+            type: "object",
+            description: "The `locator` from the hit, exactly as it came back.",
+            additionalProperties: true
+        }
+    },
+    required: ["containerId", "locator"]
+};
+
 /** `mirror_upstream`: one `search_upstream` hit filed in the tree as a container of the agent's own. One pull. */
 function mirrorUpstreamOperation(deps: OperationDeps): Operation {
     return {
         name: "mirror_upstream",
         label: "Copy one thing from the system behind a mirror",
         risk: "write",
-        description:
-            "Fetch one result of search_upstream and file it in the tree, so it can be read, quoted " +
-            "and linked like anything else. Takes the locator from that result untouched. Answers " +
-            "with the container's id — which may be one that already existed, because a thing that " +
-            "is already here is not copied twice. Nothing is sent anywhere: this reads from the " +
-            "external system and writes here.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: {
-                    type: "string",
-                    description: "The same mirror the search was run against."
-                },
-                locator: {
-                    type: "object",
-                    description: "The `locator` from the hit, exactly as it came back.",
-                    additionalProperties: true
-                }
-            },
-            required: ["containerId", "locator"]
-        },
+        description: mirrorUpstreamDescription,
+        args: mirrorUpstreamArgs,
         classify: (ctx) => budgeted(ctx),
         describe: async (ctx, args) =>
             `Copy one result from the system behind “${await titleOf(deps, args.containerId)}” into the tree${budgetNote(ctx)}`,

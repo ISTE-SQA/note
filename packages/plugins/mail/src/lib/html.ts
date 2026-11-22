@@ -364,7 +364,15 @@ export function renderableDocument(
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
 <style>
-  /* So a mail that styles nothing gets the reader's theme, and one that styles half of itself gets
+${baseRules(theme)}${scrollbarRules(thumb)}${IMAGE_RULES}${marks}${QUOTE_RULES}</style>
+</head>
+<body>${body}</body>
+</html>`;
+}
+
+/** The floor of the frame's stylesheet: the reader's colour scheme, colours and font on the body. */
+function baseRules(theme: { foreground: string; background: string; dark: boolean }): string {
+    return `  /* So a mail that styles nothing gets the reader's theme, and one that styles half of itself gets
      form controls and scrollbars that match rather than a white strip in a dark page. */
   html { color-scheme: ${theme.dark ? "dark" : "light"}; }
   /*
@@ -395,7 +403,12 @@ export function renderableDocument(
     overflow-wrap: break-word;
   }
 
-  /*
+`;
+}
+
+/** The platform's scrollbar, restated inside the frame, in the thumb colour given. */
+function scrollbarRules(thumb: string): string {
+    return `  /*
    * The platform's scrollbar, restated. A frame is a document of its own — nothing of the shell's
    * stylesheet reaches it, and neither does the plugin's — so a mail long enough to scroll drew the
    * operating system's bar in the middle of an application that has its own everywhere else.
@@ -413,7 +426,11 @@ export function renderableDocument(
     border: 1px solid transparent;
     border-radius: 9999px;
   }
-  /* A mail's own table layout is load-bearing; only stop it from forcing a horizontal scrollbar. */
+`;
+}
+
+/** How images are drawn in the frame: kept inside it, zoomable, and a blocked one as a marked box. */
+const IMAGE_RULES = `  /* A mail's own table layout is load-bearing; only stop it from forcing a horizontal scrollbar. */
   img, table { max-width: 100%; }
   /* A picture opens the shell's viewer: the host listens for clicks on this document, in
      MailHtmlView.vue. One the sender made into a link stays a link. */
@@ -435,7 +452,10 @@ export function renderableDocument(
     border-radius: 3px;
     opacity: 0.4;
   }
-  a { color: inherit; }${marks}
+  a { color: inherit; }`;
+
+/** Quotes, and the folded trail of a reply with the control that unfolds it. */
+const QUOTE_RULES = `
   blockquote {
     margin: 0.5rem 0;
     padding-left: 0.75rem;
@@ -470,8 +490,4 @@ export function renderableDocument(
   }
   button[data-note-quote-toggle]:hover { opacity: 1; }
   button[data-note-quote-toggle]:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
-</style>
-</head>
-<body>${body}</body>
-</html>`;
-}
+`;

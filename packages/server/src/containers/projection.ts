@@ -267,6 +267,58 @@ function assignSlotKeys(slots: readonly LevelSlot[], keys: readonly string[]): S
     return { keyOfSection, keyOfCode, atOfSection, atOfCode };
 }
 
+/**
+ * The containers a source embeds, each with the mode of its first embed.
+ *
+ * One row per target: the mirror answers "does this container reference that one", and a
+ * document that embeds the same container twice references it once. The first occurrence
+ * decides the mode, which is also the one a reader meets first.
+ */
+function wantedReferences(source: string): Map<string, EmbedMode> {
+    const wanted = new Map<string, EmbedMode>();
+    for (const embed of findEmbeds(source)) {
+        if (!wanted.has(embed.ref.containerId)) {
+            wanted.set(embed.ref.containerId, embed.ref.mode);
+        }
+    }
+    return wanted;
+}
+
+/** The wanted reference targets that are rows; no query at all when nothing is wanted. */
+async function liveTargets(tx: Transaction, wanted: ReadonlyMap<string, EmbedMode>): Promise<Set<string>> {
+    // Targets that do not exist are skipped rather than inserted and left to the foreign key.
+    // A user can embed a container that was later deleted, or paste one copied from another
+    // installation, and neither may cost them their document. The ids themselves are safe to
+    // query with: the dialect only recognises an embed whose target parses as an id, so
+    // nothing shaped unlike a uuid ever reaches here.
+    const live = new Set<string>();
+    if (wanted.size > 0) {
+        const rows = await tx
+            .select({ id: containers.id })
+            .from(containers)
+            .where(inArray(containers.id, [...wanted.keys()]));
+        for (const row of rows) {
+            live.add(row.id);
+        }
+    }
+    return live;
+}
+
+/** The live children of one level of a document, every type, in sort-key order. */
+async function levelRows(tx: Transaction, parentId: string): Promise<LevelRow[]> {
+    return tx
+        .select({
+            id: containers.id,
+            type: containers.type,
+            title: containers.title,
+            config: containers.config,
+            sortKey: containers.sortKey
+        })
+        .from(containers)
+        .where(and(eq(containers.parentId, parentId), isNull(containers.deletedAt)))
+        .orderBy(containers.sortKey, containers.id);
+}
+
 /** Derives a `document@1` container's title, reference mirror and section tree whenever it settles. */
 export class DocumentProjection {
     constructor(
@@ -487,15 +539,7 @@ export class DocumentProjection {
      * that means.
      */
     private async reconcileReferences(sourceContainerId: string, source: string): Promise<ReferenceChanges> {
-        // One row per target: the mirror answers "does this container reference that one", and a
-        // document that embeds the same container twice references it once. The first occurrence
-        // decides the mode, which is also the one a reader meets first.
-        const wanted = new Map<string, EmbedMode>();
-        for (const embed of findEmbeds(source)) {
-            if (!wanted.has(embed.ref.containerId)) {
-                wanted.set(embed.ref.containerId, embed.ref.mode);
-            }
-        }
+        const wanted = wantedReferences(source);
 
         const dropped: string[] = [];
         const returned: string[] = [];
@@ -510,21 +554,7 @@ export class DocumentProjection {
                 .from(containerReferences)
                 .where(eq(containerReferences.sourceContainerId, sourceContainerId));
 
-            // Targets that do not exist are skipped rather than inserted and left to the foreign key.
-            // A user can embed a container that was later deleted, or paste one copied from another
-            // installation, and neither may cost them their document. The ids themselves are safe to
-            // query with: the dialect only recognises an embed whose target parses as an id, so
-            // nothing shaped unlike a uuid ever reaches here.
-            const live = new Set<string>();
-            if (wanted.size > 0) {
-                const rows = await tx
-                    .select({ id: containers.id })
-                    .from(containers)
-                    .where(inArray(containers.id, [...wanted.keys()]));
-                for (const row of rows) {
-                    live.add(row.id);
-                }
-            }
+            const live = await liveTargets(tx, wanted);
 
             const stale = existing.filter((row) => !live.has(row.targetContainerId));
             dropped.push(...stale.map((row) => row.targetContainerId));
@@ -637,15 +667,13 @@ export class DocumentProjection {
         if (reader) {
             return;
         }
-        try {
-            await this.containers.remove(document.ownerId, containerId, { subject: false });
-        } catch (error) {
-            // Never fatal to a settle: everything else this projection derives is still correct, and
-            // a part that could not be collected is a row in the tree rather than a lost document.
-            this.log.warn({ err: error, containerId, document: document.id }, "could not collect a part");
-            return;
-        }
-        this.log.debug({ containerId, document: document.id }, "collected a part its page stopped holding");
+        await this.settlePart(
+            document,
+            containerId,
+            () => this.containers.remove(document.ownerId, containerId, { subject: false }),
+            "could not collect a part",
+            "collected a part its page stopped holding"
+        );
     }
 
     /** One edge that came back: if this page collected it, this page puts it back. */
@@ -668,13 +696,32 @@ export class DocumentProjection {
         if (!(await this.filedInside(target.parentId, document.id))) {
             return;
         }
+        await this.settlePart(
+            document,
+            containerId,
+            () => this.containers.restore(document.ownerId, containerId),
+            "could not restore a part",
+            "put back a part its page holds again"
+        );
+    }
+
+    /** Runs one collect or restore of a part, logging `failed` instead of throwing and `done` once it worked. */
+    private async settlePart(
+        document: { id: string },
+        containerId: string,
+        act: () => Promise<unknown>,
+        failed: string,
+        done: string
+    ): Promise<void> {
         try {
-            await this.containers.restore(document.ownerId, containerId);
+            await act();
         } catch (error) {
-            this.log.warn({ err: error, containerId, document: document.id }, "could not restore a part");
+            // Never fatal to a settle: everything else this projection derives is still correct, and
+            // a part that could not be collected is a row in the tree rather than a lost document.
+            this.log.warn({ err: error, containerId, document: document.id }, failed);
             return;
         }
-        this.log.debug({ containerId, document: document.id }, "put back a part its page holds again");
+        this.log.debug({ containerId, document: document.id }, done);
     }
 
     /** Whether collecting one of these could be taken back. See {@link collectParts}. */
@@ -821,17 +868,7 @@ export class DocumentProjection {
         // The whole level, not only its sections: the embedded containers written under this heading
         // are siblings of the subsections, and ordering the two independently is what let a table and
         // a section end up claiming the same sort key.
-        const children = await tx
-            .select({
-                id: containers.id,
-                type: containers.type,
-                title: containers.title,
-                config: containers.config,
-                sortKey: containers.sortKey
-            })
-            .from(containers)
-            .where(and(eq(containers.parentId, parentId), isNull(containers.deletedAt)))
-            .orderBy(containers.sortKey, containers.id);
+        const children = await levelRows(tx, parentId);
         const existing = children.filter((row) => row.type === sectionType);
         const existingCode = children.filter((row) => row.type === codeType);
 
@@ -1012,7 +1049,7 @@ export class DocumentProjection {
         code: readonly IndexedCodeBlock[],
         levels: SectionLevel[]
     ): Promise<void> {
-        const { tx, document, parentId, level, changed, forgotten } = write;
+        const { tx, document, level, changed, forgotten } = write;
         for (const [index, section] of wanted.entries()) {
             const childPath = [...path, index];
             const match = paired.get(index);
@@ -1020,39 +1057,13 @@ export class DocumentProjection {
             const key = slotKeys.keyOfSection.get(index)!;
 
             if (match) {
-                const current = match.config as { path?: number[] } | null;
-                if (match.title !== section.title || current?.path?.join() !== childPath.join()) {
-                    await tx
-                        .update(containers)
-                        .set({ title: section.title, config, sortKey: key, updatedAt: new Date() })
-                        .where(eq(containers.id, match.id));
-                    changed.push({ containerId: match.id, parentId, change: "updated" });
-                } else {
-                    // Order alone can still have moved, and it is not worth an event: nothing about
-                    // the row a reader sees has changed except where it sits, which the next read of
-                    // the level gets right anyway.
-                    await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
-                }
+                await this.updateSectionRow(write, match, section.title, config, key);
             }
 
             const id = match?.id ?? uuidv7();
             level.children[slotKeys.atOfSection.get(index)!] = id;
             if (!match) {
-                await tx.insert(containers).values({
-                    id,
-                    type: sectionType,
-                    pluginId: "note.core",
-                    parentId,
-                    rootId: document.rootId,
-                    sortKey: key,
-                    title: section.title,
-                    icon: "heading",
-                    // The document's owner, not a system account: a section is part of somebody's
-                    // page, and the ACL that governs it is the one it inherits from that page.
-                    ownerId: document.ownerId,
-                    config
-                });
-                changed.push({ containerId: id, parentId, change: "created" });
+                await this.insertSectionRow(write, id, section.title, config, key);
             }
 
             await this.reconcileSectionLevel(
@@ -1069,6 +1080,56 @@ export class DocumentProjection {
                 forgotten
             );
         }
+    }
+
+    /** Rewrites a matched section row: title and path when either changed (announced), else only its key. */
+    private async updateSectionRow(
+        write: LevelWrite,
+        match: LevelRow,
+        title: string,
+        config: { path: number[] },
+        key: string
+    ): Promise<void> {
+        const { tx, parentId, changed } = write;
+        const current = match.config as { path?: number[] } | null;
+        if (match.title !== title || current?.path?.join() !== config.path.join()) {
+            await tx
+                .update(containers)
+                .set({ title, config, sortKey: key, updatedAt: new Date() })
+                .where(eq(containers.id, match.id));
+            changed.push({ containerId: match.id, parentId, change: "updated" });
+        } else {
+            // Order alone can still have moved, and it is not worth an event: nothing about
+            // the row a reader sees has changed except where it sits, which the next read of
+            // the level gets right anyway.
+            await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
+        }
+    }
+
+    /** Inserts the row of a section no existing row was paired with, and announces it. */
+    private async insertSectionRow(
+        write: LevelWrite,
+        id: string,
+        title: string,
+        config: { path: number[] },
+        key: string
+    ): Promise<void> {
+        const { tx, document, parentId, changed } = write;
+        await tx.insert(containers).values({
+            id,
+            type: sectionType,
+            pluginId: "note.core",
+            parentId,
+            rootId: document.rootId,
+            sortKey: key,
+            title,
+            icon: "heading",
+            // The document's owner, not a system account: a section is part of somebody's
+            // page, and the ACL that governs it is the one it inherits from that page.
+            ownerId: document.ownerId,
+            config
+        });
+        changed.push({ containerId: id, parentId, change: "created" });
     }
 
     /**

@@ -6,10 +6,9 @@ import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { normaliseTitle, readCategory, readPage } from "./lib/config";
 import { wikiPrefix, wikiTarget } from "./lib/links";
 import { manifest } from "../manifest.js";
-import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";
-import { everyChild } from "@note/plugin-api";
-import type { ContainerContext, ContainerSearchHit, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { everyChild, proseText } from "@note/plugin-api";
+import type { ContainerSearchHit, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -21,12 +20,6 @@ import "./style.css";
  * can be embedded in a document, and "the bit of the runbook about rolling back" is exactly the sort
  * of thing people paste into notes. What it does not have is an editor, anywhere.
  */
-
-async function markdownOf(ctx: ContainerContext, containerId: string): Promise<string> {
-    const handle = await ctx.document(containerId);
-    await handle.ready;
-    return handle.doc.getText(CONTENT).toString();
-}
 
 const site: ContainerTypeImpl = {
     type: "mediawiki-site",
@@ -214,7 +207,7 @@ const page: ContainerTypeImpl = {
      */
     async toText(ctx): Promise<string> {
         const info = readPage(ctx.container.value);
-        const source = await markdownOf(ctx, ctx.containerId).catch(() => "");
+        const source = await proseText(ctx, ctx.containerId);
         const categories = info.categories.length > 0 ? `\n\nCategories: ${info.categories.join(", ")}` : "";
         return `${info.wikiTitle}\n\n${toPlainText(source)}${categories}`.trim();
     },

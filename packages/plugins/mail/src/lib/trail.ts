@@ -1,6 +1,5 @@
 import { astToHtml, toAst } from "@note/editor-model";
-import { CONTENT } from "@note/editor-document";
-import { everyChild, type ContainerContext } from "@note/plugin-api";
+import { everyChild, proseText, type ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { quote, quoteHeader } from "./compose.js";
 import { readMessage, text } from "./config.js";
@@ -56,7 +55,9 @@ export async function quotedTrail(ctx: ContainerContext, fields: DraftFields, st
     }
     const subject = message.title || fields.subject;
     const info = readMessage(message);
-    const markdown = withoutInlineData(await markdownOf(ctx, message));
+    // Empty for a body that will not open: the headers alone still say what this answers, which is
+    // most of what a quote is for.
+    const markdown = withoutInlineData(await proseText(ctx, message.id));
     const header = astToHtml(toAst(quoteHeader(info, subject)));
 
     const original = await originalHtmlOf(ctx, message);
@@ -247,17 +248,6 @@ function escapeAttribute(value: string): string {
  */
 function withoutInlineData(markdown: string): string {
     return markdown.replace(/!\[([^\]]*)\]\(data:[^)]*\)/g, "$1");
-}
-
-async function markdownOf(ctx: ContainerContext, message: Container): Promise<string> {
-    try {
-        const handle = await ctx.document(message.id);
-        await handle.ready;
-        return handle.doc.getText(CONTENT).toString();
-    } catch {
-        // The headers alone still say what this answers, which is most of what a quote is for.
-        return "";
-    }
 }
 
 /** The sender's own HTML, as the mirror stored it, or `undefined` for a plain-text mail. */

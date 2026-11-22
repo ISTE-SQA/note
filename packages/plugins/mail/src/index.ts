@@ -20,8 +20,8 @@ import type {
     NotePlugin,
     SearchScope
 } from "@note/plugin-api";
-import { CONTENT, writeShared } from "@note/editor-document";
-import { everyChild } from "@note/plugin-api";
+import { writeShared } from "@note/editor-document";
+import { everyChild, proseText } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -38,13 +38,6 @@ import "./style.css";
  * people most want to ask an agent about. Every type answers with what it honestly has — a folder
  * with the subjects in it, a message with its headers and its body.
  */
-
-/** The markdown of a message, from the CRDT document the service wrote through the platform. */
-async function bodyOf(ctx: ContainerContext, containerId: string): Promise<string> {
-    const handle = await ctx.document(containerId);
-    await handle.ready;
-    return handle.doc.getText(CONTENT).toString();
-}
 
 /**
  * The account, a thread and a draft take a container dropped into their **middle**, the way a document
@@ -283,7 +276,7 @@ const thread: ContainerTypeImpl = {
         const parts: string[] = [ctx.container.value.title];
         for (const message of page.items) {
             const info = readMessage(message);
-            const body = await bodyOf(ctx, message.id).catch(() => "");
+            const body = await proseText(ctx, message.id);
             parts.push(`\n${senderLabel(info)} — ${info.date}\n${body}`);
         }
         return parts.join("\n");
@@ -338,7 +331,7 @@ const message: ContainerTypeImpl = {
     },
     async toText(ctx): Promise<string> {
         const info = readMessage(ctx.container.value);
-        const body = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        const body = await proseText(ctx, ctx.containerId);
         const header = [
             `From: ${senderLabel(info)}${info.from && info.fromName ? ` <${info.from}>` : ""}`,
             info.to.length > 0 ? `To: ${info.to.join(", ")}` : "",
@@ -366,7 +359,7 @@ const draft: ContainerTypeImpl = {
     },
     async toText(ctx): Promise<string> {
         const fields = readDraft(ctx.container.value);
-        const body = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        const body = await proseText(ctx, ctx.containerId);
         const header = [
             "Unsent draft",
             fields.to.length > 0 ? `To: ${fields.to.join(", ")}` : "",

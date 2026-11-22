@@ -12,8 +12,8 @@ import { startPresence } from "./lib/presence";
 import { manifest } from "../manifest.js";
 import { CONTENT, writeShared } from "@note/editor-document";
 import { createDraft, listDrafts, readSending } from "./lib/draft";
-import { everyChild } from "@note/plugin-api";
-import type { ContainerContext, ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";
+import { everyChild, proseText } from "@note/plugin-api";
+import type { ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import type { Component } from "vue";
 import "./style.css";
@@ -29,12 +29,6 @@ import "./style.css";
  *   in search, it can be embedded in a document, and "the thing Anna said about the deployment" is
  *   exactly the sort of thing people paste into notes.
  */
-
-async function bodyOf(ctx: ContainerContext, containerId: string): Promise<string> {
-    const handle = await ctx.document(containerId);
-    await handle.ready;
-    return handle.doc.getText(CONTENT).toString();
-}
 
 /**
  * The chat surfaces take a container dropped into their **middle**, the way a document does
@@ -256,10 +250,10 @@ const channel: ContainerTypeImpl = {
         }
 
         for (const message of messages.filter((entry) => !entry.info.threadId)) {
-            const text = await bodyOf(ctx, message.container.id).catch(() => "");
+            const text = await proseText(ctx, message.container.id);
             lines.push(`${speakerName(message.info)} (${message.info.at}): ${text}`);
             for (const reply of replies.get(message.info.messageId) ?? []) {
-                const replyText = await bodyOf(ctx, reply.container.id).catch(() => "");
+                const replyText = await proseText(ctx, reply.container.id);
                 lines.push(`    ↳ ${speakerName(reply.info)} (${reply.info.at}): ${replyText}`);
             }
         }
@@ -287,7 +281,7 @@ const message: ContainerTypeImpl = {
     },
     async toText(ctx): Promise<string> {
         const info = readMessage(ctx.container.value);
-        const text = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        const text = await proseText(ctx, ctx.containerId);
         return `${speakerName(info)} (${info.at}): ${text}`;
     }
 };
@@ -305,7 +299,7 @@ const draft: ContainerTypeImpl = {
         return DraftView;
     },
     async toText(ctx): Promise<string> {
-        const text = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        const text = await proseText(ctx, ctx.containerId);
         return `Unsent draft: ${text}`;
     },
     acceptsEmbeds: true

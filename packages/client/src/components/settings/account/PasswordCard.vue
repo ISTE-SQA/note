@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
-import { logger } from "@/lib/logger";
+import { reportFailure } from "@/components/settings/failure";
 import { api } from "@/state/auth";
 import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
@@ -43,10 +43,7 @@ async function submit(): Promise<void> {
         again.value = "";
         toast.success("Password changed", { description: "Every other device has been signed out." });
     } catch (caught) {
-        logger.warn("could not change the password", caught);
-        toast.error("Could not change your password", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not change the password", "Could not change your password", caught);
     } finally {
         busy.value = false;
     }

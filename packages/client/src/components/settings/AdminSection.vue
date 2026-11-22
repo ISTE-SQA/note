@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@note/ui/skeleton";
 import { Switch } from "@note/ui/switch";
 import { logger } from "@/lib/logger";
+import { messageOf, reportFailure } from "@/components/settings/failure";
 import { api, currentUser } from "@/state/auth";
 import { ensureInstanceSettings, instanceSettings, rememberInstanceSettings } from "@/state/instance";
 import type { AdminUser, Invite, UserRole } from "@note/protocol";
@@ -54,10 +55,7 @@ async function setUpstreamSearch(next: boolean): Promise<void> {
         rememberInstanceSettings(await api.updateInstanceSettings({ upstreamSearch: next }));
         toast.success(next ? "Mirrors may be searched upstream" : "Mirrors are searched here only");
     } catch (caught) {
-        logger.warn("could not change the instance settings", caught);
-        toast.error("Could not change that setting", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not change the instance settings", "Could not change that setting", caught);
     } finally {
         savingSetting.value = undefined;
     }
@@ -73,7 +71,7 @@ async function load(): Promise<void> {
         error.value = undefined;
     } catch (caught) {
         logger.warn("could not load the administration lists", caught);
-        error.value = caught instanceof Error ? caught.message : String(caught);
+        error.value = messageOf(caught);
     } finally {
         loading.value = false;
     }
@@ -87,10 +85,7 @@ async function setDisabled(account: AdminUser, disabled: boolean): Promise<void>
         accounts.value = accounts.value.map((row) => (row.id === updated.id ? updated : row));
         toast.success(disabled ? `Disabled ${updated.email}` : `Enabled ${updated.email}`);
     } catch (caught) {
-        logger.warn("could not change an account", caught);
-        toast.error("Could not change that account", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not change an account", "Could not change that account", caught);
     } finally {
         busy.value = undefined;
     }
@@ -110,10 +105,7 @@ async function setAccountRole(account: AdminUser, value: unknown): Promise<void>
             description: "They will be signed out and asked to sign in again."
         });
     } catch (caught) {
-        logger.warn("could not change a role", caught);
-        toast.error("Could not change that role", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not change a role", "Could not change that role", caught);
     } finally {
         busy.value = undefined;
     }
@@ -126,10 +118,7 @@ async function revoke(invite: Invite): Promise<void> {
         invites.value = invites.value.filter((row) => row.id !== invite.id);
         toast.success(`Withdrew the invitation to ${invite.email}`);
     } catch (caught) {
-        logger.warn("could not revoke an invite", caught);
-        toast.error("Could not withdraw that invitation", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not revoke an invite", "Could not withdraw that invitation", caught);
     } finally {
         busy.value = undefined;
     }
@@ -150,10 +139,7 @@ async function create(): Promise<void> {
         await load();
         toast.success(`Invited ${invite.email}`);
     } catch (caught) {
-        logger.warn("could not create an invite", caught);
-        toast.error("Could not create that invite", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not create an invite", "Could not create that invite", caught);
     } finally {
         creating.value = false;
     }

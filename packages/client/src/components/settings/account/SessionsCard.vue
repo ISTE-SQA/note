@@ -3,6 +3,7 @@ import { RelativeTime } from "@note/ui/time";
 import { Button } from "@note/ui/button";
 import { Skeleton } from "@note/ui/skeleton";
 import { logger } from "@/lib/logger";
+import { reportFailure } from "@/components/settings/failure";
 import { api } from "@/state/auth";
 import type { SessionSummary } from "@note/protocol";
 import { Monitor } from "@lucide/vue";
@@ -82,10 +83,7 @@ async function revoke(session: SessionSummary): Promise<void> {
         sessions.value = sessions.value.filter((row) => row.familyId !== session.familyId);
         toast.success("That device has been signed out");
     } catch (caught) {
-        logger.warn("could not revoke a session", caught);
-        toast.error("Could not sign that device out", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not revoke a session", "Could not sign that device out", caught);
     } finally {
         busy.value = undefined;
     }
@@ -98,10 +96,7 @@ async function revokeOthers(): Promise<void> {
         sessions.value = sessions.value.filter((row) => row.current);
         toast.success(revoked === 1 ? "One other device signed out" : `${revoked} other devices signed out`);
     } catch (caught) {
-        logger.warn("could not revoke the other sessions", caught);
-        toast.error("Could not sign the others out", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not revoke the other sessions", "Could not sign the others out", caught);
     } finally {
         busy.value = undefined;
     }

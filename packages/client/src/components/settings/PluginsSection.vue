@@ -7,6 +7,7 @@ import { Label } from "@note/ui/label";
 import { Skeleton } from "@note/ui/skeleton";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
+import { messageOf, reportFailure } from "@/components/settings/failure";
 import { api, currentUser } from "@/state/auth";
 import type { Plugin, PluginRuntime } from "@note/protocol";
 import { ShieldAlert } from "@lucide/vue";
@@ -68,7 +69,7 @@ async function load(): Promise<void> {
         error.value = undefined;
     } catch (caught) {
         logger.warn("could not list plugins", caught);
-        error.value = caught instanceof Error ? caught.message : String(caught);
+        error.value = messageOf(caught);
     } finally {
         loading.value = false;
     }
@@ -86,10 +87,7 @@ async function install(): Promise<void> {
         replace(installed);
         toast.success(`${installed.manifest.name} installed`);
     } catch (caught) {
-        logger.warn("could not install a plugin", caught);
-        toast.error("Could not install that plugin", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not install a plugin", "Could not install that plugin", caught);
     } finally {
         installing.value = false;
     }

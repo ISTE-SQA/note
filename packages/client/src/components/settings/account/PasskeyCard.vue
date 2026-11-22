@@ -5,6 +5,7 @@ import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Skeleton } from "@note/ui/skeleton";
 import { logger } from "@/lib/logger";
+import { reportFailure } from "@/components/settings/failure";
 import { enrolPasskey, passkeyAvailability, passkeyErrorMessage, suggestedPasskeyLabel } from "@/lib/passkeys";
 import { api } from "@/state/auth";
 import type { Passkey } from "@note/protocol";
@@ -89,10 +90,7 @@ async function commitRename(): Promise<void> {
         const updated = await api.renamePasskey(editing.id, editing.label);
         passkeys.value = passkeys.value.map((row) => (row.id === updated.id ? updated : row));
     } catch (caught) {
-        logger.warn("could not rename a passkey", caught);
-        toast.error("Could not rename it", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not rename a passkey", "Could not rename it", caught);
     } finally {
         busy.value = undefined;
         renaming.value = undefined;
@@ -106,10 +104,7 @@ async function remove(passkey: Passkey): Promise<void> {
         passkeys.value = passkeys.value.filter((row) => row.id !== passkey.id);
         toast.success(`Removed ${passkey.label}`);
     } catch (caught) {
-        logger.warn("could not remove a passkey", caught);
-        toast.error("Could not remove it", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not remove a passkey", "Could not remove it", caught);
     } finally {
         busy.value = undefined;
     }

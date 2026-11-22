@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
-import { logger } from "@/lib/logger";
+import { reportFailure } from "@/components/settings/failure";
 import { api, currentUser, rememberUser } from "@/state/auth";
 import { computed, ref } from "vue";
 import { encode } from "uqr";
@@ -97,10 +97,11 @@ async function submitPassword(): Promise<void> {
         password.value = "";
         stage.value = "confirm";
     } catch (caught) {
-        logger.warn("could not start TOTP enrolment", caught);
-        toast.error(removing.value ? "Could not remove it" : "Could not start enrolment", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure(
+            "could not start TOTP enrolment",
+            removing.value ? "Could not remove it" : "Could not start enrolment",
+            caught
+        );
     } finally {
         busy.value = false;
     }
@@ -116,10 +117,7 @@ async function confirm(): Promise<void> {
         cancel();
         toast.success("Authenticator app enrolled", { description: "You will be asked for a code when you sign in." });
     } catch (caught) {
-        logger.warn("could not confirm TOTP enrolment", caught);
-        toast.error("That code was not accepted", {
-            description: caught instanceof Error ? caught.message : String(caught)
-        });
+        reportFailure("could not confirm TOTP enrolment", "That code was not accepted", caught);
     } finally {
         busy.value = false;
     }

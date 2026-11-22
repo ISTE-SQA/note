@@ -505,23 +505,7 @@ async function acceptHello(
             return;
         }
 
-        clearTimeout(session.handshakeTimer);
-        const socket = session.socket;
-        const connection: Connection = {
-            socket,
-            clientId: message.clientId,
-            displayName: user.displayName,
-            principal,
-            subscriptions: new Set(),
-            send: session.sendRaw,
-            sendRaw: session.sendRaw,
-            sendBinary: session.sendBinary,
-            close: (code, reason) => socket.close(code, reason)
-        };
-        session.connection = connection;
-        deps.registry.add(connection);
-        session.requests = new SocketRequests(deps.app, connection, () => session.connection!.principal, session.log);
-        session.log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+        const connection = fileConnection(deps, session, message, principal, user.displayName);
         connection.send({
             channel: "system",
             type: "welcome",
@@ -537,6 +521,37 @@ async function acceptHello(
     } finally {
         settle();
     }
+}
+
+/**
+ * Files an authenticated socket as this person's: the handshake timer cleared, the connection made,
+ * registered and given its request handler. Returns the connection, not yet welcomed.
+ */
+function fileConnection(
+    deps: GatewayDeps,
+    session: SocketSession,
+    message: Extract<ClientMessage, { type: "hello" }>,
+    principal: AuthPrincipal,
+    displayName: string
+): Connection {
+    clearTimeout(session.handshakeTimer);
+    const socket = session.socket;
+    const connection: Connection = {
+        socket,
+        clientId: message.clientId,
+        displayName,
+        principal,
+        subscriptions: new Set(),
+        send: session.sendRaw,
+        sendRaw: session.sendRaw,
+        sendBinary: session.sendBinary,
+        close: (code, reason) => socket.close(code, reason)
+    };
+    session.connection = connection;
+    deps.registry.add(connection);
+    session.requests = new SocketRequests(deps.app, connection, () => session.connection!.principal, session.log);
+    session.log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+    return connection;
 }
 
 /** A frame from an authenticated person, routed by type: ordered, outside the chain, or awaited. */
@@ -606,23 +621,37 @@ async function userFrame(
             session.inOrder(() => deps.sync.presence(owner, message));
             return;
         case "agentSend":
+        case "agentAbort":
+        case "agentApprove":
+        case "agentFinalize":
+        case "agentSteer":
+            await agentFrame(deps, owner, message);
+            return;
+    }
+}
+
+/** The agent channel's frames from a person. */
+type AgentFrame = Extract<
+    ClientMessage,
+    { type: "agentSend" | "agentAbort" | "agentApprove" | "agentFinalize" | "agentSteer" }
+>;
+
+/** An agent-channel frame handed to the hub; the hub's own promise, for {@link userFrame} to await. */
+function agentFrame(deps: GatewayDeps, owner: Connection, message: AgentFrame): Promise<void> {
+    switch (message.type) {
+        case "agentSend":
             // Runs for seconds. That is safe here because the agent channel is handled in
             // a task of its own (`onFrame`'s task), outside the sync chain, so a turn in
             // progress does not stop the socket from reading the abort that ends it.
-            await deps.agent.send(owner, message);
-            return;
+            return deps.agent.send(owner, message);
         case "agentAbort":
-            await deps.agent.abort(owner, message.chatId);
-            return;
+            return deps.agent.abort(owner, message.chatId);
         case "agentApprove":
-            await deps.agent.approve(owner, message);
-            return;
+            return deps.agent.approve(owner, message);
         case "agentFinalize":
-            await deps.agent.finalize(owner, message.chatId);
-            return;
+            return deps.agent.finalize(owner, message.chatId);
         case "agentSteer":
-            await deps.agent.steer(owner, message);
-            return;
+            return deps.agent.steer(owner, message);
     }
 }
 

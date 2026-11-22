@@ -46,6 +46,14 @@ const container = (label: string): WorkflowPort => ({
 
 const text = (id: string, label: string): WorkflowPort => ({ id, label, type: "text", required: false });
 
+/** The optional container a manual or scheduled run is about, as its configuration form asks for it. */
+const runContainerField = {
+    type: "string",
+    title: "Container",
+    description: "Handed to the graph as the container this run is about. Optional.",
+    "x-note-container": true
+};
+
 /**
  * The platform's own triggers.
  *
@@ -63,12 +71,7 @@ export const platformTriggers: TriggerDefinition[] = [
         configSchema: {
             type: "object",
             properties: {
-                container: {
-                    type: "string",
-                    title: "Container",
-                    description: "Handed to the graph as the container this run is about. Optional.",
-                    "x-note-container": true
-                }
+                container: runContainerField
             }
         },
         outputs: [container("Container"), text("time", "Started at")],
@@ -104,12 +107,7 @@ export const platformTriggers: TriggerDefinition[] = [
                     default: "mon",
                     "x-note-visible-when": { field: "every", equals: "week" }
                 },
-                container: {
-                    type: "string",
-                    title: "Container",
-                    description: "Handed to the graph as the container this run is about. Optional.",
-                    "x-note-container": true
-                }
+                container: runContainerField
             }
         },
         outputs: [container("Container"), text("time", "Fired at")],

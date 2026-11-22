@@ -1623,28 +1623,7 @@ export class ChatMirror {
         speakers: Set<string>,
         server: Container
     ): Promise<boolean> {
-        const written = history.messages.filter((message) => !message.system);
-        // Nothing to write and nothing to delete needs nothing from the room; the mark still moves below.
-        const stored =
-            written.length === 0 && history.deletedIds.length === 0
-                ? new Map<string, Container>()
-                : await this.storedMessages(container.id, {
-                      // `history.messages` is oldest first (`toHistory`).
-                      ...(written[0] && { since: written[0].at }),
-                      ids: history.deletedIds
-                  });
-        // A new message quoting one further back than that is worth the rest of the room, once: the
-        // quote becomes an embed of it. Not for a message already here — its reactions would pay for
-        // a quote of another room, which is never found, every time.
-        const unresolved = written
-            .filter((message) => !stored.has(message.id))
-            .flatMap((message) => quotedIds(message.markdown))
-            .filter((id) => !stored.has(id));
-        if (unresolved.length > 0) {
-            for (const [id, child] of await this.storedMessages(container.id)) {
-                stored.set(id, child);
-            }
-        }
+        const stored = await this.storedForWrite(container.id, history);
         const start = windowStart(stored);
         // Who this account is, so that what it did itself is stored but never announced: a message
         // you wrote is not news to you, whichever client you wrote it from. Free here — `fetchSince`
@@ -1704,7 +1683,47 @@ export class ChatMirror {
             }
         }
 
-        for (const deletedId of history.deletedIds) {
+        await this.dropDeleted(history.deletedIds, stored);
+        return true;
+    }
+
+    /**
+     * The rows of a room that a {@link writeRoom} of `history` needs, by upstream id: from its oldest
+     * written message on plus the deleted ids, the whole room when a new message quotes one outside
+     * that, and none at all when there is nothing to write or delete.
+     */
+    private async storedForWrite(
+        roomContainerId: string,
+        history: { messages: ChatMessage[]; deletedIds: string[] }
+    ): Promise<Map<string, Container>> {
+        const written = history.messages.filter((message) => !message.system);
+        // Nothing to write and nothing to delete needs nothing from the room; the mark still moves below.
+        const stored =
+            written.length === 0 && history.deletedIds.length === 0
+                ? new Map<string, Container>()
+                : await this.storedMessages(roomContainerId, {
+                      // `history.messages` is oldest first (`toHistory`).
+                      ...(written[0] && { since: written[0].at }),
+                      ids: history.deletedIds
+                  });
+        // A new message quoting one further back than that is worth the rest of the room, once: the
+        // quote becomes an embed of it. Not for a message already here — its reactions would pay for
+        // a quote of another room, which is never found, every time.
+        const unresolved = written
+            .filter((message) => !stored.has(message.id))
+            .flatMap((message) => quotedIds(message.markdown))
+            .filter((id) => !stored.has(id));
+        if (unresolved.length > 0) {
+            for (const [id, child] of await this.storedMessages(roomContainerId)) {
+                stored.set(id, child);
+            }
+        }
+        return stored;
+    }
+
+    /** Deletes the rows this room holds for messages deleted upstream; a refused delete is let go. */
+    private async dropDeleted(deletedIds: string[], stored: Map<string, Container>): Promise<void> {
+        for (const deletedId of deletedIds) {
             const gone = stored.get(deletedId);
             if (gone) {
                 // Deleted upstream, deleted here. A mirror that kept it would be the only copy of a
@@ -1712,7 +1731,6 @@ export class ChatMirror {
                 await this.deps.client.deleteContainer(gone.id).catch(() => undefined);
             }
         }
-        return true;
     }
 
     /**

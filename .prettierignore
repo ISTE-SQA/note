@@ -28,3 +28,5 @@ playwright-report
 
 # jscpd file reports
 .jscpd-report
+# Written by jscpd --update-baseline in its own style; formatting it would only churn.
+.jscpd-baseline.json

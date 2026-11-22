@@ -57,8 +57,11 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - Linting is `oxlint`: `no-console` is an **error** outside the CLI — use the pino logger on the
   server and the client's logger util in the browser. `// eslint-disable-next-line <rule>` still
   works; oxlint reads those comments.
-- **A function is at most 80 lines**, blanks and comments not counted (`max-lines-per-function`, an
-  error outside tests since 2026-11-22). A route registrar is one `register…` per route group, called
+- **A function is at most 50 lines**, blanks and comments not counted (`max-lines-per-function`, an
+  error outside tests since 2026-11-22; it was 80 for an afternoon). Do not split for the number's
+  sake: every extracted piece has a name a reader understands without its caller and a doc comment
+  saying its contract; declarative bulk (an operation's schema, a route's options) becomes a named
+  module constant. A route registrar is one `register…` per route group, called
   in order; a factory of closures shares an explicit state object with module-level steps. Every
   exported function, class and const-function has a doc comment saying its contract, not its signature.
 - `import type` is enforced (`consistent-type-imports`).
@@ -161,7 +164,8 @@ npm run dev -- --dry-run     # say what would start, and start nothing
 npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # oxlint — the whole repo in well under a second
 npm run format:check         # oxfmt for the code, prettier for md/yaml/json/css
-npm run dupes                # jscpd: duplicated code, literals ignored; reports, fails nothing
+npm run dupes                # jscpd: duplicated code, literals ignored; the full report
+npm run dupes:check          # fails on a clone not in .jscpd-baseline.json (part of `check`)
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
@@ -246,8 +250,14 @@ the rules was unsatisfactory.
 `npm run dupes` runs jscpd 5 with `.jscpd.json`: TypeScript, JavaScript and Vue (scripts as TypeScript,
 templates as HTML), tests, build output and the generated `emoji-data.ts` left out, at least 50 tokens,
 **string and number literals treated as equal** — two copies that differ only in a message or a prefix
-are one clone. `-- --reporters html` writes `.jscpd-report/` (ignored). It is not in `check`; when it
-becomes a gate, `--baseline` / `--fail-on-new-clones` is the form, so today's clones do not block.
+are one clone. `-- --reporters html` writes `.jscpd-report/` (ignored).
+
+**`npm run dupes:check` is a gate, and a ratchet.** `.jscpd-baseline.json` fingerprints the 191 clones
+left after the refactor of 2026-11-22 (1.2% of lines, from 361 and 2.2%) — nearly all of them judged
+look-alikes: lists of different literals, barrel files, route-option blocks, template markup that
+differs in its bindings. A clone not in it fails `check`. Fix it by sharing the code; if it really is a
+look-alike, say why in the commit and run `npx jscpd --config .jscpd.json --baseline .jscpd-baseline.json
+--update-baseline`. Removing a clone needs no update, but rerun it so the file shrinks with the code.
 
 One blind spot, measured: `ignoreLiterals` does not reach the text of a **template literal**. The eight
 plugin services' loggers differ only in `` `[calendar] ${message}` `` and are not reported, though the

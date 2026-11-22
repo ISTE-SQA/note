@@ -44,6 +44,7 @@
         "lint": "oxlint --fix",
         "lint:check": "oxlint",
         "dupes": "jscpd --config .jscpd.json",
+        "dupes:check": "jscpd --config .jscpd.json --baseline .jscpd-baseline.json --fail-on-new-clones --reporters silent",
         "db:generate": "npm run -w @note/server db:generate",
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
@@ -58,7 +59,7 @@
         "desktop:publish": "node scripts/publish-desktop-release.mjs",
         "test:desktop": "playwright test --config playwright.desktop.config.ts",
         "test:offline": "playwright test --config playwright.offline.config.ts",
-        "check": "npm run build && npm run lint:check && npm run format:check && npm run deps:audit && npm test && npm run test:e2e",
+        "check": "npm run build && npm run lint:check && npm run format:check && npm run dupes:check && npm run deps:audit && npm test && npm run test:e2e",
         "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-chat typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-disposable typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-hylimo typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck && npm run -w @note/plugin-workflow typecheck"
     },
     "prettier": {

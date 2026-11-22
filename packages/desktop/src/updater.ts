@@ -188,8 +188,7 @@ export class Updater {
             this.set({ state: "checking" });
             await updater.checkForUpdates();
         } catch (error) {
-            this.options.log.warn({ err: error }, "could not check for a desktop update");
-            this.set({ state: "failed", message: messageOf(error) });
+            this.fail(error, "could not check for a desktop update");
         }
         return this.state;
     }
@@ -209,8 +208,7 @@ export class Updater {
             const updater = await this.ready();
             await updater.downloadUpdate();
         } catch (error) {
-            this.options.log.warn({ err: error }, "could not download the desktop update");
-            this.set({ state: "failed", message: messageOf(error) });
+            this.fail(error, "could not download the desktop update");
         }
         return this.state;
     }
@@ -286,6 +284,12 @@ export class Updater {
 
         this.updater = autoUpdater;
         return autoUpdater;
+    }
+
+    /** Logs `error` as `what` went wrong, and moves to `failed` with its message for the settings panel. */
+    private fail(error: unknown, what: string): void {
+        this.options.log.warn({ err: error }, what);
+        this.set({ state: "failed", message: messageOf(error) });
     }
 
     private set(state: UpdateState): UpdateState {

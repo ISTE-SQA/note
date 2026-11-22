@@ -1,5 +1,5 @@
+import { stylesheetsFor } from "@/lib/plugin-stylesheets";
 import { uiSheet } from "@/lib/ui-stylesheet";
-import { stylesheetsFor } from "@/state/plugins";
 
 /**
  * The platform's base sheet for every plugin shadow root, constructed once for the page.

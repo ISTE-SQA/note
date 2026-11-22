@@ -1,11 +1,13 @@
 import { bootMark } from "@/lib/boot-timeline";
 import App from "@/App.vue";
+import { embed } from "@/components/plugin/embed";
 import { registerServiceWorker } from "@/lib/service-worker";
 import { applySystemClock } from "@/lib/system-clock";
 import { startWindowControls } from "@/lib/window-controls";
 import { installSheetDim } from "@note/ui/lib/sheet-dim";
 import { installSheetDrag } from "@note/ui/lib/sheet-drag";
 import { router } from "@/router";
+import { provideEmbedder } from "@/state/plugins/ui-api";
 import { createApp } from "vue";
 import "@/index.css";
 /*
@@ -42,6 +44,13 @@ applySystemClock();
 installSheetDrag();
 // And a tap on the dim behind one closes it, which reka stopped doing for a menu's dim in 2.10.5.
 installSheetDim();
+
+/*
+ * The shell's embed mounter, handed to the plugin registry before anything is mounted — and so before
+ * any plugin is loaded or any core view is drawn, the only callers of `ui.embed`. Mounting an embed
+ * draws a component, and the registry cannot import one: the component tree imports the registry.
+ */
+provideEmbedder(embed);
 
 bootMark("script");
 createApp(App).use(router).mount("#app");

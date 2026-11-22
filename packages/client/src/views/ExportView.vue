@@ -1,16 +1,13 @@
 <script setup lang="ts">
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
+import { stylesheetsFor } from "@/lib/plugin-stylesheets";
 import { uiSheet } from "@/lib/ui-stylesheet";
 import { adoptSession } from "@/state/auth";
 import { ensureContainer } from "@/state/containers";
-import {
-    containerTypeFor,
-    createContainerContext,
-    ensurePluginsLoaded,
-    stylesheetsFor,
-    type RegisteredContainerType
-} from "@/state/plugins";
+import { createContainerContext } from "@/state/plugins/context";
+import { ensurePluginsLoaded } from "@/state/plugins/loader";
+import { containerTypeFor, type RegisteredContainerType } from "@/state/plugins/registry";
 import type { ContainerContext } from "@note/plugin-api";
 import {
     DEFAULT_EXPORT_MIME_TYPE,

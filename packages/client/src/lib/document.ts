@@ -62,10 +62,10 @@ const holdAfterReleaseMs = 5_000;
 const retryFloorMs = 1_000;
 const retryCeilingMs = 30_000;
 
-export type DocumentStatus = "opening" | "open" | "forbidden" | "deleted";
+type DocumentStatus = "opening" | "open" | "forbidden" | "deleted";
 
 /** Thrown into {@link DocumentHandle.ready} when the server refuses or withdraws a subscription. */
-export class DocumentAccessError extends Error {
+class DocumentAccessError extends Error {
     constructor(
         readonly containerId: string,
         readonly code: "forbidden" | "deleted" | "not_found",

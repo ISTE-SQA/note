@@ -99,7 +99,6 @@ const calendar: ContainerTypeImpl = {
         return calendarToText(
             ctx.container.value.title,
             entries,
-            ctx.platform.locale,
             now,
             (entry) =>
                 `- ${entry.title} — ${formatWhen(entry.fields, ctx.platform.locale)}` +

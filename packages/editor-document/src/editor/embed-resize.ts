@@ -43,7 +43,7 @@ const GRIP = "cm-note-size-grip";
  * `{width=…}`). The height follows from the picture, which is what `keepsAspect` promises; nothing
  * here has to know what an aspect ratio is beyond the one it measures when the pointer goes down.
  */
-export type GripEdge = "inline" | "block" | "corner";
+type GripEdge = "inline" | "block" | "corner";
 
 export interface SizeGripOptions {
     /** The element being sized, so a drag starts from the width it has rather than from a guess. */

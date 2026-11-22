@@ -677,4 +677,4 @@ export function sealedDatabaseExists(root: string): boolean {
     }
 }
 
-export { blockPlain as sealedBlockBytes, headerBytes as sealedHeaderBytes, blockStored as sealedSlotBytes };
+export { headerBytes as sealedHeaderBytes, blockStored as sealedSlotBytes };

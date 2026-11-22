@@ -69,11 +69,6 @@ const logKey = (containerId: string, kind: DocKind, seq: number): string =>
 const unsentPrefix = "crdt-unsent:";
 const unsentKey = (containerId: string, kind: DocKind): string => `${unsentPrefix}${kind}:${containerId}`;
 
-/** Every stored path this class owns, for the callers that have to delete a container's traces. */
-export function documentPaths(containerId: string): string[] {
-    return (["content", "tree"] as const).flatMap((kind) => [key(containerId, kind), logPrefix(containerId, kind)]);
-}
-
 /**
  * Whether `doc` holds operations `base` does not.
  *
@@ -81,7 +76,7 @@ export function documentPaths(containerId: string): string[] {
  * answers wrong every single time. `undefined` from `compare` means the two are concurrent, which
  * still means there are operations the base has not got.
  */
-export function beyond(doc: LoroDoc, base: VersionVector): boolean {
+function beyond(doc: LoroDoc, base: VersionVector): boolean {
     const version = doc.oplogVersion();
     try {
         const ordering = version.compare(base);

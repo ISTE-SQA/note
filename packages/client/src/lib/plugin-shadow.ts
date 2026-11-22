@@ -20,7 +20,7 @@ import { stylesheetsFor } from "@/state/plugins";
  * isolation those two set up has to be the same isolation, and a second copy of this string is the
  * obvious way for it to stop being.
  */
-export const pluginBaseSheet = new CSSStyleSheet();
+const pluginBaseSheet = new CSSStyleSheet();
 pluginBaseSheet.replaceSync(`
     :host { display: block; block-size: 100%; min-inline-size: 0; }
     .note-plugin-root { block-size: 100%; }

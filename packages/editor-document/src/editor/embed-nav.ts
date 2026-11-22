@@ -98,7 +98,7 @@ export function findEntry(root: ParentNode, edge: EmbedEdge): HTMLElement | null
  * one the plugin did. Shared with the extent marker (`EMBED_EXTENT_ATTRIBUTE`), which the embed's ⋯
  * button and its selection ring are both drawn against.
  */
-export function findMarked(root: ParentNode, selector: string): HTMLElement | null {
+function findMarked(root: ParentNode, selector: string): HTMLElement | null {
     const direct = root.querySelector<HTMLElement>(selector);
     if (direct) {
         return direct;

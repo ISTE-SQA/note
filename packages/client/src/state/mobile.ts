@@ -1,5 +1,5 @@
 import { flattenTabs, frontPaneOf, type FlatTab } from "@/lib/flat-tabs";
-import { activeGroup, activeLayout, activateTab, focusPane } from "@/state/layout";
+import { activeLayout, activateTab, focusPane } from "@/state/layout";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { computed, ref, type ComputedRef, type Ref } from "vue";
 
@@ -114,6 +114,3 @@ export function stepTab(direction: 1 | -1): void {
         activateTab(next.paneId, next.tab.id);
     }
 }
-
-/** Whether a workspace is behind the page at all: after `+`, there is not, until something opens. */
-export const hasWorkspace: ComputedRef<boolean> = computed(() => activeGroup.value !== undefined);

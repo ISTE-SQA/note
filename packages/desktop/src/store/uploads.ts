@@ -72,7 +72,7 @@ export interface WaitingUpload {
 }
 
 /** `PUT /api/blobs/<id>/content?containerId=<id>`, read back into its two ids. */
-export function uploadTarget(path: string): { blobId: string; containerId: string } | undefined {
+function uploadTarget(path: string): { blobId: string; containerId: string } | undefined {
     const parsed = new URL(path, "http://local");
     const blobId = /^\/api\/blobs\/([0-9a-fA-F-]{36})\/content$/.exec(parsed.pathname)?.[1];
     const containerId = parsed.searchParams.get("containerId");

@@ -7,7 +7,7 @@ import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from "vue";
  * the answer — and a flash reads as a fault. Above it, the wait is long enough to notice and saying so
  * is the honest thing to draw.
  */
-export const slowAfterMs = 200;
+const slowAfterMs = 200;
 
 /**
  * Whether `source` has been true for longer than {@link slowAfterMs}.

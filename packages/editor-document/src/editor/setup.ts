@@ -113,7 +113,7 @@ export const selectionTheme = EditorView.theme({
  * draws a stand-in for this box until somebody engages, drew its hint in `--muted-foreground` and
  * visibly changed colour on the click that swapped one for the other.
  */
-export const placeholderTheme = EditorView.theme({
+const placeholderTheme = EditorView.theme({
     ".cm-placeholder-line": {
         position: "relative"
     },
@@ -141,7 +141,7 @@ export const placeholderTheme = EditorView.theme({
  * absolutely placed `::before` is out of the flow — so the one place for a caret is where the text
  * will go. `aria-placeholder` is what CodeMirror's version gave screen readers, and is kept.
  */
-export function placeholderLine(text: string): Extension {
+function placeholderLine(text: string): Extension {
     const shown = Decoration.set([
         Decoration.line({ class: "cm-placeholder-line", attributes: { "data-placeholder": text } }).range(0)
     ]);

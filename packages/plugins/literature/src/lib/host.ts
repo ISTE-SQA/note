@@ -14,7 +14,7 @@
 
 import type { Ref } from "vue";
 
-export const HOST_EVENT = "literature-host";
+const HOST_EVENT = "literature-host";
 
 /** How wide the source's title is on one line, and how wide the row it sits in is — both in px. */
 export interface TitleFit {
@@ -48,7 +48,7 @@ export interface LibraryHost {
     adopt(controls: SourceControls): () => void;
 }
 
-export interface HostRequest {
+interface HostRequest {
     host?: LibraryHost;
 }
 

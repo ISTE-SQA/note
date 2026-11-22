@@ -46,7 +46,7 @@ export class PasskeyService {
 
     constructor(
         private readonly db: Database,
-        private readonly config: Config,
+        config: Config,
         private readonly log: Logger
     ) {
         const url = new URL(config.PUBLIC_ORIGIN);

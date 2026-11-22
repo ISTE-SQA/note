@@ -113,7 +113,7 @@ export function answerFor(error: unknown): { status: number; body: ApiError } {
  * all — honour it exactly, so it is capped below a minute: a client that parks for longer than that
  * is indistinguishable from one that has hung, and the rate limiter's window is a minute anyway.
  */
-export function retryAfterSeconds(existing: number | string | string[] | undefined): number {
+function retryAfterSeconds(existing: number | string | string[] | undefined): number {
     const parsed = Number.parseInt(String(Array.isArray(existing) ? existing[0] : (existing ?? "")), 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 59) : 30;
 }

@@ -26,7 +26,7 @@ import { computed, ref, type ComputedRef } from "vue";
  * move around is a menu you have to read every time.
  */
 
-export type ClipboardMode = "cut" | "copy";
+type ClipboardMode = "cut" | "copy";
 
 interface Held {
     containerId: string;
@@ -34,9 +34,6 @@ interface Held {
 }
 
 const held = ref<Held | undefined>(undefined);
-
-/** What the sidebar's container clipboard holds and how, or `undefined` when it is empty. */
-export const clipboard: ComputedRef<Held | undefined> = computed(() => held.value);
 
 /** The title of what is held, for the menu item to name it. Empty when the clipboard is. */
 export const clipboardTitle: ComputedRef<string> = computed(() => {

@@ -34,7 +34,7 @@ let refreshing: Promise<void> | undefined;
 let refreshedAt = 0;
 
 /** Reads again which prefixes each instance answers for. One at a time; a caller during one joins it. */
-export function refreshLinkClaims(): Promise<void> {
+function refreshLinkClaims(): Promise<void> {
     refreshing ??= (async () => {
         try {
             await whenPluginsSettled();
@@ -65,7 +65,7 @@ export function refreshLinkClaims(): Promise<void> {
 }
 
 /** The containers that answer for `href`, most specific first. */
-export function claimantsOf(href: string): string[] {
+function claimantsOf(href: string): string[] {
     const lower = href.toLowerCase();
     return claims.value.filter((claim) => lower.startsWith(claim.prefix)).map((claim) => claim.containerId);
 }

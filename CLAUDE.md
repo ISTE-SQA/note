@@ -166,6 +166,7 @@ npm run lint:check           # oxlint — the whole repo in well under a second
 npm run format:check         # oxfmt for the code, prettier for md/yaml/json/css
 npm run dupes                # jscpd: duplicated code, literals ignored; the full report
 npm run dupes:check          # fails on a clone not in .jscpd-baseline.json (part of `check`)
+npm run unused               # knip: unused files, exports and dependencies, and unlisted ones (part of `check`)
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
@@ -262,6 +263,25 @@ look-alike, say why in the commit and run `npx jscpd --config .jscpd.json --base
 One blind spot, measured: `ignoreLiterals` does not reach the text of a **template literal**. The eight
 plugin services' loggers differ only in `` `[calendar] ${message}` `` and are not reported, though the
 same code written with `+` is. A clone hidden that way is still a clone.
+
+### Unused code and undeclared dependencies are found by knip (2026-11-22)
+
+`npm run unused` runs knip 6 with `knip.jsonc`, and `check` fails on anything it reports: a file
+nothing reaches, an export nobody imports, a dependency no file uses, or an import of a package the
+importing workspace does not declare. The last one matters because npm hoists everything into one
+`node_modules`: an undeclared import works here and the dependency graph in the `package.json` files
+stops being the architecture. Each workspace declares what its own files import — a bundled package
+(the client, the plugin UIs) in `devDependencies` — and tooling the shared `scripts/` use is the
+root's.
+
+The config names what knip cannot find by itself: workers started by URL, the preload and Android
+entry points, scripts run by hand, Vite `?worker&url` imports, pino's transport loaded by name. An
+export kept on purpose under a second name carries `@alias` in its doc comment. An export used only by
+tests counts as used — tests are knip entries.
+
+TypeScript's `noUnusedLocals` and `noUnusedParameters` are on in every package, so an export that
+loses its last importer and is dropped by `knip --fix` becomes a type error if nothing in its own file
+uses it either: delete it then, with its comment.
 
 ### A schema change is folded into the baseline — until 1.0.0 is deployed
 

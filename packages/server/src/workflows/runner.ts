@@ -5,7 +5,6 @@ import {
     plan,
     readGraph,
     truthy,
-    workflowSchemaName,
     type NodeContext,
     type Plan,
     type PlannedNode
@@ -1367,8 +1366,6 @@ export class WorkflowRunner {
         return stale.length;
     }
 }
-
-export { workflowSchemaName };
 
 /**
  * A palette name, or nothing.

@@ -408,11 +408,3 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
     return result.data;
 }
-
-let cached: Config | undefined;
-
-/** The process-wide config. Tests build their own with {@link loadConfig} instead of touching this. */
-export function config(): Config {
-    cached ??= loadConfig();
-    return cached;
-}

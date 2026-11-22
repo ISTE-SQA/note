@@ -29,7 +29,7 @@ export const DISMISS_FRACTION = 0.35;
 export const FLING_VELOCITY = 0.5;
 
 /** How far back the velocity looks. Android's `VelocityTracker` horizon is the same 100 ms. */
-export const VELOCITY_WINDOW_MS = 100;
+const VELOCITY_WINDOW_MS = 100;
 
 /**
  * A finger that has not moved for this long before it lifts had stopped. A browser sends no
@@ -42,7 +42,7 @@ export const STOPPED_MS = 40;
  * Past this share of the width the row is fully transparent. Android fades its notifications out
  * over the first 60% of the width, so a row at the dismiss threshold is already visibly going.
  */
-export const FADE_FRACTION = 0.6;
+const FADE_FRACTION = 0.6;
 
 export interface Sample {
     t: number;

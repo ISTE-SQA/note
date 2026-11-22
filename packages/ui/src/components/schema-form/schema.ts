@@ -22,7 +22,7 @@
  *   plugin that declared it is the only thing that knows what its settings mean.
  */
 
-export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum" | "container" | "children";
+type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum" | "container" | "children";
 
 /**
  * A list of strings drawn as a **checklist of the configured container's own children**.
@@ -106,15 +106,15 @@ export const VISIBLE_WHEN_ANNOTATION = "x-note-visible-when";
  * much an opinion. A field carrying this is therefore never reported as missing, whatever `required`
  * says — blank is a filled-in answer here.
  */
-export const UNLIMITED_ANNOTATION = "x-note-unlimited";
+const UNLIMITED_ANNOTATION = "x-note-unlimited";
 
 /** What {@link VISIBLE_WHEN_ANNOTATION} parses into: the controlling field and the values that show this one. */
-export interface VisibleWhen {
+interface VisibleWhen {
     field: string;
     equals: (string | number | boolean)[];
 }
 
-export interface EnumOption {
+interface EnumOption {
     /** Stable key for the `<Select>`, which speaks strings only. */
     key: string;
     label: string;
@@ -132,7 +132,7 @@ interface FieldBase {
     visibleWhen?: VisibleWhen;
 }
 
-export interface SupportedField extends FieldBase {
+interface SupportedField extends FieldBase {
     kind: SupportedKind;
     default?: unknown;
     /** Present exactly when `kind` is `"enum"`. */
@@ -159,7 +159,7 @@ export interface SupportedField extends FieldBase {
     unlimited?: boolean;
 }
 
-export interface UnsupportedField extends FieldBase {
+interface UnsupportedField extends FieldBase {
     kind: "unsupported";
     /** What the schema asked for, phrased for a human: `array`, `nested object`, `oneOf`, … */
     detail: string;

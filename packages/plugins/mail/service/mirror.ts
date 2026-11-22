@@ -65,7 +65,7 @@ const onlyTheOwnerExpunges = "Only the account's owner can delete mail for good"
  */
 
 /** How a message's `config` is shaped. The message list reads these without opening any body. */
-export interface MailMessageConfig {
+interface MailMessageConfig {
     uid: number;
     /**
      * The folder path this mail was read from, upstream.

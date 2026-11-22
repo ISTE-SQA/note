@@ -50,7 +50,7 @@ function read(): SystemClock {
  * The hour cycle a Windows time pattern asks for: `HH:mm` and `H:mm` are 24-hour, `h:mm tt` is 12.
  * Exported because it is the one piece of this that is worth a test.
  */
-export function hourCycleOf(pattern: string): SystemClock["hourCycle"] {
+function hourCycleOf(pattern: string): SystemClock["hourCycle"] {
     if (/H/.test(pattern)) {
         return "h23";
     }

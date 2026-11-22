@@ -10,7 +10,7 @@ import type { SourceFields } from "./model.js";
  * Pure and free like the rest of `lib/`: no `ctx`, so the tests can read every rule here.
  */
 
-export type SourceLinkKind = "doi" | "arxiv" | "arxiv-pdf" | "isbn" | "pmid" | "url";
+type SourceLinkKind = "doi" | "arxiv" | "arxiv-pdf" | "isbn" | "pmid" | "url";
 
 export interface SourceLink {
     kind: SourceLinkKind;

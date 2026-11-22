@@ -101,7 +101,7 @@ export interface PluginCopyProgress {
 }
 
 /** One plugin's bundle, as the copy understands it. */
-export interface PluginCopyBundle {
+interface PluginCopyBundle {
     id: string;
     /** The manifest's display name, or the id for a record written before names were kept. */
     name: string;

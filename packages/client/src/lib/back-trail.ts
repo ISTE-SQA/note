@@ -20,7 +20,7 @@ export interface Place {
  * - `replaced`: the same tab now shows something else. Back puts the old container back in it.
  * - `switched`: another tab, or another workspace, that was already open. Back returns to the old one.
  */
-export type MoveKind = "opened" | "replaced" | "switched";
+type MoveKind = "opened" | "replaced" | "switched";
 
 export interface Move {
     kind: MoveKind;

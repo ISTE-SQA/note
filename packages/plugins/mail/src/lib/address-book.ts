@@ -25,7 +25,7 @@ export interface Book {
 /** How many suggestions a field shows. */
 export const suggestionCount = 8;
 /** How much of the book is fetched: the most recently seen first, so the cut falls on the oldest. */
-export const bookSize = 500;
+const bookSize = 500;
 const keepMs = 10 * 60 * 1000;
 
 const books = new Map<string, { at: number; book: Promise<Book> }>();
@@ -50,11 +50,6 @@ export function addressBook(ctx: Pick<ContainerContext, "rpc">, accountId: strin
     // A failure is not kept: the next letter typed asks again rather than inheriting it.
     book.catch(() => books.get(accountId)?.book === book && books.delete(accountId));
     return book;
-}
-
-/** For tests, and nothing else. */
-export function forgetAddressBooks(): void {
-    books.clear();
 }
 
 /**

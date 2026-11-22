@@ -140,11 +140,6 @@ export function refreshOutgoing(roomId: string, draft: Container): void {
 /** Drafts this window is preparing, so a second Retry, or the network returning, does not start another. */
 const inFlight = new Set<string>();
 
-/** Whether this window is still preparing a draft — rendering its pictures — before it is handed over. */
-export function preparing(draftId: string): boolean {
-    return inFlight.has(draftId);
-}
-
 export interface DeliveryTarget {
     roomId: string;
     threadId: string;
@@ -278,7 +273,7 @@ export async function discard(ctx: ContainerContext, roomId: string, entry: Outg
  * Containers are asked about one at a time and only when there is an embed at all, which is at most a
  * handful per message; a failure to read one leaves it as an embed for the renderer.
  */
-export async function asQuotes(ctx: ContainerContext, siteUrl: string | undefined, body: string): Promise<string> {
+async function asQuotes(ctx: ContainerContext, siteUrl: string | undefined, body: string): Promise<string> {
     const ids = embeddedIds(body);
     if (ids.length === 0 || !siteUrl) {
         return body;

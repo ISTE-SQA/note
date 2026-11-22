@@ -8,4 +8,4 @@
  * calls it and there is nothing to gain from renaming it.
  */
 
-export { decodeEntities, parseSnippet, type SnippetSegment } from "@note/ui/lib/snippet";
+export { parseSnippet } from "@note/ui/lib/snippet";

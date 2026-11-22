@@ -66,7 +66,7 @@ export function registerReader(ctx: ContainerContext, finder: PdfFinder): () => 
 }
 
 /** How long a search will wait for a PDF's reader before answering with nothing. */
-export const SEARCH_WAIT_MS = 15_000;
+const SEARCH_WAIT_MS = 15_000;
 
 /**
  * The reader for this view, once there is one.

@@ -16,7 +16,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
  * The additional data is `note-push:v1:<key id>`, binding the ciphertext to the format and the key.
  */
 
-export const envelopeVersion = "1";
+const envelopeVersion = "1";
 const algorithm = "aes-256-gcm";
 const tagBytes = 16;
 

@@ -16,7 +16,7 @@
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
 /** `MO`…`SU`, in iCalendar's own order: the week starts on Monday there, whatever `WKST` says. */
-export const weekdayCodes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+const weekdayCodes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
 
 export interface Recurrence {
     freq: Freq;

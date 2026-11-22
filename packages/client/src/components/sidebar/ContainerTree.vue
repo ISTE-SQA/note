@@ -80,12 +80,6 @@ onMounted(() => {
 // element is passed as a getter rather than as a ref because all `auto-reveal` wants is somewhere to
 // look a row up, and this way it never has to care that the sidebar is a component at all.
 const treeElement = useTemplateRef<HTMLElement>("tree");
-/**
- * The rows' own container. Separate from {@link treeElement}, which is the whole sidebar body and sits
- * *outside* the scroll box — asking it for the viewport with `closest` answers null, which is a
- * virtual list that never learns it has been scrolled.
- */
-const rowsElement = useTemplateRef<HTMLElement>("rowsElement");
 
 // --- the visible window -------------------------------------------------------------------------
 
@@ -408,7 +402,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                              space is the rest of that directory, not padding. It is what takes the drop
                              and what the "New…" menu below creates into. -->
                         <div
-                            ref="rowsElement"
                             class="flex flex-1 flex-col gap-0.5 px-1.5 pt-1 pb-1.5"
                             :class="(droppingHere || droppingFilesHere) && 'rounded-md ring-1 ring-brand ring-inset'"
                             role="tree"

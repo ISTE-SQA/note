@@ -74,7 +74,7 @@ export interface BackfillProgress {
  * loaded in pieces as the browser needs them, so without a deliberate copy a container whose plugin
  * has never drawn that particular chunk fails to load with no server.
  */
-export interface PluginCopyProgress {
+interface PluginCopyProgress {
     /** `unknown` means nobody has looked yet, which is not the same as nothing to do. */
     state: "unknown" | "copying" | "complete" | "incomplete";
     total: number;
@@ -95,7 +95,7 @@ export interface PluginCopyProgress {
 }
 
 /** One plugin's bundle, as this machine's copy of it stands. */
-export interface PluginCopyBundle {
+interface PluginCopyBundle {
     id: string;
     name: string;
     files: number;
@@ -113,7 +113,7 @@ export interface PluginCopyBundle {
  * Optional on {@link OfflineState}, because it was added after 1.0.0: an app that does not answer it
  * is not an app whose shell is missing, it is one that cannot say (CLAUDE.md, "Releasing").
  */
-export interface ShellReport {
+interface ShellReport {
     source: "server" | "cache" | "bundled" | "development";
     /** The build the server declared, if it declared one. */
     build?: string;
@@ -259,7 +259,7 @@ export interface SurvivalAnswer {
  * A restore, as it goes (ADR 0045). The same shape the main process declares in `sync/restore.ts`,
  * field for field.
  */
-export interface RestoreProgress {
+interface RestoreProgress {
     created: number;
     skipped: number;
     /** Files uploaded — the ones the copy held bytes for. */
@@ -457,7 +457,7 @@ export function formatBytes(bytes: number): string {
  * - **`idle` covers a machine that has never copied and one that stopped half way.** The first has
  *   nothing to say and the second has a reason, and telling them apart is `finishedAt`.
  */
-export type CopyStage = "never" | "starting" | "copying" | "waiting" | "done" | "stopped" | "failed";
+type CopyStage = "never" | "starting" | "copying" | "waiting" | "done" | "stopped" | "failed";
 
 /** What the panel draws for one pass: a word, a sentence, and whether there is a bar to draw at all. */
 export interface CopyStatus {
@@ -489,7 +489,7 @@ export interface CopyStatus {
 }
 
 /** One queue's bar. Two of them, and neither is the copy on its own. */
-export interface CopyBar {
+interface CopyBar {
     kind: "containers" | "files";
     label: string;
     /** The count beside the bar — "1204 of 1560", "48 still to come". */

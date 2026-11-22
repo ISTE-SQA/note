@@ -50,7 +50,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
 import { revealTrace } from "../lib/debug";
 import { flash, revealIn } from "@note/ui/lib/reveal";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 /**
  * A calendar (`Note.md` §7.9): month, week and day over the entries that are its children.
@@ -410,7 +410,7 @@ onBeforeUnmount(() => measure.disconnect());
  * The corner button, reserved (`ui.reserve`) because the shell floats the agent's button in the same
  * corner of a desktop pane; on the phone there is nothing there and the reservation costs nothing.
  */
-const fab = useReserved((element) => props.ctx.ui.reserve(element));
+useReserved(useTemplateRef<HTMLElement>("fab"), (element) => props.ctx.ui.reserve(element));
 
 /**
  * A sideways swipe over the grid pages it, the way every phone calendar does. Only a swipe that is

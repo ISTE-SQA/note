@@ -37,8 +37,8 @@ import type { Logger } from "../logger.js";
  * which is a side effect nobody asked for and is unbounded besides.
  */
 
-export const searchAction = "container.search";
-export const mirrorAction = "container.mirror";
+const searchAction = "container.search";
+const mirrorAction = "container.mirror";
 
 /**
  * How many hits the platform will pass on, whatever a service answers with.

@@ -18,7 +18,7 @@ export interface Size {
 }
 
 /** How far the picture may be zoomed out and in, as a multiple of its natural size. */
-export const MIN_SCALE = 0.05;
+const MIN_SCALE = 0.05;
 export const MAX_SCALE = 8;
 
 /** Clamps a zoom level to [{@link MIN_SCALE}, {@link MAX_SCALE}]. */

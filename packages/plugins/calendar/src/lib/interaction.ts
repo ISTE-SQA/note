@@ -55,7 +55,7 @@ export interface Draft extends Pending {
  * `slot` carries the day or hour under the pointer, so "New event" from a menu lands where the menu
  * was opened rather than at some default the user has to correct.
  */
-export type MenuTarget = { kind: "event"; entry: CalendarEntry } | { kind: "slot"; at: Date; allDay: boolean };
+type MenuTarget = { kind: "event"; entry: CalendarEntry } | { kind: "slot"; at: Date; allDay: boolean };
 
 export interface MenuRequest {
     target: MenuTarget;

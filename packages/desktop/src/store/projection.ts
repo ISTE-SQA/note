@@ -1149,7 +1149,7 @@ export class Projection {
  * a second copy of the platform's DTOs, out of date the first time one changes — anything with an
  * `id`, a `type` and a `title` is taken as a container and everything else is descended into.
  */
-export function harvest(value: unknown): Harvested[] {
+function harvest(value: unknown): Harvested[] {
     if (Array.isArray(value)) {
         return value.flatMap(harvest);
     }

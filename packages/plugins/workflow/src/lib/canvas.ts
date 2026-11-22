@@ -36,7 +36,7 @@ export type { NodeContext };
  * One pass over the edges rather than a filter per node: a card asks this about every one of its
  * inputs on every render, and a graph is re-rendered on every keystroke somewhere in the panel.
  */
-export function wiredByNode(graph: WorkflowGraph): Map<string, Set<string>> {
+function wiredByNode(graph: WorkflowGraph): Map<string, Set<string>> {
     const byNode = new Map<string, Set<string>>();
     for (const edge of graph.edges) {
         const ports = byNode.get(edge.to) ?? new Set<string>();
@@ -47,12 +47,12 @@ export function wiredByNode(graph: WorkflowGraph): Map<string, Set<string>> {
 }
 
 /** A wire that carries no value: what it means is "after this", and it is drawn dashed. */
-export function isControlWire(fromPort: string, toPort: string): boolean {
+function isControlWire(fromPort: string, toPort: string): boolean {
     return fromPort === "done" || toPort === "after";
 }
 
 /** What the catalogue says about a container type, by name. */
-export function typeOf(
+function typeOf(
     type: unknown,
     containerTypes: readonly WorkflowContainerType[] = []
 ): WorkflowContainerType | undefined {
@@ -60,7 +60,7 @@ export function typeOf(
 }
 
 /** The one line of configuration worth showing on the box itself. */
-export function detailOf(
+function detailOf(
     kind: string,
     config: Record<string, unknown>,
     template: WorkflowNodeTemplate | undefined,
@@ -94,10 +94,7 @@ export function detailOf(
 }
 
 /** The template a node came from, which is what carries its icon and its one-line description. */
-export function templateOf(
-    node: WorkflowNode,
-    templates: readonly WorkflowNodeTemplate[]
-): WorkflowNodeTemplate | undefined {
+function templateOf(node: WorkflowNode, templates: readonly WorkflowNodeTemplate[]): WorkflowNodeTemplate | undefined {
     return templates.find((entry) =>
         node.kind === "operate"
             ? entry.id === `operate:${String(node.config.operation ?? "")}`

@@ -1,12 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-    canonical,
-    courierRetryDelay,
-    courierRetryDelays,
-    sealHolds as sealOver,
-    sealRequest,
-    type Logger
-} from "@note/plugin-sdk-server";
+import { canonical, courierRetryDelay, sealHolds as sealOver, sealRequest, type Logger } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
 /**
@@ -83,7 +76,7 @@ export interface Sending {
  * An upload stored upstream and not yet known to be posted: its file id, so a retry can look for the
  * message carrying it before posting it again (RocketChat posts a second confirmation twice).
  */
-export interface StoredUpload {
+interface StoredUpload {
     /** Which of the request's attachments. */
     index: number;
     fileId: string;
@@ -121,9 +114,6 @@ export interface CourierDeps {
     handOver(draft: Container, request: SendRequest, posted: string[]): Promise<void>;
     now?: () => number;
 }
-
-/** How long after a failure that passes the next attempt comes (shared with mail's courier). */
-export const retryDelays = courierRetryDelays;
 
 export { canonical };
 

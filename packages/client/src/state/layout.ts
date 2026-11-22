@@ -245,7 +245,7 @@ function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {
  * above the page that answers it is a bar announcing that nothing is open. The first thing opened
  * from the page, or the agent, is what makes the first tab (§6.3).
  */
-export async function createViewGroup(
+async function createViewGroup(
     options: { name?: string; pinned?: boolean; activate?: boolean } = {}
 ): Promise<ViewGroup | undefined> {
     const layout = emptyLayout(tree.nextNodeId());
@@ -493,7 +493,7 @@ async function succeed(closed: string): Promise<void> {
  * which is exactly the active group and nothing else, because a group id does not appear in any
  * layout.
  */
-export async function saveViewGroupAsPinned(id: string): Promise<void> {
+async function saveViewGroupAsPinned(id: string): Promise<void> {
     const group = groupsById.get(id);
     if (!group) {
         return;
@@ -609,7 +609,7 @@ export async function renameViewGroupFolder(from: string, to: string): Promise<v
  * the same thing would silently be one folder — which is the single way this model can go wrong, and
  * the only place that has to care about it.
  */
-export function freshFolderName(base = "Folder"): string {
+function freshFolderName(base = "Folder"): string {
     const taken = new Set(viewGroups.value.map((group) => group.folder).filter(Boolean));
     if (!taken.has(base)) {
         return base;
@@ -1217,7 +1217,7 @@ function forgetDraft(id: string): void {
  * the document that started it — because this went to the server; local storage is written there and
  * then, so leaving is no longer a race.
  */
-export function flushLayout(): void {
+function flushLayout(): void {
     for (const [id, pending] of timers) {
         clearTimeout(pending);
         timers.delete(id);

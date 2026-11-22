@@ -115,7 +115,7 @@ export function startTick(
  * against a real model, which looks like the agent ignoring its configuration rather than like a
  * queue name.
  */
-export const queuePrefixFor = (config: Pick<Config, "NODE_ENV" | "QUEUE_PREFIX">): string =>
+const queuePrefixFor = (config: Pick<Config, "NODE_ENV" | "QUEUE_PREFIX">): string =>
     config.QUEUE_PREFIX ?? (config.NODE_ENV === "test" ? "note-test" : "note");
 
 export interface EnqueueOptions {

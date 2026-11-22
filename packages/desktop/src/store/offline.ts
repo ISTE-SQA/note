@@ -33,7 +33,7 @@ import type { RouteName } from "@note/protocol";
  * offline", because that second question has no useful answer: a `GET` that is in the copy works and
  * the same `GET` for a container nobody opened does not, and they are the same route.
  */
-export type OfflineAnswer =
+type OfflineAnswer =
     /**
      * From the stored response, keyed by the URL the shell asked with (ADR 0041). Held or not held is
      * a fact about this machine; the route is one the copy is *meant* to hold.
@@ -63,7 +63,7 @@ export type OfflineAnswer =
     | "server";
 
 /** The answer for a route only the server can give. */
-export const needsServer = "server" satisfies OfflineAnswer;
+const needsServer = "server" satisfies OfflineAnswer;
 
 /**
  * Every route, and where its answer comes from with no server.
@@ -71,7 +71,7 @@ export const needsServer = "server" satisfies OfflineAnswer;
  * Grouped as the platform groups them, and each group carries the reasoning for the ones that are not
  * obvious. Where a whole group is `server` it is said once, at the group.
  */
-export const offline: Record<RouteName, OfflineAnswer> = {
+const offline: Record<RouteName, OfflineAnswer> = {
     // --- the assistant ------------------------------------------------------------------------
     // A turn is a conversation with a model that is not on this machine. What the shell needs in
     // order to *say* that clearly — the model list, the approvals — is worth holding.

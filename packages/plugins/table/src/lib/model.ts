@@ -45,7 +45,7 @@ import type { LoroDoc } from "loro-crdt";
 
 export type CellAlign = "left" | "center" | "right";
 
-export interface ColumnMeta {
+interface ColumnMeta {
     id: string;
     align?: CellAlign;
     /**
@@ -64,7 +64,7 @@ export interface ColumnMeta {
     width?: number;
 }
 
-export interface RowMeta {
+interface RowMeta {
     id: string;
 }
 

@@ -4,8 +4,6 @@ import { mountWithPortal } from "@note/ui/lib/mount";
 import { closeMenu } from "./menu.js";
 import TimestampPicker from "./TimestampPicker.vue";
 
-export { FORMAT_ORDER, nextQuarter, readMoment } from "./timestamp-moment.js";
-
 /**
  * Opens the timestamp picker (`TimestampPicker.vue`) at the caret, from `/time` and from a click on a
  * pill.

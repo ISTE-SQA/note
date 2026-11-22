@@ -72,7 +72,7 @@ export interface RailFolderItem {
     members: ViewGroup[];
 }
 
-export interface RailGroupItem {
+interface RailGroupItem {
     kind: "group";
     group: ViewGroup;
 }
@@ -125,7 +125,7 @@ function tileOf(folder: RailFolderItem): RailGroupItem {
  * as well as in `dataTransfer` for the usual reason — `getData` reads as empty during `dragover`, and
  * every target has to decide what it will do long before the drop.
  */
-export const viewGroupDragType = "application/x-note-view-group";
+const viewGroupDragType = "application/x-note-view-group";
 
 export const draggingGroupId = ref<string | undefined>(undefined);
 

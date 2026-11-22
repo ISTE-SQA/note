@@ -137,7 +137,7 @@ export function readCategory(container: Container): CategoryInfo {
 }
 
 /** `Wiki` → `Note (software)`, recorded by the mirror so links through a redirect still resolve. */
-export function readRedirects(site: Container | undefined): Record<string, string> {
+function readRedirects(site: Container | undefined): Record<string, string> {
     if (!site) {
         return {};
     }

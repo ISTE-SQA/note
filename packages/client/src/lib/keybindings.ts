@@ -432,9 +432,9 @@ function heldOtherModifier(event: KeyboardEventLike, own: ModifierFlag): boolean
 /* Key strings                                                                */
 /* -------------------------------------------------------------------------- */
 
-export type ModifierToken = "Mod" | "Control" | "Alt" | "Shift" | "Meta";
+type ModifierToken = "Mod" | "Control" | "Alt" | "Shift" | "Meta";
 
-export interface Chord {
+interface Chord {
     kind: "chord";
     modifiers: ModifierToken[];
     /** As written, for the label. */
@@ -443,12 +443,12 @@ export interface Chord {
     lower: string;
 }
 
-export interface DoubleTap {
+interface DoubleTap {
     kind: "doubleTap";
     modifier: ModifierToken;
 }
 
-export type ParsedKeys = Chord | DoubleTap;
+type ParsedKeys = Chord | DoubleTap;
 
 const modifierTokens: Record<string, ModifierToken> = {
     mod: "Mod",
@@ -473,7 +473,7 @@ const parsedCache = new Map<string, ParsedKeys | undefined>();
  * is not a key string this layer can honour, and parses to `undefined` rather than to something that
  * silently never fires.
  */
-export function parseKeys(keys: string): ParsedKeys | undefined {
+function parseKeys(keys: string): ParsedKeys | undefined {
     if (parsedCache.has(keys)) {
         return parsedCache.get(keys);
     }

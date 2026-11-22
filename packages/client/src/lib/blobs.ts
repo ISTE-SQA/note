@@ -40,7 +40,7 @@ export interface BlobTransport {
     validToken(): Promise<string | undefined>;
 }
 
-export interface UploadProgress {
+interface UploadProgress {
     loaded: number;
     total: number;
 }

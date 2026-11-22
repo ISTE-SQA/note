@@ -18,13 +18,13 @@ import { computed, ref, shallowRef, watch, type ComputedRef, type Ref, type Shal
  * thing wanted over a keyboard that already takes half the screen. In its place goes the toolbar for
  * the editor being typed into (`MobileKeyboardBar.vue`).
  */
-export const keyboardOpen: Ref<boolean> = ref(false);
+const keyboardOpen: Ref<boolean> = ref(false);
 
 /** How much of the screen the keyboard took the last time it was up, which is what a panel takes. */
-export const keyboardHeight: Ref<number> = ref(0);
+const keyboardHeight: Ref<number> = ref(0);
 
 /** The viewport's height now, for sizing a panel that has to share it with the keyboard. */
-export const viewportHeight: Ref<number> = ref(typeof window === "undefined" ? 0 : window.innerHeight);
+const viewportHeight: Ref<number> = ref(typeof window === "undefined" ? 0 : window.innerHeight);
 
 /**
  * **The editor the toolbar works on**: the last one to offer itself (`keyboard-tools.ts` in
@@ -33,7 +33,7 @@ export const viewportHeight: Ref<number> = ref(typeof window === "undefined" ? 0
 export const keyboardTarget: ShallowRef<KeyboardTarget | undefined> = shallowRef();
 
 /** Whether that editor has the focus — the keyboard is up for *it*, not for a search field. */
-export const editorFocused: Ref<boolean> = ref(false);
+const editorFocused: Ref<boolean> = ref(false);
 
 export type KeyboardPanel = "emoji" | "mention" | "embed" | "table" | "time";
 
@@ -157,7 +157,7 @@ const NOT_TEXT = new Set([
 ]);
 
 /** The focused element, followed down through shadow roots — a plugin's editor is inside one. */
-export function takesText(start: Element | null): boolean {
+function takesText(start: Element | null): boolean {
     let element = start;
     while (element?.shadowRoot?.activeElement) {
         element = element.shadowRoot.activeElement;

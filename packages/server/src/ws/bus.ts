@@ -53,7 +53,7 @@ const channel = "note:bus";
  * cannot be scaled horizontally — and that is a far better failure than refusing to start. Since the
  * bus only ever addresses *other* instances, publishing to nobody is exactly right here.
  */
-export class LocalBus implements Bus {
+class LocalBus implements Bus {
     readonly instanceId = `local-${Math.random().toString(36).slice(2, 10)}`;
     private readonly listeners = new Set<BusListener>();
 

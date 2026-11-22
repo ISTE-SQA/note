@@ -136,7 +136,7 @@ function wordsFor(
 }
 
 /** What an event sends its guests — the invitation, or with `CANCEL` the cancellation — carrying its iCalendar. */
-export function invitationFor(input: {
+function invitationFor(input: {
     ctx: ContainerContext;
     title: string;
     fields: EventFields;

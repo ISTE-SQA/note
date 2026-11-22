@@ -28,7 +28,7 @@ const memoryTitle = "Memory";
 const memoryType = "document";
 
 /** How much of it the model is given. Roughly a page — enough for facts, not for a diary. */
-export const memoryLimit = 4000;
+const memoryLimit = 4000;
 
 export interface MemoryDeps {
     containers: ContainerService;

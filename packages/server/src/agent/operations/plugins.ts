@@ -440,5 +440,3 @@ function describeResult(name: string, result: unknown): string {
     }
     return `${name}: ${JSON.stringify(result).slice(0, 4000)}`;
 }
-
-export type { Risk };

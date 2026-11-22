@@ -19,7 +19,7 @@ import { startMailDrag } from "../lib/drag";
 import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A mail account, as the thing you open to do mail: the folders on the left, the list beside them, and
@@ -314,7 +314,7 @@ const RAIL_TILE =
  * conversation covers the list (`data-stacked` on `MailList`): that is reading, and the button would
  * sit over the mail.
  */
-const fab = useReserved((element) => props.ctx.ui.reserve(element));
+useReserved(useTemplateRef<HTMLElement>("fab"), (element) => props.ctx.ui.reserve(element));
 
 /** The one filled control on the rail: writing a mail is an action, not a place. */
 const WRITE_TILE =

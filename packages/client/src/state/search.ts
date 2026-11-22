@@ -72,7 +72,7 @@ export interface SearchFilters {
 }
 
 /** Where a controller's current search is. */
-export type SearchStatus = "idle" | "loading" | "ready" | "error";
+type SearchStatus = "idle" | "loading" | "ready" | "error";
 
 /** What actually performs a search. Injected so the controller can be tested without a network. */
 export type SearchRunner = (query: SearchQuery, signal: AbortSignal) => Promise<SearchResponse>;

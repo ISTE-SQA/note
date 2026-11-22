@@ -292,7 +292,7 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
 export type BlankKind = LayoutTab["kind"];
 
 /** The kind of an empty tab, or `undefined` for a tab that has a container to show. */
-export function blankKindOf(tab: LayoutTab): BlankKind | undefined {
+function blankKindOf(tab: LayoutTab): BlankKind | undefined {
     return tab.containerId === null ? tab.kind : undefined;
 }
 

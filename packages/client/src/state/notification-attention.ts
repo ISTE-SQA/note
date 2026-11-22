@@ -25,7 +25,7 @@ function isInFront(): boolean {
     return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
 }
 
-export const inFront: Ref<boolean> = ref(isInFront());
+const inFront: Ref<boolean> = ref(isInFront());
 
 if (typeof window !== "undefined") {
     const update = (): void => {
@@ -56,7 +56,7 @@ async function parentsOf(ids: readonly string[]): Promise<Map<string, string | n
 }
 
 /** The notifications among these whose container, or its parent, is on screen in a window in front. */
-export async function onScreen(candidates: readonly Notification[]): Promise<Notification[]> {
+async function onScreen(candidates: readonly Notification[]): Promise<Notification[]> {
     const about = candidates.filter((notification) => notification.containerId !== null);
     if (!inFront.value || about.length === 0) {
         return [];
@@ -74,7 +74,7 @@ export async function onScreen(candidates: readonly Notification[]): Promise<Not
  * worth saying. Long enough for the room a message arrived in to be reported on screen, short enough
  * that a notification that is shown is not late.
  */
-export const HOLD_MS = 1000;
+const HOLD_MS = 1000;
 
 /**
  * How long a notification waits everywhere else — a window behind another, a minimised app, a phone

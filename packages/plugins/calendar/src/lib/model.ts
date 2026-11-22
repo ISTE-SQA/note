@@ -127,10 +127,10 @@ export interface EventFields {
 export type Priority = "" | "low" | "medium" | "high";
 
 /** The three that can be chosen, lowest first — the order a picker lists them and a filter ranks them. */
-export const priorities: Exclude<Priority, "">[] = ["low", "medium", "high"];
+const priorities: Exclude<Priority, "">[] = ["low", "medium", "high"];
 
 /** A priority, case-insensitively; an empty string for anything that is not one. */
-export function readPriority(value: unknown): Priority {
+function readPriority(value: unknown): Priority {
     const lower = typeof value === "string" ? value.trim().toLowerCase() : "";
     return (priorities as string[]).includes(lower) ? (lower as Priority) : "";
 }
@@ -139,7 +139,7 @@ export function readPriority(value: unknown): Priority {
 export type Partstat = "NEEDS-ACTION" | "ACCEPTED" | "DECLINED" | "TENTATIVE";
 
 /** The four, for a caller validating something that arrived from outside. */
-export const partstats: Partstat[] = ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE"];
+const partstats: Partstat[] = ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE"];
 
 /** An attendee's answer, case-insensitively; an empty string for anything that is not one. */
 export function readPartstat(value: unknown): Partstat | "" {

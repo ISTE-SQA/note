@@ -34,7 +34,7 @@ import {
 } from "./uikit";
 
 /** A field the person fills in. `actionId` is the name the app reads its value back under. */
-export type UiField =
+type UiField =
     | {
           type: "plain_text_input";
           actionId: string;
@@ -58,7 +58,7 @@ export type UiField =
       };
 
 /** One labelled field. Several may share a `blockId` — the poll app puts every option in `poll`. */
-export interface UiInputBlock {
+interface UiInputBlock {
     type: "input";
     appId: string;
     blockId: string;
@@ -88,7 +88,7 @@ export interface UiView {
 export type FormValues = Record<string, string | string[]>;
 
 /** How large a stored form may be. A modal is rewritten whole on every redraw; this bounds that. */
-export const VIEW_LIMIT = 32_000;
+const VIEW_LIMIT = 32_000;
 
 /** The name of one field: the block it sits in and the element's own id. */
 export function fieldKey(blockId: string, actionId: string): string {
@@ -612,7 +612,7 @@ export function describeForm(view: UiView): {
 }
 
 /** One field of a form as it is remembered on the server (`forms`, from {@link describeForm}). */
-export interface KnownField {
+interface KnownField {
     field: string;
     label: string;
     kind: FormField["kind"];

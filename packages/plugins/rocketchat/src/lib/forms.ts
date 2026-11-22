@@ -9,7 +9,7 @@ import { inject, provide, ref, shallowRef, watch, type InjectionKey, type Ref } 
  * other, so they meet here. Per window, like `outgoing.ts`: what is open is this window's business, and
  * the form itself — what is in it, what was typed — is on the draft for every window to see.
  */
-export interface FormRequest {
+interface FormRequest {
     roomId: string;
     draftId: string;
     /**
@@ -22,12 +22,12 @@ export interface FormRequest {
     at: number;
 }
 
-export const askedForm = shallowRef<FormRequest>();
+const askedForm = shallowRef<FormRequest>();
 
 const hostKey: InjectionKey<symbol> = Symbol("chat-form-host");
 
 /** Called by a view that draws forms: its own key, handed to every composer and message inside it. */
-export function provideFormHost(): symbol {
+function provideFormHost(): symbol {
     const host = Symbol("form host");
     provide(hostKey, host);
     return host;
@@ -44,7 +44,7 @@ export function askForm(roomId: string, draftId: string, host?: symbol): void {
 }
 
 /** Whether a request is this view's to draw: its own, or one with no view behind it for its room. */
-export function isFor(request: FormRequest | undefined, host: symbol, roomId: string): request is FormRequest {
+function isFor(request: FormRequest | undefined, host: symbol, roomId: string): request is FormRequest {
     return !!request && request.roomId === roomId && (request.host === undefined || request.host === host);
 }
 

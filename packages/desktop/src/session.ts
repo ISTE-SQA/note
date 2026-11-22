@@ -437,7 +437,7 @@ export class Session {
 }
 
 /** An address on this machine, where plaintext costs nothing because nothing is on a wire. */
-export function loopback(hostname: string): boolean {
+function loopback(hostname: string): boolean {
     const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
     return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
 }
@@ -457,7 +457,7 @@ export function plaintextRefused(address: string | URL): boolean {
 }
 
 /** The session file's name inside the app's user-data directory. */
-export const sessionFileName = "session.json";
+const sessionFileName = "session.json";
 
 /** Where the session file lives for this user-data directory. */
 export function sessionFile(userData: string): string {

@@ -747,7 +747,7 @@ export function priorityFromIcs(value: string): Priority {
 }
 
 /** The inverse, at the centre of each band's usual value: 1, 5, 9. */
-export function priorityToIcs(priority: Exclude<Priority, "">): number {
+function priorityToIcs(priority: Exclude<Priority, "">): number {
     return priority === "high" ? 1 : priority === "medium" ? 5 : 9;
 }
 

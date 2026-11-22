@@ -1,6 +1,4 @@
 import {
-    chatIsEmpty,
-    chatSchemaName,
     linkChatNode,
     readChatActivePath,
     readChatMeta,
@@ -72,7 +70,7 @@ import { ChatMessageProjection } from "./message-projection.js";
  */
 
 /** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
-export const chatContainerType = "chat";
+const chatContainerType = "chat";
 
 /** What the folder made on first use is called. It is an ordinary directory; only the name is ours. */
 const chatHomeTitle = "Chats";
@@ -705,6 +703,3 @@ export class ChatService {
         return { containerId: meta.forkOfContainerId, title: origin.title, at: meta.forkAtNodeId };
     }
 }
-
-/** Re-exported so callers do not have to reach into `@note/container-model` for one constant. */
-export { chatSchemaName, chatIsEmpty };

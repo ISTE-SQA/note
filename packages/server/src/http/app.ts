@@ -655,14 +655,7 @@ function buildPush(
      */
     // Files ride the same socket as the rows (ADR 0103), for the peers that asked for them.
     const blobPush = new BlobPush(core.blobService, server.log);
-    const containerPush = new ContainerPush(
-        connections,
-        changes,
-        core.containerService,
-        core.acl,
-        server.log,
-        blobPush
-    );
+    const containerPush = new ContainerPush(connections, changes, core.containerService, server.log, blobPush);
     server.decorate("containerPush", containerPush);
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).

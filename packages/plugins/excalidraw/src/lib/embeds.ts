@@ -21,10 +21,10 @@
 const CONTAINER_KEY = "noteContainerId";
 
 /** Default size of a dropped embed: wide enough for a document's first paragraph to be legible. */
-export const EMBED_SIZE = { width: 420, height: 260 };
+const EMBED_SIZE = { width: 420, height: 260 };
 
 /** The link to a container on this instance, as an embedded element stores it. */
-export function containerLink(containerId: string): string {
+function containerLink(containerId: string): string {
     return new URL(`/c/${containerId}`, window.location.origin).href;
 }
 

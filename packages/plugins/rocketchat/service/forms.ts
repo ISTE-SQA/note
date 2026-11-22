@@ -87,7 +87,7 @@ export interface SurfaceWatch {
     close(): void;
 }
 
-export interface FormClient {
+interface FormClient {
     getContainer(id: string): Promise<Container>;
     getContainerText(id: string): Promise<{ text: string }>;
     writeContent(id: string, text: string, mode?: "replace" | "append"): Promise<number>;

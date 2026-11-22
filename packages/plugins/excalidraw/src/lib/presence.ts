@@ -42,7 +42,7 @@ const POINTER_INTERVAL_MS = 80;
 const MAX_DRAWING_BYTES = 32_768;
 
 /** What this peer publishes about itself. Opaque to the platform, which only relays it. */
-export interface DrawingPresence {
+interface DrawingPresence {
     pointer?: { x: number; y: number; tool: "pointer" | "laser" };
     button?: "up" | "down";
     selected?: string[];
@@ -221,7 +221,7 @@ export function bindPresence(
  * saturation and lightness are fixed so that every cursor in the room is legible on both themes and
  * none of them is the product's own accent colour.
  */
-export function colourFor(id: string): { background: string; stroke: string } {
+function colourFor(id: string): { background: string; stroke: string } {
     let hash = 0;
     for (let index = 0; index < id.length; index += 1) {
         hash = (hash * 31 + id.charCodeAt(index)) % 360;

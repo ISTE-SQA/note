@@ -34,10 +34,10 @@ export interface SettleOptions {
     cancelled?: () => boolean;
 }
 
-export const SETTLE_QUIET = 200;
-export const SETTLE_CAP = 2500;
+const SETTLE_QUIET = 200;
+const SETTLE_CAP = 2500;
 /** The longest the first frame is waited for before carrying on without one. */
-export const FRAME_WAIT = 100;
+const FRAME_WAIT = 100;
 
 /** Something inside `root` (or inside a shadow root under it) is known to be still loading. */
 export function pendingIn(root: Element | ShadowRoot): boolean {
@@ -83,7 +83,7 @@ export function mayGrow(root: Element): boolean {
  * row of pictures needs its height to hold for one look, not for {@link SETTLE_QUIET}. Waiting the
  * full period anyway was most of the time a room with a screenshot in it spent behind "Loading…".
  */
-export function growsUnannounced(root: Element): boolean {
+function growsUnannounced(root: Element): boolean {
     return root.querySelector(".note-embed") !== null;
 }
 

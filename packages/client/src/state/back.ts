@@ -52,7 +52,7 @@ const place = computed<Place>(() => {
 });
 
 /** Starts recording moves. Idempotent; the shell calls it once it is up. */
-export function trackMoves(): void {
+function trackMoves(): void {
     if (watching) {
         return;
     }
@@ -66,11 +66,6 @@ export function trackMoves(): void {
             trail = extend(trail, move);
         }
     });
-}
-
-/** For tests: forgets every move. */
-export function resetMoves(): void {
-    trail = [];
 }
 
 function layoutOf(groupId: string | undefined): Layout | undefined {

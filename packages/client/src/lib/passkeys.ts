@@ -32,7 +32,7 @@ const desktopReason =
     "a browser.";
 
 /** What this client can do, before the server is asked anything. */
-export function clientPasskeySupport(): PasskeyAvailability {
+function clientPasskeySupport(): PasskeyAvailability {
     if (runningInDesktop()) {
         return { available: false, reason: desktopReason };
     }

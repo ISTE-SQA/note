@@ -2,7 +2,6 @@ import type { Container, FirstCopy, SyncContainers } from "@note/protocol";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 import type { ChangeFeed } from "../containers/changes.js";
 import type { ContainerService, ContainerChangeEvent } from "../containers/service.js";
-import type { AclService } from "../containers/acl.js";
 import type { Logger } from "../logger.js";
 import { acknowledged, type Quiet } from "./pacing.js";
 import type { BlobPush } from "./blobs.js";
@@ -150,7 +149,6 @@ export class ContainerPush {
         private readonly registry: ConnectionRegistry,
         private readonly feed: ChangeFeed,
         private readonly containers: ContainerService,
-        private readonly acl: AclService,
         private readonly log: Logger,
         /** Absent on an instance with no blob storage wired up, in which case nothing asks for bytes. */
         private readonly blobs?: BlobPush

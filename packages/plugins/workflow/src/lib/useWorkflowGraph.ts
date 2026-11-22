@@ -34,7 +34,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref, type Shall
  * so the three states below are all that can be told apart from here — and they are the three the
  * canvas draws differently.
  */
-export type DocumentStatus = "opening" | "ready" | "forbidden";
+type DocumentStatus = "opening" | "ready" | "forbidden";
 
 /**
  * The seam between the graph document and the canvas (Note.md §8.2, ADR 0037).

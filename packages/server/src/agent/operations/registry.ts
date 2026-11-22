@@ -56,23 +56,16 @@ export interface OperationDeps {
  * The memory document, as the operations see it. The implementation is `agent/memory.ts`; this is the
  * one method they need, and it keeps the dependency one-way — the same shape `TextProjector` has.
  */
-export interface MemoryWriter {
+interface MemoryWriter {
     remember(userId: string, line: string): Promise<{ containerId: string; created: boolean }>;
 }
-
-/**
- * Workflows, as the operations see them. The implementation is `workflows/authoring.ts`; these are
- * the two methods they need, and it keeps the dependency one-way — an operation knows how to ask for
- * a graph to be written, and nothing about how a graph is stored.
- */
-export type { WorkflowAuthor } from "../../workflows/authoring.js";
 
 /**
  * The upstream doors (ADR 0062), as the operations see them. The implementation lives in
  * `containers/upstream.ts`; these are the two methods they need, and the shape keeps the dependency
  * one-way — an operation knows how to ask a mirror about its own system, and nothing about IMAP.
  */
-export interface UpstreamAsker {
+interface UpstreamAsker {
     search(
         userId: string,
         containerId: string,

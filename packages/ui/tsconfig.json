@@ -2,6 +2,8 @@
     "extends": "@vue/tsconfig/tsconfig.dom.json",
     "include": ["src/**/*", "src/**/*.vue", "test/**/*"],
     "compilerOptions": {
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
         "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.ui.tsbuildinfo",
         "types": ["node"],
         // Mirrors the `exports` map in package.json. Runtime resolution does not need these — Node and

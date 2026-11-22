@@ -17,10 +17,10 @@ import { computed, ref, type Ref } from "vue";
  * A browser has its own downloads UI and needs none of this, so there it follows nothing.
  */
 
-export type { DownloadEntry, DownloadState } from "@note/protocol";
+export type { DownloadEntry } from "@note/protocol";
 
 /** What this view asks of the list by id. Listing is {@link DownloadsSource.list}, so it is not one of them. */
-export type DownloadCommand = Exclude<AppDownloadCommand, { action: "list" }>;
+type DownloadCommand = Exclude<AppDownloadCommand, { action: "list" }>;
 
 /** Where the list comes from: the desktop app's bridge, or a test's stand-in. */
 export interface DownloadsSource {

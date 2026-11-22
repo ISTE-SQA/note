@@ -1,4 +1,4 @@
-import type { Container, Risk } from "@note/protocol";
+import type { Container } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 import { describeFields, describesCreation, filterAgentFields, type AgentFields } from "./fields.js";
 import { asNumber, asRecord, containerIdArgs, containerToEdit, named, requireId, subtreeSize } from "./helpers.js";
@@ -703,6 +703,3 @@ async function writeMarkdown(
     }
     return deps.content.apply(containerId, content, mode, { assistantFor: userId });
 }
-
-/** Exported for the tests, which assert the escalation table rather than re-deriving it. */
-export type { Risk };

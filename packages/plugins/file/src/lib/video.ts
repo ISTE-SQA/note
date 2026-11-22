@@ -23,7 +23,7 @@ export interface VideoFacts {
 }
 
 /** Wide enough for a page and a phone held sideways, small enough to be a few dozen kilobytes. */
-export const posterLongEdge = 1280;
+const posterLongEdge = 1280;
 
 /** How long a step of the measuring may take before the upload stops waiting for it. */
 const stepTimeoutMs = 8000;

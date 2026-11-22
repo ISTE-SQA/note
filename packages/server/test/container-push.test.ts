@@ -54,7 +54,7 @@ describe("a peer that asks to be caught up more than once", () => {
         const held = new Promise<void>((resolve) => {
             release = resolve;
         });
-        const push = new ContainerPush({} as never, feed(asked, held), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, feed(asked, held), rooted, log);
         const peer = connection();
 
         const first = push.catchUp(peer, 0);
@@ -83,7 +83,7 @@ describe("a peer that asks to be caught up more than once", () => {
         // The bound must not be a latch: a copy that ends leaves the connection able to ask again,
         // which is what a desktop does when its offline setting changes mid-connection (ADR 0103).
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), rooted, log);
         const peer = connection();
 
         await push.catchUp(peer, 0);
@@ -121,7 +121,7 @@ describe("a catch-up that stopped short of the settle window", () => {
     it("is caught up once more from where it stopped, after the window", async () => {
         vi.useFakeTimers();
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, settling(asked, 9), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, settling(asked, 9), rooted, log);
         const peer = connection();
 
         await push.catchUp(peer, 3);
@@ -138,7 +138,7 @@ describe("a catch-up that stopped short of the settle window", () => {
     it("is left alone when nothing was held back", async () => {
         vi.useFakeTimers();
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, settling(asked, 5), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, settling(asked, 5), rooted, log);
 
         await push.catchUp(connection(), 3);
         await vi.advanceTimersByTimeAsync(5000);
@@ -161,7 +161,7 @@ describe("a grant that changed somewhere on the instance", () => {
                 drops.count += 1;
             }
         } as unknown as ChangeFeed;
-        return new ContainerPush({ all: () => [] } as never, feed, {} as never, {} as never, log);
+        return new ContainerPush({ all: () => [] } as never, feed, {} as never, log);
     }
 
     it("drops the readable sets a copy in flight pages from", async () => {
@@ -212,7 +212,7 @@ describe("a first copy", () => {
             sendRaw: () => events.push("send")
         } as unknown as Connection;
 
-        await new ContainerPush({} as never, paging, rooted, {} as never, log).catchUp(peer, 0);
+        await new ContainerPush({} as never, paging, rooted, log).catchUp(peer, 0);
 
         // The second read is started before the first page's frame goes out. Sequentially it would
         // land after it, which is the ordering this replaced: every page waited for the socket, and
@@ -245,7 +245,7 @@ describe("a first copy", () => {
             }
         } as unknown as Containers;
         const peer = connection();
-        const push = new ContainerPush({} as never, reading, containers, {} as never, log);
+        const push = new ContainerPush({} as never, reading, containers, log);
 
         await push.catchUp(peer, 0);
         // A catch-up too: a desktop copy that already holds a watermark reconnects with one.
@@ -280,7 +280,7 @@ describe("a first copy, before its scan", () => {
             firstCopy: async () => ({ rows: [], nextCursor: null, now: 9 }),
             since: async () => ({ rows: [], removed: [], documents: [], watermark: 9, now: 9, complete: true })
         } as unknown as ChangeFeed;
-        return new ContainerPush({} as never, feed, containers as unknown as Containers, {} as never, log);
+        return new ContainerPush({} as never, feed, containers as unknown as Containers, log);
     }
 
     function peer(sent: unknown[]): Connection {
@@ -345,7 +345,7 @@ describe("an announce to readers", () => {
             }
         } as unknown as Containers;
         const feed = { forgetCopySets: () => {} } as unknown as ChangeFeed;
-        return new ContainerPush({ all: () => sockets } as never, feed, containers, {} as never, log);
+        return new ContainerPush({ all: () => sockets } as never, feed, containers, log);
     }
 
     it("names the container as unreadable to whoever cannot read it after a move or a grant change", async () => {
@@ -395,7 +395,7 @@ describe("an announce to readers", () => {
             socket: { readyState: 1, OPEN: 1 },
             sendRaw: (frame: unknown) => sent.push(frame)
         } as unknown as Connection;
-        await new ContainerPush({} as never, feed, rooted, {} as never, log).catchUp(peer, 2);
+        await new ContainerPush({} as never, feed, rooted, log).catchUp(peer, 2);
         expect(sent).toHaveLength(1);
         expect("live" in sent[0]).toBe(false);
     });
@@ -432,7 +432,7 @@ describe("an account that asks to be caught up in a loop", () => {
     it("runs a person's worth at once, then waits for the budget, across every socket the account has", async () => {
         vi.useFakeTimers();
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, counting(asked), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, counting(asked), rooted, log);
         const account = "budget-account";
 
         // Twenty sockets reconnecting at once — a network drop under a busy person — all answered.
@@ -458,7 +458,7 @@ describe("an account that asks to be caught up in a loop", () => {
     it("drops what it was waiting for when the socket closes meanwhile", async () => {
         vi.useFakeTimers();
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, counting(asked), rooted, {} as never, log);
+        const push = new ContainerPush({} as never, counting(asked), rooted, log);
         const account = "budget-closing";
         for (let socket = 0; socket < 20; socket += 1) {
             await push.catchUp(socketOf(account), 5);

@@ -62,7 +62,7 @@ const linkType = "link";
 const contentRole = "content";
 
 /** The RPC action a plugin's service answers to produce a container's text (§5.3). */
-export const toTextAction = "container.toText";
+const toTextAction = "container.toText";
 
 /** Deeper than an event → its notes → an embedded table, and nothing legitimate is that far down. */
 const maxDepth = 4;

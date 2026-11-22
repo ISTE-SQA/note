@@ -35,7 +35,7 @@ const ORDER = [
 ] as const;
 
 /** What a group container says it is, falling back to its title for one mirrored before `group` existed. */
-export function groupOf(container: Container): string {
+function groupOf(container: Container): string {
     const raw = (container.config as Record<string, unknown> | null) ?? {};
     if (typeof raw.group === "string" && raw.group) {
         return raw.group;
@@ -112,7 +112,7 @@ export function sectionsOf(
  * ISO strings compare as times. A room the mirror has no time for goes to the bottom, and ties —
  * two rooms nobody has spoken in — fall back to the name so the order is at least stable.
  */
-export function byActivity(left: RoomRow, right: RoomRow): number {
+function byActivity(left: RoomRow, right: RoomRow): number {
     if (left.info.lastAt !== right.info.lastAt) {
         return left.info.lastAt < right.info.lastAt ? 1 : -1;
     }

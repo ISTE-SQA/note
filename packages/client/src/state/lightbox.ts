@@ -60,7 +60,7 @@ export function stepPreview(delta: number): void {
     }
 }
 
-export interface PreviewEventDetail {
+interface PreviewEventDetail {
     images: PreviewableImage[];
     index?: number;
 }

@@ -160,7 +160,7 @@ export async function asOneGesture<T>(
  * is where the undo lives for those. It is not raised for a rename or a colour, where the thing is
  * still under the pointer and the keystroke reaches it.
  */
-export function offerUndo(label: string): void {
+function offerUndo(label: string): void {
     toast(label, {
         action: {
             label: "Undo",

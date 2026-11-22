@@ -53,12 +53,12 @@ export class TotpRequiredError extends Error {
 const freshSignInMs = 5 * 60 * 1000;
 
 /** A user row as the administrator's view of it: the user DTO plus when it was disabled. */
-export function toAdminUserDto(row: UserRow): AdminUser {
+function toAdminUserDto(row: UserRow): AdminUser {
     return { ...toUserDto(row), disabledAt: row.disabledAt?.toISOString() ?? null };
 }
 
 /** A user row as the wire's `User`. */
-export function toUserDto(row: UserRow): User {
+function toUserDto(row: UserRow): User {
     return {
         id: row.id,
         email: row.email,

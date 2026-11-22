@@ -18,7 +18,7 @@ import { dirname } from "node:path";
  * booted, as well as being told (`note:share`) when one arrives while it is open.
  */
 
-export interface SharedFile {
+interface SharedFile {
     path: string;
     name: string;
     type: string;

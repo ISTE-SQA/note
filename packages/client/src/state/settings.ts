@@ -8,7 +8,7 @@ import { ref, type Ref } from "vue";
  * 5. All of them need to name a section, and none of them should have to reach the component.
  */
 
-export const settingsSections = [
+const settingsSections = [
     "general",
     "notifications",
     "trash",

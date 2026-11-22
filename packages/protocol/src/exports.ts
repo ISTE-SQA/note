@@ -59,7 +59,11 @@ export const IMAGE_SVG = "image/svg+xml";
 export const TEXT_CALENDAR = "text/calendar";
 export const TEXT_BIBTEX = "application/x-bibtex";
 
-/** What the platform falls back to when nobody expressed a preference. Every type can be printed. */
+/**
+ * What the platform falls back to when nobody expressed a preference. Every type can be printed.
+ *
+ * @alias A name of its own: that the default is PDF today is a decision, not an identity.
+ */
 export const DEFAULT_EXPORT_MIME_TYPE: string = APPLICATION_PDF;
 
 /** Whether a type is one of the formats the render service produces. */

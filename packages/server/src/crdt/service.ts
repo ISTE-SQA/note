@@ -74,7 +74,7 @@ interface Entry {
 }
 
 /** A document that has gone quiet after a burst of updates. */
-export interface SettledDocument {
+interface SettledDocument {
     containerId: string;
     kind: DocKind;
 }

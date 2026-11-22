@@ -55,7 +55,7 @@ import { configOf, type Container } from "@note/protocol";
  * — and none of that has to know what `{|` means.
  */
 
-export interface WikiPageConfig {
+interface WikiPageConfig {
     pageId: number;
     /**
      * The revision whose text is stored here, or 0 for a page that has only ever been listed.
@@ -93,7 +93,7 @@ export interface WikiPageConfig {
  * names them, so a category whose count has not moved is not asked what is in it. A wiki where nobody
  * filed anything new is one extra request per pass, not one per category.
  */
-export interface WikiCategoryConfig {
+interface WikiCategoryConfig {
     /** The name without its namespace, which is also the key the listing is reconciled against. */
     categoryName: string;
     /** What the wiki said this category holds, as of the last listing pass. */

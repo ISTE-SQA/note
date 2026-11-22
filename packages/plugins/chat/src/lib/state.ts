@@ -362,7 +362,7 @@ function revive(s: SessionState, nodeId: string): LiveTurn | undefined {
 }
 
 /** The stored node, with whatever this window has watched arrive since it was written. */
-function overlay(s: SessionState, node: ChatNode, running: LiveTurn): ChatNode {
+function overlay(node: ChatNode, running: LiveTurn): ChatNode {
     const steps = running.thinking.trim()
         ? [...running.steps, { kind: "thinking" as const, text: running.thinking }]
         : running.steps;
@@ -397,7 +397,7 @@ function buildTurns(s: SessionState): ChatTurn[] {
             // over what was stored — and "laid over" means the longer of the two, because a
             // window that joined late has seen less than the row holds and one that has been
             // here all along has seen more.
-            node: unfinishedNode && s.live.value?.nodeId === node.id ? overlay(s, node, s.live.value) : node,
+            node: unfinishedNode && s.live.value?.nodeId === node.id ? overlay(node, s.live.value) : node,
             // A stored node can be unfinished: a window that reloaded mid-turn reads one, and it
             // should still offer Stop and "answer now" rather than the copy buttons that belong
             // to a settled answer.
@@ -1269,7 +1269,7 @@ export async function newChat(): Promise<void> {
  * The session is seeded from the response rather than fetched: a brand-new chat has nothing to load,
  * and a round trip here would leave whoever is about to send the first message looking at a blank.
  */
-export async function createChat(): Promise<string | undefined> {
+async function createChat(): Promise<string | undefined> {
     try {
         const chat = await api.createChat({});
         chatSession(chat.containerId).adopt(chat);

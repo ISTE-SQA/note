@@ -43,7 +43,7 @@ import { convertFontsToCssStyle, type FontData } from "@hylimo/diagram-common";
  * rather than merged into one list because the preview changes on every hover and the diagram's must
  * survive that; keeping both in one sheet is what stops a hover un-declaring the diagram's own type.
  */
-export type FontSlot = "model" | "preview";
+type FontSlot = "model" | "preview";
 
 export interface FontSheet {
     /** Declares these fonts for one slot, leaving the other slot's alone. */

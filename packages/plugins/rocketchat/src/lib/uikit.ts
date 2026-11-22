@@ -44,7 +44,7 @@ export interface UiTarget {
     actionId: string;
 }
 
-export type UiButtonStyle = "primary" | "secondary" | "danger" | "success" | "warning";
+type UiButtonStyle = "primary" | "secondary" | "danger" | "success" | "warning";
 
 export interface UiButton extends UiTarget {
     type: "button";
@@ -56,7 +56,7 @@ export interface UiButton extends UiTarget {
 }
 
 /** The `…` menu: a list of choices, each of which is a press with its own value. */
-export interface UiOverflow extends UiTarget {
+interface UiOverflow extends UiTarget {
     type: "overflow";
     options: UiOption[];
 }
@@ -74,7 +74,7 @@ export interface UiSelect extends UiTarget {
  * an app's server is a request to somebody else's host every time the room is drawn. Its alt text is
  * what is shown, which is what it is there for.
  */
-export interface UiImage {
+interface UiImage {
     type: "image";
     imageUrl: string;
     altText: string;
@@ -175,7 +175,7 @@ function readTarget(raw: Record<string, unknown>, block: { appId: string; blockI
 }
 
 /** One interactive element of a block, read defensively; undefined for a kind this does not draw. */
-export function readElement(value: unknown, block: { appId: string; blockId: string }): UiElement | undefined {
+function readElement(value: unknown, block: { appId: string; blockId: string }): UiElement | undefined {
     const raw = record(value);
     if (!raw) {
         return undefined;
@@ -370,7 +370,7 @@ export function blocksText(blocks: readonly UiBlock[]): string {
 }
 
 /** Everything in these blocks that can be pressed, in the order it is drawn. */
-export function pressables(blocks: readonly UiBlock[]): (UiButton | UiOverflow | UiSelect)[] {
+function pressables(blocks: readonly UiBlock[]): (UiButton | UiOverflow | UiSelect)[] {
     const found: (UiButton | UiOverflow | UiSelect)[] = [];
     const take = (element: UiElement | undefined): void => {
         if (element && (element.type === "button" || element.type === "overflow" || element.type === "static_select")) {

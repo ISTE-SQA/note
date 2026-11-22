@@ -57,7 +57,7 @@ export function answerApproval(requestId: string, answer: ApprovalAnswer): void 
  * reloaded or unsuspended after the push has no other way to learn that a turn is blocked on it. The
  * symptom otherwise is a conversation that appears to have stopped, with the answer in another tab.
  */
-export function refreshApprovals(): Promise<void> {
+function refreshApprovals(): Promise<void> {
     // One in flight at a time (2026-11-21): reconnects in quick succession each asked again.
     approvalsLoad ??= (async () => {
         try {

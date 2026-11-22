@@ -26,7 +26,7 @@ export interface Period {
 }
 
 /** What a year or month folder's config is written as. */
-export function periodConfig(period: Period): Record<string, unknown> {
+function periodConfig(period: Period): Record<string, unknown> {
     return period.month === undefined
         ? { period: "year", year: period.year }
         : { period: "month", year: period.year, month: period.month };
@@ -44,7 +44,7 @@ export function readPeriod(container: Container): Period | null {
 }
 
 /** "2026", or "August" — the label, in the locale of whoever's browser first needed the folder. */
-export function periodTitle(period: Period, locale: string): string {
+function periodTitle(period: Period, locale: string): string {
     if (period.month === undefined) {
         return String(period.year);
     }
@@ -146,7 +146,7 @@ export async function fileFor(
  * month whose parent is a year. Bounded, because a tree that has somehow become a cycle must not
  * become an infinite loop in a view.
  */
-export async function calendarOf(containers: ContainerApi, container: Container): Promise<Container | null> {
+async function calendarOf(containers: ContainerApi, container: Container): Promise<Container | null> {
     let current = container;
     for (let step = 0; step < 5; step += 1) {
         if (!current.parentId) {

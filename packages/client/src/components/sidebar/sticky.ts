@@ -34,7 +34,7 @@
 /** How many rows the stack may hold at most — VS Code's is seven, which in a sidebar is a page. */
 export const MAX_PINNED = 5;
 /** And how much of the scroll box, so a short box keeps most of its height for the rows. VS Code's 40%. */
-export const MAX_PINNED_SHARE = 0.4;
+const MAX_PINNED_SHARE = 0.4;
 
 /**
  * The tree's shape, read off the flat list once per change of the rows.

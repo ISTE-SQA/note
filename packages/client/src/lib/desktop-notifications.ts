@@ -21,7 +21,7 @@ import type { Notification } from "@note/protocol";
  */
 
 /** What `note:notify` answers. `unsupported` is a machine with no notification service. */
-export interface NativeNotificationResult {
+interface NativeNotificationResult {
     shown: boolean;
     reason?: "unsupported" | "rate-limited" | "empty";
 }

@@ -42,7 +42,7 @@ export interface NotificationTransport {
 }
 
 /** How the store tells the user something went wrong, or that it cannot do what was asked. */
-export type NotificationNotice = (message: string, options?: { description?: string; info?: boolean }) => void;
+type NotificationNotice = (message: string, options?: { description?: string; info?: boolean }) => void;
 
 /** What a store is built from: its transport, and every connection to the world outside it. */
 export interface NotificationStoreOptions {

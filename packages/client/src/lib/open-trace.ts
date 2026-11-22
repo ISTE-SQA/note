@@ -21,14 +21,14 @@ import { OPEN_TRACE_EVENT } from "@note/plugin-api";
  * Nothing in here may throw into the open it is measuring: every step is wrapped.
  */
 
-export interface OpenTraceMark {
+interface OpenTraceMark {
     name: string;
     /** Milliseconds since the trace started. */
     ms: number;
     detail?: unknown;
 }
 
-export interface OpenTraceRequest {
+interface OpenTraceRequest {
     path: string;
     /**
      * What was asked, in outline (2026-10-23): a batch's number of ids, and a listing's `limit`, `sort`,

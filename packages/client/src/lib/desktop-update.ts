@@ -21,7 +21,7 @@ export type UpdateState =
     | { state: "failed"; message: string };
 
 /** What `note:info` answers with. Everything but `contract` is optional to the shell's eyes. */
-export interface DesktopInfo {
+interface DesktopInfo {
     contract: number;
     version?: string;
     electron?: string;

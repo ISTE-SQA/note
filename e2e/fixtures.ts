@@ -47,7 +47,7 @@ export const serverUrl = process.env.SERVER_URL ?? `http://127.0.0.1:${process.e
 export const pluginOrigin = process.env.PLUGIN_ORIGIN ?? `http://127.0.0.1:${process.env.PLUGIN_ORIGIN_PORT ?? "4310"}`;
 
 /** Which worker this process is. Zero outside one — `globalSetup`, or a hand-run script. */
-export const workerIndex = Number(process.env.TEST_PARALLEL_INDEX ?? "0");
+const workerIndex = Number(process.env.TEST_PARALLEL_INDEX ?? "0");
 
 /**
  * This worker's account. An **admin**, because installing a plugin, issuing a service token and
@@ -76,7 +76,7 @@ export function accountName(index: number): string {
  * Per worker, for the reason the admin accounts are: the specs run in parallel and a share is
  * account-wide state. Two workers sharing one partner would be two tests writing one Shared section.
  */
-export const partnerEmail = partnerAccountEmail(workerIndex);
+const partnerEmail = partnerAccountEmail(workerIndex);
 export const partnerPassword = "e2e-partner-password";
 export const partnerName = partnerAccountName(workerIndex);
 

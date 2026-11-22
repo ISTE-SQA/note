@@ -47,7 +47,7 @@ export const box = {
 };
 
 /** Whether `doc` holds operations `base` does not. The comparison a byte length cannot make. */
-export function beyond(doc: LoroDoc, base: VersionVector): boolean {
+function beyond(doc: LoroDoc, base: VersionVector): boolean {
     const ordering = doc.oplogVersion().compare(base);
     // `undefined` means the two are concurrent, which still means there are ops the base does not have.
     return ordering === undefined || ordering > 0;

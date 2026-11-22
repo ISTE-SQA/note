@@ -22,7 +22,7 @@ import type { Logger } from "./logger.js";
  */
 
 /** The row and the commands are the shell's too, so they are `@note/protocol`'s. A row's `filename` is `uniquePath`'s. */
-export type { DownloadCommand, DownloadEntry, DownloadState } from "@note/protocol";
+export type { DownloadCommand, DownloadEntry } from "@note/protocol";
 
 /** What is remembered about a row, which is the row plus where it is. */
 interface Stored extends Omit<DownloadEntry, "missing"> {
@@ -63,7 +63,7 @@ export interface DownloadsOptions {
 }
 
 /** Past this the oldest finished rows are forgotten. The files are not touched. */
-export const rememberedDownloads = 100;
+const rememberedDownloads = 100;
 
 /**
  * How much opening a file can do, which decides whether opening it asks first (ADR 0194).
@@ -305,7 +305,7 @@ export function openRisk(filename: string): OpenRisk {
 }
 
 /** What the person answered: whether to open, and — for an unknown format only — to stop asking. */
-export interface OpenAnswer {
+interface OpenAnswer {
     open: boolean;
     remember: boolean;
 }

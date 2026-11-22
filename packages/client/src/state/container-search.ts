@@ -97,7 +97,7 @@ const maxScopes = 4;
  */
 const debounceMs = 180;
 
-export type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
+type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
 
 /**
  * What a panel can narrow by, beside the containers it is asking about.
@@ -105,7 +105,7 @@ export type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
  * A subset of the palette's {@link import("./search").SearchFilters} rather than the whole of it, and
  * the same shape so that one component draws both.
  */
-export interface ContainerSearchFilters {
+interface ContainerSearchFilters {
     /** Container types to keep. Empty means every type beneath this container. */
     types: string[];
     /**
@@ -121,7 +121,7 @@ export interface ContainerSearchFilters {
 }
 
 /** Which source answered a section. The panel says so when it is the plugin, because the rules differ. */
-export type ContainerSearchSource = "platform" | "plugin";
+type ContainerSearchSource = "platform" | "plugin";
 
 /**
  * A {@link SearchScope} with the two optional claims decided, so nothing downstream has to ask twice.
@@ -141,7 +141,7 @@ export interface ResolvedScope extends SearchScope {
  * sources — the platform's page, then the upstream's appendix — and a list that is drawn as it arrives
  * has to re-render on each of them.
  */
-export interface ContainerSearchSection {
+interface ContainerSearchSection {
     readonly scope: ResolvedScope;
     /**
      * What this section shows, **after the nearer sections have taken theirs**.
@@ -354,7 +354,7 @@ export function resolveScopes(viewKey: string, containerId: string): ResolvedSco
  * asked in parallel and answer in whatever order the network chooses, and the order of the list must
  * not depend on that.
  */
-export function visibleHits(
+function visibleHits(
     received: readonly { hits: readonly ContainerSearchHit[]; claim?: string }[]
 ): ContainerSearchHit[][] {
     const takenHits = new Set<string>();

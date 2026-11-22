@@ -33,7 +33,7 @@ export function toggleSidebar(): void {
  */
 export const sidebarWidth: RemovableRef<number> = useLocalStorage("note.sidebar-width", 256);
 
-export const sidebarMinWidth = 180;
+const sidebarMinWidth = 180;
 export const sidebarMaxWidth = 560;
 
 /**

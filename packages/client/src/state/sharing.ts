@@ -105,7 +105,7 @@ export function person(id: string): UserSummary | undefined {
 }
 
 /** Adds people to the directory this module names owners and grantees from. Later entries win. */
-export function rememberPeople(summaries: readonly UserSummary[]): void {
+function rememberPeople(summaries: readonly UserSummary[]): void {
     for (const summary of summaries) {
         people.set(summary.id, summary);
     }
@@ -191,7 +191,7 @@ export function ensureSharesLoaded(): void {
  * Reloads the share overview from `GET /api/containers/shares`. A call while one is in flight is a no-op,
  * and a failure is logged rather than reported: the sidebar works without this section.
  */
-export async function refreshShares(): Promise<void> {
+async function refreshShares(): Promise<void> {
     if (loading.value) {
         return;
     }

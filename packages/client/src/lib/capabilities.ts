@@ -82,7 +82,7 @@ export function unregisterCapabilitiesOf(pluginId: string): void {
 }
 
 /** Names currently resolvable, for the settings UI and for `CapabilityRegistry.list`. */
-export function capabilityNames(): string[] {
+function capabilityNames(): string[] {
     return [...providers.keys()].sort();
 }
 

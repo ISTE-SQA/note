@@ -49,10 +49,10 @@ import type { Logger } from "../logger.js";
  */
 
 /** The least time between two sweeps, whatever the socket does. */
-export const defaultIntervalMs = 5 * 60_000;
+const defaultIntervalMs = 5 * 60_000;
 
 /** The least time between two checks of this account's own rows. Kept across launches. */
-export const defaultOwnIntervalMs = 7 * 24 * 60 * 60_000;
+const defaultOwnIntervalMs = 7 * 24 * 60 * 60_000;
 
 /** The `meta` key that time is kept under. */
 export const ownCheckedKey = "accessSweep.ownCheckedAt";

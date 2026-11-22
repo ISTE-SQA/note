@@ -12,8 +12,6 @@ import { sql } from "drizzle-orm";
 
 export { WorkflowRunner } from "./runner.js";
 export { WorkflowSubscriptions, nextDue } from "./subscriptions.js";
-export { buildCatalogue } from "./catalogue.js";
-export { allTriggers, payloadMatches, platformTriggers, type TriggerDefinition } from "./triggers.js";
 export { registerWorkflowRoutes } from "./routes.js";
 
 /**

@@ -1668,12 +1668,6 @@ export class Backfill {
         return this.live<T>(path);
     }
 
-    /** A fetch whose body is parsed, or undefined if there was nothing to parse. */
-    private async json<T>(path: string): Promise<T | undefined> {
-        const answer = await this.fetch(path);
-        return answer && this.parse<T>(answer.body);
-    }
-
     /**
      * A question that must reach the server, whose answer is never kept.
      *

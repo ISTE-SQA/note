@@ -15,7 +15,7 @@ export interface HeldByContainer {
 }
 
 /** Rows that belong to no container. */
-export interface HeldElsewhere {
+interface HeldElsewhere {
     rows: number;
     bytes: number;
 }
@@ -28,7 +28,7 @@ export interface LocalHeld {
     other: HeldElsewhere;
 }
 
-export interface LocalTypeUsage {
+interface LocalTypeUsage {
     type: string;
     containers: number;
     documentBytes: number;

@@ -1,6 +1,6 @@
 import { compareEvents, occurrencesIn, occursOn, readEvent, type EventFields } from "./model.js";
 import { comparePeriods, periodType, readPeriod, type Period } from "./periods.js";
-import type { ContainerApi, ContainerContext } from "@note/plugin-api";
+import type { ContainerApi } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
@@ -265,7 +265,6 @@ export function entriesOn(entries: readonly CalendarEntry[], day: Date): Calenda
 export function calendarToText(
     title: string,
     entries: readonly CalendarEntry[],
-    locale: string,
     now: Date,
     formatOne: (entry: CalendarEntry) => string
 ): string {
@@ -290,9 +289,4 @@ export function calendarToText(
     return [`${title || "Calendar"} (${lines.length} entries between one month back and three months on)`, ...lines]
         .join("\n")
         .trim();
-}
-
-/** Where a plugin's own reads of a container should come from once it is open in a view. */
-export function containerOf(ctx: ContainerContext): Container {
-    return ctx.container.value;
 }

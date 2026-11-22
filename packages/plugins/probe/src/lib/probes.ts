@@ -14,7 +14,7 @@ const externalHttpUrl = "https://example.com/";
 /** Same idea over WebSocket; the origin is external, which is the only property that matters here. */
 const externalWsUrl = "wss://echo.websocket.events/";
 
-export const blocked = "blocked";
+const blocked = "blocked";
 
 /**
  * Attempts a cross-origin `fetch`. A CSP violation surfaces in the page as a plain `TypeError`,

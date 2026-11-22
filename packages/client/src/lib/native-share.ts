@@ -16,7 +16,7 @@ export interface IncomingShare {
     files: IncomingFile[];
 }
 
-export interface IncomingFile {
+interface IncomingFile {
     name: string;
     type: string;
     size: number;
@@ -30,11 +30,6 @@ interface Bridge {
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
-
-/** Whether this app can receive shares at all. */
-export function canReceiveShares(): boolean {
-    return typeof bridge()?.shares === "function";
-}
 
 /**
  * Hands each waiting share to `receive` once — those waiting when the shell booted, and each that

@@ -38,7 +38,7 @@ window.EXCALIDRAW_ASSET_PATH = import.meta.url.replace(/[^/]+$/, "excalidraw/");
 const FALLBACK_HOST = "https://esm.sh/";
 
 /** Splits a `src` list on the commas between sources, ignoring the ones inside `url(...)`. */
-export function withoutFallbackSource(source: string): string {
+function withoutFallbackSource(source: string): string {
     const sources = source
         .split(/,(?![^(]*\))/)
         .map((part) => part.trim())
@@ -56,3 +56,5 @@ class NoteFontFace extends NativeFontFace {
 }
 
 window.FontFace = NoteFontFace;
+
+export {};

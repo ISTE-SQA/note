@@ -279,7 +279,7 @@ export interface UpstreamAnswer {
  * No answer was to be had — no server, no connection, or a connection that went away with the call on
  * it. The origin treats it exactly as it treats a `fetch` that could not reach anything.
  */
-export class UpstreamUnavailable extends Error {
+class UpstreamUnavailable extends Error {
     constructor(reason: string) {
         super(reason);
         this.name = "UpstreamUnavailable";

@@ -55,7 +55,7 @@ export interface DraftFields {
     sending: DraftSending | null;
 }
 
-export interface DraftSending {
+interface DraftSending {
     state: "sending" | "failed" | "sent";
     /** When the service accepted the request this is about. */
     at?: string;
@@ -187,7 +187,7 @@ export async function ownAddress(ctx: ContainerContext, from: Container): Promis
  * (`creatableIn: ["mail-thread"]`). Anything else is a mail this plugin did not file, and refusing is
  * better than quietly building a second home for it beside the first.
  */
-export async function conversationFor(ctx: ContainerContext, message: Container): Promise<Container> {
+async function conversationFor(ctx: ContainerContext, message: Container): Promise<Container> {
     const parent = message.parentId ? await ctx.containers.get(message.parentId).catch(() => undefined) : undefined;
     if (parent?.type !== "mail-thread") {
         throw new Error("That mail is not in a conversation");

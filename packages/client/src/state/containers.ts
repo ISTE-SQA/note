@@ -1088,7 +1088,7 @@ export async function remove(id: string): Promise<boolean> {
  * Brings a deleted container back, puts it into the tree and records an undo step. Like {@link remove},
  * answers `false` after reporting a failure instead of throwing.
  */
-export async function restore(id: string): Promise<boolean> {
+async function restore(id: string): Promise<boolean> {
     try {
         const restored = await api.restoreContainer(id);
         await place(restored);

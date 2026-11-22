@@ -58,7 +58,7 @@ export function parseCost(platform: NodeJS.Platform, output: string | undefined)
  * Whether the connection this machine is on is metered, by asking the platform. `null` where the
  * platform cannot say.
  */
-export async function probeMetered(platform: NodeJS.Platform = process.platform): Promise<boolean | null> {
+async function probeMetered(platform: NodeJS.Platform = process.platform): Promise<boolean | null> {
     if (platform === "win32") {
         return parseCost(platform, await run("powershell.exe", windowsProbe));
     }

@@ -13,10 +13,7 @@ export {
     PullBudget,
     type Operation,
     type OperationContext,
-    type OperationDeps,
-    type OperationResult,
-    type TextProjector,
-    type WorkflowAuthor
+    type OperationDeps
 } from "./registry.js";
 
 /**

@@ -360,7 +360,7 @@ class Budget {
     private readonly sleep: (ms: number) => Promise<void>;
 
     constructor(
-        private readonly options: RestoreOptions,
+        options: RestoreOptions,
         private readonly onWait: (until: string | undefined) => void
     ) {
         // **Not `unref`'d**, unlike the walk's. A background copy must not hold an application open at

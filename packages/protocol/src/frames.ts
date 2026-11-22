@@ -190,6 +190,11 @@ export function decodeBase64(value: string): Uint8Array | undefined {
     }
 }
 
-/** Version vectors cross the wire as base64 because they live in JSON control frames. */
+/**
+ * Version vectors cross the wire as base64 because they live in JSON control frames.
+ *
+ * @alias Named for what is encoded, so a caller says which bytes these are.
+ */
 export const encodeVersion = encodeBase64;
+/** @alias The reverse of {@link encodeVersion}. */
 export const decodeVersion = decodeBase64;

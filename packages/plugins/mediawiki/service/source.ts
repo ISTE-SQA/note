@@ -252,7 +252,7 @@ export interface WikiSource {
  * - `oauth2` — a bearer token from an owner-only consumer, for the wikis that have the OAuth
  *   extension. No cookie jar and no login round trip: the token is the whole of it.
  */
-export type WikiAuthMethod = "none" | "botPassword" | "password" | "oauth2";
+type WikiAuthMethod = "none" | "botPassword" | "password" | "oauth2";
 
 export interface WikiSiteSettings {
     url: string;

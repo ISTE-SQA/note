@@ -18,7 +18,7 @@
  * mirrored page with `{{Infobox}}` across the top of it is worse than one without.
  */
 
-export interface TextRun {
+interface TextRun {
     kind: "text";
     text: string;
     bold?: boolean;
@@ -26,7 +26,7 @@ export interface TextRun {
 }
 
 /** `[[Target]]`, `[[Target|label]]`, `[[Target#Section|label]]`. */
-export interface InternalLink {
+interface InternalLink {
     kind: "link";
     target: string;
     section?: string;
@@ -34,25 +34,25 @@ export interface InternalLink {
 }
 
 /** `[https://x label]`, `[https://x]`, or a URL sitting bare in the text. */
-export interface ExternalLink {
+interface ExternalLink {
     kind: "external";
     href: string;
     label: string;
 }
 
-export interface CodeSpan {
+interface CodeSpan {
     kind: "code";
     text: string;
 }
 
 /** `<nowiki>` — text that reached here already decided not to be markup. */
-export interface NowikiSpan {
+interface NowikiSpan {
     kind: "nowiki";
     text: string;
 }
 
 /** `<br>`, the one piece of inline HTML that is structure rather than emphasis. */
-export interface LineBreak {
+interface LineBreak {
     kind: "break";
 }
 
@@ -63,7 +63,7 @@ export interface LineBreak {
  * `right`, `200px`, `border` — and Note has its own opinion about how an embedded file sits in a
  * page, which is the file plugin's, which is the same one a document gets.
  */
-export interface FileEmbed {
+interface FileEmbed {
     kind: "file";
     /** The file name without its namespace: `Diagram.png`. */
     name: string;
@@ -84,7 +84,7 @@ const FILE_NAMESPACE = /^\s*(?:file|image)\s*:/i;
 const FILE_KEYWORD =
     /^(?:thumb|thumbnail|frame|framed|frameless|border|right|left|center|centre|none|baseline|sub|super|top|middle|bottom|text-top|text-bottom|upright(?:=[\d.]+)?|\d+x?\d*px|link=.*|alt=.*|lang=.*|page=\d+|class=.*)$/i;
 
-export interface ListItem {
+interface ListItem {
     content: Inline[];
     /** A nested list under this item, from a deeper `*`/`#` prefix. */
     child?: ListBlock;
@@ -96,7 +96,7 @@ export interface ListBlock {
     items: ListItem[];
 }
 
-export interface DefinitionItem {
+interface DefinitionItem {
     /** `; term` — absent when a `:` line stands on its own. */
     term?: Inline[];
     /** `: details`, of which there may be several under one term. */

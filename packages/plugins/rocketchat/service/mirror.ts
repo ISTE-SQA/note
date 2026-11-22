@@ -43,7 +43,7 @@ import {
  * like before, and a discussion in it was indistinguishable from a channel called `SW6wkYhYKkPCQnyd2`.
  */
 
-export interface ChatMessageConfig {
+interface ChatMessageConfig {
     messageId: string;
     at: string;
     authorId: string;
@@ -289,7 +289,7 @@ export function newReactions(
  * message that mentioned you. A message said before the last pass read the room is history, and an
  * edited one is a correction, not news; both are stored and neither is announced.
  */
-export function isNews(message: Pick<ChatMessage, "at" | "editedAt">, mark: string): boolean {
+function isNews(message: Pick<ChatMessage, "at" | "editedAt">, mark: string): boolean {
     if (message.editedAt) {
         return false;
     }
@@ -306,7 +306,7 @@ export function isNews(message: Pick<ChatMessage, "at" | "editedAt">, mark: stri
  * A message mirrored for a search hit is not the window (ADR 0062): it sits at the end of the tree
  * however old it is, and counting it would open the window back to whenever it was said.
  */
-export function windowStart(stored: Map<string, Container>): number | undefined {
+function windowStart(stored: Map<string, Container>): number | undefined {
     let start: number | undefined;
     for (const child of stored.values()) {
         if (configOf(child).viaSearch === true) {
@@ -321,7 +321,7 @@ export function windowStart(stored: Map<string, Container>): number | undefined 
 }
 
 /** Whether a message was said before the window starts, and so has no place in it. */
-export function before(message: Pick<ChatMessage, "at">, start: number | undefined): boolean {
+function before(message: Pick<ChatMessage, "at">, start: number | undefined): boolean {
     const at = Date.parse(message.at);
     return start !== undefined && !Number.isNaN(at) && at < start;
 }
@@ -331,7 +331,7 @@ export function before(message: Pick<ChatMessage, "at">, start: number | undefin
  * it — an edit and then a reaction are two frames of one message — and oldest first, as a read of the
  * room answers.
  */
-export function arrivedInOrder(batch: readonly ChatMessage[]): ChatMessage[] {
+function arrivedInOrder(batch: readonly ChatMessage[]): ChatMessage[] {
     const latest = new Map<string, ChatMessage>();
     for (const message of batch) {
         latest.delete(message.id);
@@ -511,7 +511,7 @@ function same(left: unknown, right: unknown): boolean {
  * scrolling upwards asks for one room's past, and re-listing the account to find out what kind of room
  * it is would be a request to learn what the container already says.
  */
-export function roomOf(container: Container): ChatRoom {
+function roomOf(container: Container): ChatRoom {
     const config = configOf(container);
     return {
         id: textAt(container, "channelId") ?? "",

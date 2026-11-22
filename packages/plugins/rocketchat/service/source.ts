@@ -27,7 +27,7 @@ export type RoomGroup = "channels" | "direct" | "discussions";
 export const PREVIEW_LIMIT = 140;
 
 /** A message as one line: no newlines, no runs of space, and never longer than {@link PREVIEW_LIMIT}. */
-export function previewOf(text: string): string {
+function previewOf(text: string): string {
     const line = text.replace(/\s+/gu, " ").trim();
     return line.length > PREVIEW_LIMIT ? `${line.slice(0, PREVIEW_LIMIT - 1).trimEnd()}…` : line;
 }
@@ -546,7 +546,7 @@ export interface ChatSource {
  * itself, unaffected by a password change, and the only one of the two that a two-factor account can
  * use at all.
  */
-export type ChatAuthMethod = "password" | "token";
+type ChatAuthMethod = "password" | "token";
 
 export interface ChatAccountSettings {
     url: string;

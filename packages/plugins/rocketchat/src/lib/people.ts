@@ -118,7 +118,7 @@ export function rememberParts(serverId: string, everySection: boolean, value: Se
  * by it — and in place rather than lifted to the top, because a row that jumps away from the pointer
  * the moment it is clicked is a row that cannot be clicked twice.
  */
-export const PICK_CAP = 50;
+const PICK_CAP = 50;
 
 export interface Pickable {
     username: string;

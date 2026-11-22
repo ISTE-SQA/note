@@ -1745,7 +1745,7 @@ function referenceCount(blobId: string) {
  * `stored_size` is null on every row that has never been compacted and on every row compaction
  * looked at and left alone, so "null means the same as `size`" is the rule rather than a fallback.
  */
-export function storedBytes(row: BlobRow): number {
+function storedBytes(row: BlobRow): number {
     return row.storedSize ?? row.size;
 }
 
@@ -1785,7 +1785,7 @@ function asPlainObject(key: string) {
 }
 
 /** A blob row as the wire's `Blob`. */
-export function toDto(row: BlobRow): Blob {
+function toDto(row: BlobRow): Blob {
     return {
         id: row.id,
         sha256: row.sha256,

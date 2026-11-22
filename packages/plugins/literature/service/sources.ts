@@ -703,7 +703,7 @@ function bibtex(type: string, key: string, fields: [string, string][]): string {
  * at all. The names stay here because this module's callers and tests are written against them, and
  * because the reason a *literature* import needs the guard is worth reading next to the import code.
  */
-export const assertFetchable = assertPublicUrl as (url: string) => Promise<unknown>;
+const assertFetchable = assertPublicUrl as (url: string) => Promise<unknown>;
 
 /** RFC 1918 and friends, plus IPv6's equivalents. */
 export const isPrivate = isPrivateAddress;
@@ -715,7 +715,7 @@ export const isPrivate = isPrivateAddress;
  * fetched with the platform's own redirect following, because their hostnames are ours to trust and
  * doi.org's whole job is to redirect.
  */
-export async function followSafely(url: string, deps: LookupDeps, headers: Record<string, string>): Promise<Response> {
+async function followSafely(url: string, deps: LookupDeps, headers: Record<string, string>): Promise<Response> {
     let current = url;
     for (let hop = 0; hop < 5; hop += 1) {
         await (deps.assertFetchable ?? assertFetchable)(current);

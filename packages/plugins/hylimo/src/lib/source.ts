@@ -13,7 +13,7 @@ import type { LoroDoc, LoroText } from "loro-crdt";
  */
 
 /** The name of the text container. Part of the schema, so changing it is a new schema version. */
-export const sourceContainer = "source";
+const sourceContainer = "source";
 
 /** The diagram's source, as the CRDT text it is edited in. */
 export function sourceText(doc: LoroDoc): LoroText {

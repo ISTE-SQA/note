@@ -57,7 +57,7 @@ export interface AgentScope {
 }
 
 /** Why a call was refused, in a sentence the model is given back so that it can try something else. */
-export type ScopeRefusal = string;
+type ScopeRefusal = string;
 
 export interface ScopeCheck {
     /** `undefined` when the call may proceed. */

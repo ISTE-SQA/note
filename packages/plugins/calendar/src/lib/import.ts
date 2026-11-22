@@ -33,7 +33,7 @@ export interface ExistingEvent {
     fields: EventFields;
 }
 
-export type ImportStep =
+type ImportStep =
     | {
           kind: "create";
           title: string;

@@ -158,10 +158,6 @@ const registry = shallowRef<PluginRuntime[]>([]);
 
 /** Where the last registry refresh got to. */
 export const pluginRegistryStatus: ComputedRef<PluginRegistryStatus> = computed(() => status.value);
-/** The plugins whose code is running in this window. */
-export const loadedPlugins: ComputedRef<PluginRuntime[]> = computed(() =>
-    [...loaded.values()].map((entry) => entry.runtime)
-);
 /**
  * What is installed, whether or not its code came up in this window. A plugin that failed to load is
  * still installed — `what-changed.ts` reported one as removed, and then as added when it next loaded.

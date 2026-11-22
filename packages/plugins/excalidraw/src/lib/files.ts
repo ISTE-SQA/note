@@ -141,7 +141,7 @@ export function decodeDataUrl(dataUrl: string, mimeType: string): Blob {
 }
 
 /** Bytes back to the data URL Excalidraw wants. Chunked, because `apply` on a megabyte overflows. */
-export function encodeDataUrl(bytes: ArrayBuffer, mimeType: string): DataURL {
+function encodeDataUrl(bytes: ArrayBuffer, mimeType: string): DataURL {
     const view = new Uint8Array(bytes);
     const chunk = 0x8000;
     let binary = "";

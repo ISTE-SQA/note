@@ -12,7 +12,7 @@
  * the same test the document plugin's importer applies, for the same reason.
  */
 
-export type CellAlign = "left" | "center" | "right";
+type CellAlign = "left" | "center" | "right";
 
 export interface PipeTable {
     /** Empty when the table opened with data: the wiki table it came from had no header row. */

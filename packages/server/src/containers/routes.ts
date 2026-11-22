@@ -18,22 +18,13 @@ import {
     writeContentRequestSchema,
     writeContentResponseSchema
 } from "@note/protocol";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import type { Actor } from "../auth/principal.js";
+import { actorOf } from "../auth/principal.js";
 import { badRequest, notFound } from "../http/errors.js";
 
 const paramsSchema = z.object({ id: idSchema });
-
-/**
- * The acting principal for a container operation. `requireUserOrService` sets exactly one of the two,
- * so this is total — and it is the only place the two credentials are told apart in this file, which
- * is what keeps every handler below a single code path with a single guard behind it (CLAUDE.md §4.2).
- */
-function actorOf(request: FastifyRequest): Actor {
-    return request.service ? { service: request.service } : request.principal!.userId;
-}
 
 /**
  * The container routes outside the shared operations (`http/operations.ts`, ADR 0138): text, CRDT,

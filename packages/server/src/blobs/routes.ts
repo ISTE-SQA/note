@@ -9,12 +9,12 @@ import {
     updateBlobRequestSchema,
     uploadTicketSchema
 } from "@note/protocol";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { registerRawBodyScope } from "../http/raw-body.js";
 import { behindAppProxy } from "../http/transport.js";
-import type { Actor } from "../auth/principal.js";
+import { actorOf } from "../auth/principal.js";
 
 /**
  * Upload, download and safety-flag routes (ADR 0005). An upload is two steps — ask, then
@@ -31,11 +31,6 @@ import type { Actor } from "../auth/principal.js";
  */
 
 const paramsSchema = z.object({ id: idSchema });
-
-/** As in `containers/routes.ts`: `requireUserOrService` sets exactly one of the two, so this is total. */
-function actorOf(request: FastifyRequest): Actor {
-    return request.service ? { service: request.service } : request.principal!.userId;
-}
 
 /** Registers the upload, download and metadata routes, in that order; the file comment says why. */
 export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {

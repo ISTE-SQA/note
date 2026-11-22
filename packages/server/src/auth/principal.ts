@@ -1,4 +1,5 @@
 import type { UserRole } from "@note/protocol";
+import type { FastifyRequest } from "fastify";
 
 /**
  * The authenticated principal, derived from the access token alone — no database round trip on the
@@ -52,3 +53,12 @@ export interface ServiceActor {
  * accident.
  */
 export type Actor = string | ServiceActor;
+
+/**
+ * The acting principal of a request behind `requireUserOrService`. That guard sets exactly one of the
+ * two, so this is total — and it is the only place a route tells the two credentials apart, which is
+ * what keeps every handler a single code path with a single guard behind it (CLAUDE.md §4.2).
+ */
+export function actorOf(request: FastifyRequest): Actor {
+    return request.service ? { service: request.service } : request.principal!.userId;
+}

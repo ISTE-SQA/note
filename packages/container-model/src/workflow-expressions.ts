@@ -76,6 +76,29 @@ const operators = [
     ":"
 ];
 
+/**
+ * The string literal opened by the quote at `start`: its text with `\n`, `\t` and any other escaped
+ * character read, and the index just past the closing quote. Throws when the quote is never closed.
+ */
+function lexString(source: string, start: number, quote: string): { text: string; next: number } {
+    let i = start + 1;
+    let text = "";
+    while (i < source.length && source[i] !== quote) {
+        if (source[i] === "\\" && i + 1 < source.length) {
+            const escaped = source[i + 1]!;
+            text += escaped === "n" ? "\n" : escaped === "t" ? "\t" : escaped;
+            i += 2;
+            continue;
+        }
+        text += source[i];
+        i += 1;
+    }
+    if (i >= source.length) {
+        throw new ExpressionError("This quote is never closed.", start);
+    }
+    return { text, next: i + 1 };
+}
+
 function lex(source: string): Token[] {
     const tokens: Token[] = [];
     let i = 0;
@@ -95,23 +118,9 @@ function lex(source: string): Token[] {
         }
         if (char === '"' || char === "'") {
             const start = i;
-            i += 1;
-            let text = "";
-            while (i < source.length && source[i] !== char) {
-                if (source[i] === "\\" && i + 1 < source.length) {
-                    const escaped = source[i + 1]!;
-                    text += escaped === "n" ? "\n" : escaped === "t" ? "\t" : escaped;
-                    i += 2;
-                    continue;
-                }
-                text += source[i];
-                i += 1;
-            }
-            if (i >= source.length) {
-                throw new ExpressionError("This quote is never closed.", start);
-            }
-            i += 1;
-            tokens.push({ type: "string", value: text, position: start });
+            const read = lexString(source, i, char);
+            i = read.next;
+            tokens.push({ type: "string", value: read.text, position: start });
             continue;
         }
         if (/[A-Za-z_$]/.test(char)) {
@@ -641,44 +650,56 @@ class Machine {
                 return this.binary(node);
             case "conditional":
                 return truthy(this.evaluate(node.test)) ? this.evaluate(node.then) : this.evaluate(node.otherwise);
-            case "call": {
-                const fn = functions[node.name];
-                if (!fn) {
-                    throw new ExpressionError(`There is no function called ${node.name}.`, node.position);
-                }
-                const args = node.args.map((argument) => this.evaluate(argument));
-                const value = fn(args, node.position);
-                if (typeof value === "string" && value.length > maxStringLength) {
-                    throw new ExpressionError(`${node.name} produced more text than a value may hold.`, node.position);
-                }
-                return value;
-            }
-            case "member": {
-                const target = this.evaluate(node.target);
-                // Only own, enumerable properties of a plain object. No prototype chain, so
-                // `constructor`, `__proto__` and every method on Object are simply absent.
-                if (target === null || typeof target !== "object" || Array.isArray(target)) {
-                    return null;
-                }
-                return Object.prototype.hasOwnProperty.call(target, node.name)
-                    ? ((target as Record<string, unknown>)[node.name] ?? null)
-                    : null;
-            }
-            case "index": {
-                const target = this.evaluate(node.target);
-                const index = this.evaluate(node.index);
-                if (Array.isArray(target)) {
-                    return target[Math.trunc(number(index))] ?? null;
-                }
-                if (target !== null && typeof target === "object") {
-                    const key = text(index);
-                    return Object.prototype.hasOwnProperty.call(target, key)
-                        ? ((target as Record<string, unknown>)[key] ?? null)
-                        : null;
-                }
-                return null;
-            }
+            case "call":
+                return this.call(node);
+            case "member":
+                return this.member(node);
+            case "index":
+                return this.index(node);
         }
+    }
+
+    /** A call of one of the expression language's own functions, with its arguments evaluated first. */
+    private call(node: Extract<Node, { kind: "call" }>): unknown {
+        const fn = functions[node.name];
+        if (!fn) {
+            throw new ExpressionError(`There is no function called ${node.name}.`, node.position);
+        }
+        const args = node.args.map((argument) => this.evaluate(argument));
+        const value = fn(args, node.position);
+        if (typeof value === "string" && value.length > maxStringLength) {
+            throw new ExpressionError(`${node.name} produced more text than a value may hold.`, node.position);
+        }
+        return value;
+    }
+
+    /** `a.b`: an own property of a plain object, or null. */
+    private member(node: Extract<Node, { kind: "member" }>): unknown {
+        const target = this.evaluate(node.target);
+        // Only own, enumerable properties of a plain object. No prototype chain, so
+        // `constructor`, `__proto__` and every method on Object are simply absent.
+        if (target === null || typeof target !== "object" || Array.isArray(target)) {
+            return null;
+        }
+        return Object.prototype.hasOwnProperty.call(target, node.name)
+            ? ((target as Record<string, unknown>)[node.name] ?? null)
+            : null;
+    }
+
+    /** `a[b]`: an element of an array, an own property of an object, or null. */
+    private index(node: Extract<Node, { kind: "index" }>): unknown {
+        const target = this.evaluate(node.target);
+        const index = this.evaluate(node.index);
+        if (Array.isArray(target)) {
+            return target[Math.trunc(number(index))] ?? null;
+        }
+        if (target !== null && typeof target === "object") {
+            const key = text(index);
+            return Object.prototype.hasOwnProperty.call(target, key)
+                ? ((target as Record<string, unknown>)[key] ?? null)
+                : null;
+        }
+        return null;
     }
 
     private binary(node: Extract<Node, { kind: "binary" }>): unknown {
@@ -705,19 +726,8 @@ class Machine {
                 return compare(left, right) > 0;
             case ">=":
                 return compare(left, right) >= 0;
-            case "+": {
-                // `+` is concatenation when either side is text, and arithmetic otherwise — which is
-                // JavaScript's rule and, here, the one people expect: `"Mail from " + from` is what
-                // somebody types first, every time.
-                if (typeof left === "string" || typeof right === "string") {
-                    const joined = text(left) + text(right);
-                    if (joined.length > maxStringLength) {
-                        throw new ExpressionError("That produces more text than a value may hold.", node.position);
-                    }
-                    return joined;
-                }
-                return number(left) + number(right);
-            }
+            case "+":
+                return plus(left, right, node.position);
             case "-":
                 return number(left) - number(right);
             case "*":
@@ -734,6 +744,22 @@ class Machine {
                 throw new ExpressionError(`${node.operator} means nothing here.`, node.position);
         }
     }
+}
+
+/**
+ * `+` is concatenation when either side is text, and arithmetic otherwise — which is JavaScript's
+ * rule and, here, the one people expect: `"Mail from " + from` is what somebody types first, every
+ * time.
+ */
+function plus(left: unknown, right: unknown, position: number): unknown {
+    if (typeof left === "string" || typeof right === "string") {
+        const joined = text(left) + text(right);
+        if (joined.length > maxStringLength) {
+            throw new ExpressionError("That produces more text than a value may hold.", position);
+        }
+        return joined;
+    }
+    return number(left) + number(right);
 }
 
 function compare(left: unknown, right: unknown): number {

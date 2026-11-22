@@ -49,10 +49,52 @@ export interface Plan {
 
 const portOf = (ports: WorkflowPort[], id: string): WorkflowPort | undefined => ports.find((port) => port.id === id);
 
+/**
+ * The graph read for running: each node's shape and incoming wires, the order to walk them in, and
+ * every problem the canvas draws — the same answer for the editor and the runner.
+ */
 export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
     const problems: GraphProblem[] = [];
-    const nodes = new Map<string, PlannedNode>();
+    const nodes = planNodes(graph, ctx, problems);
+    wireEdges(graph, nodes, problems);
 
+    for (const planned of nodes.values()) {
+        for (const port of planned.shape.inputs) {
+            if (port.required && !planned.incoming.has(port.id) && !configuredInstead(planned.node, port.id)) {
+                problems.push({
+                    nodeId: planned.node.id,
+                    message: `${planned.label} needs ${port.label}, and nothing is wired to it.`,
+                    fatal: false
+                });
+            }
+        }
+    }
+
+    for (const planned of nodes.values()) {
+        for (const message of placementProblems(planned, nodes, ctx)) {
+            problems.push({ nodeId: planned.node.id, message, fatal: false });
+        }
+        for (const message of reachProblems(planned, nodes)) {
+            problems.push({ nodeId: planned.node.id, message, fatal: false });
+        }
+    }
+
+    const order = topological(graph, nodes, problems);
+    const triggers = graph.nodes.filter((node) => node.kind === "trigger");
+    if (triggers.length === 0 && graph.nodes.length > 0) {
+        problems.push({
+            nodeId: graph.nodes[0]!.id,
+            message: "Nothing starts this workflow. Add a trigger.",
+            fatal: true
+        });
+    }
+
+    return { order, nodes, problems, triggers, fatal: problems.some((problem) => problem.fatal) };
+}
+
+/** Every node with its shape and label, and the problems a node has on its own. */
+function planNodes(graph: WorkflowGraph, ctx: NodeContext, problems: GraphProblem[]): Map<string, PlannedNode> {
+    const nodes = new Map<string, PlannedNode>();
     for (const node of graph.nodes) {
         const shape = shapeOf(node, ctx);
         nodes.set(node.id, {
@@ -69,7 +111,14 @@ export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
             problems.push({ nodeId: node.id, message: expressionProblem, fatal: false });
         }
     }
+    return nodes;
+}
 
+/**
+ * Lands each wire on the input it feeds (`incoming`), in graph order — or, for one whose ports are
+ * gone or do not connect, reports it on the node it feeds and leaves it out.
+ */
+function wireEdges(graph: WorkflowGraph, nodes: Map<string, PlannedNode>, problems: GraphProblem[]): void {
     for (const edge of graph.edges) {
         const from = nodes.get(edge.from);
         const to = nodes.get(edge.to);
@@ -105,39 +154,6 @@ export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
         landing.push(edge);
         to.incoming.set(edge.toPort, landing);
     }
-
-    for (const planned of nodes.values()) {
-        for (const port of planned.shape.inputs) {
-            if (port.required && !planned.incoming.has(port.id) && !configuredInstead(planned.node, port.id)) {
-                problems.push({
-                    nodeId: planned.node.id,
-                    message: `${planned.label} needs ${port.label}, and nothing is wired to it.`,
-                    fatal: false
-                });
-            }
-        }
-    }
-
-    for (const planned of nodes.values()) {
-        for (const message of placementProblems(planned, nodes, ctx)) {
-            problems.push({ nodeId: planned.node.id, message, fatal: false });
-        }
-        for (const message of reachProblems(planned, nodes)) {
-            problems.push({ nodeId: planned.node.id, message, fatal: false });
-        }
-    }
-
-    const order = topological(graph, nodes, problems);
-    const triggers = graph.nodes.filter((node) => node.kind === "trigger");
-    if (triggers.length === 0 && graph.nodes.length > 0) {
-        problems.push({
-            nodeId: graph.nodes[0]!.id,
-            message: "Nothing starts this workflow. Add a trigger.",
-            fatal: true
-        });
-    }
-
-    return { order, nodes, problems, triggers, fatal: problems.some((problem) => problem.fatal) };
 }
 
 /**

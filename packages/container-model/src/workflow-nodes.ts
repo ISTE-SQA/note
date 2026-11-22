@@ -102,6 +102,175 @@ export function templateKeyOf(node: Pick<WorkflowNode, "kind" | "config">): stri
 const templateOf = (node: WorkflowNode, ctx: NodeContext): WorkflowNodeTemplate | undefined =>
     ctx.templates.find((template) => template.id === templateKeyOf(node));
 
+/** How each kind of node is shaped, by its configuration and the instance's templates. See {@link shapeOf}. */
+const SHAPES: { [K in WorkflowNode["kind"]]: (node: WorkflowNode, ctx: NodeContext) => NodeShape } = {
+    trigger: (node, ctx) => {
+        const id = str(node.config.trigger);
+        const template = templateOf(node, ctx);
+        if (!template) {
+            return {
+                inputs: [],
+                outputs: [donePort],
+                problem: id ? `No trigger called ${id} is installed.` : "Choose what starts this workflow."
+            };
+        }
+        // No `after`: a trigger is where a run begins, and a wire into it could only mean a cycle.
+        return { inputs: [], outputs: template.outputs.length > 0 ? [...template.outputs] : [donePort] };
+    },
+    /**
+     * A container, named on the canvas (ADR 0037).
+     *
+     * The one node that is a **value** rather than a step, and its shape says so: no `after`,
+     * because there is nothing it could wait for, and no `done`, because "finished" means nothing
+     * for a thing that merely is. A trigger already deviates from the two-port rule in the same
+     * direction and for the same reason.
+     *
+     * It is `read` risk rather than none. Running it fetches the container — which is how a
+     * reference to something that has since been deleted fails on the node that names it, with
+     * the title of the box to point at, rather than three steps later as "no such container".
+     */
+    container: (node) => {
+        const id = str(node.config.container);
+        return {
+            inputs: [],
+            outputs: [port("container", "Container", "container"), port("title", "Title", "text")],
+            risk: "read",
+            ...(id === "" && { problem: "This node names no container. Drag one onto the canvas." })
+        };
+    },
+    read: () => {
+        return {
+            inputs: [port("container", "Container", "container", true), afterPort],
+            outputs: [
+                port("text", "Text", "text"),
+                port("title", "Title", "text"),
+                port("type", "Type", "text"),
+                port("container", "Container", "container"),
+                donePort
+            ],
+            risk: "read"
+        };
+    },
+    analyze: (node) => {
+        // Derived from the author's own output schema rather than from the template, because this
+        // is the one node whose shape the person writing the graph decides.
+        // A field named like one of the fixed ports would be two handles with one id.
+        const fields = portsFromSchema(object(node.config.schema), { required: false }).filter(
+            (field) => field.id !== failedPort.id
+        );
+        return {
+            inputs: [port("text", "Text", "text", true), afterPort],
+            outputs: [...fields, port("result", "Whole answer", "object"), failedPort, donePort],
+            ...(fields.length === 0 && {
+                problem: "Describe the answer's shape — one field per thing a later step should use."
+            })
+        };
+    },
+    /**
+     * The agent node (ADR 0037): a task, and the authority it is allowed to do it with.
+     *
+     * Its shape is a function of its **configuration**, which is what makes it honest. The risk
+     * word on the card is `config.authority`, so a node that may change things says so before it
+     * has ever run; and the `container` port appears only when the reach is confined, so the one
+     * thing a confined node cannot do is be confined to nothing.
+     *
+     * The container port is `required` in that case for exactly the same reason. A confined agent
+     * with no container is not a wide agent — it is a node with no answer to "inside what", and
+     * the planner says so rather than letting the runner decide at three in the morning.
+     */
+    agent: (node) => {
+        const confined = str(node.config.reach) === "container";
+        return {
+            /*
+             * Shaped like `analyze`, because it is the same gesture with more authority: the
+             * *instruction* is configuration a person writes once, and the port carries the
+             * **material** it is about. `text` is optional here where `analyze`'s is required —
+             * "every morning, tidy the inbox" is a whole task with nothing wired into it, which
+             * is not true of a node whose only job is to read something.
+             */
+            inputs: [
+                port("text", "Material", "text"),
+                ...(confined ? [port("container", "Inside", "container", true)] : []),
+                afterPort
+            ],
+            outputs: [port("answer", "Answer", "text"), failedPort, donePort],
+            risk: str(node.config.authority) === "write" ? "write" : "read",
+            ...(str(node.config.task) === "" && { problem: "Say what the agent should do." })
+        };
+    },
+    operate: (node, ctx) => {
+        const name = str(node.config.operation);
+        const template = templateOf(node, ctx);
+        if (!template) {
+            return {
+                inputs: [afterPort],
+                outputs: [donePort],
+                problem: name ? `There is no operation called ${name} on this instance.` : "Choose an operation."
+            };
+        }
+        return {
+            inputs: [...template.inputs],
+            outputs: [...template.outputs],
+            ...(template.risk && { risk: template.risk })
+        };
+    },
+    branch: (node) => {
+        return {
+            inputs: [port("value", "Value", "any", true), afterPort],
+            outputs: [
+                port("then", "Yes", "any"),
+                port("else", "No", "any"),
+                port("matched", "Matched", "boolean"),
+                donePort
+            ],
+            ...(str(node.config.condition) === "" && { problem: "Write the condition to branch on." })
+        };
+    },
+    transform: (node) => {
+        const names = Array.isArray(node.config.inputs)
+            ? node.config.inputs.filter((name): name is string => typeof name === "string" && name.length > 0)
+            : ["a", "b"];
+        return {
+            inputs: [...names.map((name) => port(name, name.toUpperCase(), "any")), afterPort],
+            outputs: [port("value", "Value", "any"), donePort],
+            ...(str(node.config.expression) === "" && { problem: "Write the expression." })
+        };
+    },
+    ask: (node) => {
+        return {
+            inputs: [port("value", "Value", "any"), afterPort],
+            outputs: [port("then", "Yes", "any"), port("else", "No", "any"), donePort],
+            risk: "confirm",
+            ...(str(node.config.question) === "" && { problem: "Write the question to put to the owner." })
+        };
+    },
+    notify: () => {
+        return {
+            inputs: [
+                port("title", "Title", "text"),
+                port("body", "Body", "text"),
+                port("container", "About", "container"),
+                // Ports rather than plain configuration, so that both can be *decided while the
+                // workflow runs*: the whole point of colouring a notification is to say how much
+                // it matters, and how much something matters is usually the thing a step further
+                // up just worked out. A branch that sends an overdue invoice one way and a paid
+                // one the other wires "red" into one notify node and "green" into the other; a
+                // transform can compute either from what a model answered.
+                //
+                // They are `text` and not an enum type because the port system has no enum, and
+                // an unknown value is harmless at the far end: an icon name lucide does not know
+                // falls back to the default glyph, and a colour outside the palette is dropped
+                // (`runNotify`). Neither is worth failing a run over.
+                port("icon", "Icon", "text"),
+                port("color", "Colour", "text"),
+                afterPort
+            ],
+            outputs: [donePort],
+            risk: "write"
+        };
+    }
+};
+
 /**
  * The ports of one node as configured.
  *
@@ -110,178 +279,7 @@ const templateOf = (node: WorkflowNode, ctx: NodeContext): WorkflowNodeTemplate 
  * The runner reads the same field and refuses the run.
  */
 export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
-    switch (node.kind) {
-        case "trigger": {
-            const id = str(node.config.trigger);
-            const template = templateOf(node, ctx);
-            if (!template) {
-                return {
-                    inputs: [],
-                    outputs: [donePort],
-                    problem: id ? `No trigger called ${id} is installed.` : "Choose what starts this workflow."
-                };
-            }
-            // No `after`: a trigger is where a run begins, and a wire into it could only mean a cycle.
-            return { inputs: [], outputs: template.outputs.length > 0 ? [...template.outputs] : [donePort] };
-        }
-
-        /**
-         * A container, named on the canvas (ADR 0037).
-         *
-         * The one node that is a **value** rather than a step, and its shape says so: no `after`,
-         * because there is nothing it could wait for, and no `done`, because "finished" means nothing
-         * for a thing that merely is. A trigger already deviates from the two-port rule in the same
-         * direction and for the same reason.
-         *
-         * It is `read` risk rather than none. Running it fetches the container — which is how a
-         * reference to something that has since been deleted fails on the node that names it, with
-         * the title of the box to point at, rather than three steps later as "no such container".
-         */
-        case "container": {
-            const id = str(node.config.container);
-            return {
-                inputs: [],
-                outputs: [port("container", "Container", "container"), port("title", "Title", "text")],
-                risk: "read",
-                ...(id === "" && { problem: "This node names no container. Drag one onto the canvas." })
-            };
-        }
-
-        case "read":
-            return {
-                inputs: [port("container", "Container", "container", true), afterPort],
-                outputs: [
-                    port("text", "Text", "text"),
-                    port("title", "Title", "text"),
-                    port("type", "Type", "text"),
-                    port("container", "Container", "container"),
-                    donePort
-                ],
-                risk: "read"
-            };
-
-        case "analyze": {
-            // Derived from the author's own output schema rather than from the template, because this
-            // is the one node whose shape the person writing the graph decides.
-            // A field named like one of the fixed ports would be two handles with one id.
-            const fields = portsFromSchema(object(node.config.schema), { required: false }).filter(
-                (field) => field.id !== failedPort.id
-            );
-            return {
-                inputs: [port("text", "Text", "text", true), afterPort],
-                outputs: [...fields, port("result", "Whole answer", "object"), failedPort, donePort],
-                ...(fields.length === 0 && {
-                    problem: "Describe the answer's shape — one field per thing a later step should use."
-                })
-            };
-        }
-
-        /**
-         * The agent node (ADR 0037): a task, and the authority it is allowed to do it with.
-         *
-         * Its shape is a function of its **configuration**, which is what makes it honest. The risk
-         * word on the card is `config.authority`, so a node that may change things says so before it
-         * has ever run; and the `container` port appears only when the reach is confined, so the one
-         * thing a confined node cannot do is be confined to nothing.
-         *
-         * The container port is `required` in that case for exactly the same reason. A confined agent
-         * with no container is not a wide agent — it is a node with no answer to "inside what", and
-         * the planner says so rather than letting the runner decide at three in the morning.
-         */
-        case "agent": {
-            const confined = str(node.config.reach) === "container";
-            return {
-                /*
-                 * Shaped like `analyze`, because it is the same gesture with more authority: the
-                 * *instruction* is configuration a person writes once, and the port carries the
-                 * **material** it is about. `text` is optional here where `analyze`'s is required —
-                 * "every morning, tidy the inbox" is a whole task with nothing wired into it, which
-                 * is not true of a node whose only job is to read something.
-                 */
-                inputs: [
-                    port("text", "Material", "text"),
-                    ...(confined ? [port("container", "Inside", "container", true)] : []),
-                    afterPort
-                ],
-                outputs: [port("answer", "Answer", "text"), failedPort, donePort],
-                risk: str(node.config.authority) === "write" ? "write" : "read",
-                ...(str(node.config.task) === "" && { problem: "Say what the agent should do." })
-            };
-        }
-
-        case "operate": {
-            const name = str(node.config.operation);
-            const template = templateOf(node, ctx);
-            if (!template) {
-                return {
-                    inputs: [afterPort],
-                    outputs: [donePort],
-                    problem: name ? `There is no operation called ${name} on this instance.` : "Choose an operation."
-                };
-            }
-            return {
-                inputs: [...template.inputs],
-                outputs: [...template.outputs],
-                ...(template.risk && { risk: template.risk })
-            };
-        }
-
-        case "branch":
-            return {
-                inputs: [port("value", "Value", "any", true), afterPort],
-                outputs: [
-                    port("then", "Yes", "any"),
-                    port("else", "No", "any"),
-                    port("matched", "Matched", "boolean"),
-                    donePort
-                ],
-                ...(str(node.config.condition) === "" && { problem: "Write the condition to branch on." })
-            };
-
-        case "transform": {
-            const names = Array.isArray(node.config.inputs)
-                ? node.config.inputs.filter((name): name is string => typeof name === "string" && name.length > 0)
-                : ["a", "b"];
-            return {
-                inputs: [...names.map((name) => port(name, name.toUpperCase(), "any")), afterPort],
-                outputs: [port("value", "Value", "any"), donePort],
-                ...(str(node.config.expression) === "" && { problem: "Write the expression." })
-            };
-        }
-
-        case "ask":
-            return {
-                inputs: [port("value", "Value", "any"), afterPort],
-                outputs: [port("then", "Yes", "any"), port("else", "No", "any"), donePort],
-                risk: "confirm",
-                ...(str(node.config.question) === "" && { problem: "Write the question to put to the owner." })
-            };
-
-        case "notify":
-            return {
-                inputs: [
-                    port("title", "Title", "text"),
-                    port("body", "Body", "text"),
-                    port("container", "About", "container"),
-                    // Ports rather than plain configuration, so that both can be *decided while the
-                    // workflow runs*: the whole point of colouring a notification is to say how much
-                    // it matters, and how much something matters is usually the thing a step further
-                    // up just worked out. A branch that sends an overdue invoice one way and a paid
-                    // one the other wires "red" into one notify node and "green" into the other; a
-                    // transform can compute either from what a model answered.
-                    //
-                    // They are `text` and not an enum type because the port system has no enum, and
-                    // an unknown value is harmless at the far end: an icon name lucide does not know
-                    // falls back to the default glyph, and a colour outside the palette is dropped
-                    // (`runNotify`). Neither is worth failing a run over.
-                    port("icon", "Icon", "text"),
-                    port("color", "Colour", "text"),
-                    afterPort
-                ],
-                outputs: [donePort],
-                risk: "write"
-            };
-    }
+    return SHAPES[node.kind](node, ctx);
 }
 
 /**

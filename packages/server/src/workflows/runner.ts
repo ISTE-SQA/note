@@ -747,37 +747,7 @@ export class WorkflowRunner {
                 // `reasoning` is deliberately ignored, not stored, not returned.
             }
 
-            const parsed = parseJsonObject(answer);
-            if (!parsed) {
-                return {
-                    // A model that wandered off the shape once usually keeps to it the next time.
-                    again: true,
-                    outcome: {
-                        state: "error",
-                        summary: "the model did not answer in the shape",
-                        outputs: {},
-                        error: `Expected an object matching the declared shape; got ${answer.slice(0, 200)}`
-                    }
-                };
-            }
-
-            const answers = (port: { id: string; type: string }) =>
-                port.id !== "result" && port.id !== failedPort.id && port.type !== "control";
-            const outputs: Record<string, unknown> = { result: parsed };
-            for (const port of node.shape.outputs) {
-                if (answers(port) && parsed[port.id] !== undefined) {
-                    outputs[port.id] = parsed[port.id];
-                }
-            }
-            const first = node.shape.outputs.find(answers);
-            return {
-                again: false,
-                outcome: {
-                    state: "done",
-                    summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
-                    outputs
-                }
-            };
+            return analyzeAttempt(node, answer);
         });
     }
 
@@ -1419,6 +1389,44 @@ function preview(value: unknown): string {
     }
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
     return text.length > 120 ? `${text.slice(0, 117)}...` : text;
+}
+
+/**
+ * One analyze attempt's result from the model's whole answer: an object fills the result port and
+ * every answer port it names; anything else is an error worth another attempt.
+ */
+function analyzeAttempt(node: PlannedNode, answer: string): Attempt {
+    const parsed = parseJsonObject(answer);
+    if (!parsed) {
+        return {
+            // A model that wandered off the shape once usually keeps to it the next time.
+            again: true,
+            outcome: {
+                state: "error",
+                summary: "the model did not answer in the shape",
+                outputs: {},
+                error: `Expected an object matching the declared shape; got ${answer.slice(0, 200)}`
+            }
+        };
+    }
+
+    const answers = (port: { id: string; type: string }) =>
+        port.id !== "result" && port.id !== failedPort.id && port.type !== "control";
+    const outputs: Record<string, unknown> = { result: parsed };
+    for (const port of node.shape.outputs) {
+        if (answers(port) && parsed[port.id] !== undefined) {
+            outputs[port.id] = parsed[port.id];
+        }
+    }
+    const first = node.shape.outputs.find(answers);
+    return {
+        again: false,
+        outcome: {
+            state: "done",
+            summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
+            outputs
+        }
+    };
 }
 
 /**

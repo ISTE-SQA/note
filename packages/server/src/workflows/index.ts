@@ -7,6 +7,7 @@ import { buildRegistry } from "../agent/operations/index.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
 import { containers } from "../db/schema.js";
+import { startTick } from "../jobs/queue.js";
 import { sql } from "drizzle-orm";
 
 export { WorkflowRunner } from "./runner.js";
@@ -96,13 +97,7 @@ export class Workflows {
      * The timer is `unref`ed, so it never holds the process open on its own.
      */
     start(interval = 30_000): () => void {
-        const timer = setInterval(() => {
-            void this.deps.jobs
-                .enqueue("workflow.tick", {}, { key: "tick" })
-                .catch((error: unknown) => this.deps.log.error({ err: error }, "could not queue the workflow tick"));
-        }, interval);
-        timer.unref();
-        return () => clearInterval(timer);
+        return startTick(this.deps.jobs, this.deps.log, "workflow.tick", "could not queue the workflow tick", interval);
     }
 
     /** A `workflow` document has stopped changing: re-derive what it subscribes to. */

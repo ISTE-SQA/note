@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "../db/index.js";
 import { chatTurns, type ChatTurnRow } from "../db/schema.js";
 import { conflict } from "../http/errors.js";
-import type { Jobs } from "../jobs/queue.js";
+import { startTick, type Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 import type { SearchService } from "../search/service.js";
 import type { ApprovalService } from "./approvals.js";
@@ -114,13 +114,7 @@ export class AgentTurns {
      * reason — several instances ticking should produce one sweep rather than one each.
      */
     start(interval = 30_000): () => void {
-        const timer = setInterval(() => {
-            void this.deps.jobs
-                .enqueue("agent.tick", {}, { key: "tick" })
-                .catch((error: unknown) => this.deps.log.error({ err: error }, "could not queue the agent tick"));
-        }, interval);
-        timer.unref();
-        return () => clearInterval(timer);
+        return startTick(this.deps.jobs, this.deps.log, "agent.tick", "could not queue the agent tick", interval);
     }
 
     async tick(): Promise<{ expired: number; settled: number; resumed: number }> {

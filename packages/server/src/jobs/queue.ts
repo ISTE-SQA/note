@@ -76,6 +76,25 @@ export interface JobPayloads {
 export type JobName = keyof JobPayloads;
 
 /**
+ * Enqueues the heartbeat job `name`, keyed `"tick"`, every `interval` ms from a local `unref`ed timer,
+ * logging `failure` when a tick cannot be queued. Returns the stopper. See `Workflows.start` for why
+ * a heartbeat is a local timer enqueuing a keyed job.
+ */
+export function startTick(
+    jobs: Jobs,
+    log: Logger,
+    name: "workflow.tick" | "agent.tick",
+    failure: string,
+    interval: number
+): () => void {
+    const timer = setInterval(() => {
+        void jobs.enqueue(name, {}, { key: "tick" }).catch((error: unknown) => log.error({ err: error }, failure));
+    }, interval);
+    timer.unref();
+    return () => clearInterval(timer);
+}
+
+/**
  * Prefix for every queue in Redis, so one Redis really can host a dev and a test instance side by
  * side.
  *

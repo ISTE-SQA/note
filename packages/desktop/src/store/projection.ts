@@ -108,7 +108,7 @@ function containerValues(container: Container): unknown[] {
     return [
         container.id,
         container.parentId,
-        // `?? ""` on the three not-null text columns, because {@link apply} is also fed by
+        // `?? ""` on the three not-null text columns, because {@link Projection.apply} is also fed by
         // `OfflineContainers`, whose rows come back out of a response cache that may hold an
         // answer written by a version of the platform with fewer fields in it. A null here
         // is a 502 on a rename; an empty string is a column nothing reads.

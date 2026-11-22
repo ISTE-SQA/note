@@ -1496,25 +1496,6 @@ export class LocalOrigin {
     }
 
     /**
-     * The session the shell asks for at launch, answered by this process because nothing else can.
-     *
-     * The shell trades a cookie it cannot see for a session on every cold load, and with no server
-     * that exchange fails — which the client reads, correctly for a browser, as being signed out. In
-     * a browser that is the end of it. Here it is wrong twice over: the refresh token is in the
-     * keyring, the person's work is in the local copy, and the sign-in form that appears in front of
-     * both is the one thing that cannot be completed without the server that is missing.
-     *
-     * So: a session made here, from what this process already knows, for as long as
-     * {@link offlineSessionFor}. The access token is a placeholder — nothing offline reads a bearer,
-     * because the copy answers by path and this origin is guarded by the launch secret instead — and
-     * it is prefixed so that nothing in this process mistakes it for a credential.
-     *
-     * Not offered, and each refusal is the honest answer to a different question: no refresh token
-     * means there is no session to continue; no remembered user means this installation has never
-     * completed one; and a session last proven longer ago than the grace period is one this app
-     * should stop vouching for on its own.
-     */
-    /**
      * Everything this machine can do when the server is not reachable, whether it said so or not.
      *
      * Extracted so that a connection which is refused and a connection which is *answered by
@@ -1925,6 +1906,24 @@ export class LocalOrigin {
      * the app on screen at once, **behaving exactly as it does offline**, and the shell asks for the
      * real session behind it. So an early call must not produce the 401: a machine with nothing to
      * continue simply falls through and waits for the server, as it always did.
+     *
+     * The session the shell asks for at launch, answered by this process because nothing else can.
+     *
+     * The shell trades a cookie it cannot see for a session on every cold load, and with no server
+     * that exchange fails — which the client reads, correctly for a browser, as being signed out. In
+     * a browser that is the end of it. Here it is wrong twice over: the refresh token is in the
+     * keyring, the person's work is in the local copy, and the sign-in form that appears in front of
+     * both is the one thing that cannot be completed without the server that is missing.
+     *
+     * So: a session made here, from what this process already knows, for as long as
+     * {@link offlineSessionFor}. The access token is a placeholder — nothing offline reads a bearer,
+     * because the copy answers by path and this origin is guarded by the launch secret instead — and
+     * it is prefixed so that nothing in this process mistakes it for a credential.
+     *
+     * Not offered, and each refusal is the honest answer to a different question: no refresh token
+     * means there is no session to continue; no remembered user means this installation has never
+     * completed one; and a session last proven longer ago than the grace period is one this app
+     * should stop vouching for on its own.
      *
      * Returns whether it answered, so the early caller can fall through.
      */

@@ -12,6 +12,7 @@ import {
 } from "../lib/library";
 import { entryLabel, hasAuthor, toBibtex } from "../lib/model";
 import { provideHost, type SourceControls } from "../lib/host";
+import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { embeddedReader } from "@note/ui/lib/embedded-reader";
 import { Button } from "@note/ui/button";
@@ -511,14 +512,7 @@ onMounted(() => {
     );
     props.ctx.onDispose(() => groupObserver.disconnect());
 
-    const observer = new ResizeObserver((entries) => {
-        paneWidth.value = entries[0]?.contentRect.width ?? 0;
-    });
-    if (paneEl.value) {
-        paneWidth.value = paneEl.value.getBoundingClientRect().width;
-        observer.observe(paneEl.value);
-    }
-    props.ctx.onDispose(() => observer.disconnect());
+    props.ctx.onDispose(observePaneWidth(paneEl.value, paneWidth));
 });
 </script>
 

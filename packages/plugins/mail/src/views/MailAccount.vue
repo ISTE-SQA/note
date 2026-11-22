@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import MailList from "./MailList.vue";
+import { observePaneWidth } from "@note/ui/lib/pane-width";
+import { useReserved } from "@note/ui/lib/reserve";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
 import {
@@ -17,7 +19,7 @@ import { startMailDrag } from "../lib/drag";
 import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
  * A mail account, as the thing you open to do mail: the folders on the left, the list beside them, and
@@ -283,15 +285,7 @@ onMounted(() => {
     });
     props.ctx.onDispose(stop);
 
-    // The pane's own width, not the window's: this view is as often half a screen as all of it.
-    const observer = new ResizeObserver((entries) => {
-        paneWidth.value = entries[0]?.contentRect.width ?? 0;
-    });
-    if (paneEl.value) {
-        paneWidth.value = paneEl.value.getBoundingClientRect().width;
-        observer.observe(paneEl.value);
-    }
-    props.ctx.onDispose(() => observer.disconnect());
+    props.ctx.onDispose(observePaneWidth(paneEl.value, paneWidth));
 });
 
 /**
@@ -320,13 +314,7 @@ const RAIL_TILE =
  * conversation covers the list (`data-stacked` on `MailList`): that is reading, and the button would
  * sit over the mail.
  */
-const fab = ref<HTMLElement>();
-let releaseFab: (() => void) | undefined;
-watch(fab, (element) => {
-    releaseFab?.();
-    releaseFab = element ? props.ctx.ui.reserve(element) : undefined;
-});
-onBeforeUnmount(() => releaseFab?.());
+const fab = useReserved((element) => props.ctx.ui.reserve(element));
 
 /** The one filled control on the rail: writing a mail is an action, not a place. */
 const WRITE_TILE =

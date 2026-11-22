@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -645,15 +646,7 @@ onMounted(() => {
     });
     props.ctx.onDispose(stop);
 
-    // The pane's own width, not the window's: this view is as often half a screen as all of it.
-    const observer = new ResizeObserver((entries) => {
-        paneWidth.value = entries[0]?.contentRect.width ?? 0;
-    });
-    if (paneEl.value) {
-        paneWidth.value = paneEl.value.getBoundingClientRect().width;
-        observer.observe(paneEl.value);
-    }
-    props.ctx.onDispose(() => observer.disconnect());
+    props.ctx.onDispose(observePaneWidth(paneEl.value, paneWidth));
 });
 /**
  * A container dropped on the **rest of the pane** — the room list, the space under it, the splitter.

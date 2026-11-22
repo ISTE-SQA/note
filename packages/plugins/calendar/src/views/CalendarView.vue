@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, ExternalLink, Plus } from "@lucide/vue";
+import { useReserved } from "@note/ui/lib/reserve";
 import { Button } from "@note/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
@@ -409,13 +410,7 @@ onBeforeUnmount(() => measure.disconnect());
  * The corner button, reserved (`ui.reserve`) because the shell floats the agent's button in the same
  * corner of a desktop pane; on the phone there is nothing there and the reservation costs nothing.
  */
-const fab = ref<HTMLElement>();
-let releaseFab: (() => void) | undefined;
-watch(fab, (element) => {
-    releaseFab?.();
-    releaseFab = element ? props.ctx.ui.reserve(element) : undefined;
-});
-onBeforeUnmount(() => releaseFab?.());
+const fab = useReserved((element) => props.ctx.ui.reserve(element));
 
 /**
  * A sideways swipe over the grid pages it, the way every phone calendar does. Only a swipe that is

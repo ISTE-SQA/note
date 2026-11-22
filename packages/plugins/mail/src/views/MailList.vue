@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { embeddedReader } from "@note/ui/lib/embedded-reader";
 import { Button } from "@note/ui/button";
@@ -1565,15 +1566,7 @@ function followTree(): void {
 
 /** Watches the pane's width and the scroller's height, which the split and the row window are built from. */
 function watchPaneSizes(): void {
-    // The pane's own width, not the window's: this view is as often half a screen as all of it, and
-    // the split has to close when the pane it lives in is narrowed rather than when the browser is.
-    const observer = new ResizeObserver((entries) => {
-        paneWidth.value = entries[0]?.contentRect.width ?? 0;
-    });
-    if (paneEl.value) {
-        paneWidth.value = paneEl.value.getBoundingClientRect().width;
-        observer.observe(paneEl.value);
-    }
+    const stopWidth = observePaneWidth(paneEl.value, paneWidth);
 
     /**
      * How tall the scroller is, and how tall a row is in it — both watched rather than read once.
@@ -1601,7 +1594,7 @@ function watchPaneSizes(): void {
         { immediate: true }
     );
     onBeforeUnmount(() => {
-        observer.disconnect();
+        stopWidth();
         sizes.disconnect();
         watchViewport();
     });

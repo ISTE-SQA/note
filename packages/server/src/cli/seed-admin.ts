@@ -4,7 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { uuidv7 } from "uuidv7";
 import { hashPassword } from "../auth/passwords.js";
 import { loadConfig } from "../config.js";
-import { createDatabase } from "../db/index.js";
+import { createDatabase, type Database } from "../db/index.js";
 import { identities, users } from "../db/schema.js";
 
 /**
@@ -39,19 +39,7 @@ async function main(): Promise<void> {
             return;
         }
 
-        let password = config.SEED_ADMIN_PASSWORD;
-        let generated = false;
-        if (!password) {
-            if (process.stdin.isTTY) {
-                const rl = createInterface({ input: process.stdin, output: process.stdout });
-                password = await rl.question(`Password for ${email} (blank to generate): `);
-                rl.close();
-            }
-            if (!password) {
-                password = randomBytes(18).toString("base64url");
-                generated = true;
-            }
-        }
+        const { password, generated } = await choosePassword(config.SEED_ADMIN_PASSWORD, email);
 
         // Development is allowed a short one: the account this makes on a laptop is typed into a
         // login form twenty times a day and guards nothing. `set-password` draws the line the same way.
@@ -59,22 +47,7 @@ async function main(): Promise<void> {
             throw new Error("Password must be at least 12 characters");
         }
 
-        const userId = uuidv7();
-        await db.transaction(async (tx) => {
-            await tx.insert(users).values({
-                id: userId,
-                email,
-                displayName: "Administrator",
-                role: "admin",
-                passwordHash: await hashPassword(password)
-            });
-            await tx.insert(identities).values({
-                id: uuidv7(),
-                userId,
-                provider: "local",
-                subject: userId
-            });
-        });
+        await insertAdmin(db, email, password);
 
         console.log(`Created admin ${email}`);
         if (generated) {
@@ -84,6 +57,47 @@ async function main(): Promise<void> {
     } finally {
         await close();
     }
+}
+
+/**
+ * The configured password or, at a terminal, one typed in; when neither gives one, a generated one,
+ * which `generated` says so it can be printed.
+ */
+async function choosePassword(configured: string, email: string): Promise<{ password: string; generated: boolean }> {
+    let password = configured;
+    let generated = false;
+    if (!password) {
+        if (process.stdin.isTTY) {
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            password = await rl.question(`Password for ${email} (blank to generate): `);
+            rl.close();
+        }
+        if (!password) {
+            password = randomBytes(18).toString("base64url");
+            generated = true;
+        }
+    }
+    return { password, generated };
+}
+
+/** Inserts the administrator and its local identity, in one transaction. */
+async function insertAdmin(db: Database, email: string, password: string): Promise<void> {
+    const userId = uuidv7();
+    await db.transaction(async (tx) => {
+        await tx.insert(users).values({
+            id: userId,
+            email,
+            displayName: "Administrator",
+            role: "admin",
+            passwordHash: await hashPassword(password)
+        });
+        await tx.insert(identities).values({
+            id: uuidv7(),
+            userId,
+            provider: "local",
+            subject: userId
+        });
+    });
 }
 
 main().catch((error: unknown) => {

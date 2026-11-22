@@ -41,15 +41,7 @@ async function main(): Promise<void> {
             throw new Error(`No account with email ${email}`);
         }
 
-        let password = given;
-        if (!password && process.stdin.isTTY) {
-            const rl = createInterface({ input: process.stdin, output: process.stdout });
-            password = await rl.question(`New password for ${account.email}: `);
-            rl.close();
-        }
-        if (!password) {
-            throw new Error("No password given");
-        }
+        const password = await newPassword(given, account.email);
 
         const development = config.NODE_ENV === "development";
         if (password.length < 12 && !development) {
@@ -78,6 +70,20 @@ async function main(): Promise<void> {
     } finally {
         await close();
     }
+}
+
+/** The password given as an argument or, at a terminal, typed in; throws when there is neither. */
+async function newPassword(given: string | undefined, email: string): Promise<string> {
+    let password = given;
+    if (!password && process.stdin.isTTY) {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        password = await rl.question(`New password for ${email}: `);
+        rl.close();
+    }
+    if (!password) {
+        throw new Error("No password given");
+    }
+    return password;
 }
 
 main().catch((error: unknown) => {

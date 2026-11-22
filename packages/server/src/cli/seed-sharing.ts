@@ -61,47 +61,9 @@ async function main(): Promise<void> {
         const yourRoot = await containers.ensureUserRoot(you.id);
         const theirRoot = await containers.ensureUserRoot(partner.id);
 
-        // --- what they share with you -------------------------------------------------------------
-        //
-        // A folder with something in it, at `edit`, because the interesting half of a share is what
-        // you can do inside it: creating here makes a container owned by *them*, which is the rule
-        // ADR 0112 is mostly about and the one that is invisible until you try it.
-        const theirs = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's plans");
-        await ensureDocument(
-            containers,
-            content,
-            partner.id,
-            theirs.id,
-            "Kick-off notes",
-            "# Kick-off\n\nWhat we agreed:\n\n- Robin writes the plan\n- You can edit this page, because the folder it is in was shared at `edit`\n"
-        );
-        await ensureDirectory(containers, partner.id, theirs.id, "Drafts");
-        await addGrant(sharing, partner.id, theirs.id, you.id, "edit");
-
-        // A second one at `view`, so the difference between the two levels is on screen: this one
-        // refuses a new child, a rename and a delete, and the row says so by what it will not do.
-        const readOnly = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's reading list");
-        await ensureDocument(
-            containers,
-            content,
-            partner.id,
-            readOnly.id,
-            "Papers to read",
-            "# Papers to read\n\nThis folder was shared at `view`, so this page is rendered rather than editable.\n\n1. Something about movable trees\n2. Something about fractional indexing\n"
-        );
-        await addGrant(sharing, partner.id, readOnly.id, you.id, "view");
-
-        // --- what you share with them -------------------------------------------------------------
-        const yours = await ensureDirectory(containers, you.id, yourRoot.id, "Shared with Robin");
-        await ensureDocument(
-            containers,
-            content,
-            you.id,
-            yours.id,
-            "Agenda",
-            "# Agenda\n\nRobin can edit this, and anything either of us makes in this folder belongs to you — ownership follows the tree (ADR 0112).\n"
-        );
-        await addGrant(sharing, you.id, yours.id, partner.id, "edit");
+        const seeding: Seeding = { containers, content, sharing, youId: you.id, partnerId: partner.id };
+        await shareTheirFolders(seeding, theirRoot.id);
+        await shareYourFolder(seeding, yourRoot.id);
 
         // --- the wiki you both mirror ---------------------------------------------------------------
         const wiki = await ensureSameWiki(app, db, containers, you.id, partner.id, theirRoot.id);
@@ -109,20 +71,82 @@ async function main(): Promise<void> {
             await addGrant(sharing, partner.id, wiki.id, you.id, "view");
         }
 
-        console.log(`Signed in as ${target}, you now have:`);
-        console.log(`  · “Robin's plans” shared with you at edit, and “Robin's reading list” at view`);
-        console.log(`  · “Shared with Robin” in your own tree, shared out at edit`);
-        if (wiki) {
-            console.log(`  · “${wiki.title}” — the same wiki, mirrored under their account and shared at view`);
-        } else {
-            console.log("  · no wiki: this account mirrors none, so there was nothing to point them at");
-        }
-        console.log("");
-        console.log(`The other account is ${partnerEmail} / ${partnerPassword}`);
+        printSummary(target, wiki);
     } finally {
         await app.close();
         await close();
     }
+}
+
+/** The two accounts being seeded, and the services every seeding step goes through. */
+interface Seeding {
+    containers: ContainerService;
+    content: ContentWriter;
+    sharing: SharingService;
+    youId: string;
+    partnerId: string;
+}
+
+/** Robin's two folders under `theirRootId`, shared with you at `edit` and at `view`. */
+async function shareTheirFolders(s: Seeding, theirRootId: string): Promise<void> {
+    // --- what they share with you -------------------------------------------------------------
+    //
+    // A folder with something in it, at `edit`, because the interesting half of a share is what
+    // you can do inside it: creating here makes a container owned by *them*, which is the rule
+    // ADR 0112 is mostly about and the one that is invisible until you try it.
+    const theirs = await ensureDirectory(s.containers, s.partnerId, theirRootId, "Robin's plans");
+    await ensureDocument(
+        s.containers,
+        s.content,
+        s.partnerId,
+        theirs.id,
+        "Kick-off notes",
+        "# Kick-off\n\nWhat we agreed:\n\n- Robin writes the plan\n- You can edit this page, because the folder it is in was shared at `edit`\n"
+    );
+    await ensureDirectory(s.containers, s.partnerId, theirs.id, "Drafts");
+    await addGrant(s.sharing, s.partnerId, theirs.id, s.youId, "edit");
+
+    // A second one at `view`, so the difference between the two levels is on screen: this one
+    // refuses a new child, a rename and a delete, and the row says so by what it will not do.
+    const readOnly = await ensureDirectory(s.containers, s.partnerId, theirRootId, "Robin's reading list");
+    await ensureDocument(
+        s.containers,
+        s.content,
+        s.partnerId,
+        readOnly.id,
+        "Papers to read",
+        "# Papers to read\n\nThis folder was shared at `view`, so this page is rendered rather than editable.\n\n1. Something about movable trees\n2. Something about fractional indexing\n"
+    );
+    await addGrant(s.sharing, s.partnerId, readOnly.id, s.youId, "view");
+}
+
+/** Your folder under `yourRootId`, shared with Robin at `edit`. */
+async function shareYourFolder(s: Seeding, yourRootId: string): Promise<void> {
+    // --- what you share with them -------------------------------------------------------------
+    const yours = await ensureDirectory(s.containers, s.youId, yourRootId, "Shared with Robin");
+    await ensureDocument(
+        s.containers,
+        s.content,
+        s.youId,
+        yours.id,
+        "Agenda",
+        "# Agenda\n\nRobin can edit this, and anything either of us makes in this folder belongs to you — ownership follows the tree (ADR 0112).\n"
+    );
+    await addGrant(s.sharing, s.youId, yours.id, s.partnerId, "edit");
+}
+
+/** Prints what the run left you with, and how to sign in as the other account. */
+function printSummary(target: string, wiki: { id: string; title: string } | undefined): void {
+    console.log(`Signed in as ${target}, you now have:`);
+    console.log(`  · “Robin's plans” shared with you at edit, and “Robin's reading list” at view`);
+    console.log(`  · “Shared with Robin” in your own tree, shared out at edit`);
+    if (wiki) {
+        console.log(`  · “${wiki.title}” — the same wiki, mirrored under their account and shared at view`);
+    } else {
+        console.log("  · no wiki: this account mirrors none, so there was nothing to point them at");
+    }
+    console.log("");
+    console.log(`The other account is ${partnerEmail} / ${partnerPassword}`);
 }
 
 /**

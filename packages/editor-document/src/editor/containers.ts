@@ -1,6 +1,7 @@
 import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
+import { chooseFiles } from "@note/ui/lib/choose-files";
 import {
     Prec,
     StateEffect,
@@ -153,27 +154,6 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
             }
         }
     ];
-}
-
-/**
- * Opens the system's file chooser and hands over what was chosen. Must run inside the gesture that
- * asked for it — a chooser opened from anywhere else is refused by the browser without a word.
- */
-function chooseFiles(take: (files: File[]) => void): void {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.addEventListener(
-        "change",
-        () => {
-            const files = [...(input.files ?? [])];
-            if (files.length > 0) {
-                take(files);
-            }
-        },
-        { once: true }
-    );
-    input.click();
 }
 
 /**

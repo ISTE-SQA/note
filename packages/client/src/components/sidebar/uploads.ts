@@ -15,6 +15,7 @@ import { dragging } from "@/state/drag";
 import { importingTypes, importInto, shellCapabilities } from "@/state/plugins";
 import type { CapabilityHandle } from "@note/plugin-api";
 import { permissionAtLeast, type Container } from "@note/protocol";
+import { chooseFiles } from "@note/ui/lib/choose-files";
 import { ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
@@ -202,23 +203,12 @@ export function importerFor(
  * refused by the browser without a word, so this is called from the menu item's `select` directly.
  */
 export function chooseFilesInto(parentId: string): void {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.addEventListener(
-        "change",
-        () => {
-            const files = [...(input.files ?? [])];
-            if (files.length > 0) {
-                void addDropped(
-                    parentId,
-                    files.map((file) => ({ kind: "file", file }))
-                );
-            }
-        },
-        { once: true }
-    );
-    input.click();
+    chooseFiles((files) => {
+        void addDropped(
+            parentId,
+            files.map((file) => ({ kind: "file", file }))
+        );
+    });
 }
 
 /** What {@link addDropped} made. */

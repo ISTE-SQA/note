@@ -55,17 +55,8 @@ function attr(value: string): string {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-export function setupHtml(defaults: SetupDefaults = {}): string {
-    const url = defaults.url ? ` value="${attr(defaults.url)}"` : "";
-    const notice = defaults.notice ? attr(defaults.notice) : "";
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Connect to Note</title>
-<style>
-  /*
+/** The page's stylesheet: the product's tokens and the few component shapes it uses. */
+const setupStyle = `  /*
     The product's tokens, transcribed from the shell's index.css. See the note at the top of this
     file for why they are copied rather than imported.
   */
@@ -169,19 +160,10 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
   .status { font-size: .875rem; min-height: 1.25rem; }
   .note { color: var(--muted-foreground); }
   .error { color: var(--destructive); }
-</style>
-</head>
-<body>
-<div class="titlebar"></div>
-<div class="scroll">
-<main>
-  <!--
-    The mark, as the sign-in screen draws it — this page hands over to that one, and the two looking
-    like different products was the whole of the report. Inline rather than an <img> so it needs
-    nothing fetched; the colours are literal in the shell too, because a logo that changes hue
-    between light and dark is two logos.
-  -->
-  <div class="mark">
+`;
+
+/** The product's mark and name, drawn inline so the page fetches nothing. */
+const setupMark = `  <div class="mark">
     <svg viewBox="0 0 24 24" fill="none" stroke="url(#note-mark-a)" stroke-width="2"
          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <defs>
@@ -203,7 +185,35 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
     </svg>
     <h1>Note</h1>
   </div>
-  <div class="card">
+`;
+
+/**
+ * The first-run page, with the address this installer was built for prefilled and the reason it is
+ * showing, if there is one, already under the button. Both are escaped for markup.
+ */
+export function setupHtml(defaults: SetupDefaults = {}): string {
+    const url = defaults.url ? ` value="${attr(defaults.url)}"` : "";
+    const notice = defaults.notice ? attr(defaults.notice) : "";
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Connect to Note</title>
+<style>
+${setupStyle}</style>
+</head>
+<body>
+<div class="titlebar"></div>
+<div class="scroll">
+<main>
+  <!--
+    The mark, as the sign-in screen draws it — this page hands over to that one, and the two looking
+    like different products was the whole of the report. Inline rather than an <img> so it needs
+    nothing fetched; the colours are literal in the shell too, because a logo that changes hue
+    between light and dark is two logos.
+  -->
+${setupMark}  <div class="card">
     <h2>Connect to Note</h2>
     <p class="lede">The address of the server this machine should work against.</p>
     <form>
@@ -226,6 +236,10 @@ export function setupHtml(defaults: SetupDefaults = {}): string {
 </html>`;
 }
 
+/**
+ * The page's script, served as `/__setup.js` rather than inline so that {@link setupPolicy} needs no
+ * `'unsafe-inline'`: it hands the address to `window.note.configure` and says what came back.
+ */
 export const setupScript = `
 // \`note\` is taken: \`contextBridge\` defines it on the window as a non-configurable property, and a
 // top-level \`const note\` in a classic script is then a redeclaration the whole file dies on.

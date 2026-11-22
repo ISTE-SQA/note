@@ -14,7 +14,7 @@ import { and, asc, count, desc, eq, inArray, isNull, notInArray, sql, type SQL }
 import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
-import type { Database, Queryable } from "../db/index.js";
+import type { Database, Queryable, Transaction } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -35,6 +35,9 @@ import { splitSecrets, type SecretStore } from "./secrets.js";
 
 /** The one type that points somewhere else instead of holding something. See {@link linkTarget}. */
 const linkType = "link";
+
+/** The options of one page of `ContainerService.children`. */
+type ChildrenOptions = Parameters<ContainerService["children"]>[2];
 
 /**
  * How many live containers a purge will lift out of the way before refusing to run at all.
@@ -332,28 +335,7 @@ export class ContainerService {
         const sort = options.sort ?? "tree";
         const ascending = (options.dir ?? "asc") === "asc";
         const order = sortExpression(sort);
-        const cursor = options.after ? await this.cursorRow(parentId, options.after) : undefined;
-        const conditions = [eq(containers.parentId, parentId)];
-        if (!options.includeDeleted) {
-            conditions.push(isNull(containers.deletedAt));
-        }
-        if (cursor) {
-            // The cursor's *own* value under this order, so that a page boundary means the same thing
-            // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
-            // the row is already in hand — only a link's displayed title needs a second lookup.
-            const at = await this.cursorValue(cursor, sort);
-            conditions.push(
-                ascending
-                    ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
-                    : sql`(${order}, ${containers.id}) < (${at}, ${cursor.id})`
-            );
-        }
-        if (options.type) {
-            conditions.push(eq(containers.type, options.type));
-        }
-        if (options.query) {
-            conditions.push(this.filterMatches(options.query, conditions, order, ascending, options.limit + 1));
-        }
+        const conditions = await this.childConditions(parentId, options, sort, order, ascending);
 
         const rows = await this.db
             .select()
@@ -383,6 +365,42 @@ export class ContainerService {
             items: visible.map((row) => toDto(row, permissions.get(row.id)!, childCounts.get(row.id) ?? false)),
             nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
         };
+    }
+
+    /**
+     * The WHERE of one page of {@link children}: the parent, the trash, the keyset cursor under this
+     * order, the type and the filter, in that order.
+     */
+    private async childConditions(
+        parentId: string,
+        options: ChildrenOptions,
+        sort: ChildrenSort,
+        order: SQL,
+        ascending: boolean
+    ): Promise<SQL[]> {
+        const cursor = options.after ? await this.cursorRow(parentId, options.after) : undefined;
+        const conditions = [eq(containers.parentId, parentId)];
+        if (!options.includeDeleted) {
+            conditions.push(isNull(containers.deletedAt));
+        }
+        if (cursor) {
+            // The cursor's *own* value under this order, so that a page boundary means the same thing
+            // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
+            // the row is already in hand — only a link's displayed title needs a second lookup.
+            const at = await this.cursorValue(cursor, sort);
+            conditions.push(
+                ascending
+                    ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
+                    : sql`(${order}, ${containers.id}) < (${at}, ${cursor.id})`
+            );
+        }
+        if (options.type) {
+            conditions.push(eq(containers.type, options.type));
+        }
+        if (options.query) {
+            conditions.push(this.filterMatches(options.query, conditions, order, ascending, options.limit + 1));
+        }
+        return conditions;
     }
 
     /**
@@ -476,23 +494,11 @@ export class ContainerService {
             throw conflict("Cannot create inside a deleted container");
         }
         const descriptor = await this.types.assertCreatableIn(request.type, parent.type);
-        if (typeof actor !== "string" && !actor.service.containerTypes.includes(descriptor.type)) {
-            // A type the service does not declare is allowed inside a container that *is* one of its
-            // types — a mail attachment is a `file` in a `mail-message` — and nowhere else. See
-            // `AclService.resolveService`, where the same rule governs reading it afterwards; without
-            // both halves a service could create a child and then not be able to fill it.
-            if (!(await this.acl.serviceMayReachInside(actor.service, parent.id, descriptor.type))) {
-                this.acl.requireServiceType(actor.service, descriptor.type);
-            }
-        }
+        await this.assertServiceMayCreateIn(actor, parent.id, descriptor.type);
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
         // Asked before anything is written, so a text that cannot go in is a refusal, not a blank row.
         const content = request.content;
-        if (content !== undefined && !(this.content && (await this.content.writable(descriptor.type)))) {
-            throw badRequest(
-                `A ${descriptor.type} container's content is not markdown, so the platform cannot write it`
-            );
-        }
+        await this.assertContentWritable(content, descriptor.type);
         const seed = this.firstDocument(actor, descriptor, request);
 
         /*
@@ -530,14 +536,7 @@ export class ContainerService {
         // to the primary key so the answer is a conflict a caller can act on, not a 500.
         const id = request.id ?? uuidv7();
         if (request.id) {
-            const [existing] = await this.db
-                .select({ id: containers.id })
-                .from(containers)
-                .where(eq(containers.id, request.id))
-                .limit(1);
-            if (existing) {
-                throw conflict("A container with that id already exists");
-            }
+            await this.assertIdUnused(request.id);
         }
         const [created] = await this.db
             .insert(containers)
@@ -563,25 +562,70 @@ export class ContainerService {
 
         await this.writeSecrets(id, descriptor.pluginId, secrets);
         try {
-            if (content !== undefined && content.length > 0) {
-                // Before the event, which is the point: whoever hears "created" and reads the text
-                // finds it there.
-                await this.content!.apply(id, content, "replace");
-            }
-            if (seed) {
-                // The same before-the-event, for a layout only its plugin knows (ADR 0223).
-                await this.content!.seed(
-                    id,
-                    seed,
-                    typeof actor === "string" ? undefined : `plugin:${actor.service.pluginId}`
-                );
-            }
+            await this.writeFirstContent(actor, id, content, seed);
         } finally {
             // Announced even when the text failed: the row exists either way, and a tree that was
             // never told about it would be wrong about more than one message.
             this.emit({ containerId: id, parentId: parent.id, change: "created" });
         }
         return toDto(created!, permission);
+    }
+
+    /**
+     * Refuses a service creating a type it does not declare, except inside a container that is one of
+     * its own types. A person passes untouched.
+     */
+    private async assertServiceMayCreateIn(actor: Actor, parentId: string, type: string): Promise<void> {
+        if (typeof actor !== "string" && !actor.service.containerTypes.includes(type)) {
+            // A type the service does not declare is allowed inside a container that *is* one of its
+            // types — a mail attachment is a `file` in a `mail-message` — and nowhere else. See
+            // `AclService.resolveService`, where the same rule governs reading it afterwards; without
+            // both halves a service could create a child and then not be able to fill it.
+            if (!(await this.acl.serviceMayReachInside(actor.service, parentId, type))) {
+                this.acl.requireServiceType(actor.service, type);
+            }
+        }
+    }
+
+    /** Refuses a create's markdown `content` when this type's content is not something the platform writes. */
+    private async assertContentWritable(content: string | undefined, type: string): Promise<void> {
+        if (content !== undefined && !(this.content && (await this.content.writable(type)))) {
+            throw badRequest(`A ${type} container's content is not markdown, so the platform cannot write it`);
+        }
+    }
+
+    /** A conflict when a caller-chosen container id is already taken (ADR 0045). */
+    private async assertIdUnused(id: string): Promise<void> {
+        const [existing] = await this.db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(eq(containers.id, id))
+            .limit(1);
+        if (existing) {
+            throw conflict("A container with that id already exists");
+        }
+    }
+
+    /** Writes a new container's markdown or first document, both already checked as writable by `create`. */
+    private async writeFirstContent(
+        actor: Actor,
+        id: string,
+        content: string | undefined,
+        seed: Uint8Array | undefined
+    ): Promise<void> {
+        if (content !== undefined && content.length > 0) {
+            // Before the event, which is the point: whoever hears "created" and reads the text
+            // finds it there.
+            await this.content!.apply(id, content, "replace");
+        }
+        if (seed) {
+            // The same before-the-event, for a layout only its plugin knows (ADR 0223).
+            await this.content!.seed(
+                id,
+                seed,
+                typeof actor === "string" ? undefined : `plugin:${actor.service.pluginId}`
+            );
+        }
     }
 
     /**
@@ -784,17 +828,7 @@ export class ContainerService {
             if (parent.deletedAt !== null) {
                 throw conflict("That folder is in the trash. Restore it first.");
             }
-            const ancestry = await tx.execute<{ id: string }>(sql`
-                with recursive chain as (
-                    select id, parent_id from ${containers} where id = ${parent.id}
-                    union all
-                    select c.id, c.parent_id from ${containers} c join chain on c.id = chain.parent_id
-                )
-                select id from chain where id = ${container.id}
-            `);
-            if (ancestry.length > 0) {
-                throw badRequest("A container cannot be moved into its own subtree");
-            }
+            await this.assertNotInOwnSubtree(tx, container.id, parent.id);
 
             await this.types.assertCreatableIn(container.type, parent.type);
 
@@ -813,21 +847,41 @@ export class ContainerService {
 
             // The subtree follows its new root, otherwise subtree queries would answer wrongly.
             if (row!.rootId !== container.rootId) {
-                await tx.execute(sql`
-                    with recursive subtree as (
-                        select id from ${containers} where id = ${containerId}
-                        union all
-                        select c.id from ${containers} c join subtree on c.parent_id = subtree.id
-                    )
-                    update ${containers} set root_id = ${row!.rootId}
-                    where id in (select id from subtree)
-                `);
+                await this.rerootSubtree(tx, containerId, row!.rootId);
             }
             return row!;
         });
 
         this.emit({ containerId, parentId: moved.parentId, change: "moved" });
         return toDto(moved, permission, await this.hasChildren(containerId));
+    }
+
+    /** Refuses a move whose new parent is the container itself or one of its descendants. */
+    private async assertNotInOwnSubtree(tx: Transaction, containerId: string, parentId: string): Promise<void> {
+        const ancestry = await tx.execute<{ id: string }>(sql`
+            with recursive chain as (
+                select id, parent_id from ${containers} where id = ${parentId}
+                union all
+                select c.id, c.parent_id from ${containers} c join chain on c.id = chain.parent_id
+            )
+            select id from chain where id = ${containerId}
+        `);
+        if (ancestry.length > 0) {
+            throw badRequest("A container cannot be moved into its own subtree");
+        }
+    }
+
+    /** Sets `root_id` on a container and every row beneath it. */
+    private async rerootSubtree(tx: Transaction, containerId: string, rootId: string): Promise<void> {
+        await tx.execute(sql`
+            with recursive subtree as (
+                select id from ${containers} where id = ${containerId}
+                union all
+                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
+            )
+            update ${containers} set root_id = ${rootId}
+            where id in (select id from subtree)
+        `);
     }
 
     /**

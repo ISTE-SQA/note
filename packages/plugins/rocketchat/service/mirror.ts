@@ -2985,23 +2985,35 @@ export class ChatMirror {
 
         for (const user of users) {
             const config = personConfig(user, avatars, server.id, self);
-            const title = user.name || user.username;
-            const person = existing.get(user.username);
-            if (!person) {
-                await this.deps.client.createContainer({
-                    type: "rocketchat-user",
-                    parentId: folder.id,
-                    title,
-                    icon: "user",
-                    config
-                });
-                continue;
-            }
-            if (same(configOf(person), config) && person.title === title) {
-                continue;
-            }
-            await this.deps.client.updateContainer(person.id, { title, config });
+            await this.writePerson(folder.id, user, existing.get(user.username), config);
         }
+    }
+
+    /**
+     * One user's row in the people folder: created when there is none (`person`), rewritten when its
+     * title or config differs from what the server says now, and left alone otherwise.
+     */
+    private async writePerson(
+        folderId: string,
+        user: ChatUser,
+        person: Container | undefined,
+        config: Record<string, unknown>
+    ): Promise<void> {
+        const title = user.name || user.username;
+        if (!person) {
+            await this.deps.client.createContainer({
+                type: "rocketchat-user",
+                parentId: folderId,
+                title,
+                icon: "user",
+                config
+            });
+            return;
+        }
+        if (same(configOf(person), config) && person.title === title) {
+            return;
+        }
+        await this.deps.client.updateContainer(person.id, { title, config });
     }
 
     /** The server's people folder, if it has one, and the people in it by username. */

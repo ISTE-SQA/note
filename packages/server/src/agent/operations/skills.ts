@@ -1,6 +1,36 @@
 import { allSkills, findSkill, nearestSkills } from "../skills/index.js";
 import type { Operation, OperationDeps } from "./registry.js";
 
+/** What `read_skill` tells the model it does: a page of how-to, to read before starting. */
+const readSkillDescription =
+    "The instructions for doing one thing here, written by whoever built it: the order, " +
+    "the choices, and a worked example. The ids are listed in your instructions under " +
+    "“Things you can look up how to do”. Read one *before* you start on something it " +
+    "covers — it is a page, and it is cheaper than guessing.";
+
+/** The arguments of `read_skill`: the skill's id, or its name when that is unique. */
+const readSkillArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        id: {
+            type: "string",
+            description: "A skill id, e.g. note.core/build-a-workflow. The name alone works if it is unique."
+        }
+    },
+    required: ["id"]
+};
+
+/** The machine-readable half of a `read_skill` answer: the skill and its body. */
+const readSkillResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        source: { type: "string" },
+        body: { type: "string" }
+    }
+};
+
 /**
  * Reading a page of instructions (ADR 0057).
  *
@@ -28,31 +58,9 @@ export function skillOperations(deps: OperationDeps): Operation[] {
             // this call. See `workflows/scope.ts`, which would otherwise drop it from a confined
             // agent step — the step that needs the instructions most, because nobody is watching it.
             platformOnly: true,
-            description:
-                "The instructions for doing one thing here, written by whoever built it: the order, " +
-                "the choices, and a worked example. The ids are listed in your instructions under " +
-                "“Things you can look up how to do”. Read one *before* you start on something it " +
-                "covers — it is a page, and it is cheaper than guessing.",
-            args: {
-                type: "object",
-                properties: {
-                    id: {
-                        type: "string",
-                        description:
-                            "A skill id, e.g. note.core/build-a-workflow. The name alone works if it is unique."
-                    }
-                },
-                required: ["id"]
-            },
-            result: {
-                type: "object",
-                properties: {
-                    id: { type: "string" },
-                    name: { type: "string" },
-                    source: { type: "string" },
-                    body: { type: "string" }
-                }
-            },
+            description: readSkillDescription,
+            args: readSkillArgs,
+            result: readSkillResult,
             async run(_ctx, args) {
                 const wanted = String(args.id ?? "").trim();
                 const skills = await allSkills(deps.plugins);

@@ -2,7 +2,7 @@ import { blobSchema, containerSchema, containerTextSchema, match, type Container
 import { refreshPathsSql } from "@note/search-sql";
 import type { LocalDatabase } from "./database.js";
 import type { LocalStore } from "./store.js";
-import type { LocalDocuments } from "../sync/documents.js";
+import { heldText, type LocalDocuments } from "../sync/documents.js";
 import type { Logger } from "../logger.js";
 import { batchWithPendingEdits, withPendingEdits, type PendingEdit } from "./pending-edits.js";
 
@@ -98,6 +98,47 @@ function inBatches<T>(items: readonly T[]): T[][] {
         batches.push(items.slice(at, at + rowsPerStatement));
     }
     return batches;
+}
+
+/**
+ * A full container's bind values, in the column order of {@link Projection}'s `row` and `rows`
+ * upserts (`complete` is a literal there and has no value here).
+ */
+function containerValues(container: Container): unknown[] {
+    return [
+        container.id,
+        container.parentId,
+        // `?? ""` on the three not-null text columns, because {@link apply} is also fed by
+        // `OfflineContainers`, whose rows come back out of a response cache that may hold an
+        // answer written by a version of the platform with fewer fields in it. A null here
+        // is a 502 on a rename; an empty string is a column nothing reads.
+        container.type ?? "",
+        container.pluginId ?? "",
+        container.title ?? "",
+        container.icon,
+        container.color,
+        container.ownerId,
+        container.sortKey ?? "",
+        // Text, and the bytes as they came. See `database.ts` on why this is not `jsonb`.
+        container.config === null ? null : JSON.stringify(container.config),
+        container.linkTo,
+        container.hasChildren,
+        container.permission,
+        container.createdAt,
+        container.updatedAt,
+        // Null for anything made here, and for a row sent by a platform older than the two
+        // columns — which reads as "this is from here", the honest answer in both cases.
+        container.sourceCreatedAt ?? null,
+        container.sourceUpdatedAt ?? null,
+        container.deletedAt
+    ];
+}
+
+/** Appends `values` to `params` and returns their placeholders, `$n` numbered on from where `params` stood. */
+function bindAll(params: unknown[], values: readonly unknown[]): string[] {
+    const at = params.length;
+    params.push(...values);
+    return values.map((_, index) => `$${at + index + 1}`);
 }
 
 /**
@@ -862,33 +903,7 @@ export class Projection {
                 source_updated_at = excluded.source_updated_at,
                 deleted_at = excluded.deleted_at
              where ${unchangedContainer}`,
-            [
-                container.id,
-                container.parentId,
-                // `?? ""` on the three not-null text columns, because {@link apply} is also fed by
-                // `OfflineContainers`, whose rows come back out of a response cache that may hold an
-                // answer written by a version of the platform with fewer fields in it. A null here
-                // is a 502 on a rename; an empty string is a column nothing reads.
-                container.type ?? "",
-                container.pluginId ?? "",
-                container.title ?? "",
-                container.icon,
-                container.color,
-                container.ownerId,
-                container.sortKey ?? "",
-                // Text, and the bytes as they came. See `database.ts` on why this is not `jsonb`.
-                container.config === null ? null : JSON.stringify(container.config),
-                container.linkTo,
-                container.hasChildren,
-                container.permission,
-                container.createdAt,
-                container.updatedAt,
-                // Null for anything made here, and for a row sent by a platform older than the two
-                // columns — which reads as "this is from here", the honest answer in both cases.
-                container.sourceCreatedAt ?? null,
-                container.sourceUpdatedAt ?? null,
-                container.deletedAt
-            ]
+            containerValues(container)
         );
     }
 
@@ -906,29 +921,7 @@ export class Projection {
         }
         const params: unknown[] = [];
         const tuples = containers.map((container) => {
-            const values = [
-                container.id,
-                container.parentId,
-                container.type ?? "",
-                container.pluginId ?? "",
-                container.title ?? "",
-                container.icon,
-                container.color,
-                container.ownerId,
-                container.sortKey ?? "",
-                container.config === null ? null : JSON.stringify(container.config),
-                container.linkTo,
-                container.hasChildren,
-                container.permission,
-                container.createdAt,
-                container.updatedAt,
-                container.sourceCreatedAt ?? null,
-                container.sourceUpdatedAt ?? null,
-                container.deletedAt
-            ];
-            const at = params.length;
-            params.push(...values);
-            const holder = values.map((_, index) => `$${at + index + 1}`);
+            const holder = bindAll(params, containerValues(container));
             return `(${holder.slice(0, 13).join(", ")}, true, ${holder.slice(13).join(", ")})`;
         });
         await this.db.write(
@@ -1016,9 +1009,7 @@ export class Projection {
                 container.deletedAt,
                 container.updatedAt
             ];
-            const at = params.length;
-            params.push(...values);
-            return `(${values.map((_, index) => `$${at + index + 1}`).join(", ")})`;
+            return `(${bindAll(params, values).join(", ")})`;
         });
         await this.db.write(
             `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
@@ -1141,15 +1132,7 @@ export class Projection {
 
     /** The text this peer holds for a container, or `undefined` when it holds none. */
     private body(containerId: string): string | undefined {
-        if (!this.documents.has(containerId, "content")) {
-            return undefined;
-        }
-        try {
-            return this.documents.text(containerId);
-        } catch (error) {
-            this.log.debug({ err: error, containerId }, "could not read a document for the index");
-            return undefined;
-        }
+        return heldText(this.documents, containerId, this.log, "could not read a document for the index");
     }
 }
 

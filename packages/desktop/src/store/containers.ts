@@ -5,7 +5,7 @@ import type { Logger } from "../logger.js";
 import type { Outbox } from "./outbox.js";
 import type { Projection } from "./projection.js";
 import type { LocalStore } from "./store.js";
-import type { LocalDocuments } from "../sync/documents.js";
+import { heldText, type LocalDocuments } from "../sync/documents.js";
 
 /**
  * Making, renaming, moving and deleting a container with no server (ADR 0042).
@@ -395,15 +395,7 @@ export class OfflineContainers {
      * an empty string, which would read as a container somebody had emptied.
      */
     content(containerId: string): string | undefined {
-        if (!this.documents.has(containerId, "content")) {
-            return undefined;
-        }
-        try {
-            return this.documents.text(containerId);
-        } catch (error) {
-            this.log.debug({ err: error, containerId }, "could not read a document for a content read");
-            return undefined;
-        }
+        return heldText(this.documents, containerId, this.log, "could not read a document for a content read");
     }
 
     /** The copy's answer for one container, if it has one. */

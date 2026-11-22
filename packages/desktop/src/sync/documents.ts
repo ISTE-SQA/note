@@ -112,6 +112,27 @@ function free<H extends { free: () => void }, T>(handle: H, use: (handle: H) => 
     }
 }
 
+/**
+ * The text of a container's `content` document if this peer holds one, `undefined` if it does not;
+ * a document that cannot be read is `undefined` too, logged at debug with `failure` as the message.
+ */
+export function heldText(
+    documents: LocalDocuments,
+    containerId: string,
+    log: Logger,
+    failure: string
+): string | undefined {
+    if (!documents.has(containerId, "content")) {
+        return undefined;
+    }
+    try {
+        return documents.text(containerId);
+    } catch (error) {
+        log.debug({ err: error, containerId }, failure);
+        return undefined;
+    }
+}
+
 interface Entry {
     doc: LoroDoc;
     containerId: string;

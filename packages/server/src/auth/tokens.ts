@@ -79,6 +79,7 @@ function signingKey(config: Config): Uint8Array {
  */
 export type AccessTokenInput = Omit<AccessTokenClaims, "expiresAt">;
 
+/** Signs a short-lived HS256 access token for one session family. */
 export async function signAccessToken(config: Config, claims: AccessTokenInput): Promise<string> {
     return new SignJWT({ role: claims.role, fam: claims.familyId })
         .setProtectedHeader({ alg: "HS256", typ: "JWT" })
@@ -109,6 +110,7 @@ export async function signRenderToken(config: Config, claims: RenderTokenClaims)
         .sign(signingKey(config));
 }
 
+/** Verifies an access (or render) token and returns its claims; throws `unauthorized` when it is not good. */
 export async function verifyAccessToken(config: Config, token: string): Promise<AccessTokenClaims> {
     let payload: JWTPayload;
     try {
@@ -152,6 +154,7 @@ export function generateOpaqueToken(): string {
     return randomBytes(32).toString("base64url");
 }
 
+/** The SHA-256 hex digest an opaque token is stored and looked up by. */
 export function hashOpaqueToken(token: string): string {
     return createHash("sha256").update(token).digest("hex");
 }

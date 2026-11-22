@@ -52,10 +52,12 @@ export class TotpRequiredError extends Error {
  */
 const freshSignInMs = 5 * 60 * 1000;
 
+/** A user row as the administrator's view of it: the user DTO plus when it was disabled. */
 export function toAdminUserDto(row: UserRow): AdminUser {
     return { ...toUserDto(row), disabledAt: row.disabledAt?.toISOString() ?? null };
 }
 
+/** A user row as the wire's `User`. */
 export function toUserDto(row: UserRow): User {
     return {
         id: row.id,
@@ -68,6 +70,7 @@ export function toUserDto(row: UserRow): User {
     };
 }
 
+/** Accounts and sessions: login, refresh, invitations, credentials, and revoking what an account holds. */
 export class AuthService {
     /**
      * Set by the app to the connection registry's `closeUser`. A callback rather than an injected

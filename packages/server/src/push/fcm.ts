@@ -57,6 +57,7 @@ function base64url(value: Buffer | string): string {
     return Buffer.from(value).toString("base64url");
 }
 
+/** Sends sealed pushes through FCM's HTTP v1 API, keeping one OAuth token until shortly before it expires. */
 export class FcmTransport implements PushTransport {
     private token: { value: string; expiresAt: number } | undefined;
     private pending: Promise<string> | undefined;

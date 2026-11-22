@@ -393,6 +393,7 @@ export function platformContainerTypes(): string[] {
     return builtIn.map((descriptor) => descriptor.type);
 }
 
+/** The container types this instance knows — built-in and from enabled plugins — cached until a plugin changes. */
 export class ContainerTypeRegistry {
     /**
      * Read on nearly every container write, so it is cached rather than queried each time, and

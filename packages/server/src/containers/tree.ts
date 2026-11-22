@@ -73,6 +73,7 @@ export interface TreeDeps {
     publish: (containerId: string, payload: Uint8Array) => void;
 }
 
+/** Keeps the containment tree's Loro documents and the `parent_id` / `sort_key` columns in step. */
 export class TreeService {
     constructor(private readonly deps: TreeDeps) {}
 

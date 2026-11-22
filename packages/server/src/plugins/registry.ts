@@ -58,6 +58,7 @@ export interface PluginChangeEvent {
     registryVersion: number;
 }
 
+/** Installed plugins: their manifests, settings, service tokens, and the refresh from their origins. */
 export class PluginRegistry {
     /** Set by the app once the WebSocket gateway exists, mirroring `ContainerService.onChange`. */
     onChange: ((event: PluginChangeEvent) => void) | undefined;

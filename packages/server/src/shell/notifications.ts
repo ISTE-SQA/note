@@ -48,6 +48,7 @@ export interface NotificationDelivery {
     unreadCount: number;
 }
 
+/** Stores, lists, reads, mutes and clears notifications, and hands each delivery to the app's listeners. */
 export class NotificationService {
     /**
      * Set by the app to the `notify` hub. A callback rather than an injected socket registry, for the

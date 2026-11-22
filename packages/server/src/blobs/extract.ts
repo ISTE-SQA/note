@@ -42,6 +42,7 @@ export interface Extraction {
     text: string;
 }
 
+/** The text of a file's bytes, by media type — or `unsupported` for a type with no extractor. Throws on failure. */
 export async function extractText(
     bytes: Uint8Array,
     contentType: string,

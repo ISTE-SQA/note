@@ -123,6 +123,7 @@ function covers(doc: LoroDoc, encoded: Uint8Array): boolean {
     }
 }
 
+/** The server's CRDT peer: loads, applies, persists and exports Loro documents, and says when one settles. */
 export class CrdtService {
     private readonly entries = new Map<string, Entry>();
     private readonly settleListeners = new Set<SettleListener>();

@@ -55,6 +55,7 @@ const allowedContentTypes = new Set([
 /** For a content-hashed name (`isContentHashed`, shared with the desktop app's copy). */
 const immutable = "public, max-age=31536000, immutable";
 
+/** `GET /api/plugins/:id/assets/*`: a plugin's bundle files, served from this origin and unauthenticated. */
 export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
     app.get<{ Params: { id: string; "*": string } }>(
         "/api/plugins/:id/assets/*",

@@ -31,6 +31,7 @@ function aad(keyId: string): Buffer {
     return Buffer.from(`note-push:v${envelopeVersion}:${keyId}`, "utf8");
 }
 
+/** Encrypts a push under the device's key, binding the key id as associated data. */
 export function seal(key: { id: string; secret: Buffer }, message: PushMessage): Envelope {
     const nonce = randomBytes(12);
     const cipher = createCipheriv(algorithm, key.secret, nonce, { authTagLength: tagBytes });

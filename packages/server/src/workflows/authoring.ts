@@ -118,6 +118,7 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,79}$/;
 const maxNodes = 60;
 const maxEdges = 120;
 
+/** Reads and writes a workflow graph from a step-by-step description, for callers with no canvas. */
 export class WorkflowAuthoring implements WorkflowAuthor {
     constructor(private readonly deps: WorkflowAuthoringDeps) {}
 

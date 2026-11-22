@@ -41,6 +41,7 @@ function deriveKey(config: Config): Buffer {
     return Buffer.from(hkdfSync("sha256", Buffer.from(config.AUTH_SECRET, "utf8"), "note.secrets.v1", "secretbox", 32));
 }
 
+/** Encrypts and decrypts the secrets the platform must later produce, under the instance's secret key. */
 export class SecretBox {
     private readonly key: Buffer;
 

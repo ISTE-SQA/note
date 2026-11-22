@@ -26,15 +26,21 @@ export class AppError extends Error {
     }
 }
 
+/** 400: the request is malformed; `details` names the offending fields. */
 export const badRequest = (message: string, details?: Record<string, string>): AppError =>
     new AppError("bad_request", message, { details });
 
+/** 401: no credential, or one that is no longer good. */
 export const unauthorized = (message = "Authentication required"): AppError => new AppError("unauthorized", message);
 
+/** 403: the caller is known and may not do this. */
 export const forbidden = (message = "Not permitted"): AppError => new AppError("forbidden", message);
 
+/** 404: no such thing — also what a caller is told about something it may not learn exists. */
 export const notFound = (message = "Not found"): AppError => new AppError("not_found", message);
 
+/** 409: the request contradicts the current state. */
 export const conflict = (message: string): AppError => new AppError("conflict", message);
 
+/** 500: our fault. The message is sent; `cause` rides on the error into the log. */
 export const internal = (message: string, cause?: unknown): AppError => new AppError("internal", message, { cause });

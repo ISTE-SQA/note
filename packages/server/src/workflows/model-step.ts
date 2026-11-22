@@ -117,4 +117,5 @@ export function worthRetrying(error: unknown): boolean {
     return true;
 }
 
+/** A promise that resolves after `ms` milliseconds. */
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

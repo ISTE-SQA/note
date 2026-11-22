@@ -63,6 +63,7 @@ export interface UpstreamSearchDeps {
     log: Logger;
 }
 
+/** Asks the plugin behind a mirrored container what its upstream has that this instance has not fetched. */
 export class UpstreamSearchService {
     constructor(private readonly deps: UpstreamSearchDeps) {}
 

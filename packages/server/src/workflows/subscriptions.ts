@@ -59,6 +59,7 @@ export interface SubscriptionsDeps {
     log: Logger;
 }
 
+/** Derives each workflow's trigger subscriptions from its graph, and starts the runs a fired trigger matches. */
 export class WorkflowSubscriptions {
     constructor(private readonly deps: SubscriptionsDeps) {}
 

@@ -71,6 +71,7 @@ function toApiToken(row: typeof apiTokens.$inferSelect): ApiToken {
     };
 }
 
+/** Mints, lists, verifies and revokes personal access tokens (ADR 0100). */
 export class ApiTokenService {
     /**
      * When each token was last seen, so `last_used_at` is a write per minute rather than per request.

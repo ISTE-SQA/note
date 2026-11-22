@@ -153,6 +153,7 @@ export interface RemoveOptions {
     subject?: boolean;
 }
 
+/** Containers as rows: create, read, move, trash and restore, behind the ACL, announcing every change. */
 export class ContainerService {
     /**
      * Everyone who wants to hear about a structural change. Registered by the app: the sync hub pushes
@@ -1575,6 +1576,7 @@ export async function childCounts(db: Database, parentIds: readonly string[]): P
     return result;
 }
 
+/** A container row as the wire's `Container`, with the caller's permission and whether it has children. */
 export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildren = false): Container {
     return {
         id: row.id,

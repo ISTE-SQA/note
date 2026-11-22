@@ -42,6 +42,7 @@ export interface WriteBy {
 
 const markdownSchema = "document@1";
 
+/** The one server-side writer of markdown into a container's content document. */
 export class ContentWriter {
     constructor(private readonly deps: ContentWriterDeps) {}
 

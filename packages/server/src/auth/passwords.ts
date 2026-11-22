@@ -19,10 +19,12 @@ const params = {
     parallelism: 1
 } as const;
 
+/** An argon2id hash of a password, with the parameters above. */
 export async function hashPassword(password: string): Promise<string> {
     return hash(password, params);
 }
 
+/** Whether a password matches a stored hash; a malformed hash is simply a mismatch. */
 export async function verifyPassword(storedHash: string, password: string): Promise<boolean> {
     try {
         return await verify(storedHash, password);
@@ -33,6 +35,10 @@ export async function verifyPassword(storedHash: string, password: string): Prom
     }
 }
 
+/**
+ * Whether a stored hash is not argon2id at today's parameters or stronger, and so should be redone
+ * at the next login.
+ */
 export function needsRehash(storedHash: string): boolean {
     const match = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$/.exec(storedHash);
     if (!match) {

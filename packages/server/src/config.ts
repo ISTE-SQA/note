@@ -421,6 +421,7 @@ const configSchema = z
 
 export type Config = z.infer<typeof configSchema>;
 
+/** Parses the environment into a `Config`, throwing one error that lists every invalid variable. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const result = configSchema.safeParse(env);
     if (!result.success) {

@@ -22,6 +22,7 @@ import type { Logger } from "../logger.js";
 /** How long an answer is worth keeping. A retry a week late is a decision, not a network healing. */
 const keepMs = 7 * 24 * 60 * 60 * 1000;
 
+/** Remembers the answer given for an `Idempotency-Key`, so a retry gets it again rather than a second effect. */
 export class IdempotencyStore {
     constructor(
         private readonly db: Database,

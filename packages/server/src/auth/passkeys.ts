@@ -37,6 +37,7 @@ export interface PasskeyLogin {
     userId: string;
 }
 
+/** Registers, lists and verifies passkeys for this deployment's origin (ADR 0068). */
 export class PasskeyService {
     /** The RP ID: the origin's host, which is what the browser will compare against. */
     private readonly rpId: string;

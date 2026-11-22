@@ -65,6 +65,7 @@ export function refreshCookieOptions(config: { PUBLIC_ORIGIN: string; REFRESH_TO
  */
 export const mediaCookieName = "note_media";
 
+/** The media cookie's options: http-only, strict, scoped to `/api/blobs`, as long-lived as an access token. */
 export function mediaCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN_TTL: number }) {
     return {
         httpOnly: true,
@@ -90,6 +91,7 @@ export function mediaCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN
  */
 export const downloadCookieName = "note_download";
 
+/** Cookie options for the download cookie: as the media cookie's, but scoped to `/api/desktop`. */
 export function downloadCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN_TTL: number }) {
     return {
         httpOnly: true,

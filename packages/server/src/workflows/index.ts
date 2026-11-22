@@ -38,6 +38,7 @@ export interface WorkflowsDeps extends WorkflowRunnerDeps {
     acl: AclService;
 }
 
+/** The workflow subsystem as the app sees it: the runner, the subscriptions, and the hooks that feed them. */
 export class Workflows {
     readonly runner: WorkflowRunner;
     readonly subscriptions: WorkflowSubscriptions;

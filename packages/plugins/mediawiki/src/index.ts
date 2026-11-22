@@ -8,7 +8,15 @@ import { wikiPrefix, wikiTarget } from "./lib/links";
 import { manifest } from "../manifest.js";
 import { toPlainText } from "@note/editor-model";
 import { everyChild, proseText, titleAndChildren } from "@note/plugin-api";
-import type { ContainerSearchHit, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type {
+    ContainerContext,
+    ContainerSearchHit,
+    ContainerSearchRequest,
+    ContainerTypeImpl,
+    NotePlugin,
+    RevealTarget,
+    SearchScope
+} from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -20,6 +28,35 @@ import "./style.css";
  * can be embedded in a document, and "the bit of the runbook about rolling back" is exactly the sort
  * of thing people paste into notes. What it does not have is an editor, anywhere.
  */
+
+/** The page drawn for `ctx` as the one scope, claimed here and asked of the wiki behind it as well. */
+function pageAndWiki(ctx: ContainerContext): SearchScope[] {
+    return [{ containerId: ctx.containerId, label: ctx.container.value.title, answeredHere: true, upstream: true }];
+}
+
+/** Every place the request's words are in the page drawn for `ctx`, until the request is aborted. */
+async function* searchDrawnPage(
+    ctx: ContainerContext,
+    request: ContainerSearchRequest
+): AsyncGenerator<ContainerSearchHit> {
+    for (const hit of findInPage(ctx, request.query)) {
+        if (request.signal.aborted) {
+            return;
+        }
+        yield hit;
+    }
+}
+
+/**
+ * Shows a place in the page drawn for `ctx`, or fetches and opens a page still only on the wiki;
+ * `false` for any other hit, which the shell then opens.
+ */
+async function revealInPage(ctx: ContainerContext, hit: RevealTarget): Promise<boolean> {
+    if (isPlaceInPage(hit.locator)) {
+        return showInPage(ctx, hit.locator);
+    }
+    return isUpstream(hit.locator) ? revealUpstream(ctx, hit.locator) : false;
+}
 
 const site: ContainerTypeImpl = {
     type: "mediawiki-site",
@@ -82,17 +119,8 @@ const site: ContainerTypeImpl = {
      */
     searchUpstream,
     /** The main page on screen, then the wiki — exactly a page's scope, because that is what is drawn. */
-    searchContext(ctx) {
-        return [{ containerId: ctx.containerId, label: ctx.container.value.title, answeredHere: true, upstream: true }];
-    },
-    async *search(ctx, request): AsyncGenerator<ContainerSearchHit> {
-        for (const hit of findInPage(ctx, request.query)) {
-            if (request.signal.aborted) {
-                return;
-            }
-            yield hit;
-        }
-    },
+    searchContext: pageAndWiki,
+    search: searchDrawnPage,
     markHits(ctx, marks): void {
         markPage(ctx, marks.hits, marks.active);
     },
@@ -103,12 +131,7 @@ const site: ContainerTypeImpl = {
      * A hit from the index names a container that already exists, and `false` sends the shell down the
      * path it has always taken for a wiki page: open it.
      */
-    async reveal(ctx, hit): Promise<boolean> {
-        if (isPlaceInPage(hit.locator)) {
-            return showInPage(ctx, hit.locator);
-        }
-        return isUpstream(hit.locator) ? revealUpstream(ctx, hit.locator) : false;
-    }
+    reveal: revealInPage
 };
 
 /**
@@ -230,30 +253,14 @@ const page: ContainerTypeImpl = {
      * other page including the ones that were never mirrored — which is why this type needs no scope
      * for the site above it.
      */
-    searchContext(ctx) {
-        return [
-            {
-                containerId: ctx.containerId,
-                label: ctx.container.value.title,
-                answeredHere: true,
-                upstream: true
-            }
-        ];
-    },
+    searchContext: pageAndWiki,
     /**
      * Where in the page, out of the page that is drawn (`lib/finder.ts`).
      *
      * Async only because the seam is: there is no network here and no document to open — the text was
      * rendered into the tree before anybody pressed `Ctrl+F`.
      */
-    async *search(ctx, request): AsyncGenerator<ContainerSearchHit> {
-        for (const hit of findInPage(ctx, request.query)) {
-            if (request.signal.aborted) {
-                return;
-            }
-            yield hit;
-        }
-    },
+    search: searchDrawnPage,
     /** And what stays lit while the query lives, which is the same walk over the same tree. */
     markHits(ctx, marks): void {
         markPage(ctx, marks.hits, marks.active);
@@ -264,12 +271,7 @@ const page: ContainerTypeImpl = {
      * A hit from the index names a container that already exists, and `false` sends the shell down the
      * path it has always taken — open it.
      */
-    async reveal(ctx, hit): Promise<boolean> {
-        if (isPlaceInPage(hit.locator)) {
-            return showInPage(ctx, hit.locator);
-        }
-        return isUpstream(hit.locator) ? revealUpstream(ctx, hit.locator) : false;
-    }
+    reveal: revealInPage
 };
 
 const plugin: NotePlugin = {

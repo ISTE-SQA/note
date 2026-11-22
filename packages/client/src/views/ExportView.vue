@@ -196,7 +196,7 @@ function attachExportRoot(
 }
 
 /** The offer of `type` for `mimeType`; throws when there is none, or a rendered one the service cannot make. */
-function chosenOffer(type: string, offers: ExportOffer[], mimeType: string): ExportOffer {
+function chosenOffer(type: string, offers: readonly ExportOffer[], mimeType: string): ExportOffer {
     const offer = offers.find((candidate) => candidate.mimeType === mimeType);
     if (!offer) {
         // Asked for something this container does not offer. The check lives here rather than on the

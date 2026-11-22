@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { dragSeparator } from "@note/ui/lib/separator-drag";
+import { embeddedReader } from "@note/ui/lib/embedded-reader";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import {
@@ -1348,43 +1350,17 @@ function openInTab(): void {
     }
 }
 
-/**
- * Mounting and unmounting the embedded thread.
- *
- * Guarded by a generation counter because `ui.embed` is async and a person clicking down a list is
- * faster than it resolves: without this, two clicks in quick succession can settle in the order they
- * finished rather than the order they were made, leaving the second-to-last thread on screen.
- */
-let disposeReader: (() => void) | undefined;
-let readerGeneration = 0;
-
-async function mountReader(containerId: string | undefined): Promise<void> {
-    const mine = ++readerGeneration;
-    disposeReader?.();
-    disposeReader = undefined;
-    if (!containerId) {
-        return;
-    }
-    await nextTick();
-    const element = readerEl.value;
-    if (!element || mine !== readerGeneration) {
-        return;
-    }
+/** Mounting and unmounting the embedded thread. */
+const reader = embeddedReader(
     // `embed`, and without the shell's caption: this reader draws one header of its own, with the
     // subject in the same strip as the close and open-in-a-tab controls. Two strips — ours with the
     // buttons, the shell's with the subject directly under it — was two bars of chrome above every
     // mail, saying between them what one line says.
-    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "embed", chrome: "none" });
-    if (mine === readerGeneration) {
-        disposeReader = dispose;
-    } else {
-        // Superseded while mounting: this one never becomes visible, so it is disposed here rather
-        // than left to leak a mounted Vue app behind the reader that did win.
-        dispose();
-    }
-}
+    (containerId, element) => props.ctx.ui.embed(containerId, element, { mode: "embed", chrome: "none" }),
+    () => readerEl.value
+);
 
-watch(reading, (containerId) => void mountReader(containerId));
+watch(reading, (containerId) => void reader.mount(containerId));
 // And whatever was selected before this list existed: a new mail written from another folder switches
 // to Drafts with the draft already chosen (`MailAccount.compose`), and a watcher never hears a value
 // that was there from the start — the reader opened with its header and nothing under it.
@@ -1393,7 +1369,7 @@ onMounted(() => settleOwed(props.ctx));
 
 onMounted(() => {
     if (reading.value) {
-        void mountReader(reading.value);
+        void reader.mount(reading.value);
     }
 });
 
@@ -1408,11 +1384,7 @@ watch(revealed, (id) => {
     }
 });
 
-onBeforeUnmount(() => {
-    readerGeneration += 1;
-    disposeReader?.();
-    disposeReader = undefined;
-});
+onBeforeUnmount(() => reader.unmount());
 
 /**
  * The separator between the list and what is being read, as a handle.
@@ -1438,25 +1410,10 @@ function clampWidth(px: number): number {
 const dragging = ref(false);
 
 function startResize(event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
     const startWidth = listEl.value?.getBoundingClientRect().width ?? listWidth.value;
-    handle.setPointerCapture(event.pointerId);
-    dragging.value = true;
-
-    const move = (moved: PointerEvent): void => {
-        listWidth.value = clampWidth(startWidth + (moved.clientX - startX));
-    };
-    const stop = (): void => {
-        dragging.value = false;
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    event.preventDefault();
+    dragSeparator(event, dragging, (dx) => {
+        listWidth.value = clampWidth(startWidth + dx);
+    });
 }
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */

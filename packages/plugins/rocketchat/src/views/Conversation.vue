@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Composer from "../components/Composer.vue";
+import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
 import { knownParts, knownPeople, readPeople, rememberParts, samePeople } from "../lib/people";
@@ -970,27 +971,12 @@ const threadPx = computed(() => clampThread(threadWidth.value));
 const panelCovers = computed(() => viewWidth.value > 0 && viewWidth.value < MIN_THREAD + MIN_TRANSCRIPT);
 
 function startThreadResize(event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
     // The width on screen rather than the remembered one, so a clamped panel does not jump on the
     // first pixel of the drag.
     const startWidth = threadPx.value;
-    handle.setPointerCapture(event.pointerId);
-    threadDragging.value = true;
-
-    const move = (moved: PointerEvent): void => {
-        threadWidth.value = clampThread(startWidth - (moved.clientX - startX));
-    };
-    const stop = (): void => {
-        threadDragging.value = false;
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    event.preventDefault();
+    dragSeparator(event, threadDragging, (dx) => {
+        threadWidth.value = clampThread(startWidth - dx);
+    });
 }
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */

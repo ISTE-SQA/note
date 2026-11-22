@@ -12,6 +12,8 @@ import {
 } from "../lib/library";
 import { entryLabel, hasAuthor, toBibtex } from "../lib/model";
 import { provideHost, type SourceControls } from "../lib/host";
+import { dragSeparator } from "@note/ui/lib/separator-drag";
+import { embeddedReader } from "@note/ui/lib/embedded-reader";
 import { Button } from "@note/ui/button";
 import {
     DropdownMenu,
@@ -416,46 +418,20 @@ onBeforeUnmount(
  * (`CitationEmbed`), which is right in a sentence and useless as a reading pane. What is wanted here
  * is the record itself — the form, the file drops, the comment — which is what the type draws when it
  * is the page.
- *
- * Guarded by a generation counter because `ui.embed` is async and somebody clicking down a list is
- * faster than it resolves: without it two quick clicks can settle in the order they finished rather
- * than the order they were made.
  */
-let disposeReader: (() => void) | undefined;
-let readerGeneration = 0;
-
-async function mountReader(containerId: string | undefined): Promise<void> {
-    const mine = ++readerGeneration;
-    disposeReader?.();
-    disposeReader = undefined;
-    if (!containerId) {
-        return;
-    }
-    await nextTick();
-    const element = readerEl.value;
-    if (!element || mine !== readerGeneration) {
-        return;
-    }
+const reader = embeddedReader(
     // `chrome: "none"`: this pane draws its own header, with the citation in the same strip as the
     // controls. The shell's caption underneath it would be the title a second time.
-    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "full", chrome: "none" });
-    if (mine === readerGeneration) {
-        disposeReader = dispose;
-    } else {
-        dispose();
-    }
-}
+    (containerId, element) => props.ctx.ui.embed(containerId, element, { mode: "full", chrome: "none" }),
+    () => readerEl.value
+);
 
 // `immediate`: the selection is kept in the view, so a library that opens with one — reloaded, or
 // remounted by the shell for a phone's layout — has a source to show before anything changes, and
 // without it the reading pane came up as an empty box under the source's name.
-watch(reading, (containerId) => void mountReader(containerId), { immediate: true });
+watch(reading, (containerId) => void reader.mount(containerId), { immediate: true });
 
-onBeforeUnmount(() => {
-    readerGeneration += 1;
-    disposeReader?.();
-    disposeReader = undefined;
-});
+onBeforeUnmount(() => reader.unmount());
 
 // --- the separator ----------------------------------------------------------------------------------
 
@@ -467,25 +443,10 @@ function clampWidth(px: number): number {
 }
 
 function startResize(event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
     const startWidth = listWidth.value;
-    handle.setPointerCapture(event.pointerId);
-    dragging.value = true;
-
-    const move = (moved: PointerEvent): void => {
-        listWidth.value = clampWidth(startWidth + (moved.clientX - startX));
-    };
-    const stop = (): void => {
-        dragging.value = false;
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    event.preventDefault();
+    dragSeparator(event, dragging, (dx) => {
+        listWidth.value = clampWidth(startWidth + dx);
+    });
 }
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */

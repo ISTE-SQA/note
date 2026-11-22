@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
@@ -588,28 +589,13 @@ function clampWidth(px: number): number {
 }
 
 function startResize(event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
     // The width on screen, not the one in the view: they differ whenever a rail remembered from a
     // wider pane has been clamped, and starting from the remembered one makes the first pixel of the
     // drag a jump.
     const startWidth = railPx.value;
-    handle.setPointerCapture(event.pointerId);
-    dragging.value = true;
-
-    const move = (moved: PointerEvent): void => {
-        railWidth.value = clampWidth(startWidth + (moved.clientX - startX));
-    };
-    const stop = (): void => {
-        dragging.value = false;
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    event.preventDefault();
+    dragSeparator(event, dragging, (dx) => {
+        railWidth.value = clampWidth(startWidth + dx);
+    });
 }
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */

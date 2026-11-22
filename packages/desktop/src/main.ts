@@ -685,18 +685,6 @@ function registerAppHandlers(): void {
     }));
 
     /**
-     * Everything this process believes about the server, in one object, with the log behind it.
-     *
-     * **For handing over.** Three rounds of a reconnection fault went by on reasoning about what the
-     * app *must* be doing, each one wrong in a way the app itself could have settled in a sentence —
-     * and none of it was visible from the window, because the half that knows is this one. The shell
-     * puts this beside its own state under Settings → Diagnostics, behind one Copy button.
-     *
-     * The log is the ring rather than the file: it holds every level regardless of what the file is
-     * set to, so a fault that has already happened is still there to be sent without anybody having
-     * turned anything on first.
-     */
-    /**
      * Whether this app has a live socket to the server, for the connection indicator.
      *
      * `null` when there is no gateway at all — an installation with no local copy forwards the
@@ -704,14 +692,6 @@ function registerAppHandlers(): void {
      */
     ipcMain.handle("note:server", () => core.serverOnline);
 
-    /**
-     * Turns the file log up and down while the app is running.
-     *
-     * `debug` is every request this proxy handles, which is the level anybody actually wants when
-     * something is wrong and far too much to leave on. The file rotates at eight megabytes and keeps
-     * one previous, so leaving it on is a decision somebody can make without it being a decision
-     * about their disk.
-     */
     ipcMain.on("note:theme", (event, dark: unknown) => {
         // Windows and Linux only: on macOS the traffic lights are the system's own and follow the
         // system appearance, and there is nothing to set. The buttons of the window whose shell said
@@ -730,16 +710,6 @@ function registerAppHandlers(): void {
 
 /** Notifications through the operating system, and the clicks on them (ADR 0053, 0210). */
 function registerNotificationHandlers(): void {
-    /**
-     * Says something through the operating system, because the person is not looking at the window.
-     *
-     * The shell decides *whether* — it holds the row, it knows whether the centre is open in front of
-     * somebody, and ADR 0053 settles that the notification exists at all because a workflow the user
-     * drew says so. This decides nothing except how to draw it and what a click means.
-     *
-     * Answers what happened rather than nothing: a shell that cannot tell "shown" from "this machine
-     * has no notification service" has no way to fall back, and no way to say so in diagnostics.
-     */
     /** A shell starts listening for clicks, and takes the one that came before it could (ADR 0210). */
     ipcMain.handle("note:notification-subscribe", (event) => {
         const contents = event.sender;
@@ -781,6 +751,16 @@ function registerNotificationHandlers(): void {
         notifications?.retract(ids);
     });
 
+    /**
+     * Says something through the operating system, because the person is not looking at the window.
+     *
+     * The shell decides *whether* — it holds the row, it knows whether the centre is open in front of
+     * somebody, and ADR 0053 settles that the notification exists at all because a workflow the user
+     * drew says so. This decides nothing except how to draw it and what a click means.
+     *
+     * Answers what happened rather than nothing: a shell that cannot tell "shown" from "this machine
+     * has no notification service" has no way to fall back, and no way to say so in diagnostics.
+     */
     ipcMain.handle("note:notify", (_event, value: unknown) => {
         if (!notifications) {
             return { shown: false, reason: "unsupported" };

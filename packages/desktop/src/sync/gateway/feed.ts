@@ -94,7 +94,7 @@ export class WindowFeed {
      * have no reason to wait for it.
      */
     onceRefreshed(reads: LaunchRead[], raw: string): void {
-        const refreshed = Promise.all(reads.map((read) => this.options.launchReads?.refresh(read).catch(() => false)));
+        const refreshed = Promise.all(reads.map((read) => this.refreshOrUnmoved(read)));
         void Promise.all([refreshed, this.applying]).then(() => this.toWindows(raw));
     }
 
@@ -113,17 +113,30 @@ export class WindowFeed {
             return;
         }
         for (const read of launchReadSchema.options) {
-            void launchReads
-                .refresh(read)
-                .catch(() => false)
-                .then((moved) => {
-                    if (moved) {
-                        this.log.info({ read }, "a launch read moved while this machine was away");
-                        const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
-                        this.inOrder(JSON.stringify(frame));
-                    }
-                });
+            void this.refreshOrUnmoved(read).then((moved) => {
+                if (moved) {
+                    this.log.info({ read }, "a launch read moved while this machine was away");
+                    const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
+                    this.inOrder(JSON.stringify(frame));
+                }
+            });
         }
+    }
+
+    /**
+     * One launch read refreshed, saying whether it moved; `false` when nothing can refresh it or the
+     * refresh threw. `refreshLaunchRead` already answers `false` for a server it could not reach, so a
+     * throw is something else and is said.
+     */
+    private refreshOrUnmoved(read: LaunchRead): Promise<boolean> {
+        const launchReads = this.options.launchReads;
+        if (!launchReads) {
+            return Promise.resolve(false);
+        }
+        return launchReads.refresh(read).catch((error: unknown) => {
+            this.log.warn({ err: error, read }, "could not refresh a launch read");
+            return false;
+        });
     }
 
     /** Sends a frame to the windows after every pushed batch ahead of it has been applied. */

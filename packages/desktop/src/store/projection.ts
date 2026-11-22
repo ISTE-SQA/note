@@ -514,7 +514,10 @@ export class Projection {
                     // One id the batch would not take — the column is `uuid` — must not keep the rest.
                     this.log.debug({ err: error, containers: ids.length }, "a batch of forgets went one at a time");
                     for (const id of ids) {
-                        await this.deleteRows([id]).catch(() => undefined);
+                        await this.deleteRows([id]).catch((rowError: unknown) => {
+                            // Rows left behind keep a forgotten container searchable here, so it is said.
+                            this.log.warn({ err: rowError, containerId: id }, "could not forget a container's rows");
+                        });
                     }
                 }
                 await new Promise<void>((resolve) => setImmediate(resolve));
@@ -538,7 +541,13 @@ export class Projection {
         if (this.sweeping) {
             return;
         }
-        this.timer ??= setTimeout(() => void this.flush().catch(() => undefined), flushAfterMs);
+        this.timer ??= setTimeout(
+            () =>
+                void this.flush().catch((error: unknown) =>
+                    this.log.warn({ err: error }, "could not flush the projection")
+                ),
+            flushAfterMs
+        );
         this.timer.unref?.();
     }
 

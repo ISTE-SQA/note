@@ -166,7 +166,7 @@ export function stopCore(): Promise<void> | undefined {
  */
 export function stopCoreNow(ms: number): boolean {
     const closing = copy.database;
-    void stopCore()?.catch(() => undefined);
+    void stopCore()?.catch((error: unknown) => app.log.warn({ err: error }, "the local copy did not close cleanly"));
     return closing ? closing.waitClosed(ms) : true;
 }
 

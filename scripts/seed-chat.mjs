@@ -353,7 +353,14 @@ async function ensurePeople() {
 /** A channel, private group or discussion, created if it is missing. Returns its room id. */
 async function ensureRoom(kind, name, options = {}) {
     const listing = kind === "p" ? "groups.info" : "channels.info";
-    const found = await admin.get(`${listing}?roomName=${encodeURIComponent(name)}`).catch(() => undefined);
+    // Only "no such room" means create it: a rate limit or a server that is down would otherwise be a
+    // create that fails on the name being taken, with the reason lost.
+    const found = await admin.get(`${listing}?roomName=${encodeURIComponent(name)}`).catch((error) => {
+        if (String(error?.message).includes("error-room-not-found")) {
+            return undefined;
+        }
+        throw error;
+    });
     const room = found?.channel ?? found?.group;
     if (room) {
         await addMembers(kind, room._id, options.members ?? EVERYONE);

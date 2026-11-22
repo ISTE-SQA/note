@@ -536,7 +536,11 @@ export class DatabaseEngine {
                 details.readyMs = Date.now() - at;
                 const version = await db
                     .query<{ value: string }>("select value from meta where key = 'schema'")
-                    .catch(() => undefined);
+                    .catch((error: unknown) => {
+                        // Read as "a different schema" below, which starts again without this copy.
+                        this.log.warn({ err: error }, "could not read the local database's schema version");
+                        return undefined;
+                    });
                 if (Number(version?.rows[0]?.value) === schemaVersion) {
                     at = Date.now();
                     await db.exec(additions);
@@ -612,6 +616,7 @@ export class DatabaseEngine {
         // Its descriptors first. An aborted Postgres never closes what it opened, and on
         // Windows a directory with an open file in it can be neither renamed nor removed.
         warming?.stop();
+        // best-effort: a file still held makes the rename in `setAside` fail, which it logs.
         await fs?.closeFs().catch(() => undefined);
         this.setAside();
         rmSync(this.dump, { force: true });

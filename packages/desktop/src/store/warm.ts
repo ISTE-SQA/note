@@ -128,6 +128,7 @@ async function warmFile(state: WarmState, path: string, blocks: number[]): Promi
     } catch {
         // A file Postgres removed or truncated since the list was written.
     } finally {
+        // best-effort: a read-only handle loses nothing in a close that fails.
         await handle.close().catch(() => undefined);
     }
 }

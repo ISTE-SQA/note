@@ -173,7 +173,14 @@ export class Courier {
             // looks like — the id was the caller's (ADR 0045), so "already exists" means "done".
             // Read before the item goes, for the one kind of call whose answer this machine keeps.
             if (this.options.delivered) {
-                const answer: unknown = await response.json().catch(() => undefined);
+                const answer: unknown = await response.json().catch((error: unknown) => {
+                    // Routine for an answer with no body (a 204, a 409); `delivered` ignores `undefined`.
+                    this.options.log.debug(
+                        { err: error, path: item.path },
+                        "could not read the answer to a queued call"
+                    );
+                    return undefined;
+                });
                 this.options.delivered(item, answer);
             }
             this.options.outbox.remove(item.id);

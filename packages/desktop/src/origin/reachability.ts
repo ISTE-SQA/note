@@ -238,11 +238,13 @@ export class Reachability {
         void fetch(new URL(probePath, server), { signal: AbortSignal.timeout(probeMs) })
             .then(async (answer) => {
                 const platform = answer.ok && (await fromThePlatform(answer));
+                // best-effort: a body nobody reads; the connection goes either way.
                 await answer.body?.cancel().catch(() => undefined);
                 if (platform) {
                     this.reached();
                 }
             })
+            // A probe that fails says nothing (see above): the socket's backoff decides, not this.
             .catch(() => undefined);
     }
 }

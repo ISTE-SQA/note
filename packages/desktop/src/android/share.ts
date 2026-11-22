@@ -92,6 +92,7 @@ export async function finishShare(id: unknown): Promise<void> {
     // One directory per share, made by the app for exactly these files.
     const folders = new Set(share.files.map((file) => dirname(file.path)));
     await Promise.all(
+        // best-effort: the folder is under the app's cache directory, which Android clears when it needs room.
         [...folders].map((folder) => rm(folder, { recursive: true, force: true }).catch(() => undefined))
     );
 }

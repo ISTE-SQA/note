@@ -58,6 +58,7 @@ export function forgetContainer(
     index: ForgetfulIndex | undefined,
     peer?: ForgetfulPeer
 ): void {
+    // best-effort: `Projection.forget` catches and logs a delete that fails itself, so this never fires.
     void index?.forget(containerId).catch(() => undefined);
     peer?.forget(containerId);
     if (!store) {

@@ -5,14 +5,8 @@ import { ContainerTree } from "@note/container-model";
 import { LoroDoc } from "loro-crdt";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
-import {
-    LocalOrigin,
-    copyFirstHeader,
-    fromCopyHeader,
-    launchHeader,
-    offlineHeader,
-    type RunningOrigin
-} from "../src/origin.js";
+import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
+import { copyFirstHeader, fromCopyHeader, offlineHeader } from "../src/origin/headers.js";
 import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";

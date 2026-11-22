@@ -4,14 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Container } from "@note/protocol";
 import { createLogger } from "../src/logger.js";
-import {
-    LocalOrigin,
-    copyFirstHeader,
-    fromCopyHeader,
-    launchHeader,
-    offlineHeader,
-    type RunningOrigin
-} from "../src/origin.js";
+import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
+import { copyFirstHeader, fromCopyHeader, offlineHeader } from "../src/origin/headers.js";
 import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";

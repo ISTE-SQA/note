@@ -1,3 +1,4 @@
+import { contactSearchArgsSchema, sendInvitationArgsSchema } from "@note/plugin-api";
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
@@ -426,13 +427,7 @@ run: there is no such operation, in a graph or anywhere else.`
                     description:
                         "People this account has corresponded with, from what has been mirrored. " +
                         "An empty query answers with the most recently seen.",
-                    argsSchema: {
-                        type: "object",
-                        properties: {
-                            query: { type: "string" },
-                            limit: { type: "number" }
-                        }
-                    }
+                    argsSchema: contactSearchArgsSchema
                 },
                 {
                     name: "contacts.sendInvitation",
@@ -442,15 +437,7 @@ run: there is no such operation, in a graph or anywhere else.`
                     // Sending is a person's act (§8): the agent may draft a mail and may write a
                     // guest list, and must never put either in front of anybody.
                     humanOnly: true,
-                    argsSchema: {
-                        type: "object",
-                        properties: {
-                            containerId: { type: "string" },
-                            to: { type: "object" },
-                            invitation: { type: "object" }
-                        },
-                        required: ["to", "invitation"]
-                    }
+                    argsSchema: sendInvitationArgsSchema
                 }
             ]
         },

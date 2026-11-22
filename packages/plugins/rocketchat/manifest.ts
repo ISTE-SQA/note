@@ -1,3 +1,4 @@
+import { contactSearchArgsSchema, sendInvitationArgsSchema } from "@note/plugin-api";
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
@@ -301,28 +302,14 @@ export const manifest = {
                     /** Reads the people this server has already mirrored. Contacts nobody. */
                     risk: "read",
                     description: "People on this chat server, by name or handle.",
-                    argsSchema: {
-                        type: "object",
-                        properties: {
-                            query: { type: "string" },
-                            limit: { type: "number" }
-                        }
-                    }
+                    argsSchema: contactSearchArgsSchema
                 },
                 {
                     name: "contacts.sendInvitation",
                     description: "Sends an invitation to somebody here as a direct message.",
                     // §8 again: the agent may write the guest list and may not tell anybody.
                     humanOnly: true,
-                    argsSchema: {
-                        type: "object",
-                        properties: {
-                            containerId: { type: "string" },
-                            to: { type: "object" },
-                            invitation: { type: "object" }
-                        },
-                        required: ["to", "invitation"]
-                    }
+                    argsSchema: sendInvitationArgsSchema
                 }
             ]
         },

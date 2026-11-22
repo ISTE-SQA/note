@@ -1,3 +1,5 @@
+import type { JsonSchema } from "@note/protocol";
+
 /**
  * People, and inviting them (§7.9).
  *
@@ -117,3 +119,27 @@ export interface SendInvitationResult {
      */
     containerId?: string;
 }
+
+/**
+ * The `argsSchema` a provider's manifest declares for `contacts.search`, and for
+ * `contacts.sendInvitation` below. Every provider is asked the same question by the same caller, so
+ * there is one copy of what the registry checks the arguments against, beside the types they mirror.
+ */
+export const contactSearchArgsSchema: JsonSchema = {
+    type: "object",
+    properties: {
+        query: { type: "string" },
+        limit: { type: "number" }
+    }
+};
+
+/** The manifest's `argsSchema` for `contacts.sendInvitation`; see {@link contactSearchArgsSchema}. */
+export const sendInvitationArgsSchema: JsonSchema = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        to: { type: "object" },
+        invitation: { type: "object" }
+    },
+    required: ["to", "invitation"]
+};

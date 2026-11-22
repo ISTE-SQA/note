@@ -25,7 +25,7 @@ import { storedMessages } from "./writer.js";
  */
 
 /**
- * Stamped on a room once every message in it says whether it has text (`ChatMirror.recordFacts`).
+ * Stamped on a room once every message in it says whether it has text (`RoomUpkeep.recordFacts`).
  * A number, so a later fact can ask for another pass.
  */
 const FACTS_KEY = "messageFacts";
@@ -33,7 +33,7 @@ const FACTS_VERSION = 1;
 
 /**
  * Stamped on a room once no message in it is still titled with a bare quote link — what a forward was
- * stored as before the mirror read the quote RocketChat attached to it (`ChatMirror.rereadQuotes`).
+ * stored as before the mirror read the quote RocketChat attached to it (`RoomUpkeep.rereadQuotes`).
  */
 const QUOTES_KEY = "quotesRead";
 /** A title that starts with a quote link: the forward, or the quoting reply, stored before quotes were read. */
@@ -46,7 +46,7 @@ const BARE_QUOTE_TITLE = /^\[\s*\]\(\S*[?&]msg=/;
 const QUOTES_PER_TURN = 5;
 
 /**
- * Stamped on a room once every file mirrored into it is marked safe (`ChatMirror.trustFiles`), and
+ * Stamped on a room once every file mirrored into it is marked safe (`RoomUpkeep.trustFiles`), and
  * taken off again while the server does not trust its files, so that turning it back on catches up
  * what arrived in between.
  */

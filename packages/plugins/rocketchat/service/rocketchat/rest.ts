@@ -27,7 +27,7 @@ export const allowedHosts = (process.env.ROCKETCHAT_ALLOWED_HOSTS ?? "")
 interface LoginResult {
     /**
      * `me` is the account that just signed in. It is read for its username alone, and it is the
-     * reason {@link RocketChatSource.whoami} costs no request: RocketChat returns the whole profile
+     * reason `RocketChatSource.whoami` (rocketchat.ts) costs no request: RocketChat returns the whole profile
      * with the session, by both methods, so asking who we are afterwards would be asking twice.
      */
     data?: { userId?: string; authToken?: string; me?: { username?: string } };
@@ -227,7 +227,7 @@ export interface Session {
 /**
  * The open session for each account, and the sign-in currently buying one.
  *
- * **Module-wide, for the same reason {@link allowedAt} is.** A `RocketChatSource` lives for one
+ * **Module-wide, for the same reason `allowedAt` (rate-limit.ts) is.** A `RocketChatSource` lives for one
  * action — the mirror builds one per room it reads, and every RPC action builds one and closes it in
  * a `finally` — but the account on the other end is one account, and RocketChat counts its sign-ins
  * per minute whoever asked. Per-instance, the in-flight dedupe below deduplicated nothing across

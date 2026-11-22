@@ -29,7 +29,7 @@ import { computed, reactive, type ComputedRef } from "vue";
  * - **Which group is active**, and what happens to a group that has just lost its last tab (§6.1).
  * - **Persistence.** A mutation is applied locally and *then* written back, coalesced on a debounce.
  *   A splitter drag emits a layout per frame; none of them may become a write, and the last one must
- *   survive the tab being closed — hence {@link flushLayout} and the listeners on the way out.
+ *   survive the tab being closed — hence `flushLayout` (layout/persistence.ts) and the listeners on the way out.
  * - **Failure.** The same `reportFailure()` toast-and-log as the container store.
  *
  * **A layout is written back to this browser, and to the server only when asked.** An unpinned

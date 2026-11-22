@@ -183,7 +183,7 @@ export async function placeEmbed(
 /**
  * A container dropped on a **box the host drew around an editor**, rather than on the text in it.
  *
- * {@link containerDrop} listens on the editor, which is the right target everywhere the editor is
+ * `containerDrop` (containers.ts) listens on the editor, which is the right target everywhere the editor is
  * what you can see. A table cell is not: a row is as tall as its tallest cell, so a cell holding one
  * word in a row holding an embedded page is thirty pixels of editor at the top of two hundred and
  * fifty pixels of cell. Aiming at the middle of it — which is where anybody aims — landed on the
@@ -244,7 +244,7 @@ export interface AppendEmbedOptions {
 /**
  * Puts an embed at the end of a document nobody has an editor open on.
  *
- * The counterpart of {@link containerDrop} for a drop that landed outside the text: there is no
+ * The counterpart of `containerDrop` (containers.ts) for a drop that landed outside the text: there is no
  * insertion point to speak of, so the end of the message is the honest one — it is where the next
  * thing typed would go. The same recursion check runs, and the same quiet downgrade to a reference.
  */

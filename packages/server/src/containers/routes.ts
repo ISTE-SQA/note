@@ -397,7 +397,7 @@ function registerSecretRoutes(app: FastifyInstance): void {
         async (request) => {
             await acl.requireActor(actorOf(request), request.params.id, "edit");
             // The owner's or the service's, never a grantee's (ADR 0112) — see
-            // `ContainerService.assertMayConfigure` for what a grantee could otherwise do with it.
+            // `assertMayConfigure` (service/credentials.ts) for what a grantee could otherwise do with it.
             await containers.requireMayConfigure(actorOf(request), request.params.id);
             const row = await containers.row(request.params.id);
             const descriptor = await app.containerTypes.describeType(row.type);

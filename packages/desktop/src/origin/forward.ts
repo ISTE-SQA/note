@@ -348,7 +348,7 @@ async function askUpstream(
     } catch (error) {
         // Noted before anything is answered, because everything below this line is a way of
         // coping with it and none of them is a place a caller would think to look. See
-        // {@link LocalOrigin.seemsOffline}.
+        // `LocalOrigin.seemsOffline` (origin.ts).
         ctx.reach.failed(url, deadline, error);
         await answerWithoutServer(ctx, request, url, response, path, store, error);
         return undefined;
@@ -428,11 +428,11 @@ async function relayUpstream(
      * it — a stored *response* replayed later would be this machine deciding who is signed in.
      * What is taken is the user out of the body, into the session file beside the refresh token
      * that the same response set, so that a launch with no server has somebody to be
-     * ({@link answerRefreshOffline}).
+     * (`answerRefreshOffline`, held-session.ts).
      */
     const learning = upstream.status === 200 && sessionAnswer(url);
     // A blob's flag, changed, used to be read in passing here as well; it has a path of its own
-    // now, which reads the answer the same way ({@link LocalOrigin.safetyOffline}).
+    // now, which reads the answer the same way ({@link safetyOffline}).
     if (!keeping && !learning) {
         await Readable.fromWeb(upstream.body as never).pipe(response);
         return;

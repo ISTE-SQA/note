@@ -45,7 +45,7 @@ export const rootsLoading = ref(false);
 /** Whether the roots have been listed since the tree was last emptied. */
 export const rootsLoaded = ref(false);
 
-/** The id of the selected sidebar row, read-only for everything outside this module. */
+/** The id of the selected sidebar row, read-only for everything outside the container store. */
 export const selectedContainerId = computed(() => selectedId.value);
 
 /** The top-level containers this account can see — its own root and the shared roots — resolved from the cache. */

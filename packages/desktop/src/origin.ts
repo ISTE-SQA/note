@@ -408,17 +408,16 @@ export class LocalOrigin {
         return cookies.split(";").some((part) => part.trim() === `${launchCookie}=${this.secret}`);
     }
 
+    /** The refresh in flight, which the next one waits behind. See {@link proxy}. */
+    private refreshing: Promise<void> = Promise.resolve();
+
     /**
      * `/api/*`, forwarded to the configured server.
      *
      * The body is streamed rather than buffered: an attachment is a `PUT` of arbitrary size through
      * this process (ADR 0005 put every byte through the platform, and the desktop app adds one more
      * hop), and buffering one would mean holding a 200 MB file in memory to hand it straight on.
-     */
-    /** The refresh in flight, which the next one waits behind. See {@link proxy}. */
-    private refreshing: Promise<void> = Promise.resolve();
-
-    /**
+     *
      * **One refresh at a time.** Rotation invalidates the token it was given, and a token presented a
      * second time revokes its whole family — which is the server telling a thief from an owner, and
      * cannot tell two windows of this app apart from one. Two refreshes sent at once carry the same

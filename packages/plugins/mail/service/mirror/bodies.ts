@@ -18,7 +18,7 @@ import type { MirrorContext } from "./context.js";
 const MENDED_BODIES = 1;
 
 /**
- * How many mails one pass fetches again for {@link MailMirror.mendBodies}. Whole sources from the mail
+ * How many mails one pass fetches again for {@link mendBodies}. Whole sources from the mail
  * server, so fewer than a repair that only writes to the platform, and the pass's own mail goes first.
  */
 const REDECODED_PER_PASS = 100;

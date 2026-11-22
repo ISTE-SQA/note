@@ -848,7 +848,7 @@ describe("the files those containers hold", () => {
          * **Nothing said a container's files had changed.** `blob_reference` has no revision and the
          * container row was not written when one was added, so attaching a file was a change no feed
          * reported — invisible while a listing was fetched on demand, and fatal once it is pushed,
-         * because a push only ever fires for a row that moved. `BlobService.touch` is the fix and
+         * because a push only ever fires for a row that moved. `BlobLedger.touch` is the fix and
          * this is what says it works.
          */
         const folder = await containers.create(owner.id, {

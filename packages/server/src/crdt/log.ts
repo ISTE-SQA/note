@@ -70,7 +70,7 @@ export function uncovered(
 }
 
 /**
- * {@link writeSnapshot}'s transaction: under the document's advisory lock, folds every update row
+ * `CrdtService.writeSnapshot`'s transaction: under the document's advisory lock, folds every update row
  * and older snapshot into the replica, writes the snapshot, and deletes exactly what it folded.
  */
 export async function compactIntoSnapshot(

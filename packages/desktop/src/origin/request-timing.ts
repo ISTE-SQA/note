@@ -51,7 +51,7 @@ export class RequestTiming {
      *
      * **And every answer says, in `Server-Timing`, how long it was here** (2026-10-19): `local` from
      * the request arriving to the head going out, and `stalled` for how much of that the event loop
-     * was held by something else. Beside `upstream` (the server's share, set in {@link forward}) an
+     * was held by something else. Beside `upstream` (the server's share, set in `forward`, forward.ts) an
      * exported open can then split a slow read into the network, this machine's own work and this
      * machine being busy — which an answer out of the copy, with no `upstream`, could not say at all.
      */

@@ -166,7 +166,7 @@ export class ModelNodes {
      * it would mean inventing a chat container per run and then suppressing four of its five
      * behaviours.
      *
-     * What *is* shared is the part that matters: the same {@link OperationRegistry}, the same
+     * What *is* shared is the part that matters: the same `OperationRegistry`, the same
      * `riskOf` gate, the same `OperationContext` — so a workflow cannot reach anything the chat
      * cannot, and a plugin that classifies a capability `confirm` is obeyed here without knowing this
      * code exists.

@@ -23,7 +23,7 @@ import { linkDates } from "./filing.js";
 
 /**
  * Which reading of "the conversations in this account have been re-keyed" the mark on it is (see
- * {@link MailMirror.mendAccount}).
+ * {@link mendAccount}).
  *
  * A version rather than a flag, for the same reason the gap check is one: a repair has to be able to
  * run again when a later fix reaches further.
@@ -107,7 +107,7 @@ function foldersByPath(folders: Container[]): Map<string, Container> {
     return byPath;
 }
 
-/** What {@link MailMirror.mendAccount}'s walk of the folders found. */
+/** What {@link mendAccount}'s walk of the folders found. */
 interface MendingWalk {
     /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
     scopes: Map<string, Map<string, Container>>;

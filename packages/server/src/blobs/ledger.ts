@@ -58,7 +58,7 @@ export class BlobLedger {
      * Writes the reference, or promotes one that is already there.
      *
      * `verified` is the whole of the difference between a ticket and a file: a claim written when the
-     * upload was requested is `false`, and only the two paths in {@link receiveUpload} that have
+     * upload was requested is `false`, and only the two paths in `receiveUpload` (uploads.ts) that have
      * actually seen the bytes promote it. A verified reference is never demoted — `or` rather than an
      * assignment — so a retried upload cannot take a container's own file away from it.
      *

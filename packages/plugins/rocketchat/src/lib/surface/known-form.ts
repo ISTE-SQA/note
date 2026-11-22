@@ -11,7 +11,7 @@ import type { FormField } from "../surface";
 import { list, record, str } from "../uikit";
 import { answerPairs, asStrings, normal } from "./answers";
 
-/** One field of a form as it is remembered on the server (`forms`, from {@link describeForm}). */
+/** One field of a form as it is remembered on the server (`forms`, from `describeForm` in surface.ts). */
 interface KnownField {
     field: string;
     label: string;

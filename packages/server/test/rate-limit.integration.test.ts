@@ -110,7 +110,7 @@ describe("the API's rate limits", () => {
         }
         const refused = await caller.get("/api/containers/roots");
         expect(refused.statusCode).toBe(429);
-        // The walk paces itself off these three, so a 429 has to carry them (see `Backfill.pace`).
+        // The walk paces itself off these three, so a 429 has to carry them (see `WalkRequests.pace`).
         expect(refused.headers["x-ratelimit-limit"]).toBe(String(readLimit));
         expect(Number(refused.headers["x-ratelimit-reset"])).toBeGreaterThan(0);
         expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);

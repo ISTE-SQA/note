@@ -380,7 +380,10 @@ describe("a tree read asked for copy-first while connected", () => {
         expect(asked).toEqual([]);
     });
 
-    /** The session this copy belongs to, as the window carries it. See `LocalOrigin.carriesThisSession`. */
+    /**
+     * The session this copy belongs to, as the window carries it. See `carriesThisSession`
+     * (origin/held-session.ts).
+     */
     const mine = (path: string): Promise<Response> =>
         fetch(`http://127.0.0.1:${running.port}${path}`, {
             headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }

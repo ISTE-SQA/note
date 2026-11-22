@@ -867,7 +867,7 @@ export class ContainerService {
      * lands with the detach failing leaves a node in every peer's copy of the document for good.
      *
      * **`blob_reference.container_id` cascades and `blob.refcount` does not.** The count is an
-     * application-maintained denormalisation, recomputed by `BlobService.settleRefcount` and by
+     * application-maintained denormalisation, recomputed by `BlobLedger.settleRefcount` and by
      * nothing else, so a cascade silently drops the reference and leaves the count where it was: no
      * candidate for the orphan collector, ever, and the objects billed forever with nothing left in
      * the database that names their keys. The dereference is therefore in the **same transaction** as

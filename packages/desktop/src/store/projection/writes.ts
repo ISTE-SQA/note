@@ -44,14 +44,14 @@ export function inBatches<T>(items: readonly T[]): T[][] {
 }
 
 /**
- * A full container's bind values, in the column order of {@link Projection}'s `row` and `rows`
+ * A full container's bind values, in the column order of the {@link writeRow} and {@link writeRows}
  * upserts (`complete` is a literal there and has no value here).
  */
 function containerValues(container: Container): unknown[] {
     return [
         container.id,
         container.parentId,
-        // `?? ""` on the three not-null text columns, because {@link Projection.apply} is also fed by
+        // `?? ""` on the three not-null text columns, because `Projection.apply` (projection.ts) is also fed by
         // `OfflineContainers`, whose rows come back out of a response cache that may hold an
         // answer written by a version of the platform with fewer fields in it. A null here
         // is a 502 on a rename; an empty string is a column nothing reads.
@@ -355,7 +355,7 @@ async function writeSearchable(db: LocalDatabase, containers: readonly Harvested
  * A batch the database would not take, row by row.
  *
  * The behaviour the batch is an optimisation of: one row that cannot be written costs only
- * itself, and says which one it was. See {@link drain}.
+ * itself, and says which one it was. See `Projection.drain` (projection.ts).
  */
 async function projectOneByOne(db: LocalDatabase, log: Logger, containers: readonly Harvested[]): Promise<void> {
     for (const container of containers) {

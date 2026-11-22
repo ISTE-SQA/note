@@ -335,7 +335,7 @@ export class WikiCategories {
      *
      * A category whose page was **deleted** upstream loses its description rather than keeping the
      * last one that was there. That is not the same rule as for a page container — a deleted page
-     * keeps its row (see {@link syncSite}) — because this is a field on a folder that goes on being a
+     * keeps its row (see `WikiMirror.syncSite`) — because this is a field on a folder that goes on being a
      * folder, and leaving text there would attribute prose to a wiki that no longer has it.
      */
     private async readDescriptions(

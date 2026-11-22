@@ -30,7 +30,7 @@ export const firstByteMs = 10_000;
  * nothing there is much less of it: the copy is right there, the answer it gives is the one the window is going to get anyway,
  * and a server that has just come back proves it on the next attempt rather than on this one.
  *
- * Armed by {@link LocalOrigin.impatient}, which is the correction to the first version of this: a
+ * Armed by {@link Reachability.impatient}, which is the correction to the first version of this: a
  * deadline that any failure could arm is a deadline that arms itself.
  *
  * Not zero, and not a hard "we are offline, do not try". Every request still goes to the network

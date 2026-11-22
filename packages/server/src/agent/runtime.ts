@@ -74,7 +74,7 @@ const maxRounds = 24;
  * characters, so a bound stated only in rounds is a bound on nothing — twenty-four of those is half a
  * million characters, and the failure mode is not a long turn but a provider refusing the request
  * outright somewhere in the middle of one. Characters rather than tokens for the reason
- * {@link compactionBudget} gives: LiteLLM fronts several deployments and no tokenizer is right for
+ * `compactionBudget` (runtime/compaction.ts) gives: LiteLLM fronts several deployments and no tokenizer is right for
  * all of them.
  *
  * Roughly 20k tokens, which leaves room for the answer in the smallest context window behind the

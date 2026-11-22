@@ -87,7 +87,7 @@ export { ApiRequestError, answeringOffline } from "@/lib/api/transport";
 export type CreateContainerInput = Pick<CreateContainerRequest, "type" | "parentId"> &
     Partial<Omit<CreateContainerRequest, "type" | "parentId">>;
 
-/** What {@link NoteApi.callPlugin} sends: the wire shape, before the platform's defaults are applied. */
+/** What {@link ApiClient.callPlugin} sends: the wire shape, before the platform's defaults are applied. */
 export interface PluginRpcRequestInput {
     containerId: string;
     action: string;
@@ -847,7 +847,6 @@ export class ApiClient extends ApiTransport {
         });
     }
 
-    /** The user's own chats, most recently used first — the panel's "recent" menu. */
     /**
      * What the assistant is waiting to be told, for this person (ADR 0035).
      *
@@ -858,6 +857,7 @@ export class ApiClient extends ApiTransport {
         return this.request<ApprovalRequest[]>("/api/agent/approvals", { background: true });
     }
 
+    /** The user's own chats, most recently used first — the panel's "recent" menu. */
     async listChats(): Promise<ChatSummary[]> {
         return this.request<ChatSummary[]>("/api/chats");
     }
@@ -877,7 +877,6 @@ export class ApiClient extends ApiTransport {
         return this.request<PluginRuntime[]>("/api/plugins/runtime");
     }
 
-    /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */
     /** This user's own settings for a plugin. Theirs to write, so not an admin route. */
     async updatePluginUserSettings(id: string, settings: Record<string, unknown>): Promise<Record<string, unknown>> {
         const answer = await this.request<{ settings: Record<string, unknown> }>(
@@ -887,6 +886,7 @@ export class ApiClient extends ApiTransport {
         return answer.settings;
     }
 
+    /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */
     async updatePlugin(id: string, patch: UpdatePluginRequest): Promise<Plugin> {
         return this.request<Plugin>(`/api/plugins/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
     }

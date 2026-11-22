@@ -34,7 +34,7 @@ import { announce, announceReactions } from "./triggers.js";
 
 /**
  * New and changed messages written into a room, and deleted ones taken out — however they were
- * learnt: a read of the room ({@link syncRoom}) or the realtime socket ({@link applyMessages}).
+ * learnt: a read of the room (`ChatMirror.syncRoom`) or the realtime socket (`ChatMirror.applyMessages`).
  * One writer for both, which is what lets the socket's messages be stored at all (ADR 0069).
  *
  * `mark` is the room's `lastSync`, which decides what is news. Returns early, leaving the rest

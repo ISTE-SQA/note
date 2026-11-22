@@ -19,7 +19,7 @@ import { optIntoEncoding, storableBytes } from "./wire.js";
 /**
  * How long the **copy's own** requests may wait for the server to begin answering.
  *
- * Not {@link firstByteMs}, which is about a person waiting on a window. Nobody waits on these, and they
+ * Not `firstByteMs` (reachability.ts), which is about a person waiting on a window. Nobody waits on these, and they
  * are the heaviest reads the platform serves: a hundred containers' text projections — each a plugin
  * composing a mail or a chat room — a hundred documents exported up to an 8 MB budget, a thousand rows
  * of the ACL-scoped first copy. Ten seconds for those, and **including the body**, is what ended first

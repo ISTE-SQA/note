@@ -2222,7 +2222,7 @@ describe("a message written in Note", () => {
         await mirror.syncServer(server.id);
         await open(platform, mirror, server);
 
-        // What `adopt` in `service/main.ts` leaves behind.
+        // What `adopt` in `service/sending.ts` leaves behind.
         const room = ofType(platform, "rocketchat-channel")[0]!;
         const messages = ofType(platform, "rocketchat-message");
         const primary = messages.find((entry) => (entry.config as { messageId: string }).messageId === "m1")!;

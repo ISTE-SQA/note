@@ -459,7 +459,7 @@ describe("the local copy's walk", () => {
                 "/api/notifications/mutes"
             ])
         );
-        // Never `/api/auth/*`: `LocalOrigin.storeFor` refuses to keep one, so asking would be a
+        // Never `/api/auth/*`: `storeFor` (origin/keeping.ts) refuses to keep one, so asking would be a
         // request per pass for a row that cannot exist.
         expect(it_.asked.filter((path) => path.startsWith("/api/auth/"))).toEqual([]);
     });
@@ -499,7 +499,7 @@ describe("the local copy's walk", () => {
         expect(it_.asked.filter((path) => /\/(text|blobs)$|^\/api\/blobs\//.test(path))).toEqual([]);
         expect(second.progress().skipped).toBeGreaterThan(0);
         // The listings, though, are asked for every time — they are how the walk learns what exists,
-        // and a held one is yesterday's answer to that question. See `Backfill.listing`.
+        // and a held one is yesterday's answer to that question. See `WalkRequests.listing`.
         expect(it_.asked).toContain("/api/containers/roots");
         expect(it_.asked.some((path) => path.startsWith("/api/containers/children?") && path.includes("root"))).toBe(
             true

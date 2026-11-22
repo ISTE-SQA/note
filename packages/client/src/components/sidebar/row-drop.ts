@@ -462,7 +462,7 @@ export function useRowDrop(row: DropRow): RowDrop {
      * it. `ContainerTree` skips anything inside one of these for the same reason.
      *
      * What is left for it to answer is smaller than it sounds. The strips *beside* the rows are the rows'
-     * own during a drag ({@link reach}), because a point level with a row means that row and not its
+     * own during a drag (`reach` in ContainerRow.vue), because a point level with a row means that row and not its
      * parent. This is the rest: chiefly the "Empty" line of a level that is open and has nothing in it,
      * which is the one place a deep, empty folder can be dropped into at all.
      */

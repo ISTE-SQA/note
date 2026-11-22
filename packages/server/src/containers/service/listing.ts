@@ -104,7 +104,7 @@ function shownCursorValue(row: ContainerRow, sort: "updated" | "created"): strin
 }
 
 /**
- * The WHERE of one page of {@link children}: the parent, the trash, the keyset cursor under this
+ * The WHERE of one page of `ContainerService.children`: the parent, the trash, the keyset cursor under this
  * order, the type and the filter, in that order.
  */
 export async function childConditions(
@@ -247,7 +247,7 @@ async function shownTitle(db: Database, row: ContainerRow): Promise<string> {
     return target?.title ?? "";
 }
 
-/** The keyset cursor, which must be a child of the page being listed. See {@link children}. */
+/** The keyset cursor, which must be a child of the page being listed. See `ContainerService.children`. */
 async function cursorRow(db: Database, parentId: string, cursorId: string): Promise<ContainerRow> {
     const [row] = await db
         .select()

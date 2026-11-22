@@ -121,7 +121,7 @@ export async function moveMailUpstream(
 /**
  * Empty Trash, or Junk (ADR 0164): every mail in the mailbox deleted for good, there and here.
  *
- * The account owner's alone, for the reason {@link moveMail} gives for deleting one mail for good
+ * The account owner's alone, for the reason {@link moveMailUpstream} gives for deleting one mail for good
  * (ADR 0164).
  */
 export async function emptyMailboxUpstream(

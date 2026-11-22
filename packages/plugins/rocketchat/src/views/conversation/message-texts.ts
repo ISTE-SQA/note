@@ -192,7 +192,7 @@ function resetTexts(state: TextsState): void {
 /**
  * The messages that will be on screen: the window, plus whatever an open thread holds.
  *
- * Since ADR 0179 the window *is* what gets drawn — all of it, if not all at once ({@link topDrawn}) —
+ * Since ADR 0179 the window *is* what gets drawn — all of it, if not all at once ({@link RoomWindow.topDrawn}) —
  * so this no longer has to work out a tail. The only thing it adds is the panel, whose replies are
  * deliberately not in the transcript.
  */

@@ -765,15 +765,6 @@ async function deleteSelf(): Promise<void> {
 const deletable = computed(() => canEdit.value && !derived.value);
 
 /**
- * `focusin` rather than `focus`: the row is focusable itself, but so are the chevron and the rename
- * box inside it, and a click on the chevron leaves the focus there — with `focus` the tree would then
- * be pointing at no row at all, a step after the user last touched one.
- *
- * The rename box is the exception, and it has to be: while it holds the caret, `Delete` is a text
- * edit. Registering the row for it would have the shell's capture-phase listener eat the key on the
- * way past and delete the container somebody was in the middle of naming.
- */
-/**
  * **Whether the keyboard walked the focus here**, which is the whole of whether this row draws a ring.
  *
  * `:focus-visible` is meant to answer that and does not: Chrome re-evaluates it the instant a **bare
@@ -798,6 +789,15 @@ const deletable = computed(() => canEdit.value && !derived.value);
  */
 const focusWalkedHere = ref(false);
 
+/**
+ * `focusin` rather than `focus`: the row is focusable itself, but so are the chevron and the rename
+ * box inside it, and a click on the chevron leaves the focus there — with `focus` the tree would then
+ * be pointing at no row at all, a step after the user last touched one.
+ *
+ * The rename box is the exception, and it has to be: while it holds the caret, `Delete` is a text
+ * edit. Registering the row for it would have the shell's capture-phase listener eat the key on the
+ * way past and delete the container somebody was in the middle of naming.
+ */
 function onFocusIn(): void {
     focusWalkedHere.value = focusWasWalkedHere();
     if (renaming.value) {

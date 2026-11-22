@@ -502,9 +502,9 @@ export class ContainerModel {
         const { conditions, params, cursorParam, limitParam } = pageConditions(parentId, options, order, comparison);
 
         /*
-         * The filter, as the server writes it (`ContainerService.filterMatches`): a page of the rows
-         * the trigram index on `filter_text` answers, and a page of the title matches among the rows
-         * it leaves out, ordered together. One predicate with an `or` would read the whole folder.
+         * The filter, as the server writes it (`filterMatches`, the server's containers/service/listing.ts):
+         * a page of the rows the trigram index on `filter_text` answers, and a page of the title matches
+         * among the rows it leaves out, ordered together. One predicate with an `or` would read the whole folder.
          */
         let filtered = "";
         if (options.query) {

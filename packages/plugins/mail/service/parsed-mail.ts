@@ -94,7 +94,7 @@ function inReplyToOf(parsed: ParsedMail): string | undefined {
 /**
  * One parsed MIME message, as the mirror's containers are written from.
  *
- * Extracted so that {@link ImapMailProvider.fetchOne} — the mirror-on-demand path — produces exactly
+ * Extracted so that `ImapMailProvider.fetchOne` (imap.ts) — the mirror-on-demand path — produces exactly
  * what a mirror pass produces (ADR 0062). A mail filed by clicking a search result and the same mail
  * filed by the poll must be the same container, or the two write paths drift and only one of them is
  * ever looked at closely.

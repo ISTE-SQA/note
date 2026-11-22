@@ -42,7 +42,7 @@ const INSIDE_THE_PAGE = 8;
  * Whether the container drawn here is filed **anywhere inside the one it is being drawn inside** —
  * the `contained` half of `ContainerTypeImpl.embedShape`.
  *
- * The same second half {@link isAPage} asks, and asked for the same reason: the type says what a kind
+ * The same second half `isAPage` (state/plugins.ts) asks, and asked for the same reason: the type says what a kind
  * of thing can be, and where the instance is filed says whether this one is it. A screenshot pasted
  * into a page is filed on that page; the same picture embedded on a second page is a file that lives
  * elsewhere, and a card is how the reader is told so.

@@ -15,7 +15,7 @@ import { importPage } from "./history.js";
 
 /**
  * Which reading of "this folder has been checked for gaps" the mark on a folder is (see
- * {@link MailMirror.repairGaps}).
+ * {@link repairGaps}).
  *
  * A **version** rather than a flag, because the check is a repair and a repair has to be able to run
  * again: raising this number is how a fix reaches mailboxes that were mirrored by the version with

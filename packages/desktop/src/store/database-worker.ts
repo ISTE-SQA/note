@@ -70,7 +70,7 @@ function reply(call: Call, value: unknown, ranMs: number, ahead?: Ahead): void {
  * from two queues is the change: an `urgent` call (`database.ts`) goes ahead of every queued call
  * that is not urgent. Each queue keeps its own order. No caller depends on the order between the
  * two: nothing here spans calls in a transaction, and a request that must see a write that is still
- * queued flushes it inside the request (`LocalOrigin.answerFromModel`), so that write is urgent too.
+ * queued flushes it inside the request (`answerFromModel`, origin/model-reads.ts), so that write is urgent too.
  */
 const urgent: Call[] = [];
 const rest: Call[] = [];

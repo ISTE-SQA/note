@@ -12,7 +12,7 @@ import { fileSafety, same, type MirrorIo } from "./platform.js";
  * and touches nothing but the server container.
  */
 
-/** One custom emoji as the server container holds it (`ChatMirror.syncCustomEmoji`). */
+/** One custom emoji as the server container holds it ({@link syncCustomEmoji}). */
 interface CustomEmojiEntry {
     id: string;
     blobId: string;

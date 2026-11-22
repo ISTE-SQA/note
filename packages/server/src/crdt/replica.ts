@@ -20,7 +20,7 @@ export interface Entry {
     lock: Promise<unknown>;
     /**
      * Settles when the document holds what the database held — at once for a document this process
-     * made. Every caller of {@link CrdtService.entry} waits on it, including one that finds the entry
+     * made. Every caller of `CrdtService.entry` (service.ts) waits on it, including one that finds the entry
      * already registered: `exportFrom` and `version` take no lock, so without it the second of two
      * concurrent subscribers was handed the blank document and an empty version vector.
      */
@@ -31,7 +31,7 @@ export interface Entry {
     settling: Promise<unknown>;
     /**
      * One caller-owned value derived from this document, kept across the server's own mutations and
-     * dropped the moment anything imports into it. See {@link CrdtService.view}.
+     * dropped the moment anything imports into it. See `CrdtService.view` (service.ts).
      */
     view: unknown;
 }

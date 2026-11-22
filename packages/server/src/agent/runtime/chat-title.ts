@@ -60,7 +60,7 @@ export function cleanTitle(raw: string): string {
  * first line is how somebody opens a question, not what the conversation is about: "hey, quick
  * one", "can you look at this", a pasted error. So once the first answer has settled, the model
  * that can read both halves is asked for a few words, and they replace the provisional name — only
- * if it still is the provisional one ({@link ChatService.firstExchange}, {@link ChatService.retitle}).
+ * if it still is the provisional one (`ChatService.firstExchange`, `ChatService.retitle`, agent/chats.ts).
  *
  * Best effort and off the turn's path: the caller does not wait, and a model that fails, times out
  * or says nothing leaves the provisional name where it was.

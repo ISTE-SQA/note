@@ -71,7 +71,7 @@ export class ContainerParts {
      * chunks of 100): 5.3s of texts, 0.5s of blob listings, 2.7s of content snapshots and 0.5s of
      * tree snapshots, which in sequence is 8.9 seconds per thousand containers — **112 a second**,
      * exactly the rate that was reported as too slow. In parallel the same thousand is 3.5s, and
-     * with {@link bodyConcurrency} chunks of them in flight the whole copy runs at about **760 a
+     * with `bodyConcurrency` (backfill.ts) chunks of them in flight the whole copy runs at about **760 a
      * second**, at which point the server is the limit rather than this.
      */
     async bodies(chunk: WalkedContainer[]): Promise<void> {
@@ -82,7 +82,7 @@ export class ContainerParts {
     /**
      * The text projections for a chunk, written under the URL each container's own route has.
      *
-     * Freshness is decided **before** asking, per container, so the resumption story {@link fetch}
+     * Freshness is decided **before** asking, per container, so the resumption story {@link WalkRequests.fetch}
      * gives a single body survives batching: a pass that stopped half way still skips what the copy
      * holds, and only the ids that actually need fetching go into the request.
      */
@@ -106,7 +106,7 @@ export class ContainerParts {
      * **The fallback rather than the path, since ADR 0103.** Files ride the socket now, pushed with
      * the rows they belong to and fetched a few at a time; this is what fills a copy against a server
      * too old to push them, and against a machine that has not had a socket up long enough. It costs
-     * nothing when the socket did the work — {@link fetch} skips what the copy already holds and is
+     * nothing when the socket did the work — {@link WalkRequests.fetch} skips what the copy already holds and is
      * still fresh — so the two do not race, they cover for each other.
      *
      * The **listing** batches and the bytes cannot: a blob body is the thing itself, asked for by the
@@ -205,7 +205,7 @@ export class ContainerParts {
      * A page of children for every parent in the chunk, and the rest of the pages for the few that
      * have them.
      *
-     * **Always the server, never the copy first**, which is the rule {@link listing} exists to state:
+     * **Always the server, never the copy first**, which is the rule {@link WalkRequests.listing} exists to state:
      * a listing read out of the copy makes the walk blind to anything created elsewhere since, so the
      * frontier of the tree stops moving and the pass reports `done` with a full bar. The copy is still
      * the *fallback* when the batch does not land, per parent, for the same reason it is there for a

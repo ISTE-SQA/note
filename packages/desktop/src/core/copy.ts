@@ -265,7 +265,7 @@ function openOutbox(
                 answer !== undefined &&
                 match("PATCH", item.path.split("?", 1)[0]!) === "blobUpdate"
             ) {
-                // A file's flag changed with no server (`LocalOrigin.safetyOffline`): the platform's
+                // A file's flag changed with no server (`safetyOffline`, origin/blob-safety.ts): the platform's
                 // row, now that it has one, into every listing that names those bytes.
                 copy.projection?.absorb("application/json", Buffer.from(JSON.stringify(answer)), item.path);
             }

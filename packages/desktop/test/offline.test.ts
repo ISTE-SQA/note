@@ -651,7 +651,7 @@ describe("a launch read asked for copy-first while connected", () => {
 
     /**
      * The session this copy belongs to, as the window carries it once the server has issued one. See
-     * `LocalOrigin.carriesThisSession`. Not a token this process invented: those never leave the
+     * `carriesThisSession` (origin/held-session.ts). Not a token this process invented: those never leave the
      * machine whatever they ask for, so they could not show what is answered here and what is not.
      */
     async function signedIn(): Promise<(path: string) => Promise<Response>> {

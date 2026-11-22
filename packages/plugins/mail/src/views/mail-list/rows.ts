@@ -27,10 +27,10 @@ export interface Row {
      *
      * Dragging a mail into a project folder is a request to keep an eye on the exchange, and a
      * pointer at one message of it stops being that the moment somebody answers. It is the same
-     * container {@link openThread} lands on, which is the rule: what you drag is what you would open.
+     * container `openThread` (MailList.vue) lands on, which is the rule: what you drag is what you would open.
      */
     reference: string;
-    /** True when the folder holds a pointer rather than the mail — see {@link openThread}. */
+    /** True when the folder holds a pointer rather than the mail — see `openThread` (MailList.vue). */
     linked: boolean;
     subject: string;
     from: string;

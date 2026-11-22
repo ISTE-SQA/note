@@ -174,7 +174,6 @@ export async function containerAvailable(id: string): Promise<boolean> {
     return true;
 }
 
-/** Whether a container is one this reader has: still being decided, yes, or no. */
 /**
  * What a lookup for a container on screen can answer.
  *

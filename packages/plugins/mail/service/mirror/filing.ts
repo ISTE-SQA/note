@@ -95,7 +95,7 @@ interface MailMessageConfig {
  *   `> noch einmal > sortiert …` and a signature's `-- ` was glued onto the last quoted line.
  *
  * Raised when the decoding of a plain-text body changes, which is what sends every plain-text mail
- * stored under the older reading back to the server once ({@link MailMirror.mendBodies}).
+ * stored under the older reading back to the server once (`mendBodies`, mirror/bodies.ts).
  */
 export const BODY_DECODED = 1;
 
@@ -241,8 +241,9 @@ export class MailFiler {
      * Messages taken out of the tree, and the conversations they leave behind put right: counted again,
      * or removed when nothing is left in them.
      *
-     * Only ever after the server has let go of them (see {@link moveMail}). A conversation that still
-     * holds a draft is kept, because the draft is somebody's unfinished answer and not the server's.
+     * Only ever after the server has let go of them (see `moveMailUpstream`, mirror/moves.ts). A
+     * conversation that still holds a draft is kept, because the draft is somebody's unfinished answer
+     * and not the server's.
      */
     async removeMessages(messages: Container[]): Promise<void> {
         const threads = new Set<string>();

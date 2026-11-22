@@ -924,19 +924,19 @@ async function take(draftId: string): Promise<void> {
 }
 
 /**
- * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates
- * with: what this destination takes, and what that container can be.
- *
- * Handed to the editor rather than read by it, because the editor core has no platform handle — it is
- * used by the shell, by plugins and by the render service alike (`outbound-facet.ts`).
- */
-/**
  * The upload policy in force. The prop, or the same defaults `readUploadPolicy` supplies — so a
  * composer mounted before the mirror has asked behaves like a stock RocketChat rather than like a
  * server with no rules at all.
  */
 const policy = computed<UploadPolicy>(() => props.uploads ?? readUploadPolicy(undefined));
 
+/**
+ * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates
+ * with: what this destination takes, and what that container can be.
+ *
+ * Handed to the editor rather than read by it, because the editor core has no platform handle — it is
+ * used by the shell, by plugins and by the render service alike (`outbound-facet.ts`).
+ */
 const outbound = computed(() => ({
     accepts: policy.value.allow,
     rejects: policy.value.deny,

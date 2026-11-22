@@ -424,8 +424,7 @@ export class ApiTransport {
      * this used to clear the session for those too: a page loaded during a blip showed the sign-in
      * screen to somebody whose session was fine, and a socket reconnecting on a dead network went to
      * `closed`, which the rest of the shell reads as signed out.
-     */
-    /**
+     *
      * `copyFirst` asks the desktop app to answer with the session it remembers rather than going to
      * the server for one (ADR 0002). A browser ignores it and a server never sees it.
      */

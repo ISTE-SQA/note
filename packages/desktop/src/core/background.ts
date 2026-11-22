@@ -32,6 +32,8 @@ export function startBackground(
     attachedTo: LocalOrigin,
     permissionRefresh: PermissionRefresh
 ): void {
+    /** Whether a pass has run to the end since this copy was opened. See `consider` below. */
+    let walkedThisLaunch = false;
     /**
      * The "Everything" walk (ADR 0041), when that is the setting.
      *
@@ -43,8 +45,6 @@ export function startBackground(
      *
      * **One pass per launch is not "recently".** See `consider`.
      */
-    /** Whether a pass has run to the end since this copy was opened. See `consider` below. */
-    let walkedThisLaunch = false;
     copy.backfill = newBackfill(openedStore, docs, attachedTo, () => {
         walkedThisLaunch = true;
     });

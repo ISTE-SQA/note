@@ -596,8 +596,9 @@ export class DocumentProjection {
      * of telling a stale node from a correct one, so it believes the node and moves the row back.
      *
      * The keys come back from the document because Loro's fractional indices are not the ones
-     * {@link betweenMany} produced, and are written here rather than left for `TreeService.reconcile`
-     * to find: it would find every child of every level disagreeing, and announce each one as a move.
+     * `betweenMany` (projection/section-pairing.ts) produced, and are written here rather than left
+     * for `TreeService.reconcile` to find: it would find every child of every level disagreeing, and
+     * announce each one as a move.
      *
      * Nothing to say is the ordinary case — a page with no headings, no fenced blocks and no children
      * of its own — and costs no structural write at all.

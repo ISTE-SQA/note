@@ -33,7 +33,7 @@ export interface WalkPass {
  *
  * Not politeness — the reserve is what does that — but a floor under the gap between requests, so a
  * server sending no rate-limit headers at all is walked briskly rather than flooded. When a server
- * does state a limit, {@link Backfill.perSecond} spends that instead: this number used to apply
+ * does state a limit, {@link WalkRequests.gap} spends that instead: this number used to apply
  * either way, which quietly made it the walk's real ceiling and the class's "as fast as the server
  * says it may go" a claim rather than a description.
  */
@@ -138,7 +138,7 @@ export class WalkRequests {
      *
      * The change feed is the one thing here that a cached copy of is worse than no copy at all: it
      * says what has happened since a watermark, and a *held* answer to that question is not a stale
-     * version of it, it is a lie with the right shape. {@link json} goes through {@link fetch}, which
+     * version of it, it is a lie with the right shape. An ordinary read goes through {@link fetch}, which
      * answers out of the copy for anything fetched in the last day — so the feed would have been read
      * from disk on every launch where the watermark had not moved, which is exactly the launch on
      * which the watermark not moving is the thing being checked.
@@ -329,16 +329,6 @@ export class WalkRequests {
     }
 
     /**
-     * The gate every request passes through: spend the budget, then wait for the next one.
-     *
-     * Two rules and nothing else. While the server says there is more than the reserve left, go —
-     * separated by {@link Backfill.gap}, which is the server's own stated rate, or
-     * {@link burstPerSecond} if it has stated nothing. When the reserve is reached, sleep until the
-     * window turns over and start again. That is what makes the copy as fast as the instance allows
-     * and no faster, with the size of the instance and the operator's `API_READ_RATE_LIMIT` as the
-     * only inputs.
-     */
-    /**
      * The gap to leave between requests, which is **the server's own stated rate** when it states one.
      *
      * `x-ratelimit-limit` is a budget per window and this platform's window is a minute, so a limit of
@@ -364,6 +354,16 @@ export class WalkRequests {
         return 1000 / perSecond;
     }
 
+    /**
+     * The gate every request passes through: spend the budget, then wait for the next one.
+     *
+     * Two rules and nothing else. While the server says there is more than the reserve left, go —
+     * separated by {@link WalkRequests.gap}, which is the server's own stated rate, or
+     * {@link burstPerSecond} if it has stated nothing. When the reserve is reached, sleep until the
+     * window turns over and start again. That is what makes the copy as fast as the instance allows
+     * and no faster, with the size of the instance and the operator's `API_READ_RATE_LIMIT` as the
+     * only inputs.
+     */
     private async pace(): Promise<void> {
         while (!this.pass.cancelled() && this.budget && this.budget.remaining <= reserveFor(this.budget.limit)) {
             const wait = Math.max(1000, this.budget.resetAt - Date.now());

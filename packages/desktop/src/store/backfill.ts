@@ -43,7 +43,7 @@ import { parse, WalkRequests, type WalkPass } from "./backfill/requests.js";
  * `API_READ_RATE_LIMIT` gets a proportionally faster copy with nothing changed here, which is the
  * right knob for somebody with tens of thousands of containers to reach for — and until 2026-09-01
  * that sentence was false, because a constant of fifty a second capped the walk below every budget
- * an operator could set. See {@link Backfill.gap}.
+ * an operator could set. See {@link WalkRequests.gap}.
  *
  * The reserve — a tenth of the limit, and never less than twenty — is the whole of the politeness.
  * The limiter is keyed by address **and bearer** and this walk carries the window's own, so it is
@@ -75,7 +75,7 @@ import { parse, WalkRequests, type WalkPass } from "./backfill/requests.js";
  *
  * ### What a pass is never allowed to skip
  *
- * **The listings.** See {@link Backfill.listing}. Skipping a body costs a day-old copy of something
+ * **The listings.** See {@link WalkRequests.listing}. Skipping a body costs a day-old copy of something
  * the walk already knows about; skipping a listing costs the walk its *eyes*, because the frontier of
  * the tree is the listing. A pass that reads yesterday's page of children cannot see a container
  * created anywhere else since, so it never visits it, never copies its row, text, blobs or document,
@@ -576,21 +576,6 @@ export class Backfill {
     // --- the walk ---------------------------------------------------------------------------------
 
     /**
-     * One pass (ADR 0103).
-     *
-     * **The instance is walked exactly once, ever** — on the launch where this copy has no watermark
-     * and therefore holds nothing to be brought up to date. After that every pass reads the change
-     * feed: what changed, and what was destroyed. A launch on a day when nothing happened costs three
-     * requests, and a launch after a month away costs one page per five hundred changes.
-     *
-     * That is the whole of the redesign in ADR 0103. Before it there was a second, unconditional walk
-     * every twenty-four hours, and a rule that fell back to one whenever more than five hundred things
-     * had changed — both there to find deletions the feed could not report. The server now reports
-     * them, so both are gone, and with them the assumption that a copy of an instance costs a pass
-     * over the instance. On a platform whose premise is that most containers are written once and kept
-     * indefinitely, that assumption was the entire cost.
-     */
-    /**
      * The handful of answers the shell asks for on **every** launch, warmed under the URL it asks with.
      *
      * These are classified `copy` and nothing walks them, on the reasoning that their URL never varies
@@ -610,7 +595,7 @@ export class Backfill {
      * Nothing offline asks for it either — `GET /api/auth/me` has one caller, the export view — so it
      * is a classification with no consequence rather than a gap to fill.
      *
-     * Cheap, and self-limiting: {@link fetch} skips what the copy already holds and is still fresh, so
+     * Cheap, and self-limiting: {@link WalkRequests.fetch} skips what the copy already holds and is still fresh, so
      * on an ordinary pass this is five conditional requests and usually none. `notifications` carries
      * the page size the centre asks with, which is why that number lives in `@note/protocol` — a limit
      * the client kept to itself would be a row nothing ever reads.
@@ -630,6 +615,21 @@ export class Backfill {
         }
     }
 
+    /**
+     * One pass (ADR 0103).
+     *
+     * **The instance is walked exactly once, ever** — on the launch where this copy has no watermark
+     * and therefore holds nothing to be brought up to date. After that every pass reads the change
+     * feed: what changed, and what was destroyed. A launch on a day when nothing happened costs three
+     * requests, and a launch after a month away costs one page per five hundred changes.
+     *
+     * That is the whole of the redesign in ADR 0103. Before it there was a second, unconditional walk
+     * every twenty-four hours, and a rule that fell back to one whenever more than five hundred things
+     * had changed — both there to find deletions the feed could not report. The server now reports
+     * them, so both are gone, and with them the assumption that a copy of an instance costs a pass
+     * over the instance. On a platform whose premise is that most containers are written once and kept
+     * indefinitely, that assumption was the entire cost.
+     */
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
@@ -756,7 +756,7 @@ export class Backfill {
          * **The rows themselves, straight into the copy** (ADR 0103).
          *
          * The feed carries whole containers now, so this is the platform's own answer for each one,
-         * delivered without asking — the same trick {@link rows} has always played with the rows a
+         * delivered without asking — the same trick {@link ContainerParts.rows} has always played with the rows a
          * listing carried, applied to the feed. Before this the walk knew only which ids had moved and
          * had to fetch each one back.
          */
@@ -939,7 +939,7 @@ export class Backfill {
          * and is the failure ADR 0107 exists to stop being invisible.
          *
          * A listing, not a body: it is the frontier of a second tree, and the reasoning in
-         * {@link listing} applies to it exactly. The answer is also what the shell reads back for its
+         * {@link WalkRequests.listing} applies to it exactly. The answer is also what the shell reads back for its
          * Shared section, names and all, so copying it is both halves of the job.
          */
         // De-duplicated against the roots: a *root* somebody shared is in both answers, and visiting
@@ -1220,7 +1220,7 @@ export class Backfill {
      * Four requests for up to a hundred containers, where this was four requests *each*. The four go
      * out together — they are independent, and the pacing gate is what decides how fast they actually
      * leave — and each one writes its parts into the copy under the **per-container** URLs the shell
-     * asks with, exactly as {@link rows} has always done with the rows a listing carried. Nothing
+     * asks with, exactly as {@link ContainerParts.rows} has always done with the rows a listing carried. Nothing
      * reads a batch URL back out, which is why `store/offline.ts` classifies all four `server`.
      *
      * The arithmetic that motivated it: 58,595 containers at four requests each is ~235,000 requests

@@ -364,13 +364,6 @@ export class Projection {
      * copy that holds every container this account can read holds every child of every one of them.
      * A partial copy claiming it is the lie `database.ts` describes under `listed`.
      */
-    /**
-     * This container's children are now known in full — because there are none.
-     *
-     * For something just made. Without it the pane that opens on a new container asks for a listing
-     * the model declines to answer, and the emptiest possible container reports a failure to be
-     * empty. See `database.ts` on `listed`.
-     */
     async markManyListed(containerIds: readonly string[]): Promise<void> {
         /*
          * One statement per batch, not one per container. This is called with **every id in the copy**
@@ -418,6 +411,13 @@ export class Projection {
         await this.db.write("update container set listed = true where not listed");
     }
 
+    /**
+     * This container's children are now known in full — because there are none.
+     *
+     * For something just made. Without it the pane that opens on a new container asks for a listing
+     * the model declines to answer, and the emptiest possible container reports a failure to be
+     * empty. See `database.ts` on `listed`.
+     */
     async markListed(containerId: string): Promise<void> {
         await this.db.write(
             `insert into container (id, type, listed) values ($1, '', true)

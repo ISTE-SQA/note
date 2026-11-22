@@ -46,7 +46,7 @@ export function blobPolicy(path: string): Record<string, string> {
         : {};
 }
 
-/** {@link immutableBlob}, for a path and query as the copy keys them. */
+/** `immutableBlob` (from-copy.ts), for a path and query as the copy keys them. */
 function immutableBlobPath(path: string): boolean {
     return /^\/api\/blobs\/[^/]+\/content$/.test(path.split("?", 1)[0]!);
 }
@@ -63,7 +63,14 @@ export function answerNotConfigured(response: ServerResponse): void {
     );
 }
 
+/** The platform's error envelope for a refusal that is not about being offline. See {@link offlineError}. */
+export function platformError(code: string, message: string): Record<string, unknown> {
+    return { error: { code, message }, code, message };
+}
+
 /**
+ * The platform's error envelope with the code `offline`, and `copyable` beside it when given.
+ *
  * The platform's error shape — **actually the platform's, at last**.
  *
  * This wrote `{ code, message }` for its whole life, one level up from where the shell reads it.
@@ -82,12 +89,6 @@ export function answerNotConfigured(response: ServerResponse): void {
  * versioned apart (CLAUDE.md, "Releasing") — a body that satisfies both readings cannot be the thing
  * that breaks a shell this build has never met.
  */
-/** The platform's error envelope for a refusal that is not about being offline. See {@link offlineError}. */
-export function platformError(code: string, message: string): Record<string, unknown> {
-    return { error: { code, message }, code, message };
-}
-
-/** The platform's error envelope with the code `offline`, and `copyable` beside it when given. */
 export function offlineError(message: string, details?: { copyable: boolean }): Record<string, unknown> {
     return {
         error: { code: "offline", message },

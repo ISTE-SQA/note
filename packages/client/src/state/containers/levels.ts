@@ -112,7 +112,7 @@ function rememberCursor(parentId: string, cursor: string | undefined): void {
  * The listing in flight for a level, so that a second caller can **wait** for it rather than skip it.
  *
  * `loadingChildren` says whether a level is busy, which is what a spinner needs and all it needs.
- * Paging down to a particular row ({@link loadPathTo}) needs the other thing: opening a row starts its
+ * Paging down to a particular row (`loadPathTo`, state/containers.ts) needs the other thing: opening a row starts its
  * listing with `void loadChildren(...)`, so by the time anybody wants to know whether the row is in
  * that level there is no promise left to await and the answer would be "no" for one more tick.
  */

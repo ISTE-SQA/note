@@ -149,7 +149,7 @@ const offline: Record<RouteName, OfflineAnswer> = {
     /**
      * **A file is taken here and delivered later** (ADR 0227). The ticket is made on this machine with
      * an id decided here, the bytes are kept in the copy, and both calls are queued; the platform
-     * honours the id (`CreateUploadRequest.id`). Answered by `LocalOrigin.takeUpload` whether or not
+     * honours the id (`CreateUploadRequest.id`). Answered by `takeUpload` (origin/uploads.ts) whether or not
      * there is a server, so this entry only ever describes the no-copy case's absence of one.
      */
     blobContentSet: "outbox",
@@ -157,7 +157,7 @@ const offline: Record<RouteName, OfflineAnswer> = {
     /**
      * **The safe/unsafe flag, changed here and delivered later** (§7.2). It was `server`, which put
      * "This needs the server" in front of a PDF this machine held in full, over a decision that is
-     * the person's own. The flag is a field of a row the copy holds, so `LocalOrigin.safetyOffline`
+     * the person's own. The flag is a field of a row the copy holds, so `safetyOffline` (origin/blob-safety.ts)
      * changes it there and queues the `PATCH`, the way a saved workspace's patch is.
      */
     blobUpdate: "outbox",
@@ -430,7 +430,7 @@ const offline: Record<RouteName, OfflineAnswer> = {
      *
      * The toast was the visible half. The invisible half was that the patch went nowhere: a relaunch
      * still offline drew the listing out of the copy and found the workspace that had been closed
-     * open again, because nothing had written the change down. `LocalOrigin.layoutOffline` patches
+     * open again, because nothing had written the change down. `layoutOffline` (origin/workspaces.ts) patches
      * the held listing and queues the request, which is what `outbox` has meant since ADR 0042 —
      * this is the same arrangement the four structural container edits have.
      */

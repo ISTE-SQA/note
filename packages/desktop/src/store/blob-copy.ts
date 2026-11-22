@@ -53,7 +53,7 @@ const askAtOnce = 8;
 /**
  * The largest file this copy will take over the socket.
  *
- * The same ceiling `LocalOrigin.storableBytes` applies to a proxied response, for the same reason: a
+ * The same ceiling `storableBytes` (origin/wire.ts) applies to a proxied response, for the same reason: a
  * body larger than this is not kept, so accepting one here would be minutes of socket time spent
  * assembling something that is then dropped. The server has the same number and refuses first; this
  * is the belt to that pair of braces, because the two processes are versioned separately.

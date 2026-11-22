@@ -35,7 +35,7 @@ export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /**
  * One level of a document's outline as the tree document should hold it: a parent and its live
  * children, in the order the text puts them in. Filled as the level is reconciled and handed to
- * {@link TreeService.arrange} once the columns are written.
+ * `TreeService.arrange` (tree.ts) once the columns are written.
  */
 export interface SectionLevel {
     parentId: string;

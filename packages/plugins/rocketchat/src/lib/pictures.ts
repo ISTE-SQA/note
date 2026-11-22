@@ -5,7 +5,7 @@
  * RocketChat draws these in its own client straight from wherever they live. This product cannot, and
  * on purpose: plugin code is held to `img-src 'self'` (D4, ADR 0005), so a reader's browser never asks
  * a third party for anything, and a GIF host never learns who read which room when. The mirror fetches
- * the picture **once**, server-side, when the message arrives (`service/mirror.ts`), and stores it as a
+ * the picture **once**, server-side, when the message arrives (`service/mirror/attachments.ts`), and stores it as a
  * file under the message like an upload — after which it is served from this origin, permissioned like
  * the message, cached by the desktop and phone copies like every other blob, and never asked of the
  * picture's host again. That is the same bargain mail strikes for remote images (`loadImages`), minus

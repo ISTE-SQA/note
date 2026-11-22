@@ -27,9 +27,9 @@ import { toMessage } from "./parsed-mail.js";
  * IMAP and SMTP behind {@link MailProvider} (D11). The only file in the plugin that knows either
  * protocol exists.
  *
- * **The body becomes markdown here**, at the bottom, and that is a deliberate placement. A mail
- * arrives as HTML written by anyone at all, or as flowed plain text, and everything above this point
- * — the mirror, the search index, the agent, the message view — wants one representation. Markdown is
+ * **The body becomes markdown at this edge** (`parsed-mail.ts`), and that is a deliberate placement.
+ * A mail arrives as HTML written by anyone at all, or as flowed plain text, and everything above this
+ * point — the mirror, the search index, the agent, the message view — wants one representation. Markdown is
  * the one the platform already knows how to store, project and search (`document@1`, ADR 0001), so
  * converting once at the edge means nothing further in owns a second content format.
  *
@@ -582,6 +582,16 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
+     * The `From` line: the address, and a name beside it — the account's own, else whoever is sending.
+     * Without one a recipient's client labels the mail with the address, and quotes it twice.
+     */
+    private sender(fallback: string | undefined): string | { name: string; address: string } {
+        const address = this.settings.address || this.settings.username;
+        const name = this.settings.name || senderName(fallback);
+        return name ? { name, address } : address;
+    }
+
+    /**
      * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6), and files the copy.
      *
      * The HTML comes from the platform's own markdown-to-HTML projection — the same one the clipboard
@@ -604,18 +614,7 @@ export class ImapMailProvider implements MailProvider {
      * What is deliberately *not* here: turning embeds into anything. The composer does that — a table
      * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
      * everything else as an exported file (ADR 0025).
-     */
-    /**
-     * The `From` line: the address, and a name beside it — the account's own, else whoever is sending.
-     * Without one a recipient's client labels the mail with the address, and quotes it twice.
-     */
-    private sender(fallback: string | undefined): string | { name: string; address: string } {
-        const address = this.settings.address || this.settings.username;
-        const name = this.settings.name || senderName(fallback);
-        return name ? { name, address } : address;
-    }
-
-    /**
+     *
      * `messageId` is the id a courier chose when it accepted the mail, so every attempt carries one;
      * `onSubmitted` runs the moment the SMTP server has taken it, before the copy is filed — the
      * point after which the mail must never be submitted again (`courier.ts`).
@@ -849,6 +848,11 @@ function htmlOf(markdown: string, html?: string): string {
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
 }
 
+/** A fresh `Message-ID` on the sender's own domain. */
+export function mintMessageId(from: string): string {
+    return `<${randomUUID()}@${domainOf(from)}>`;
+}
+
 /**
  * Whether a failed connection is the one failure worth trying the other way round.
  *
@@ -858,11 +862,6 @@ function htmlOf(markdown: string, html?: string): string {
  * yet, so an error raised from any later stage — where a retry could deliver a mail twice — cannot
  * reach the fallback however its text reads.
  */
-/** A fresh `Message-ID` on the sender's own domain. */
-export function mintMessageId(from: string): string {
-    return `<${randomUUID()}@${domainOf(from)}>`;
-}
-
 function isTlsShapeMismatch(error: unknown, implicitTls: boolean): boolean {
     if (!(error instanceof Error)) {
         return false;

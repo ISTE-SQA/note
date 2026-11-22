@@ -599,7 +599,7 @@ export class BlobService {
      * sweep, to learn the same thing each time.
      *
      * **The row is repointed, never overwritten.** The compressed form goes to a new key and the old
-     * object is left for {@link collectSuperseded}, so a reader that read the row a moment ago still
+     * object is left for `collectSuperseded` (collector.ts), so a reader that read the row a moment ago still
      * finds the object that row named. Overwriting in place would be correct only if the row and the
      * object could be changed together, and they are in different systems.
      */
@@ -737,7 +737,7 @@ export class BlobService {
      * in the bucket** until the collector's grace period is up, so within a day of compacting this is
      * a repoint and nothing more. After that the file is decompressed and written back.
      *
-     * Either way the compressed object is left for {@link collectSuperseded} rather than deleted
+     * Either way the compressed object is left for `collectSuperseded` (collector.ts) rather than deleted
      * here, for the reason it was left the first time round: a reader that read the row a moment ago
      * is holding the key this has just stopped using.
      */

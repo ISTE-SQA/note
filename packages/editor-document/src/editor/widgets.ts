@@ -517,13 +517,12 @@ function wrapBlock(view: EditorView, host: HTMLElement): HTMLElement {
 /**
  * An embedded container (§3.3), mounted by the shell.
  *
+ * An `!embed[…]` drawn as the container itself (a block card) or as a badge in the line, mounted through
+ * the host's {@link EmbedRenderer}. Equal regardless of width, so a resize does not remount it.
+ *
  * The mount is asynchronous and the widget can be discarded before it resolves, so the disposer is
  * stored as a promise and `destroy` chains onto it. Dropping that would leak a container instance —
  * and with it a CRDT subscription — every time an embed scrolled out of the viewport.
- */
-/**
- * An `!embed[…]` drawn as the container itself (a block card) or as a badge in the line, mounted through
- * the host's {@link EmbedRenderer}. Equal regardless of width, so a resize does not remount it.
  */
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
@@ -554,7 +553,7 @@ export class EmbedWidget extends WidgetType {
     }
 
     /**
-     * How much room to keep for this card when it is not being drawn — `drawnSizes` above, and the
+     * How much room to keep for this card when it is not being drawn — `drawnSizes` (embed-size.ts), and the
      * reason it is written down.
      *
      * Block only. An inline embed is a badge in a sentence, whose height is the line it is in and

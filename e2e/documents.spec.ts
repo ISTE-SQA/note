@@ -2288,7 +2288,7 @@ test.describe("the document editor", () => {
          * And the card has *arrived*, not merely been drawn as the strip it starts as.
          *
          * The space a card keeps while it is scrolled away is the height it was last measured at
-         * (`drawnSizes` in `editor/widgets.ts`), and a reload empties that map. So the height
+         * (`drawnSizes` in `editor/embed-size.ts`), and a reload empties that map. So the height
          * recorded here is whatever the card was when the reader left it: wait only for the block
          * and it is the placeholder, the collapse reserves 30 pixels for a 400-pixel card, and
          * scrolling back up throws the reader twenty-three lines down — the bug's own signature,

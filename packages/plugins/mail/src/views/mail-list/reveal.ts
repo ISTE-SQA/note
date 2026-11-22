@@ -122,7 +122,7 @@ async function pageDownTo(
  * The row {@link revealed} names: selected, unhidden and scrolled to.
  *
  * Selected even when it is not a row of this folder — the reader draws any container it is given, and
- * {@link follow} hoists a mail into the conversation holding it when there is one. Only the scrolling
+ * `follow` (MailList.vue) hoists a mail into the conversation holding it when there is one. Only the scrolling
  * needs a row, because only a row is a thing on screen to scroll to.
  */
 export async function showRevealed(scope: RevealScope): Promise<void> {

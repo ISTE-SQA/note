@@ -97,7 +97,7 @@ export async function answerWithoutServer(
     }
 
     // The batched reads, composed from rows this machine holds under other keys. See
-    // {@link OfflineContainers.batch} for why a stored response can never answer them.
+    // `OfflineContainers.batch` (store/containers.ts) for why a stored response can never answer them.
     if (answerBatched(ctx, request, url, response)) {
         return;
     }

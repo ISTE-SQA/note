@@ -90,7 +90,7 @@ function newestByMessageId(messages: MailMessage[]): Map<string, MailMessage> {
  * A draft saved in another client is a message in this mailbox, and mirroring it as mail made it a
  * received message nobody could edit or send. It becomes a `mail-draft` here instead — in the
  * conversation it answers when that is mirrored, in this folder when it starts one — and drafts
- * written here are saved into the same mailbox by {@link saveDraft}, so the two are one set.
+ * written here are saved into the same mailbox by {@link saveDraftUpstream}, so the two are one set.
  *
  * **A draft is its `Message-ID`, not its uid.** IMAP cannot change a message, so every client saves
  * a draft by appending a new copy and removing the old one: the uid changes on every save and the
@@ -372,7 +372,7 @@ export async function saveDraftUpstream(
  * A draft sent or thrown away here: every copy of it taken out of the server's drafts mailbox.
  *
  * **The `Message-ID` is what identifies the copy, and the mailbox is a fallback chain.** The
- * pointer {@link saveDraft} records is the direct answer; when it is missing — a container whose
+ * pointer {@link saveDraftUpstream} records is the direct answer; when it is missing — a container whose
  * config was written over by a composer reading a stale row, a draft saved by a version before it
  * existed — the account's own drafts mailbox is asked instead, because that is the only mailbox
  * this plugin ever appends a draft to. Without the fallback a draft with an id and no pointer was
@@ -407,7 +407,7 @@ export async function discardDraftUpstream(ctx: MirrorContext, draft: Container)
 /**
  * The same removal, on a connection the caller already holds.
  *
- * What {@link discardDraft} does when the account is **already** open and locked — sending, where
+ * What {@link discardDraftUpstream} does when the account is **already** open and locked — sending, where
  * the draft that has just become a mail has to stop being a draft upstream in the same breath.
  * Taking a second connection for it would mean a second IMAP login on the path a person is
  * waiting on, and waiting for the account's lock from inside the lock would deadlock.

@@ -35,6 +35,13 @@ const copyFirstRoutes = new Set<RouteName>([
 ]);
 
 /**
+ * The launch reads' paths (ADR 0135), which the copy answers once and the gateway keeps level. Exact
+ * paths rather than routes: `/api/container-types?parentType=…` is the same route and a different
+ * question, and one nobody refreshes.
+ */
+const launchReadPaths = new Set<string>(Object.values(launchReads));
+
+/**
  * The reads answered early out of the **response cache** rather than from rows (ADR 0002).
  *
  * Every one of them is a route whose URL is the whole question — no ids in a query string, nothing
@@ -45,13 +52,6 @@ const copyFirstRoutes = new Set<RouteName>([
  * They are what stands between a window that is drawn and one that is a skeleton: no pane can mount
  * without the plugin registry, and the pane area is a skeleton until the workspaces land.
  */
-/**
- * The launch reads' paths (ADR 0135), which the copy answers once and the gateway keeps level. Exact
- * paths rather than routes: `/api/container-types?parentType=…` is the same route and a different
- * question, and one nobody refreshes.
- */
-const launchReadPaths = new Set<string>(Object.values(launchReads));
-
 const storedCopyFirstRoutes = new Set<RouteName>([
     "pluginRuntime",
     "viewGroups",

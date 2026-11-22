@@ -259,39 +259,71 @@ function coalesceRefreshes(refreshOnce: () => Promise<void>): () => Promise<void
 
 type Reading = Pick<NotificationStore, "refresh" | "ensureLoaded" | "loadMore">;
 
+/**
+ * Fetches the first page and puts it in place of the list, keeping rows pushed meanwhile. A page
+ * asked for before a clear is thrown away; a failure is reported. One run of the store's `refresh`.
+ */
+async function fetchFirstPage(core: StoreCore): Promise<void> {
+    const { transport, pageSize, items, unread, loading, cursor } = core;
+    loading.value = true;
+    const asked = core.clears;
+    try {
+        const page = await transport.list({ limit: pageSize });
+        if (asked !== core.clears) {
+            // Rows from before a clear, and the clear's own count stands. Loaded all the same:
+            // the list is known to be empty.
+            core.loadedOnce = true;
+            return;
+        }
+        items.value = mergeFirstPage(page.items, items.value);
+        cursor.value = page.nextCursor;
+        unread.value = page.unreadCount;
+        core.loadedOnce = true;
+        // What was read somewhere while this window was not listening still has a toast up.
+        const read = page.items.filter((item) => item.readAt !== null).map((item) => item.id);
+        if (read.length > 0) {
+            core.options.retract?.(read);
+        }
+    } catch (error) {
+        core.report("Could not load your notifications", error);
+    } finally {
+        loading.value = false;
+    }
+}
+
+/**
+ * Appends the page below the ones held — unless there is none or a page is loading. A page asked for
+ * before a clear is dropped; a failure is reported. The store's `loadMore`.
+ */
+async function fetchNextPage(core: StoreCore): Promise<void> {
+    const { transport, pageSize, items, unread, loading, cursor } = core;
+    if (cursor.value === null || loading.value) {
+        return;
+    }
+    loading.value = true;
+    const asked = core.clears;
+    try {
+        const page = await transport.list({ limit: pageSize, before: cursor.value });
+        if (asked !== core.clears) {
+            return;
+        }
+        const known = new Set(items.value.map((item) => item.id));
+        items.value = [...items.value, ...page.items.filter((item) => !known.has(item.id))].sort(byNewest);
+        cursor.value = page.nextCursor;
+        unread.value = page.unreadCount;
+    } catch (error) {
+        core.report("Could not load more notifications", error);
+    } finally {
+        loading.value = false;
+    }
+}
+
 /** The store's reads — the first page, its refreshes and the pages below — and the centre-open watcher. */
 function createReading(core: StoreCore): Reading {
-    const { transport, pageSize, enabled, items, unread, centreOpen, loading, cursor } = core;
+    const { enabled, centreOpen } = core;
     let firstLoad: Promise<void> | undefined;
 
-    const refresh = coalesceRefreshes(refreshOnce);
-
-    async function refreshOnce(): Promise<void> {
-        loading.value = true;
-        const asked = core.clears;
-        try {
-            const page = await transport.list({ limit: pageSize });
-            if (asked !== core.clears) {
-                // Rows from before a clear, and the clear's own count stands. Loaded all the same:
-                // the list is known to be empty.
-                core.loadedOnce = true;
-                return;
-            }
-            items.value = mergeFirstPage(page.items, items.value);
-            cursor.value = page.nextCursor;
-            unread.value = page.unreadCount;
-            core.loadedOnce = true;
-            // What was read somewhere while this window was not listening still has a toast up.
-            const read = page.items.filter((item) => item.readAt !== null).map((item) => item.id);
-            if (read.length > 0) {
-                core.options.retract?.(read);
-            }
-        } catch (error) {
-            core.report("Could not load your notifications", error);
-        } finally {
-            loading.value = false;
-        }
-    }
+    const refresh = coalesceRefreshes(() => fetchFirstPage(core));
 
     /**
      * The tray is opened: the list it shows is fetched again.
@@ -329,26 +361,8 @@ function createReading(core: StoreCore): Reading {
         return firstLoad;
     }
 
-    async function loadMore(): Promise<void> {
-        if (cursor.value === null || loading.value) {
-            return;
-        }
-        loading.value = true;
-        const asked = core.clears;
-        try {
-            const page = await transport.list({ limit: pageSize, before: cursor.value });
-            if (asked !== core.clears) {
-                return;
-            }
-            const known = new Set(items.value.map((item) => item.id));
-            items.value = [...items.value, ...page.items.filter((item) => !known.has(item.id))].sort(byNewest);
-            cursor.value = page.nextCursor;
-            unread.value = page.unreadCount;
-        } catch (error) {
-            core.report("Could not load more notifications", error);
-        } finally {
-            loading.value = false;
-        }
+    function loadMore(): Promise<void> {
+        return fetchNextPage(core);
     }
 
     return { refresh, ensureLoaded, loadMore };
@@ -384,35 +398,68 @@ async function clearAllRows(core: StoreCore): Promise<void> {
 
 type Mutations = Pick<NotificationStore, "markRead" | "markAllRead" | "dismiss" | "clearAll">;
 
+/**
+ * Marks these rows read, optimistically: the rows we hold drop their unread mark at once, the server's
+ * count replaces ours, and a failure rolls both back — logged when `quiet`, reported otherwise.
+ * Resolves whether the server took it.
+ */
+async function markRowsRead(core: StoreCore, ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
+    const { transport, items, unread } = core;
+    if (ids.length === 0) {
+        return true;
+    }
+    const previous = items.value;
+    const previousUnread = unread.value;
+    // Only rows we hold *and* know to be unread may lower the badge; anything further down the
+    // list than this tab has loaded is the server's answer to correct.
+    const unseen = previous.filter((item) => item.readAt === null && ids.includes(item.id)).length;
+    applyRead(core, ids, false);
+    unread.value = Math.max(0, unread.value - unseen);
+    try {
+        const { unreadCount } = await transport.markRead({ ids });
+        unread.value = unreadCount;
+        return true;
+    } catch (error) {
+        items.value = previous;
+        unread.value = previousUnread;
+        if (options?.quiet === true) {
+            logger.debug("could not mark notifications read", error);
+        } else {
+            core.report("Could not mark that as read", error);
+        }
+        return false;
+    }
+}
+
+/** Deletes one held row, optimistically; the server's count replaces ours, and a failure rolls back. */
+async function dismissRow(core: StoreCore, id: string): Promise<void> {
+    const { transport, items, unread } = core;
+    const previous = items.value;
+    const previousUnread = unread.value;
+    const dropped = previous.find((item) => item.id === id);
+    if (!dropped) {
+        return;
+    }
+    items.value = previous.filter((item) => item.id !== id);
+    if (dropped.readAt === null) {
+        unread.value = Math.max(0, unread.value - 1);
+    }
+    try {
+        const { unreadCount } = await transport.remove(id);
+        unread.value = unreadCount;
+    } catch (error) {
+        items.value = previous;
+        unread.value = previousUnread;
+        core.report("Could not dismiss that notification", error);
+    }
+}
+
 /** The optimistic writes: each applies locally, then takes the server's count or rolls back. */
 function createMutations(core: StoreCore): Mutations {
     const { transport, items, unread } = core;
 
-    async function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
-        if (ids.length === 0) {
-            return true;
-        }
-        const previous = items.value;
-        const previousUnread = unread.value;
-        // Only rows we hold *and* know to be unread may lower the badge; anything further down the
-        // list than this tab has loaded is the server's answer to correct.
-        const unseen = previous.filter((item) => item.readAt === null && ids.includes(item.id)).length;
-        applyRead(core, ids, false);
-        unread.value = Math.max(0, unread.value - unseen);
-        try {
-            const { unreadCount } = await transport.markRead({ ids });
-            unread.value = unreadCount;
-            return true;
-        } catch (error) {
-            items.value = previous;
-            unread.value = previousUnread;
-            if (options?.quiet === true) {
-                logger.debug("could not mark notifications read", error);
-            } else {
-                core.report("Could not mark that as read", error);
-            }
-            return false;
-        }
+    function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
+        return markRowsRead(core, ids, options);
     }
 
     async function markAllRead(): Promise<void> {
@@ -430,25 +477,8 @@ function createMutations(core: StoreCore): Mutations {
         }
     }
 
-    async function dismiss(id: string): Promise<void> {
-        const previous = items.value;
-        const previousUnread = unread.value;
-        const dropped = previous.find((item) => item.id === id);
-        if (!dropped) {
-            return;
-        }
-        items.value = previous.filter((item) => item.id !== id);
-        if (dropped.readAt === null) {
-            unread.value = Math.max(0, unread.value - 1);
-        }
-        try {
-            const { unreadCount } = await transport.remove(id);
-            unread.value = unreadCount;
-        } catch (error) {
-            items.value = previous;
-            unread.value = previousUnread;
-            core.report("Could not dismiss that notification", error);
-        }
+    function dismiss(id: string): Promise<void> {
+        return dismissRow(core, id);
     }
 
     function clearAll(): Promise<void> {
@@ -460,10 +490,11 @@ function createMutations(core: StoreCore): Mutations {
 
 type Opening = Pick<NotificationStore, "takeFocusBack" | "openNotification" | "activate" | "runAction">;
 
-/** Everything that takes the person somewhere: a row clicked here, a toast clicked elsewhere, a button. */
-function createOpening(core: StoreCore, reading: Reading, markRead: Mutations["markRead"]): Opening {
-    const { items, centreOpen, enabled } = core;
-
+/** What the opening steps share: the store, its reads, its `markRead`, and the one flag they keep. */
+interface OpeningState {
+    readonly core: StoreCore;
+    readonly reading: Reading;
+    readonly markRead: Mutations["markRead"];
     /**
      * Set while the centre is closing because a row opened something.
      *
@@ -471,114 +502,137 @@ function createOpening(core: StoreCore, reading: Reading, markRead: Mutations["m
      * focus a moment after the opened container had been revealed, and a card the calendar had just
      * put up for the event read that as focus leaving it and shut — the popup "for a split second".
      */
-    let openedSomething = false;
+    openedSomething: boolean;
+}
+
+/**
+ * Opens what a notification is about, marks it read and closes the centre. `traced` when the open
+ * trace is already running.
+ */
+async function openRow(state: OpeningState, notification: Notification, traced = false): Promise<void> {
+    const { centreOpen } = state.core;
+    void state.markRead([notification.id]);
+    state.openedSomething = centreOpen.value && notification.containerId !== null;
+    centreOpen.value = false;
+    if (notification.containerId === null) {
+        return;
+    }
+    if (!traced) {
+        startOpenTrace("list", notification.containerId);
+    }
+    openMark("notification", {
+        source: notification.source,
+        kind: notification.kind,
+        containerId: notification.containerId
+    });
+    await navigateTo(state.core, notification.containerId);
+}
+
+/** Asks the store's `open` for the container; a failure ends the open trace and is reported. */
+async function navigateTo(core: StoreCore, containerId: string): Promise<void> {
+    try {
+        await core.options.open?.(containerId);
+        openMark("navigated");
+    } catch (error) {
+        finishOpenTrace("failed", String(error));
+        // A notification outlives the thing it is about: the container may have been deleted, or
+        // the grant that made it readable withdrawn. Either way this is a message, not a crash.
+        core.report("That container is no longer available", error);
+    }
+}
+
+/**
+ * A notification clicked somewhere that is not this list — the desktop app's toast (ADR 0053).
+ *
+ * The row is almost always held: the toast exists because the frame that created it arrived here
+ * a moment earlier. Almost, and not always — a reload, or a reconnect that trimmed the list past
+ * it, and the app's collapsed "several arrived at once" toast, which carries no id on purpose. All
+ * three end in the centre being opened, which is the honest answer to "show me": the list is
+ * right there and the row is in it.
+ */
+async function activateById(state: OpeningState, id: string, containerId?: string): Promise<void> {
+    const { core, reading, markRead } = state;
+    const { items, centreOpen, enabled } = core;
+    startOpenTrace("system", containerId ?? "");
+    const find = (): Notification | undefined => items.value.find((item) => item.id === id);
+    let held = find();
+    if (!held && id !== "" && containerId) {
+        // The app said where it points (Android, 2026-10-15), so there is nothing the list would
+        // add but a round trip — the first after the phone wakes, and the slowest step of the
+        // first slow open anybody exported (4.4 s of 7.6). Opened as the row would have been;
+        // the list catches up on its own.
+        void markRead([id]);
+        centreOpen.value = false;
+        openMark("notification", { containerId, held: false });
+        await navigateTo(core, containerId);
+        return;
+    }
+    if (!held && id !== "" && enabled()) {
+        // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
+        // and the page they are asking about is the first one.
+        openMark("refreshing list");
+        await reading.refresh();
+        openMark("list refreshed");
+        held = find();
+    }
+    if (held) {
+        await openRow(state, held, true);
+        return;
+    }
+    finishOpenTrace("failed", "not in the list");
+    centreOpen.value = true;
+    await reading.ensureLoaded();
+}
+
+/**
+ * Runs a button on a notification.
+ *
+ * `open` is the only kind the shell can honour by itself, and it honours it by navigating. Every
+ * other kind belongs to the plugin that emitted the notification, and the shell has no way to hand
+ * it back: there is no channel from a notification action into a plugin's code, and inventing one
+ * here would mean pretending the button did something. So a notification that names a container is
+ * opened — the best the shell knows — and the user is told the action itself did not run.
+ */
+async function runRowAction(
+    state: OpeningState,
+    notification: Notification,
+    action: NotificationAction
+): Promise<void> {
+    const { core, markRead } = state;
+    if (notification.containerId === null) {
+        // Nothing to navigate to, and no way to run the plugin's own action: say so rather than
+        // letting the button look like it worked.
+        logger.warn(`cannot run the "${action.kind}" action of a notification about no container`);
+        noticeNothingToOpen(core.notice, notification, action);
+        void markRead([notification.id]);
+        return;
+    }
+    if (action.kind !== "open") {
+        logger.warn(`no handler for the "${action.kind}" notification action from ${notification.source}`);
+        core.notice(`Only ${notification.source} can run “${action.label}”`, {
+            description: "Opening what the notification is about instead — the shell cannot run a plugin's action.",
+            info: true
+        });
+    }
+    await openRow(state, notification);
+}
+
+/** Everything that takes the person somewhere: a row clicked here, a toast clicked elsewhere, a button. */
+function createOpening(core: StoreCore, reading: Reading, markRead: Mutations["markRead"]): Opening {
+    const state: OpeningState = { core, reading, markRead, openedSomething: false };
 
     function takeFocusBack(): boolean {
-        const answer = !openedSomething;
-        openedSomething = false;
+        const answer = !state.openedSomething;
+        state.openedSomething = false;
         return answer;
     }
 
-    async function openNotification(notification: Notification, traced = false): Promise<void> {
-        void markRead([notification.id]);
-        openedSomething = centreOpen.value && notification.containerId !== null;
-        centreOpen.value = false;
-        if (notification.containerId === null) {
-            return;
-        }
-        if (!traced) {
-            startOpenTrace("list", notification.containerId);
-        }
-        openMark("notification", {
-            source: notification.source,
-            kind: notification.kind,
-            containerId: notification.containerId
-        });
-        await navigateTo(notification.containerId);
-    }
-
-    async function navigateTo(containerId: string): Promise<void> {
-        try {
-            await core.options.open?.(containerId);
-            openMark("navigated");
-        } catch (error) {
-            finishOpenTrace("failed", String(error));
-            // A notification outlives the thing it is about: the container may have been deleted, or
-            // the grant that made it readable withdrawn. Either way this is a message, not a crash.
-            core.report("That container is no longer available", error);
-        }
-    }
-
-    /**
-     * A notification clicked somewhere that is not this list — the desktop app's toast (ADR 0053).
-     *
-     * The row is almost always held: the toast exists because the frame that created it arrived here
-     * a moment earlier. Almost, and not always — a reload, or a reconnect that trimmed the list past
-     * it, and the app's collapsed "several arrived at once" toast, which carries no id on purpose. All
-     * three end in the centre being opened, which is the honest answer to "show me": the list is
-     * right there and the row is in it.
-     */
-    async function activate(id: string, containerId?: string): Promise<void> {
-        startOpenTrace("system", containerId ?? "");
-        const find = (): Notification | undefined => items.value.find((item) => item.id === id);
-        let held = find();
-        if (!held && id !== "" && containerId) {
-            // The app said where it points (Android, 2026-10-15), so there is nothing the list would
-            // add but a round trip — the first after the phone wakes, and the slowest step of the
-            // first slow open anybody exported (4.4 s of 7.6). Opened as the row would have been;
-            // the list catches up on its own.
-            void markRead([id]);
-            centreOpen.value = false;
-            openMark("notification", { containerId, held: false });
-            await navigateTo(containerId);
-            return;
-        }
-        if (!held && id !== "" && enabled()) {
-            // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
-            // and the page they are asking about is the first one.
-            openMark("refreshing list");
-            await reading.refresh();
-            openMark("list refreshed");
-            held = find();
-        }
-        if (held) {
-            await openNotification(held, true);
-            return;
-        }
-        finishOpenTrace("failed", "not in the list");
-        centreOpen.value = true;
-        await reading.ensureLoaded();
-    }
-
-    /**
-     * Runs a button on a notification.
-     *
-     * `open` is the only kind the shell can honour by itself, and it honours it by navigating. Every
-     * other kind belongs to the plugin that emitted the notification, and the shell has no way to hand
-     * it back: there is no channel from a notification action into a plugin's code, and inventing one
-     * here would mean pretending the button did something. So a notification that names a container is
-     * opened — the best the shell knows — and the user is told the action itself did not run.
-     */
-    async function runAction(notification: Notification, action: NotificationAction): Promise<void> {
-        if (notification.containerId === null) {
-            // Nothing to navigate to, and no way to run the plugin's own action: say so rather than
-            // letting the button look like it worked.
-            logger.warn(`cannot run the "${action.kind}" action of a notification about no container`);
-            noticeNothingToOpen(core.notice, notification, action);
-            void markRead([notification.id]);
-            return;
-        }
-        if (action.kind !== "open") {
-            logger.warn(`no handler for the "${action.kind}" notification action from ${notification.source}`);
-            core.notice(`Only ${notification.source} can run “${action.label}”`, {
-                description: "Opening what the notification is about instead — the shell cannot run a plugin's action.",
-                info: true
-            });
-        }
-        await openNotification(notification);
-    }
-
-    return { takeFocusBack, openNotification, activate, runAction };
+    return {
+        takeFocusBack,
+        openNotification: (notification: Notification, traced = false) => openRow(state, notification, traced),
+        activate: (id: string, containerId?: string) => activateById(state, id, containerId),
+        runAction: (notification: Notification, action: NotificationAction) => runRowAction(state, notification, action)
+    };
 }
 
 /** What {@link NotificationStore.runAction} says about a notification that names no container. */

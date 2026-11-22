@@ -148,9 +148,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerHttpPlugins(server, config);
     await server.register(authPlugin);
 
-    const connections = new ConnectionRegistry();
-    const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
-    const sync = new SyncHub(connections, core.crdt, core.acl, core.containerTypes, bus, server.log);
+    const { connections, bus, sync } = await buildSyncHub(server, config, core);
     late.sync = sync;
     const live = buildLiveServices(server, config, db, core, connections, sync, bus);
     const agentServices = buildAgent(server, config, db, core, live, connections, sync, bus);
@@ -158,20 +156,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     late.workflows = workflows;
     const stopWorkflowTick = workflows.start();
 
-    // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
-    // here because this is where the registry and the service meet; neither knows about the other.
-    core.authService.onSessionsRevoked = (userId, reason) => {
-        const closed = connections.closeUser(userId, reason);
-        if (closed > 0) {
-            server.log.info({ userId, closed, reason }, "closed open sockets for a revoked account");
-        }
-    };
+    closeSocketsOnRevocation(server, core, connections);
 
     const background = startBackgroundWork(server, core, live, sync, workflows);
-    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
-        // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
-        await core.storage.ensureBucket();
-    }
+    await ensureDevelopmentBucket(config, core);
     const stopAnnouncing = wireChangeFanout(server, core, live, sync, workflows);
 
     registerHealthRoutes(server, db, connections);
@@ -206,6 +194,38 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             await owned?.close();
         }
     };
+}
+
+/** The socket registry, the fan-out bus connected for this instance, and the sync hub over both. */
+async function buildSyncHub(
+    server: FastifyInstance,
+    config: Config,
+    core: CoreServices
+): Promise<{ connections: ConnectionRegistry; bus: Bus; sync: SyncHub }> {
+    const connections = new ConnectionRegistry();
+    const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
+    const sync = new SyncHub(connections, core.crdt, core.acl, core.containerTypes, bus, server.log);
+    return { connections, bus, sync };
+}
+
+/** Makes revoking every session of an account close that account's open sockets too. */
+function closeSocketsOnRevocation(server: FastifyInstance, core: CoreServices, connections: ConnectionRegistry): void {
+    // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
+    // here because this is where the registry and the service meet; neither knows about the other.
+    core.authService.onSessionsRevoked = (userId, reason) => {
+        const closed = connections.closeUser(userId, reason);
+        if (closed > 0) {
+            server.log.info({ userId, closed, reason }, "closed open sockets for a revoked account");
+        }
+    };
+}
+
+/** Creates the blob bucket in development and test; elsewhere does nothing. */
+async function ensureDevelopmentBucket(config: Config, core: CoreServices): Promise<void> {
+    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
+        // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
+        await core.storage.ensureBucket();
+    }
 }
 
 /** The bare Fastify instance: logger, proxy trust, body limit, zod compilers and the error handler. */
@@ -287,8 +307,8 @@ async function buildDataServices(server: FastifyInstance, config: Config, db: Da
     };
 }
 
-/** What reads a container's body or derives from it: text, search, exports, notifications, push. */
-function buildReadServices(server: FastifyInstance, config: Config, db: Database, data: DataServices, late: LateBound) {
+/** The text projection (ADR 0036) and the two search doors that read through it: the index and upstream. */
+function buildSearchServices(server: FastifyInstance, db: Database, data: DataServices, late: LateBound) {
     const { acl, containerService, containerTypes, crdt, blobService, pluginRegistry, jobs } = data;
     // ADR 0036's one door. Built before the search service because that is now its only reader of a
     // container's body — the index and the agent asking different questions is what let a mail be
@@ -332,6 +352,13 @@ function buildReadServices(server: FastifyInstance, config: Config, db: Database
         allowed: () => instanceSettingsService.read().then((settings) => settings.upstreamSearch),
         log: server.log
     });
+    return { textProjection, searchService, instanceSettingsService, upstreamSearch };
+}
+
+/** What reads a container's body or derives from it: text, search, exports, notifications, push. */
+function buildReadServices(server: FastifyInstance, config: Config, db: Database, data: DataServices, late: LateBound) {
+    const { acl, blobService, containerTypes, pluginRegistry, jobs } = data;
+    const search = buildSearchServices(server, db, data, late);
     const exportService = new ExportService(
         db,
         acl,
@@ -356,10 +383,7 @@ function buildReadServices(server: FastifyInstance, config: Config, db: Database
         { jobs, notifications: notificationService }
     );
     return {
-        textProjection,
-        searchService,
-        instanceSettingsService,
-        upstreamSearch,
+        ...search,
         exportService,
         viewGroupService,
         notificationService,

@@ -2492,14 +2492,8 @@ export class LocalOrigin {
         // must always be the one that decides, and must never end up with a patch in a queue instead.
         // Not asked with an invented token, as in `deferIfSend`.
         const server = tryServer ? this.options.session.serverUrl() : undefined;
-        if (server) {
-            try {
-                const forwarded = await this.forwardJson(request, url, body, server, "PATCH");
-                await pipeJson(forwarded, response);
-                return true;
-            } catch {
-                // Answered below, from what this machine has.
-            }
+        if (server && (await this.layoutFromServer(request, url, response, { body, server }))) {
+            return true;
         }
 
         /*
@@ -2510,18 +2504,8 @@ export class LocalOrigin {
          * queueable that answers a 503 claiming it queued something is the same fault as a route
          * classified copyable that no walk fetches: the words say wait, and waiting changes nothing.
          */
-        const store = this.options.store;
-        const outbox = this.options.outbox;
-        if (!store || !outbox || this.options.session.policy().mode === "nothing") {
-            // This machine keeps nothing (ADR 0041), so there is no listing to patch and no queue to
-            // put the patch in. Not copyable: turning the setting on would change it, waiting will not.
-            this.answerJson(
-                response,
-                503,
-                offlineError("There is no server, and this machine is not keeping a copy to change.", {
-                    copyable: false
-                })
-            );
+        const kept = this.copyToChange(response);
+        if (!kept) {
             return true;
         }
         let patch: Record<string, unknown>;
@@ -2531,7 +2515,7 @@ export class LocalOrigin {
             return false;
         }
 
-        const held = this.heldViewGroups(store);
+        const held = this.heldViewGroups(kept.store);
         const group = held?.find((candidate) => candidate.id === id);
         if (!held || !group) {
             // The listing was never copied, or it does not name this workspace. Either way this
@@ -2547,6 +2531,27 @@ export class LocalOrigin {
             return true;
         }
 
+        this.patchWorkspaceHere(url, response, kept, { id, held, group, patch });
+        return true;
+    }
+
+    /**
+     * The patch applied to the copied listing of saved workspaces and answered with the patched row,
+     * and the call queued for the server under the workspace's own id.
+     */
+    private patchWorkspaceHere(
+        url: URL,
+        response: ServerResponse,
+        kept: { store: LocalStore; outbox: NonNullable<OriginOptions["outbox"]> },
+        change: {
+            id: string;
+            held: Record<string, unknown>[];
+            group: Record<string, unknown>;
+            patch: Record<string, unknown>;
+        }
+    ): void {
+        const { store, outbox } = kept;
+        const { id, held, group, patch } = change;
         applyViewGroupPatch(group, patch);
         store.put("/api/view-groups", {
             status: 200,
@@ -2566,7 +2571,50 @@ export class LocalOrigin {
         });
         this.options.log.debug({ path: url.pathname }, "patched a saved workspace in the copy and queued it");
         this.answerJson(response, 200, group);
-        return true;
+    }
+
+    /**
+     * The workspace patch forwarded to a server and its answer piped back. False when the server
+     * could not be reached, so the caller answers from what this machine has.
+     */
+    private async layoutFromServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ask: { body: Buffer; server: string }
+    ): Promise<boolean> {
+        try {
+            const forwarded = await this.forwardJson(request, url, ask.body, ask.server, "PATCH");
+            await pipeJson(forwarded, response);
+            return true;
+        } catch {
+            // Answered below, from what this machine has.
+        }
+        return false;
+    }
+
+    /**
+     * The copy and the queue a change made with no server goes into. Undefined once it has answered
+     * the 503 that says this machine keeps no copy to change.
+     */
+    private copyToChange(
+        response: ServerResponse
+    ): { store: LocalStore; outbox: NonNullable<OriginOptions["outbox"]> } | undefined {
+        const store = this.options.store;
+        const outbox = this.options.outbox;
+        if (!store || !outbox || this.options.session.policy().mode === "nothing") {
+            // This machine keeps nothing (ADR 0041), so there is no listing to patch and no queue to
+            // put the patch in. Not copyable: turning the setting on would change it, waiting will not.
+            this.answerJson(
+                response,
+                503,
+                offlineError("There is no server, and this machine is not keeping a copy to change.", {
+                    copyable: false
+                })
+            );
+            return undefined;
+        }
+        return { store, outbox };
     }
 
     /** The copied listing of saved workspaces, as objects to be patched, or undefined. */
@@ -2642,18 +2690,11 @@ export class LocalOrigin {
          * `layoutOffline` gives: the route is `outbox`, and the sentence `whyUnavailable` has for it
          * says something was queued.
          */
-        const store = this.options.store;
-        const outbox = this.options.outbox;
-        if (!store || !outbox || this.options.session.policy().mode === "nothing") {
-            this.answerJson(
-                response,
-                503,
-                offlineError("There is no server, and this machine is not keeping a copy to change.", {
-                    copyable: false
-                })
-            );
+        const kept = this.copyToChange(response);
+        if (!kept) {
             return true;
         }
+        const { store, outbox } = kept;
         let patch: ReturnType<typeof updateBlobRequestSchema.safeParse>;
         try {
             patch = updateBlobRequestSchema.safeParse(JSON.parse(body.toString("utf8")));
@@ -2709,13 +2750,7 @@ export class LocalOrigin {
                 if (forwarded.ok && blobId && containerId) {
                     this.keepSafety(url, blobId, containerId, answer);
                 }
-                const out: Record<string, string> = {};
-                forwarded.headers.forEach((value, name) => {
-                    if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
-                        out[name] = value;
-                    }
-                });
-                response.writeHead(forwarded.status, out);
+                response.writeHead(forwarded.status, relayedHeaders(forwarded));
                 response.end(answer);
                 return true;
             }
@@ -3748,14 +3783,19 @@ async function collect(request: IncomingMessage): Promise<Buffer> {
 
 /** Hands a fetched response back through the proxy, headers and all. */
 async function pipeJson(upstream: Response, response: ServerResponse): Promise<void> {
+    response.writeHead(upstream.status, relayedHeaders(upstream));
+    response.end(Buffer.from(await upstream.arrayBuffer()));
+}
+
+/** A fetched response's headers as the window may see them: no hop-by-hop, decoded-away or cookie header. */
+function relayedHeaders(upstream: Response): Record<string, string> {
     const out: Record<string, string> = {};
     upstream.headers.forEach((value, name) => {
         if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
             out[name] = value;
         }
     });
-    response.writeHead(upstream.status, out);
-    response.end(Buffer.from(await upstream.arrayBuffer()));
+    return out;
 }
 
 /**

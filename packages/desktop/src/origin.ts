@@ -951,13 +951,7 @@ export class LocalOrigin {
      * carry. The if-none-match rewrite is {@link forward}'s, because it depends on the store.
      */
     private upstreamHeaders(request: IncomingMessage, url: URL): Headers {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(request.headers)) {
-            if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
-                continue;
-            }
-            headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-        }
+        const headers = windowHeaders(request);
         optIntoEncoding(headers);
         this.rememberBearer(headers.get("authorization"));
         // The session's own cookie, held here and never given to the page. `/api/auth/*` is the only
@@ -1466,22 +1460,30 @@ export class LocalOrigin {
             this.learnUser(body);
         }
         if (keeping && store) {
-            // Off this thread when it is large (`LocalStore.putAsync`): the window already has these
-            // bytes, and the copy having them a few milliseconds later changes nothing it can see.
-            store
-                .putAsync(path, {
-                    status: upstream.status,
-                    contentType,
-                    body,
-                    etag: upstream.headers.get("etag") ?? undefined
-                })
-                .catch((error: unknown) => {
-                    this.options.log.warn({ err: error, path }, "could not keep a response");
-                });
-            // And into the projection, from the same bytes rather than by reading the row back: the
-            // store seals what it keeps, and this would otherwise unseal every response it just wrote.
-            this.options.projection?.absorb(contentType, body, path);
+            this.keepAnswer(store, path, upstream, contentType, body);
         }
+    }
+
+    /**
+     * A 200 the server just gave, kept under `path` with its entity tag and handed to the projection;
+     * the write is off this thread and its failure only logged.
+     */
+    private keepAnswer(store: LocalStore, path: string, upstream: Response, contentType: string, body: Buffer): void {
+        // Off this thread when it is large (`LocalStore.putAsync`): the window already has these
+        // bytes, and the copy having them a few milliseconds later changes nothing it can see.
+        store
+            .putAsync(path, {
+                status: upstream.status,
+                contentType,
+                body,
+                etag: upstream.headers.get("etag") ?? undefined
+            })
+            .catch((error: unknown) => {
+                this.options.log.warn({ err: error, path }, "could not keep a response");
+            });
+        // And into the projection, from the same bytes rather than by reading the row back: the
+        // store seals what it keeps, and this would otherwise unseal every response it just wrote.
+        this.options.projection?.absorb(contentType, body, path);
     }
 
     /** Takes the signed-in user out of a session answer into the session file; a body that is not JSON is left. */
@@ -2881,13 +2883,7 @@ export class LocalOrigin {
         server: string,
         method = "POST"
     ): Promise<Response> {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(request.headers)) {
-            if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
-                continue;
-            }
-            headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-        }
+        const headers = windowHeaders(request);
         optIntoEncoding(headers);
         // Both outcomes are recorded, because the paths that come through here — a structural change,
         // a deferrable send — return before the ordinary proxy is reached. A session spent creating
@@ -3272,12 +3268,7 @@ export class LocalOrigin {
         }
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         if (keep) {
-            store
-                .putAsync(path, { status: 200, contentType, body, etag: upstream.headers.get("etag") ?? undefined })
-                .catch((error: unknown) => {
-                    this.options.log.warn({ err: error, path }, "could not keep a response");
-                });
-            this.options.projection?.absorb(contentType, body, path);
+            this.keepAnswer(store, path, upstream, contentType, body);
         }
         return { status: 200, body, ...(rate && { rate }) };
     }
@@ -3825,6 +3816,18 @@ function upgradeHead(request: IncomingMessage, target: URL): string {
         lines.push(`${name}: ${Array.isArray(value) ? value.join(", ") : value}`);
     }
     return `${lines.join("\r\n")}\r\n\r\n`;
+}
+
+/** The window's request headers as they go upstream: less hop-by-hop ones, the cookie and the host. */
+function windowHeaders(request: IncomingMessage): Headers {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(request.headers)) {
+        if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
+            continue;
+        }
+        headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+    }
+    return headers;
 }
 
 /** Listens on loopback at `port`; rejects with the server's error when it cannot bind there. */

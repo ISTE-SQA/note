@@ -12,7 +12,17 @@ import type {
     ChatSummary,
     ChatTranscript
 } from "@note/protocol";
-import { computed, nextTick, ref, shallowRef, triggerRef, watch, type ComputedRef, type Ref } from "vue";
+import {
+    computed,
+    nextTick,
+    ref,
+    shallowRef,
+    triggerRef,
+    watch,
+    type ComputedRef,
+    type Ref,
+    type ShallowRef
+} from "vue";
 
 let channel: PlatformChannel | undefined;
 
@@ -93,6 +103,10 @@ interface LiveTurn {
     startedAt: number;
 }
 
+/**
+ * One chat container's conversation as every view of it shares it: the tree, the running turn, and
+ * the gestures the UI can make on them.
+ */
 export interface ChatSession {
     readonly chatId: string;
     readonly chat: Ref<Chat | undefined>;
@@ -172,6 +186,10 @@ export function turnResuming(chatId: string): void {
     sessions.get(chatId)?.resuming();
 }
 
+/**
+ * Builds a session's state and the watcher that sends a held prompt once the shell is online; each
+ * gesture is a function of its own below, over {@link SessionState}.
+ */
 function createChatSession(chatId: string): ChatSession {
     const chat = ref<Chat | undefined>(undefined);
     /** Every node of the tree, including the versions that are not on the active path. */
@@ -187,283 +205,20 @@ function createChatSession(chatId: string): ChatSession {
      * is running.
      */
     const unsent = ref<UnsentPrompt | undefined>(undefined);
-    /** The context the *next* turn carries; set by the panel from its view group. */
-    let context: string[] = [];
-    let loaded = false;
     const steering = ref<{ id: string; text: string }[]>([]);
-    let refreshing: Promise<void> | undefined;
-
-    function put(node: ChatNode): void {
-        nodes.value.set(node.id, node);
-        triggerRef(nodes);
-    }
-
-    /** Points a parent — or the chat itself, for a root — at its new active child. */
-    function link(parentId: string | null, childId: string): void {
-        if (parentId === null) {
-            if (chat.value) {
-                chat.value = { ...chat.value, activeChildId: childId };
-            }
-            return;
-        }
-        const parent = nodes.value.get(parentId);
-        if (parent) {
-            nodes.value.set(parentId, { ...parent, activeChildId: childId });
-            triggerRef(nodes);
-        }
-    }
-
-    /** The children of a branch point, oldest first — the versions the switcher walks. */
-    function childrenOf(parentId: string | null): ChatNode[] {
-        return [...nodes.value.values()]
-            .filter((node) => node.parentId === parentId)
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-    }
-
-    /**
-     * A live turn again, built from the node the server has stored.
-     *
-     * The inverse of what `parked` does. A window that watched a turn stop on a question threw its
-     * live turn away — correctly: nothing was streaming, and the stored node was the whole truth —
-     * and the events of every round *after* the answer then had nothing to be applied to. They were
-     * dropped, and the transcript went on saying "Waiting for you" until the turn settled.
-     *
-     * The stored node is where to start from rather than an empty turn: it is a round old at worst,
-     * and `overlay` takes the longer of the two, so starting empty would make the answer so far
-     * disappear until the next token arrived.
-     */
-    function revive(nodeId: string): LiveTurn | undefined {
-        const node = nodes.value.get(nodeId);
-        if (!node || node.role !== "agent" || node.parentId === null) {
-            return undefined;
-        }
-        return {
-            nodeId: node.id,
-            parentId: node.parentId,
-            answer: node.content,
-            thinking: "",
-            steps: node.steps,
-            startedAt: Date.now()
-        };
-    }
-
-    /** The stored node, with whatever this window has watched arrive since it was written. */
-    function overlay(node: ChatNode, running: LiveTurn): ChatNode {
-        const steps = running.thinking.trim()
-            ? [...running.steps, { kind: "thinking" as const, text: running.thinking }]
-            : running.steps;
-        return {
-            ...node,
-            content: running.answer.length > node.content.length ? running.answer : node.content,
-            steps: steps.length >= node.steps.length ? steps : node.steps
-        };
-    }
-
-    const turns = computed<ChatTurn[]>(() => {
-        const list: ChatTurn[] = [];
-        let parentId: string | null = null;
-        let currentId = chat.value?.activeChildId ?? null;
-        // Bounded by the node count: the pointers are written by four different operations and a cycle
-        // among them would otherwise hang the render rather than show a wrong conversation.
-        for (let depth = 0; currentId && depth <= nodes.value.size; depth += 1) {
-            const node: ChatNode | undefined = nodes.value.get(currentId);
-            if (!node) {
-                break;
-            }
-            const versions = childrenOf(parentId);
-            const unfinishedNode = node.status === "running" || node.status === "awaiting";
-            list.push({
-                // The stored node is a **round** old at worst (ADR 0009): the server writes it at
-                // every round boundary, and the tokens between those boundaries only exist on the
-                // socket. So when this window is watching the same turn, what it has seen is laid
-                // over what was stored — and "laid over" means the longer of the two, because a
-                // window that joined late has seen less than the row holds and one that has been
-                // here all along has seen more.
-                node: unfinishedNode && live.value?.nodeId === node.id ? overlay(node, live.value) : node,
-                // A stored node can be unfinished: a window that reloaded mid-turn reads one, and it
-                // should still offer Stop and "answer now" rather than the copy buttons that belong
-                // to a settled answer.
-                streaming: unfinishedNode,
-                versions,
-                version: Math.max(
-                    0,
-                    versions.findIndex((candidate) => candidate.id === node.id)
-                )
-            });
-            parentId = node.id;
-            currentId = node.activeChildId;
-        }
-
-        // The turn in flight, which has no stored node yet. Appended only when it belongs at the end
-        // of *this* path — a turn started on a branch the user has since switched away from keeps
-        // streaming into that branch, and showing it here would attach it to the wrong prompt.
-        const running = live.value;
-        if (running && (list.at(-1)?.node.id === running.parentId || list.length === 0)) {
-            list.push({
-                node: {
-                    id: running.nodeId,
-                    chatId,
-                    parentId: running.parentId,
-                    activeChildId: null,
-                    role: "agent",
-                    content: running.answer,
-                    steps: running.thinking.trim()
-                        ? [...running.steps, { kind: "thinking", text: running.thinking }]
-                        : running.steps,
-                    // A running turn has no document yet: it is written when the answer settles.
-                    containerId: null,
-                    status: "running",
-                    model: chat.value?.model ?? null,
-                    error: null,
-                    context: [],
-                    createdAt: new Date(running.startedAt).toISOString()
-                },
-                streaming: true,
-                versions: [],
-                version: 0
-            });
-        }
-        return list;
-    });
-
-    /** True while the transcript's last word is an answer the server has not finished writing. */
-    function unfinished(): boolean {
-        const last = turns.value.at(-1)?.node;
-        return last?.status === "running" || last?.status === "awaiting";
-    }
-
-    async function load(): Promise<void> {
-        if (loaded) {
-            return refresh();
-        }
-        if (loading.value) {
-            return;
-        }
-        loading.value = true;
-        try {
-            const transcript = await api.chatTranscript(chatId);
-            chat.value = transcript.chat;
-            const map = new Map<string, ChatNode>();
-            for (const node of transcript.nodes) {
-                map.set(node.id, node);
-            }
-            nodes.value = map;
-            loaded = true;
-            restoreUnsent();
-        } catch (error) {
-            report("Could not open this chat", error);
-        } finally {
-            loading.value = false;
-        }
-    }
-
-    /**
-     * The transcript again, laid over this window's copy.
-     *
-     * The reported failure: reopening a chat while its agent was working showed nothing new until the
-     * turn finished. The session is cached for the life of the page and `load` used to return at once
-     * the second time, so a reopened conversation was drawn from the tree as it was when first opened —
-     * without the running turn's node — and every frame of that turn named a node the tree did not
-     * have, found nothing to revive, and was dropped.
-     *
-     * Merged rather than replaced, so a prompt drawn optimistically a moment ago is not wiped by a read
-     * that raced it. And two corrections a re-read can make that no frame will: a live turn the server
-     * has settled since (its `done` went to a window that was not listening), and steering the turn
-     * has already read.
-     */
-    async function refresh(): Promise<void> {
-        if (!loaded) {
-            return load();
-        }
-        refreshing ??= (async () => {
-            try {
-                const transcript = await api.chatTranscript(chatId);
-                chat.value = transcript.chat;
-                const map = new Map(nodes.value);
-                for (const node of transcript.nodes) {
-                    map.set(node.id, node);
-                }
-                nodes.value = map;
-
-                const running = live.value;
-                const stored = running ? map.get(running.nodeId) : undefined;
-                if (stored && stored.status !== "running" && stored.status !== "awaiting") {
-                    live.value = undefined;
-                }
-                const read = new Set(
-                    transcript.nodes.flatMap((node) => [
-                        node.id,
-                        ...node.steps.flatMap((step) => (step.kind === "steer" ? [step.id] : []))
-                    ])
-                );
-                steering.value = steering.value.filter((entry) => !read.has(entry.id));
-            } catch (error) {
-                logger.debug("could not re-read a conversation", error);
-            } finally {
-                refreshing = undefined;
-            }
-        })();
-        return refreshing;
-    }
-
-    /**
-     * A frame for a turn this window cannot place: re-read, then pick the turn up from what is stored.
-     *
-     * Only a turn that is still going. The re-read can land after the turn settled, and reviving a
-     * settled node would put a spinner under an answer that is finished.
-     */
-    function catchUp(nodeId: string): void {
-        void refresh().then(() => {
-            const node = nodes.value.get(nodeId);
-            if (!live.value && (node?.status === "running" || node?.status === "awaiting")) {
-                live.value = revive(nodeId);
-            }
-        });
-    }
-
-    /**
-     * A prompt that outlived the window it was written in.
-     *
-     * Put back into the tree rather than back into the composer. What somebody wrote is part of the
-     * conversation the moment they press Send — putting it back in the box would read as the app
-     * having lost it, and would ask them to decide again about something they had already decided.
-     *
-     * Only when the parent it was written under is still there. A prompt whose branch was edited away
-     * on another machine has nowhere to hang, and the transcript is the server's to describe.
-     */
-    function restoreUnsent(): void {
-        const prompt = readUnsent(chatId);
-        if (!prompt) {
-            return;
-        }
-        if (prompt.parentId !== null && !nodes.value.has(prompt.parentId)) {
-            writeUnsent(chatId, undefined);
-            return;
-        }
-        if (nodes.value.has(prompt.userNodeId)) {
-            // It went after all — the server has it, and this is a record of a moment that has passed.
-            writeUnsent(chatId, undefined);
-            return;
-        }
-        put({
-            id: prompt.userNodeId,
-            chatId,
-            parentId: prompt.parentId,
-            activeChildId: null,
-            role: "user",
-            content: prompt.text,
-            steps: [],
-            status: "done",
-            model: null,
-            containerId: null,
-            error: null,
-            context: prompt.context,
-            createdAt: prompt.writtenAt
-        });
-        link(prompt.parentId, prompt.userNodeId);
-        unsent.value = prompt;
-        drain();
-    }
+    const s: SessionState = {
+        chatId,
+        chat,
+        nodes,
+        live,
+        loading,
+        unsent,
+        steering,
+        turns: computed<ChatTurn[]>(() => buildTurns(s)),
+        context: [],
+        loaded: false,
+        refreshing: undefined
+    };
 
     /*
      * Watched rather than hooked to the socket's `welcome`, because what has to be true before a
@@ -477,419 +232,14 @@ function createChatSession(chatId: string): ChatSession {
         () => (bound() ? platform().core.reachability.value : undefined),
         (now) => {
             if (now === "online") {
-                drain();
+                drain(s);
             }
         }
     );
-
-    function send(text: string, options: { parentId?: string | null; context?: string[] } = {}): void {
-        const body = text.trim();
-        if (!body || unsent.value) {
-            return;
-        }
-        // A turn the server is still carrying counts, whether or not this window can see it stream:
-        // what is written now is for *that* turn. An edit or a retry names a parent of its own and is
-        // a new version of a question, which is not something to slip into a running answer.
-        if (live.value || unfinished()) {
-            if (options.parentId === undefined) {
-                steer(body, options.context);
-            }
-            return;
-        }
-        const parentId = options.parentId !== undefined ? options.parentId : (turns.value.at(-1)?.node.id ?? null);
-        if (options.context) {
-            context = options.context;
-        }
-
-        const userNodeId = crypto.randomUUID();
-        const agentNodeId = crypto.randomUUID();
-
-        // Rendered before the server has heard about it. The `accepted` event replaces this node with
-        // the stored one a moment later; until then the person sees what they just typed, which is the
-        // whole point of an optimistic write.
-        put({
-            id: userNodeId,
-            chatId,
-            parentId,
-            activeChildId: null,
-            role: "user",
-            content: body,
-            steps: [],
-            status: "done",
-            model: null,
-            // Filled in by the stored node a moment later, once the server has written the page.
-            containerId: null,
-            error: null,
-            context,
-            createdAt: new Date().toISOString()
-        });
-        link(parentId, userNodeId);
-
-        dispatch({
-            userNodeId,
-            agentNodeId,
-            parentId,
-            text: body,
-            ...(chat.value?.model ? { model: chat.value.model } : {}),
-            context,
-            writtenAt: new Date().toISOString()
-        });
-    }
-
-    /**
-     * Steering: a message for the turn that is running (the `steer` step).
-     *
-     * Drawn at once, under the conversation, and taken off again when the turn's row for it arrives.
-     * The frame names what a new turn would need as well, because the turn can settle before the
-     * server reads this; then it is the next prompt, under this id, following the answer on screen.
-     * Offline there is no turn to steer and no queue that would reach it in time, so it is refused
-     * out loud rather than kept.
-     */
-    function steer(body: string, next?: string[]): void {
-        if (platform().core.reachability.value === "offline") {
-            platform().ui.toast("Not sent", {
-                kind: "error",
-                description: "A message for a running turn needs the server. Try again once it is back."
-            });
-            return;
-        }
-        if (next) {
-            context = next;
-        }
-        const id = crypto.randomUUID();
-        steering.value = [...steering.value, { id, text: body }];
-        socket().send({
-            type: "agentSteer",
-            chatId,
-            id,
-            parentId: turns.value.at(-1)?.node.id ?? null,
-            text: body,
-            ...(chat.value?.model ? { model: chat.value.model } : {}),
-            context
-        });
-    }
-
-    /**
-     * Say it now, or write it down.
-     *
-     * The whole of the offline behaviour is this branch. Online it is what it always was. Offline the
-     * frame is *not* handed to the socket — see {@link UnsentPrompt} for why the socket's own queue is
-     * the wrong owner — and no {@link live} is started, because a spinner under a prompt that has not
-     * been sent anywhere says the agent is thinking about it. It is not. Nobody has told it.
-     */
-    function dispatch(prompt: UnsentPrompt): void {
-        if (platform().core.reachability.value === "offline") {
-            unsent.value = prompt;
-            writeUnsent(chatId, prompt);
-            return;
-        }
-        live.value = {
-            nodeId: prompt.agentNodeId,
-            parentId: prompt.userNodeId,
-            answer: "",
-            thinking: "",
-            steps: [],
-            startedAt: Date.now()
-        };
-        socket().send({
-            type: "agentSend",
-            chatId,
-            userNodeId: prompt.userNodeId,
-            agentNodeId: prompt.agentNodeId,
-            parentId: prompt.parentId,
-            text: prompt.text,
-            ...(prompt.model ? { model: prompt.model } : {}),
-            context: prompt.context
-        });
-    }
-
-    /**
-     * The reconnection, which is the half the person is waiting for.
-     *
-     * Sent from here rather than left to the socket's queue so that a prompt written before a restart
-     * goes the same way as one written a minute ago: there is one owner, and it is the one thing that
-     * survives the window being closed.
-     */
-    function drain(): void {
-        const prompt = unsent.value;
-        if (!prompt || platform().core.reachability.value !== "online") {
-            return;
-        }
-        unsent.value = undefined;
-        writeUnsent(chatId, undefined);
-        dispatch(prompt);
-    }
-
-    function edit(nodeId: string, text: string): void {
-        const node = nodes.value.get(nodeId);
-        if (!node || node.role !== "user") {
-            return;
-        }
-        // The same parent, which is what makes this a *version* of the turn rather than a new one.
-        send(text, { parentId: node.parentId, context: node.context });
-    }
-
-    function retry(nodeId: string): void {
-        const node = nodes.value.get(nodeId);
-        if (!node) {
-            return;
-        }
-        // Retrying an answer means asking its question again, so the prompt above it is the subject.
-        const prompt = node.role === "user" ? node : nodes.value.get(node.parentId ?? "");
-        if (prompt?.role === "user") {
-            send(prompt.content, { parentId: prompt.parentId, context: prompt.context });
-        }
-    }
-
-    function switchVersion(nodeId: string, version: number): void {
-        const node = nodes.value.get(nodeId);
-        if (!node) {
-            return;
-        }
-        const versions = childrenOf(node.parentId);
-        const chosen = versions[version];
-        if (!chosen || chosen.id === nodeId) {
-            return;
-        }
-        link(node.parentId, chosen.id);
-        // Best-effort: the switch is a local truth the moment it is clicked, and a failed write means
-        // the next reload opens on the other version — not that the click did nothing.
-        void api
-            .setActiveChatNode(chatId, { parentId: node.parentId, childId: chosen.id })
-            .catch((error: unknown) => logger.warn("could not persist the active chat branch", error));
-    }
-
-    async function fork(nodeId: string): Promise<string | undefined> {
-        try {
-            const forked = await api.forkChat(chatId, { atNodeId: nodeId });
-            return forked.containerId;
-        } catch (error) {
-            report("Could not fork this chat", error);
-            return undefined;
-        }
-    }
-
-    /**
-     * Stop.
-     *
-     * Guarded on the **turn**, not on the stream. It used to require a live turn, which is exactly
-     * what a parked one does not have: a turn stopped on a question has given its worker back and
-     * this window has thrown its live turn away, so pressing Stop while a question was on screen sent
-     * nothing and did nothing — the one state a person most wants out of, because the alternative is
-     * answering a question they did not want asked. The server settles a parked turn as `aborted` and
-     * withdraws the question; nothing here needs to know which of the two cases it is in.
-     */
-    function abort(): void {
-        if (live.value || unfinished()) {
-            socket().send({ type: "agentAbort", chatId });
-        }
-    }
-
-    function finalize(): void {
-        if (live.value) {
-            socket().send({ type: "agentFinalize", chatId });
-        }
-    }
-
-    async function setModel(model: string | null): Promise<void> {
-        const previous = chat.value;
-        if (previous) {
-            chat.value = { ...previous, model };
-        }
-        try {
-            chat.value = await api.updateChat(chatId, { model });
-        } catch (error) {
-            chat.value = previous;
-            report("Could not change the model", error);
-        }
-    }
-
-    /**
-     * The mode is written to the chat rather than held here, because it is a fact about the
-     * conversation and every window of it has to agree — including one that was open before the
-     * change. Optimistic, like the model, and rolled back the same way.
-     */
-    async function setMode(mode: AgentMode | null): Promise<void> {
-        const previous = chat.value;
-        if (previous) {
-            chat.value = { ...previous, mode, effectiveMode: mode ?? previous.effectiveMode };
-        }
-        try {
-            chat.value = await api.updateChat(chatId, { mode });
-        } catch (error) {
-            chat.value = previous;
-            report("Could not change the mode", error);
-        }
-    }
-
-    /**
-     * One event of the running turn. Every window of the same user receives these, including windows
-     * that did not start the turn — which is why an `accepted` event can arrive for a turn this
-     * session knows nothing about, and is treated as a perfectly ordinary message to adopt.
-     */
-    /**
-     * What happens to a message once it has settled and been written into a document: its markdown
-     * tables become table containers, and the transcript is told what the page says now.
-     *
-     * Both halves of the turn, because a table pasted into a question is as much an import as one the
-     * model wrote. Failure is swallowed by `importMessageTables` — the conversation is on screen
-     * either way, and the editor's own importer picks up anything missed the next time the page is
-     * opened.
-     */
-    async function settle(node: ChatNode): Promise<void> {
-        const parent = node.parentId ? nodes.value.get(node.parentId) : undefined;
-        for (const message of [parent, node]) {
-            if (message?.containerId) {
-                await importMessageTables(message.containerId);
-            }
-        }
-    }
-
-    function handle(nodeId: string, event: AgentEvent): void {
-        /*
-         * Everything below that carries a *fragment* needs somewhere to put it, and there are two
-         * ways to arrive here without one: a turn that parked and has been answered, and a window
-         * that joined a turn already in flight. `resumed` covers the first properly; this covers the
-         * second, and covers the first in the moment before its own event arrives.
-         */
-        if ((event.kind === "thinking" || event.kind === "delta" || event.kind === "tool") && !live.value) {
-            live.value = revive(nodeId);
-            if (!live.value) {
-                // A turn on a node this window has never read: the frame is lost, the next ones need
-                // not be.
-                catchUp(nodeId);
-            }
-        }
-        switch (event.kind) {
-            case "accepted":
-                // Steering that arrived after its turn had settled, back as a prompt of its own.
-                steering.value = steering.value.filter((entry) => entry.id !== event.node.id);
-                put(event.node);
-                link(event.node.parentId, event.node.id);
-                if (!live.value) {
-                    live.value = {
-                        nodeId,
-                        parentId: event.node.id,
-                        answer: "",
-                        thinking: "",
-                        steps: [],
-                        startedAt: Date.now()
-                    };
-                }
-                break;
-            case "thinking":
-                if (live.value) {
-                    live.value = { ...live.value, thinking: live.value.thinking + event.delta };
-                }
-                break;
-            case "delta":
-                if (live.value) {
-                    live.value = { ...live.value, answer: live.value.answer + event.text };
-                }
-                break;
-            case "tool": {
-                const running = live.value;
-                if (!running) {
-                    break;
-                }
-                /*
-                 * A call is what ends a round, so it is what finishes the two rows the round was
-                 * still writing: the thinking block, and whatever the model said before deciding to
-                 * call something. Both are **appended**, in the order they happened — they were
-                 * prepended to the whole list once, which put the second round's reasoning above the
-                 * first round's search until the next stored node put it back.
-                 */
-                const closed = [...running.steps];
-                if (running.thinking.trim()) {
-                    closed.push({ kind: "thinking", text: running.thinking });
-                }
-                if (running.answer.trim()) {
-                    closed.push({ kind: "said", text: running.answer });
-                }
-                // The `running` step and the `done` step are the same call: matched on `callId` so the
-                // row grows a result and a duration in place instead of appearing twice.
-                const step = event.step;
-                if (step.kind === "steer") {
-                    // Read by the turn: it is a row of the rail now rather than a message waiting.
-                    steering.value = steering.value.filter((entry) => entry.id !== step.id);
-                }
-                live.value = {
-                    ...running,
-                    thinking: "",
-                    // The round's text has become a row, so the answer starts again from nothing: it
-                    // is only the answer if the turn ends without another call.
-                    answer: "",
-                    steps:
-                        step.kind === "tool"
-                            ? [...closed.filter((held) => held.kind !== "tool" || held.callId !== step.callId), step]
-                            : [...closed, step]
-                };
-                break;
-            }
-            case "summarised":
-                // The conversation was compacted before this turn ran (ADR 0050). The chat carries the
-                // summary, so the timeline can say what the answers are standing on.
-                if (chat.value) {
-                    chat.value = { ...chat.value, summary: event.summary, summaryThrough: event.through };
-                }
-                break;
-            case "parked":
-                // The turn stopped on a question (ADR 0009). The node is authoritative and carries
-                // everything the timeline needs, including the step that says what is being asked;
-                // the live turn goes away because nothing is streaming any more. The composer stays
-                // shut, because the node's own `awaiting` status is what `streaming` reads.
-                put(event.node);
-                link(event.node.parentId, event.node.id);
-                live.value = undefined;
-                break;
-            case "resumed":
-                // The question was answered and the turn is moving again. The node comes back as
-                // `running`, and the live turn with it — otherwise every event of the rounds that
-                // follow has nothing to be applied to and the transcript stops at the question.
-                put(event.node);
-                link(event.node.parentId, event.node.id);
-                live.value = revive(event.node.id);
-                break;
-            case "done":
-            case "error": {
-                put(event.node);
-                link(event.node.parentId, event.node.id);
-                live.value = undefined;
-                if (event.kind === "error") {
-                    logger.warn("the agent turn failed", event.message);
-                }
-                // The answer is a page now (ADR 0009), and a model answers "compare these three" with
-                // pipe syntax — which is an import format in this product, not a table. Converted here
-                // rather than by every window that sees the answer: this is the one that asked, and two
-                // of them rewriting the same range would make two tables and an unreadable merge.
-                void settle(event.node);
-                break;
-            }
-        }
-    }
-
-    /**
-     * The turn stops waiting, before the server has said so.
-     *
-     * Optimism of exactly the kind `send` uses, and for the same reason: the person has just clicked
-     * an answer, and until the `resumed` frame arrives the transcript says "Waiting for you to
-     * answer" directly underneath the answer they gave. The frame follows within a moment and is
-     * authoritative — including when it does not follow at all, because the turn was stopped while
-     * it was parked, in which case the settled node arrives instead and says `aborted`.
-     */
-    function resuming(): void {
-        const last = turns.value.at(-1)?.node;
-        if (!last || last.status !== "awaiting") {
-            return;
-        }
-        put({ ...last, status: "running" });
-        live.value ??= revive(last.id);
-    }
-
     return {
         chatId,
         chat,
-        turns,
+        turns: s.turns,
         loading,
         /**
          * Whether this conversation is in the middle of a turn.
@@ -899,33 +249,758 @@ function createChatSession(chatId: string): ChatSession {
          * finds an agent node with `running` or `awaiting` on it and must keep the composer shut for
          * the same reason the streaming one does.
          */
-        streaming: computed(() => live.value !== undefined || unfinished()),
+        streaming: computed(() => live.value !== undefined || unfinished(s)),
         /** The prompt this conversation is holding for want of a server, if any. */
         unsent,
         /** The id of the message that has not gone anywhere yet, for the row that says so. */
         waitingFor: computed(() => unsent.value?.userNodeId),
         model: computed(() => chat.value?.model ?? undefined),
         steering,
-        load,
-        refresh,
-        send,
-        edit,
-        retry,
-        switchVersion,
-        fork,
-        abort,
-        finalize,
-        setModel,
-        setMode,
-        resuming,
+        load: () => loadTranscript(s),
+        refresh: () => refreshTranscript(s),
+        send: (text, options) => sendPrompt(s, text, options),
+        edit: (nodeId, text) => editPrompt(s, nodeId, text),
+        retry: (nodeId) => retryPrompt(s, nodeId),
+        switchVersion: (nodeId, version) => switchVersion(s, nodeId, version),
+        fork: (nodeId) => forkAt(s, nodeId),
+        abort: () => abortTurn(s),
+        finalize: () => finalizeTurn(s),
+        setModel: (model) => setChatModel(s, model),
+        setMode: (mode) => setChatMode(s, mode),
+        resuming: () => markResuming(s),
         adopt(seeded: Chat): void {
             chat.value = seeded;
-            loaded = true;
+            s.loaded = true;
         },
-        handle
+        handle: (nodeId, event) => handleEvent(s, nodeId, event)
     };
 }
 
+/**
+ * What the functions of one chat session share — the state `createChatSession` used to close over,
+ * made an explicit object so each operation can be a function of its own below.
+ */
+interface SessionState {
+    readonly chatId: string;
+    readonly chat: Ref<Chat | undefined>;
+    /** Every node of the tree, including the versions that are not on the active path. */
+    readonly nodes: ShallowRef<Map<string, ChatNode>>;
+    readonly live: Ref<LiveTurn | undefined>;
+    readonly loading: Ref<boolean>;
+    /** See the declaration in `createChatSession`. */
+    readonly unsent: Ref<UnsentPrompt | undefined>;
+    readonly steering: Ref<{ id: string; text: string }[]>;
+    /** The active conversation, root first ({@link buildTurns}). */
+    readonly turns: ComputedRef<ChatTurn[]>;
+    /** The context the *next* turn carries; set by the panel from its view group. */
+    context: string[];
+    loaded: boolean;
+    refreshing: Promise<void> | undefined;
+}
+
+/** Stores or replaces one node of the tree, and tells the views the tree changed. */
+function putNode(s: SessionState, node: ChatNode): void {
+    s.nodes.value.set(node.id, node);
+    triggerRef(s.nodes);
+}
+
+/** Points a parent — or the chat itself, for a root — at its new active child. */
+function linkNode(s: SessionState, parentId: string | null, childId: string): void {
+    if (parentId === null) {
+        if (s.chat.value) {
+            s.chat.value = { ...s.chat.value, activeChildId: childId };
+        }
+        return;
+    }
+    const parent = s.nodes.value.get(parentId);
+    if (parent) {
+        s.nodes.value.set(parentId, { ...parent, activeChildId: childId });
+        triggerRef(s.nodes);
+    }
+}
+
+/** The children of a branch point, oldest first — the versions the switcher walks. */
+function childrenOf(s: SessionState, parentId: string | null): ChatNode[] {
+    return [...s.nodes.value.values()]
+        .filter((node) => node.parentId === parentId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+}
+
+/**
+ * A live turn again, built from the node the server has stored.
+ *
+ * The inverse of what `parked` does. A window that watched a turn stop on a question threw its
+ * live turn away — correctly: nothing was streaming, and the stored node was the whole truth —
+ * and the events of every round *after* the answer then had nothing to be applied to. They were
+ * dropped, and the transcript went on saying "Waiting for you" until the turn settled.
+ *
+ * The stored node is where to start from rather than an empty turn: it is a round old at worst,
+ * and `overlay` takes the longer of the two, so starting empty would make the answer so far
+ * disappear until the next token arrived.
+ */
+function revive(s: SessionState, nodeId: string): LiveTurn | undefined {
+    const node = s.nodes.value.get(nodeId);
+    if (!node || node.role !== "agent" || node.parentId === null) {
+        return undefined;
+    }
+    return {
+        nodeId: node.id,
+        parentId: node.parentId,
+        answer: node.content,
+        thinking: "",
+        steps: node.steps,
+        startedAt: Date.now()
+    };
+}
+
+/** The stored node, with whatever this window has watched arrive since it was written. */
+function overlay(s: SessionState, node: ChatNode, running: LiveTurn): ChatNode {
+    const steps = running.thinking.trim()
+        ? [...running.steps, { kind: "thinking" as const, text: running.thinking }]
+        : running.steps;
+    return {
+        ...node,
+        content: running.answer.length > node.content.length ? running.answer : node.content,
+        steps: steps.length >= node.steps.length ? steps : node.steps
+    };
+}
+
+/**
+ * The active conversation, root first, as the timeline draws it: the path the pointers describe, with
+ * the turn in flight laid over it.
+ */
+function buildTurns(s: SessionState): ChatTurn[] {
+    const list: ChatTurn[] = [];
+    let parentId: string | null = null;
+    let currentId = s.chat.value?.activeChildId ?? null;
+    // Bounded by the node count: the pointers are written by four different operations and a cycle
+    // among them would otherwise hang the render rather than show a wrong conversation.
+    for (let depth = 0; currentId && depth <= s.nodes.value.size; depth += 1) {
+        const node: ChatNode | undefined = s.nodes.value.get(currentId);
+        if (!node) {
+            break;
+        }
+        const versions = childrenOf(s, parentId);
+        const unfinishedNode = node.status === "running" || node.status === "awaiting";
+        list.push({
+            // The stored node is a **round** old at worst (ADR 0009): the server writes it at
+            // every round boundary, and the tokens between those boundaries only exist on the
+            // socket. So when this window is watching the same turn, what it has seen is laid
+            // over what was stored — and "laid over" means the longer of the two, because a
+            // window that joined late has seen less than the row holds and one that has been
+            // here all along has seen more.
+            node: unfinishedNode && s.live.value?.nodeId === node.id ? overlay(s, node, s.live.value) : node,
+            // A stored node can be unfinished: a window that reloaded mid-turn reads one, and it
+            // should still offer Stop and "answer now" rather than the copy buttons that belong
+            // to a settled answer.
+            streaming: unfinishedNode,
+            versions,
+            version: Math.max(
+                0,
+                versions.findIndex((candidate) => candidate.id === node.id)
+            )
+        });
+        parentId = node.id;
+        currentId = node.activeChildId;
+    }
+
+    // The turn in flight, which has no stored node yet. Appended only when it belongs at the end
+    // of *this* path — a turn started on a branch the user has since switched away from keeps
+    // streaming into that branch, and showing it here would attach it to the wrong prompt.
+    const running = s.live.value;
+    if (running && (list.at(-1)?.node.id === running.parentId || list.length === 0)) {
+        list.push({
+            node: {
+                id: running.nodeId,
+                chatId: s.chatId,
+                parentId: running.parentId,
+                activeChildId: null,
+                role: "agent",
+                content: running.answer,
+                steps: running.thinking.trim()
+                    ? [...running.steps, { kind: "thinking", text: running.thinking }]
+                    : running.steps,
+                // A running turn has no document yet: it is written when the answer settles.
+                containerId: null,
+                status: "running",
+                model: s.chat.value?.model ?? null,
+                error: null,
+                context: [],
+                createdAt: new Date(running.startedAt).toISOString()
+            },
+            streaming: true,
+            versions: [],
+            version: 0
+        });
+    }
+    return list;
+}
+
+/** True while the transcript's last word is an answer the server has not finished writing. */
+function unfinished(s: SessionState): boolean {
+    const last = s.turns.value.at(-1)?.node;
+    return last?.status === "running" || last?.status === "awaiting";
+}
+
+/** The first read of the transcript; once it has happened, a re-read ({@link refreshTranscript}). */
+async function loadTranscript(s: SessionState): Promise<void> {
+    if (s.loaded) {
+        return refreshTranscript(s);
+    }
+    if (s.loading.value) {
+        return;
+    }
+    s.loading.value = true;
+    try {
+        const transcript = await api.chatTranscript(s.chatId);
+        s.chat.value = transcript.chat;
+        const map = new Map<string, ChatNode>();
+        for (const node of transcript.nodes) {
+            map.set(node.id, node);
+        }
+        s.nodes.value = map;
+        s.loaded = true;
+        restoreUnsent(s);
+    } catch (error) {
+        report("Could not open this chat", error);
+    } finally {
+        s.loading.value = false;
+    }
+}
+
+/**
+ * The transcript again, laid over this window's copy.
+ *
+ * The reported failure: reopening a chat while its agent was working showed nothing new until the
+ * turn finished. The session is cached for the life of the page and `load` used to return at once
+ * the second time, so a reopened conversation was drawn from the tree as it was when first opened —
+ * without the running turn's node — and every frame of that turn named a node the tree did not
+ * have, found nothing to revive, and was dropped.
+ *
+ * Merged rather than replaced, so a prompt drawn optimistically a moment ago is not wiped by a read
+ * that raced it. And two corrections a re-read can make that no frame will: a live turn the server
+ * has settled since (its `done` went to a window that was not listening), and steering the turn
+ * has already read.
+ */
+async function refreshTranscript(s: SessionState): Promise<void> {
+    if (!s.loaded) {
+        return loadTranscript(s);
+    }
+    s.refreshing ??= (async () => {
+        try {
+            const transcript = await api.chatTranscript(s.chatId);
+            s.chat.value = transcript.chat;
+            const map = new Map(s.nodes.value);
+            for (const node of transcript.nodes) {
+                map.set(node.id, node);
+            }
+            s.nodes.value = map;
+
+            const running = s.live.value;
+            const stored = running ? map.get(running.nodeId) : undefined;
+            if (stored && stored.status !== "running" && stored.status !== "awaiting") {
+                s.live.value = undefined;
+            }
+            const read = new Set(
+                transcript.nodes.flatMap((node) => [
+                    node.id,
+                    ...node.steps.flatMap((step) => (step.kind === "steer" ? [step.id] : []))
+                ])
+            );
+            s.steering.value = s.steering.value.filter((entry) => !read.has(entry.id));
+        } catch (error) {
+            logger.debug("could not re-read a conversation", error);
+        } finally {
+            s.refreshing = undefined;
+        }
+    })();
+    return s.refreshing;
+}
+
+/**
+ * A frame for a turn this window cannot place: re-read, then pick the turn up from what is stored.
+ *
+ * Only a turn that is still going. The re-read can land after the turn settled, and reviving a
+ * settled node would put a spinner under an answer that is finished.
+ */
+function catchUp(s: SessionState, nodeId: string): void {
+    void refreshTranscript(s).then(() => {
+        const node = s.nodes.value.get(nodeId);
+        if (!s.live.value && (node?.status === "running" || node?.status === "awaiting")) {
+            s.live.value = revive(s, nodeId);
+        }
+    });
+}
+
+/**
+ * A prompt that outlived the window it was written in.
+ *
+ * Put back into the tree rather than back into the composer. What somebody wrote is part of the
+ * conversation the moment they press Send — putting it back in the box would read as the app
+ * having lost it, and would ask them to decide again about something they had already decided.
+ *
+ * Only when the parent it was written under is still there. A prompt whose branch was edited away
+ * on another machine has nowhere to hang, and the transcript is the server's to describe.
+ */
+function restoreUnsent(s: SessionState): void {
+    const prompt = readUnsent(s.chatId);
+    if (!prompt) {
+        return;
+    }
+    if (prompt.parentId !== null && !s.nodes.value.has(prompt.parentId)) {
+        writeUnsent(s.chatId, undefined);
+        return;
+    }
+    if (s.nodes.value.has(prompt.userNodeId)) {
+        // It went after all — the server has it, and this is a record of a moment that has passed.
+        writeUnsent(s.chatId, undefined);
+        return;
+    }
+    putNode(s, {
+        id: prompt.userNodeId,
+        chatId: s.chatId,
+        parentId: prompt.parentId,
+        activeChildId: null,
+        role: "user",
+        content: prompt.text,
+        steps: [],
+        status: "done",
+        model: null,
+        containerId: null,
+        error: null,
+        context: prompt.context,
+        createdAt: prompt.writtenAt
+    });
+    linkNode(s, prompt.parentId, prompt.userNodeId);
+    s.unsent.value = prompt;
+    drain(s);
+}
+
+/** A new prompt — or, while a turn is running, steering for it. Drawn at once, then dispatched. */
+function sendPrompt(
+    s: SessionState,
+    text: string,
+    options: { parentId?: string | null; context?: string[] } = {}
+): void {
+    const body = text.trim();
+    if (!body || s.unsent.value) {
+        return;
+    }
+    // A turn the server is still carrying counts, whether or not this window can see it stream:
+    // what is written now is for *that* turn. An edit or a retry names a parent of its own and is
+    // a new version of a question, which is not something to slip into a running answer.
+    if (s.live.value || unfinished(s)) {
+        if (options.parentId === undefined) {
+            steer(s, body, options.context);
+        }
+        return;
+    }
+    const parentId = options.parentId !== undefined ? options.parentId : (s.turns.value.at(-1)?.node.id ?? null);
+    if (options.context) {
+        s.context = options.context;
+    }
+
+    const userNodeId = crypto.randomUUID();
+    const agentNodeId = crypto.randomUUID();
+
+    // Rendered before the server has heard about it. The `accepted` event replaces this node with
+    // the stored one a moment later; until then the person sees what they just typed, which is the
+    // whole point of an optimistic write.
+    putNode(s, {
+        id: userNodeId,
+        chatId: s.chatId,
+        parentId,
+        activeChildId: null,
+        role: "user",
+        content: body,
+        steps: [],
+        status: "done",
+        model: null,
+        // Filled in by the stored node a moment later, once the server has written the page.
+        containerId: null,
+        error: null,
+        context: s.context,
+        createdAt: new Date().toISOString()
+    });
+    linkNode(s, parentId, userNodeId);
+
+    dispatch(s, {
+        userNodeId,
+        agentNodeId,
+        parentId,
+        text: body,
+        ...(s.chat.value?.model ? { model: s.chat.value.model } : {}),
+        context: s.context,
+        writtenAt: new Date().toISOString()
+    });
+}
+
+/**
+ * Steering: a message for the turn that is running (the `steer` step).
+ *
+ * Drawn at once, under the conversation, and taken off again when the turn's row for it arrives.
+ * The frame names what a new turn would need as well, because the turn can settle before the
+ * server reads this; then it is the next prompt, under this id, following the answer on screen.
+ * Offline there is no turn to steer and no queue that would reach it in time, so it is refused
+ * out loud rather than kept.
+ */
+function steer(s: SessionState, body: string, next?: string[]): void {
+    if (platform().core.reachability.value === "offline") {
+        platform().ui.toast("Not sent", {
+            kind: "error",
+            description: "A message for a running turn needs the server. Try again once it is back."
+        });
+        return;
+    }
+    if (next) {
+        s.context = next;
+    }
+    const id = crypto.randomUUID();
+    s.steering.value = [...s.steering.value, { id, text: body }];
+    socket().send({
+        type: "agentSteer",
+        chatId: s.chatId,
+        id,
+        parentId: s.turns.value.at(-1)?.node.id ?? null,
+        text: body,
+        ...(s.chat.value?.model ? { model: s.chat.value.model } : {}),
+        context: s.context
+    });
+}
+
+/**
+ * Say it now, or write it down.
+ *
+ * The whole of the offline behaviour is this branch. Online it is what it always was. Offline the
+ * frame is *not* handed to the socket — see {@link UnsentPrompt} for why the socket's own queue is
+ * the wrong owner — and no {@link live} is started, because a spinner under a prompt that has not
+ * been sent anywhere says the agent is thinking about it. It is not. Nobody has told it.
+ */
+function dispatch(s: SessionState, prompt: UnsentPrompt): void {
+    if (platform().core.reachability.value === "offline") {
+        s.unsent.value = prompt;
+        writeUnsent(s.chatId, prompt);
+        return;
+    }
+    s.live.value = {
+        nodeId: prompt.agentNodeId,
+        parentId: prompt.userNodeId,
+        answer: "",
+        thinking: "",
+        steps: [],
+        startedAt: Date.now()
+    };
+    socket().send({
+        type: "agentSend",
+        chatId: s.chatId,
+        userNodeId: prompt.userNodeId,
+        agentNodeId: prompt.agentNodeId,
+        parentId: prompt.parentId,
+        text: prompt.text,
+        ...(prompt.model ? { model: prompt.model } : {}),
+        context: prompt.context
+    });
+}
+
+/**
+ * The reconnection, which is the half the person is waiting for.
+ *
+ * Sent from here rather than left to the socket's queue so that a prompt written before a restart
+ * goes the same way as one written a minute ago: there is one owner, and it is the one thing that
+ * survives the window being closed.
+ */
+function drain(s: SessionState): void {
+    const prompt = s.unsent.value;
+    if (!prompt || platform().core.reachability.value !== "online") {
+        return;
+    }
+    s.unsent.value = undefined;
+    writeUnsent(s.chatId, undefined);
+    dispatch(s, prompt);
+}
+
+/** Re-ask an existing prompt with new words: a sibling of the same parent. */
+function editPrompt(s: SessionState, nodeId: string, text: string): void {
+    const node = s.nodes.value.get(nodeId);
+    if (!node || node.role !== "user") {
+        return;
+    }
+    // The same parent, which is what makes this a *version* of the turn rather than a new one.
+    sendPrompt(s, text, { parentId: node.parentId, context: node.context });
+}
+
+/** Ask the same thing again: a sibling carrying the same words. */
+function retryPrompt(s: SessionState, nodeId: string): void {
+    const node = s.nodes.value.get(nodeId);
+    if (!node) {
+        return;
+    }
+    // Retrying an answer means asking its question again, so the prompt above it is the subject.
+    const prompt = node.role === "user" ? node : s.nodes.value.get(node.parentId ?? "");
+    if (prompt?.role === "user") {
+        sendPrompt(s, prompt.content, { parentId: prompt.parentId, context: prompt.context });
+    }
+}
+
+/** Shows another version of a turn: one pointer bent locally, and persisted best-effort. */
+function switchVersion(s: SessionState, nodeId: string, version: number): void {
+    const node = s.nodes.value.get(nodeId);
+    if (!node) {
+        return;
+    }
+    const versions = childrenOf(s, node.parentId);
+    const chosen = versions[version];
+    if (!chosen || chosen.id === nodeId) {
+        return;
+    }
+    linkNode(s, node.parentId, chosen.id);
+    // Best-effort: the switch is a local truth the moment it is clicked, and a failed write means
+    // the next reload opens on the other version — not that the click did nothing.
+    void api
+        .setActiveChatNode(s.chatId, { parentId: node.parentId, childId: chosen.id })
+        .catch((error: unknown) => logger.warn("could not persist the active chat branch", error));
+}
+
+/** "New chat from here". Resolves to the new chat's container id. */
+async function forkAt(s: SessionState, nodeId: string): Promise<string | undefined> {
+    try {
+        const forked = await api.forkChat(s.chatId, { atNodeId: nodeId });
+        return forked.containerId;
+    } catch (error) {
+        report("Could not fork this chat", error);
+        return undefined;
+    }
+}
+
+/**
+ * Stop.
+ *
+ * Guarded on the **turn**, not on the stream. It used to require a live turn, which is exactly
+ * what a parked one does not have: a turn stopped on a question has given its worker back and
+ * this window has thrown its live turn away, so pressing Stop while a question was on screen sent
+ * nothing and did nothing — the one state a person most wants out of, because the alternative is
+ * answering a question they did not want asked. The server settles a parked turn as `aborted` and
+ * withdraws the question; nothing here needs to know which of the two cases it is in.
+ */
+function abortTurn(s: SessionState): void {
+    if (s.live.value || unfinished(s)) {
+        socket().send({ type: "agentAbort", chatId: s.chatId });
+    }
+}
+
+/** "Answer now" — finish from what has been gathered. */
+function finalizeTurn(s: SessionState): void {
+    if (s.live.value) {
+        socket().send({ type: "agentFinalize", chatId: s.chatId });
+    }
+}
+
+/** Sets the chat's model, optimistically, rolled back if the server refuses. */
+async function setChatModel(s: SessionState, model: string | null): Promise<void> {
+    const previous = s.chat.value;
+    if (previous) {
+        s.chat.value = { ...previous, model };
+    }
+    try {
+        s.chat.value = await api.updateChat(s.chatId, { model });
+    } catch (error) {
+        s.chat.value = previous;
+        report("Could not change the model", error);
+    }
+}
+
+/**
+ * The mode is written to the chat rather than held here, because it is a fact about the
+ * conversation and every window of it has to agree — including one that was open before the
+ * change. Optimistic, like the model, and rolled back the same way.
+ */
+async function setChatMode(s: SessionState, mode: AgentMode | null): Promise<void> {
+    const previous = s.chat.value;
+    if (previous) {
+        s.chat.value = { ...previous, mode, effectiveMode: mode ?? previous.effectiveMode };
+    }
+    try {
+        s.chat.value = await api.updateChat(s.chatId, { mode });
+    } catch (error) {
+        s.chat.value = previous;
+        report("Could not change the mode", error);
+    }
+}
+
+/**
+ * What happens to a message once it has settled and been written into a document: its markdown
+ * tables become table containers, and the transcript is told what the page says now.
+ *
+ * Both halves of the turn, because a table pasted into a question is as much an import as one the
+ * model wrote. Failure is swallowed by `importMessageTables` — the conversation is on screen
+ * either way, and the editor's own importer picks up anything missed the next time the page is
+ * opened.
+ */
+async function settleMessage(s: SessionState, node: ChatNode): Promise<void> {
+    const parent = node.parentId ? s.nodes.value.get(node.parentId) : undefined;
+    for (const message of [parent, node]) {
+        if (message?.containerId) {
+            await importMessageTables(message.containerId);
+        }
+    }
+}
+
+/**
+ * One event of the running turn. Every window of the same user receives these, including windows
+ * that did not start the turn — which is why an `accepted` event can arrive for a turn this
+ * session knows nothing about, and is treated as a perfectly ordinary message to adopt.
+ */
+function handleEvent(s: SessionState, nodeId: string, event: AgentEvent): void {
+    ensureLive(s, nodeId, event);
+    switch (event.kind) {
+        case "accepted":
+            // Steering that arrived after its turn had settled, back as a prompt of its own.
+            s.steering.value = s.steering.value.filter((entry) => entry.id !== event.node.id);
+            putNode(s, event.node);
+            linkNode(s, event.node.parentId, event.node.id);
+            if (!s.live.value) {
+                s.live.value = {
+                    nodeId,
+                    parentId: event.node.id,
+                    answer: "",
+                    thinking: "",
+                    steps: [],
+                    startedAt: Date.now()
+                };
+            }
+            break;
+        case "thinking":
+            if (s.live.value) {
+                s.live.value = { ...s.live.value, thinking: s.live.value.thinking + event.delta };
+            }
+            break;
+        case "delta":
+            if (s.live.value) {
+                s.live.value = { ...s.live.value, answer: s.live.value.answer + event.text };
+            }
+            break;
+        case "tool": {
+            const running = s.live.value;
+            if (!running) {
+                break;
+            }
+            closeRound(s, running, event.step);
+            break;
+        }
+        case "summarised":
+            // The conversation was compacted before this turn ran (ADR 0050). The chat carries the
+            // summary, so the timeline can say what the answers are standing on.
+            if (s.chat.value) {
+                s.chat.value = { ...s.chat.value, summary: event.summary, summaryThrough: event.through };
+            }
+            break;
+        case "parked":
+            // The turn stopped on a question (ADR 0009). The node is authoritative and carries
+            // everything the timeline needs, including the step that says what is being asked;
+            // the live turn goes away because nothing is streaming any more. The composer stays
+            // shut, because the node's own `awaiting` status is what `streaming` reads.
+            putNode(s, event.node);
+            linkNode(s, event.node.parentId, event.node.id);
+            s.live.value = undefined;
+            break;
+        case "resumed":
+            // The question was answered and the turn is moving again. The node comes back as
+            // `running`, and the live turn with it — otherwise every event of the rounds that
+            // follow has nothing to be applied to and the transcript stops at the question.
+            putNode(s, event.node);
+            linkNode(s, event.node.parentId, event.node.id);
+            s.live.value = revive(s, event.node.id);
+            break;
+        case "done":
+        case "error": {
+            putNode(s, event.node);
+            linkNode(s, event.node.parentId, event.node.id);
+            s.live.value = undefined;
+            if (event.kind === "error") {
+                logger.warn("the agent turn failed", event.message);
+            }
+            // The answer is a page now (ADR 0009), and a model answers "compare these three" with
+            // pipe syntax — which is an import format in this product, not a table. Converted here
+            // rather than by every window that sees the answer: this is the one that asked, and two
+            // of them rewriting the same range would make two tables and an unreadable merge.
+            void settleMessage(s, event.node);
+            break;
+        }
+    }
+}
+
+/** Gives an event that carries a fragment a live turn to land in: revived, or caught up from a re-read. */
+function ensureLive(s: SessionState, nodeId: string, event: AgentEvent): void {
+    /*
+     * Everything below that carries a *fragment* needs somewhere to put it, and there are two
+     * ways to arrive here without one: a turn that parked and has been answered, and a window
+     * that joined a turn already in flight. `resumed` covers the first properly; this covers the
+     * second, and covers the first in the moment before its own event arrives.
+     */
+    if ((event.kind === "thinking" || event.kind === "delta" || event.kind === "tool") && !s.live.value) {
+        s.live.value = revive(s, nodeId);
+        if (!s.live.value) {
+            // A turn on a node this window has never read: the frame is lost, the next ones need
+            // not be.
+            catchUp(s, nodeId);
+        }
+    }
+}
+
+/** A `tool` event: the step joins the rail, and the round's thinking and narration become rows. */
+function closeRound(s: SessionState, running: LiveTurn, step: ChatStep): void {
+    /*
+     * A call is what ends a round, so it is what finishes the two rows the round was
+     * still writing: the thinking block, and whatever the model said before deciding to
+     * call something. Both are **appended**, in the order they happened — they were
+     * prepended to the whole list once, which put the second round's reasoning above the
+     * first round's search until the next stored node put it back.
+     */
+    const closed = [...running.steps];
+    if (running.thinking.trim()) {
+        closed.push({ kind: "thinking", text: running.thinking });
+    }
+    if (running.answer.trim()) {
+        closed.push({ kind: "said", text: running.answer });
+    }
+    // The `running` step and the `done` step are the same call: matched on `callId` so the
+    // row grows a result and a duration in place instead of appearing twice.
+    if (step.kind === "steer") {
+        // Read by the turn: it is a row of the rail now rather than a message waiting.
+        s.steering.value = s.steering.value.filter((entry) => entry.id !== step.id);
+    }
+    s.live.value = {
+        ...running,
+        thinking: "",
+        // The round's text has become a row, so the answer starts again from nothing: it
+        // is only the answer if the turn ends without another call.
+        answer: "",
+        steps:
+            step.kind === "tool"
+                ? [...closed.filter((held) => held.kind !== "tool" || held.callId !== step.callId), step]
+                : [...closed, step]
+    };
+}
+
+/**
+ * The turn stops waiting, before the server has said so.
+ *
+ * Optimism of exactly the kind `send` uses, and for the same reason: the person has just clicked
+ * an answer, and until the `resumed` frame arrives the transcript says "Waiting for you to
+ * answer" directly underneath the answer they gave. The frame follows within a moment and is
+ * authoritative — including when it does not follow at all, because the turn was stopped while
+ * it was parked, in which case the settled node arrives instead and says `aborted`.
+ */
+function markResuming(s: SessionState): void {
+    const last = s.turns.value.at(-1)?.node;
+    if (!last || last.status !== "awaiting") {
+        return;
+    }
+    putNode(s, { ...last, status: "running" });
+    s.live.value ??= revive(s, last.id);
+}
+
+/** Logs a failure and tells the person, with the error's own description. */
 function report(message: string, error: unknown): void {
     logger.warn(message, error);
     platform().ui.toast(message, { kind: "error", description: describeError(error) });
@@ -961,10 +1036,12 @@ interface UnsentPrompt {
 
 const unsentPrefix = "note.agent.unsent";
 
+/** The `localStorage` key a chat's unsent prompt is kept under. */
 function unsentKey(chatId: string): string {
     return `${unsentPrefix}.${chatId}`;
 }
 
+/** The prompt a chat is holding, if this browser has one. */
 function readUnsent(chatId: string): UnsentPrompt | undefined {
     try {
         const held = localStorage.getItem(unsentKey(chatId));
@@ -976,6 +1053,7 @@ function readUnsent(chatId: string): UnsentPrompt | undefined {
     }
 }
 
+/** Keeps a chat's unsent prompt, or forgets it when given none. */
 function writeUnsent(chatId: string, prompt: UnsentPrompt | undefined): void {
     try {
         if (prompt) {
@@ -1012,8 +1090,10 @@ function socket(): PlatformChannel {
  * somebody says something. The first message creates the container and points this same tab at it.
  */
 
+/** The person's recent chats, for the agent's list; refreshed by {@link refreshRecentChats}. */
 export const recentChats: Ref<ChatSummary[]> = ref([]);
 
+/** Re-reads {@link recentChats}; a failure leaves the list as it was. */
 export async function refreshRecentChats(): Promise<void> {
     try {
         recentChats.value = await api.listChats();
@@ -1209,12 +1289,14 @@ export async function startDraftChat(): Promise<string | undefined> {
 
 // --- the models on offer ---------------------------------------------------------------------------
 
+/** The models the agent may use, once {@link ensureAgentModelsLoaded} has read them. */
 export const agentModels: Ref<AgentModel[]> = ref([]);
 /** Which provider is answering. `mock` is worth saying out loud rather than pretending otherwise. */
 export const agentProvider: Ref<"mock" | "litellm" | undefined> = ref(undefined);
 
 let modelsLoad: Promise<void> | undefined;
 
+/** Reads the agent's models and provider once; a failed read is forgotten, so the next call tries again. */
 export function ensureAgentModelsLoaded(): Promise<void> {
     // No sign-in check: a plugin's bundle is only ever loaded behind the router's auth guard, so
     // there is a session by the time anything here can be called.

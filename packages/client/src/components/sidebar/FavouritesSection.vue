@@ -4,6 +4,7 @@ import { addFavouriteAt, ensureFavouritesLoaded, favourites } from "@/state/favo
 import { activeDrag, dragPayload, dropIndicator, endDrag, isContainerDrag, leftElement } from "@/state/drag";
 import { containersById } from "@/state/containers";
 import { computed, onMounted } from "vue";
+import { overEmptySpace } from "./drop-space";
 import { flattenTree, type FlatRow } from "./flatten";
 import SidebarRows from "./SidebarRows.vue";
 
@@ -36,19 +37,6 @@ const rows = computed<FlatRow[]>(() => flattenTree(favourites.value, "favourites
  * only target would be the 34px strip between two existing rows, which is a gesture people give up on.
  */
 const droppingHere = dropIndicator(false);
-
-/** Whether the pointer is over the section's own space rather than over one of its rows. */
-function overEmptySpace(event: DragEvent): boolean {
-    if (!(event.target instanceof Element)) {
-        return true;
-    }
-    return (
-        event.target.closest("[data-slot=container-row]") === null &&
-        event.target.closest("[data-slot=container-placeholder]") === null &&
-        // The strip above the pinned rows (`sticky.ts`) covers rows, not the end of the list.
-        event.target.closest("[data-slot=sidebar-pinned]") === null
-    );
-}
 
 function onDragOver(event: DragEvent): void {
     if (!overEmptySpace(event) || !isContainerDrag(event)) {

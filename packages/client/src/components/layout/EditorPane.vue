@@ -5,6 +5,7 @@ import WindowDragStrip from "@/components/layout/WindowDragStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import ContainerSearchPanel from "@/components/search/ContainerSearchPanel.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
+import { payloadOf, type PanePayload } from "@/components/layout/pane-payload";
 import {
     peekContainerSearchPanel,
     resizeContainerSearch,
@@ -12,7 +13,7 @@ import {
     searchPanelMaxWidth,
     searchPanelWidth
 } from "@/state/container-search";
-import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
+import { activeDrag, dragPayload, endDrag } from "@/state/drag";
 import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
 import { pluginViewAcceptsEmbeds } from "@/state/plugin-views";
@@ -244,7 +245,7 @@ const filing = computed<string | undefined>(() => {
  * shell's own ref has been cleared, and the two answers have to be the same one.
  */
 function fileHere(
-    payload: { kind: "tab" | "container"; id: string },
+    payload: PanePayload,
     target: DropZone | undefined,
     origin: string | undefined
 ): { parentId: string; link: boolean } | undefined {
@@ -255,24 +256,6 @@ function fileHere(
     }
     const parentId = filing.value;
     return parentId ? placeInside(parentId, payload.id, origin !== "tree") : undefined;
-}
-
-/**
- * What a drag is carrying, if it is something this pane knows how to accept.
- *
- * The payload comes from the shell-wide ref rather than from `dataTransfer`, because `getData`
- * returns nothing during `dragover` — only the flavour is readable there, and the pane has to have
- * decided its zone long before it can read a payload.
- */
-function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
-    if (!isContainerDrag(event)) {
-        return undefined;
-    }
-    const drag = activeDrag.value;
-    if (drag?.origin === "tab" && drag.tabId) {
-        return { kind: "tab", id: drag.tabId };
-    }
-    return drag?.containerId ? { kind: "container", id: drag.containerId } : undefined;
 }
 
 /** The container this pane is showing, following a link to what it points at. */
@@ -410,7 +393,7 @@ function onDragOverBubble(event: DragEvent): void {
 }
 
 /** This pane takes the drag: the frame is drawn, and `onDrop` will act on `zone`. */
-function claim(event: DragEvent, target: DropZone, payload: { kind: "tab" | "container"; id: string }): void {
+function claim(event: DragEvent, target: DropZone, payload: PanePayload): void {
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) {
@@ -431,7 +414,7 @@ function onDragLeave(): void {
 }
 
 /** The same reading as {@link payloadOf}, for a payload read off `dataTransfer` at drop time. */
-function paneDrop(drag: ReturnType<typeof dragPayload>): { kind: "tab" | "container"; id: string } | undefined {
+function paneDrop(drag: ReturnType<typeof dragPayload>): PanePayload | undefined {
     if (drag?.origin === "tab" && drag.tabId) {
         return { kind: "tab", id: drag.tabId };
     }

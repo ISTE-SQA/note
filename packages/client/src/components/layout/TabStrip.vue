@@ -1,15 +1,7 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import {
-    activeDrag,
-    beginDrag,
-    cancelSpring,
-    dropIndicator,
-    endDrag,
-    isContainerDrag,
-    leftElement,
-    springLoaded
-} from "@/state/drag";
+import { payloadOf } from "@/components/layout/pane-payload";
+import { activeDrag, beginDrag, cancelSpring, dropIndicator, endDrag, leftElement, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import {
     ContextMenu,
@@ -253,27 +245,6 @@ function onDragLeaveStrip(event: DragEvent): void {
     if (leftElement(event)) {
         clearIndicator();
     }
-}
-
-/**
- * What the drag is carrying, if the strip takes it: a tab from any strip, which *moves*, or anything
- * else naming a container, which opens here as a tab of its own.
- *
- * The payload comes from the shell-wide ref rather than from `dataTransfer`, whose `getData` reads as
- * empty during `dragover` — the flavour is all that is legible there, and the indicator has to be
- * drawn long before the drop.
- */
-function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
-    if (!isContainerDrag(event)) {
-        return undefined;
-    }
-    const drag = activeDrag.value;
-    if (drag?.origin === "tab" && drag.tabId) {
-        return { kind: "tab", id: drag.tabId };
-    }
-    // Everything else needs a container to open. A tab with nothing behind it — the start page, the
-    // agent before its first message — has already been answered above.
-    return drag?.containerId ? { kind: "container", id: drag.containerId } : undefined;
 }
 
 function onDragOverTab(event: DragEvent, tab: LayoutTab): void {

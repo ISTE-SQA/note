@@ -240,6 +240,58 @@ export function toMessage(parsed: ParsedMail, uid: number, path: string, seen: b
     };
 }
 
+/** What a read of recent mail asks the server for: a fetch range, its options, and the uids named in it. */
+interface RecentRange {
+    range: string;
+    options: { uid?: boolean };
+    asked: number[];
+}
+
+/**
+ * The range a read of up to `limit` messages fetches: the oldest `limit` uids above `sinceUid` when
+ * the read follows a mark, a window at the end of the `exists` messages otherwise. `undefined` when
+ * nothing follows the mark.
+ */
+async function recentRange(
+    client: ImapFlow,
+    sinceUid: number | undefined,
+    exists: number,
+    limit: number
+): Promise<RecentRange | undefined> {
+    /*
+     * Following on from a known uid takes the **oldest** `limit` of what is new.
+     *
+     * It took everything above the mark and kept the newest `limit`, and the mirror then moved
+     * the mark to the highest uid it stored — so a burst of more than `limit` mails between two
+     * passes lost all but its newest part for good: below the mark, so no later pass asked for
+     * them, and above the oldest mail already here, so the history import never reached them
+     * either. Taking the oldest part instead means the mark only moves over mail that was
+     * fetched, and the rest arrives on the next pass. The uids come from a `SEARCH` first, so
+     * a burst of a thousand is a list of numbers and `limit` bodies, not a thousand bodies.
+     */
+    let range: string;
+    let options: { uid?: boolean } = {};
+    /** The uids asked for by name, when this read follows a mark. Empty on a first visit. */
+    let asked: number[] = [];
+    if (sinceUid) {
+        const found = await client.search({ uid: `${sinceUid + 1}:*` }, { uid: true });
+        const wanted = (Array.isArray(found) ? found : [])
+            .filter((uid) => uid > sinceUid)
+            .sort((left, right) => left - right)
+            .slice(0, limit);
+        if (wanted.length === 0) {
+            return undefined;
+        }
+        range = wanted.join(",");
+        options = { uid: true };
+        asked = wanted;
+    } else {
+        // A first visit asks for a window at the end, and never the whole folder.
+        range = `${Math.max(1, exists - limit + 1)}:*`;
+    }
+    return { range, options, asked };
+}
+
 /**
  * A mail account over IMAP (imapflow): listing, fetching, searching and the flag and move writes the
  * mirror makes — over one connection, opened when first needed (again if it drops) and closed by `close`.
@@ -281,6 +333,17 @@ export class ImapMailProvider implements MailProvider {
         return client;
     }
 
+    /** Runs `work` on the connected client with `path` locked, and releases the lock however it ends. */
+    private async withMailbox<T>(path: string, work: (client: ImapFlow) => Promise<T>): Promise<T> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            return await work(client);
+        } finally {
+            lock.release();
+        }
+    }
+
     async listFolders(): Promise<MailFolder[]> {
         const client = await this.connected();
         const list = await client.list();
@@ -313,37 +376,11 @@ export class ImapMailProvider implements MailProvider {
             // returns nothing, for ever, without ever looking like a failure.
             const sinceUid = cursor && cursor.uidValidity === uidValidity ? cursor.uid : undefined;
 
-            /*
-             * Following on from a known uid takes the **oldest** `limit` of what is new.
-             *
-             * It took everything above the mark and kept the newest `limit`, and the mirror then moved
-             * the mark to the highest uid it stored — so a burst of more than `limit` mails between two
-             * passes lost all but its newest part for good: below the mark, so no later pass asked for
-             * them, and above the oldest mail already here, so the history import never reached them
-             * either. Taking the oldest part instead means the mark only moves over mail that was
-             * fetched, and the rest arrives on the next pass. The uids come from a `SEARCH` first, so
-             * a burst of a thousand is a list of numbers and `limit` bodies, not a thousand bodies.
-             */
-            let range: string;
-            let options: { uid?: boolean } = {};
-            /** The uids asked for by name, when this read follows a mark. Empty on a first visit. */
-            let asked: number[] = [];
-            if (sinceUid) {
-                const found = await client.search({ uid: `${sinceUid + 1}:*` }, { uid: true });
-                const wanted = (Array.isArray(found) ? found : [])
-                    .filter((uid) => uid > sinceUid)
-                    .sort((left, right) => left - right)
-                    .slice(0, limit);
-                if (wanted.length === 0) {
-                    return { messages: [], uidValidity, exists };
-                }
-                range = wanted.join(",");
-                options = { uid: true };
-                asked = wanted;
-            } else {
-                // A first visit asks for a window at the end, and never the whole folder.
-                range = `${Math.max(1, exists - limit + 1)}:*`;
+            const picked = await recentRange(client, sinceUid, exists, limit);
+            if (!picked) {
+                return { messages: [], uidValidity, exists };
             }
+            const { range, options, asked } = picked;
 
             const messages: MailMessage[] = [];
             /** What the server did answer about, so the caller can be told what it did not. */
@@ -384,9 +421,7 @@ export class ImapMailProvider implements MailProvider {
      * asks the same expensive question two thousand times.
      */
     async listUids(path: string): Promise<FolderUids> {
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
+        return this.withMailbox(path, async (client): Promise<FolderUids> => {
             const mailbox = client.mailbox;
             const uidValidity = Number(mailbox ? (mailbox.uidValidity ?? 0) : 0);
             if (!mailbox || mailbox.exists === 0) {
@@ -396,9 +431,7 @@ export class ImapMailProvider implements MailProvider {
             const found = await client.search({ all: true }, { uid: true });
             const uids = Array.isArray(found) ? [...found] : [];
             return { uids: uids.sort((left, right) => left - right), uidValidity };
-        } finally {
-            lock.release();
-        }
+        });
     }
 
     /**
@@ -443,9 +476,7 @@ export class ImapMailProvider implements MailProvider {
      * `FLAGS` and nothing else: this must never fetch a body. It runs on every folder on every pass.
      */
     async fetchFlags(path: string, uids: number[], sinceModseq?: string): Promise<FlagRead> {
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
+        return this.withMailbox(path, async (client): Promise<FlagRead> => {
             const mailbox = client.mailbox;
             const uidValidity = Number(mailbox ? (mailbox.uidValidity ?? 0) : 0);
             const highest = mailbox ? mailbox.highestModseq : undefined;
@@ -465,9 +496,7 @@ export class ImapMailProvider implements MailProvider {
                 seen.set(message.uid, message.flags?.has("\\Seen") ?? false);
             }
             return { seen, uidValidity, ...(modseq ? { modseq } : {}) };
-        } finally {
-            lock.release();
-        }
+        });
     }
 
     /**
@@ -580,13 +609,7 @@ export class ImapMailProvider implements MailProvider {
         if (uids.length === 0) {
             return;
         }
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
-            await client.messageFlagsAdd(uids.join(","), ["\\Seen"], { uid: true });
-        } finally {
-            lock.release();
-        }
+        await this.withMailbox(path, (client) => client.messageFlagsAdd(uids.join(","), ["\\Seen"], { uid: true }));
     }
 
     /** `UID MOVE` where the server has it; imapflow falls back to copy and expunge where it does not. */
@@ -594,26 +617,14 @@ export class ImapMailProvider implements MailProvider {
         if (uids.length === 0 || path === destination) {
             return;
         }
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
-            await client.messageMove(uids.join(","), destination, { uid: true });
-        } finally {
-            lock.release();
-        }
+        await this.withMailbox(path, (client) => client.messageMove(uids.join(","), destination, { uid: true }));
     }
 
     async deleteMessages(path: string, uids: number[]): Promise<void> {
         if (uids.length === 0) {
             return;
         }
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
-            await client.messageDelete(uids.join(","), { uid: true });
-        } finally {
-            lock.release();
-        }
+        await this.withMailbox(path, (client) => client.messageDelete(uids.join(","), { uid: true }));
     }
 
     async emptyFolder(path: string): Promise<void> {

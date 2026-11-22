@@ -104,6 +104,67 @@ function drawingsOf(peers: readonly Peer[]): StoredElement[] {
         .filter((element): element is StoredElement => Boolean(element?.id));
 }
 
+/** One {@link bindPresence}'s publishing side: what it has collected and when it last sent. */
+interface PresenceState {
+    handle: DocumentHandle;
+    state: DrawingPresence;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    sentAt: number;
+    disposed: boolean;
+}
+
+/** Publishes the state collected so far, unless the binding is gone. */
+function send(self: PresenceState): void {
+    self.timer = undefined;
+    if (self.disposed) {
+        return;
+    }
+    self.sentAt = Date.now();
+    self.handle.presence.publish({ ...self.state });
+}
+
+/** Publishes now if the interval has passed since the last frame, or once it has. */
+function schedule(self: PresenceState): void {
+    if (self.timer !== undefined || self.disposed) {
+        return;
+    }
+    const since = Date.now() - self.sentAt;
+    if (since >= POINTER_INTERVAL_MS) {
+        send(self);
+        return;
+    }
+    self.timer = setTimeout(() => send(self), POINTER_INTERVAL_MS - since);
+}
+
+/** {@link PresenceBinding.drawing}: the element collected for the next frame, or its end; too large is ignored. */
+function collectDrawing(self: PresenceState, element: StoredElement | undefined): void {
+    if (!element) {
+        if (!self.state.drawing) {
+            return;
+        }
+        self.state = { ...self.state, drawing: undefined };
+        /**
+         * Scheduled like everything else, and **deliberately not sent at once**.
+         *
+         * The two things that end a stroke race: this frame, and the write to the document
+         * that `binding.ts` makes on pointer-up. Sent immediately this one wins — it leaves
+         * the same socket first, while the document update waits out its own debounce — and
+         * the watcher then takes the borrowed stroke off the canvas a few milliseconds before
+         * the real one arrives to replace it. A blink at the end of every stroke is a worse
+         * artefact than the one it avoids, and the throttle is enough to settle the order.
+         */
+        schedule(self);
+        return;
+    }
+    // Measured rather than counted, because "how big is this" is the question and the answer
+    // differs by an order of magnitude between a freehand stroke and a rectangle.
+    if (JSON.stringify(element).length > MAX_DRAWING_BYTES) {
+        return;
+    }
+    self.state = { ...self.state, drawing: element };
+    schedule(self);
+}
+
 /**
  * @param onDrawings what the other people here are drawing at this moment, whenever it changes.
  *                   `binding.ts` puts them in the scene; they are never written to the document.
@@ -113,33 +174,7 @@ export function bindPresence(
     api: ExcalidrawImperativeAPI,
     onDrawings?: (elements: readonly StoredElement[]) => void
 ): PresenceBinding {
-    let state: DrawingPresence = {};
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let sentAt = 0;
-    let disposed = false;
-
-    /** Publishes the state collected so far, unless the binding is gone. */
-    function send(): void {
-        timer = undefined;
-        if (disposed) {
-            return;
-        }
-        sentAt = Date.now();
-        handle.presence.publish({ ...state });
-    }
-
-    /** Publishes now if the interval has passed since the last frame, or once it has. */
-    function schedule(): void {
-        if (timer !== undefined || disposed) {
-            return;
-        }
-        const since = Date.now() - sentAt;
-        if (since >= POINTER_INTERVAL_MS) {
-            send();
-            return;
-        }
-        timer = setTimeout(send, POINTER_INTERVAL_MS - since);
-    }
+    const self: PresenceState = { handle, state: {}, timer: undefined, sentAt: 0, disposed: false };
 
     const stopPeers = watch(
         handle.presence.peers,
@@ -156,47 +191,23 @@ export function bindPresence(
 
     return {
         pointer(pointer, button) {
-            state = { ...state, pointer, button };
-            schedule();
+            self.state = { ...self.state, pointer, button };
+            schedule(self);
         },
         selection(ids) {
             const selected = [...ids].sort();
-            if (selected.join(",") === (state.selected ?? []).join(",")) {
+            if (selected.join(",") === (self.state.selected ?? []).join(",")) {
                 return;
             }
-            state = { ...state, selected };
-            schedule();
+            self.state = { ...self.state, selected };
+            schedule(self);
         },
         drawing(element) {
-            if (!element) {
-                if (!state.drawing) {
-                    return;
-                }
-                state = { ...state, drawing: undefined };
-                /**
-                 * Scheduled like everything else, and **deliberately not sent at once**.
-                 *
-                 * The two things that end a stroke race: this frame, and the write to the document
-                 * that `binding.ts` makes on pointer-up. Sent immediately this one wins — it leaves
-                 * the same socket first, while the document update waits out its own debounce — and
-                 * the watcher then takes the borrowed stroke off the canvas a few milliseconds before
-                 * the real one arrives to replace it. A blink at the end of every stroke is a worse
-                 * artefact than the one it avoids, and the throttle is enough to settle the order.
-                 */
-                schedule();
-                return;
-            }
-            // Measured rather than counted, because "how big is this" is the question and the answer
-            // differs by an order of magnitude between a freehand stroke and a rectangle.
-            if (JSON.stringify(element).length > MAX_DRAWING_BYTES) {
-                return;
-            }
-            state = { ...state, drawing: element };
-            schedule();
+            collectDrawing(self, element);
         },
         destroy() {
-            disposed = true;
-            clearTimeout(timer);
+            self.disposed = true;
+            clearTimeout(self.timer);
             stopPeers();
         }
     };

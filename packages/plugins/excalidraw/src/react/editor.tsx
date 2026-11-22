@@ -6,7 +6,11 @@ import { CanvasBackground } from "./CanvasBackground.js";
 import { EmbeddedContainer } from "./EmbeddedContainer.js";
 import { Excalidraw, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
 import type { NonDeleted, ExcalidrawEmbeddableElement } from "@excalidraw/excalidraw/element/types";
-import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
+import type {
+    ExcalidrawImperativeAPI,
+    ExcalidrawInitialDataState,
+    ExcalidrawProps
+} from "@excalidraw/excalidraw/types";
 import { StrictMode, createElement, useState, type JSX } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { adoptEditorStyles } from "./styles.js";
@@ -68,25 +72,8 @@ export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHa
         preventOutsideClick(around.host);
     }
     const root: Root = createRoot(host);
-    host.addEventListener("pointerdown", closeOnCanvas, true);
-
-    /**
-     * "Click away to close", which the line above took away and this puts back.
-     *
-     * Only a press on the canvas itself counts as away. A press on the toolbar, on an island or in
-     * the menu is somebody using the interface, and closing what they have open under their finger is
-     * the bug this whole pair of functions exists to undo.
-     */
-    function closeOnCanvas(event: PointerEvent): void {
-        const onCanvas = event
-            .composedPath()
-            .some((node) => node instanceof HTMLElement && node.matches("canvas.excalidraw__canvas"));
-        const state = api?.getAppState();
-        if (!onCanvas || !api || !state || (!state.openMenu && !state.openPopup)) {
-            return;
-        }
-        api.updateScene({ appState: { openMenu: null, openPopup: null } });
-    }
+    const onPointerDown = (event: PointerEvent): void => closeOnCanvas(api, event);
+    host.addEventListener("pointerdown", onPointerDown, true);
 
     const draw = (): void => {
         root.render(createElement(StrictMode, null, createElement(Editor, current)));
@@ -114,7 +101,7 @@ export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHa
             }
         },
         destroy() {
-            host.removeEventListener("pointerdown", closeOnCanvas, true);
+            host.removeEventListener("pointerdown", onPointerDown, true);
             shadowHost?.removeAttribute("data-prevent-outside-click");
             // Asynchronously, because React refuses to unmount a root while it is rendering — which
             // is exactly when this is called if the pane closed during a re-render.
@@ -145,6 +132,80 @@ export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHa
  */
 function preventOutsideClick(shadowHost: Element): void {
     shadowHost.setAttribute("data-prevent-outside-click", "true");
+}
+
+/**
+ * "Click away to close", which {@link preventOutsideClick} took away and this puts back: closes the
+ * open menu or popup of `api`'s editor when `event` is a press on its canvas.
+ *
+ * Only a press on the canvas itself counts as away. A press on the toolbar, on an island or in
+ * the menu is somebody using the interface, and closing what they have open under their finger is
+ * the bug this whole pair of functions exists to undo.
+ */
+function closeOnCanvas(api: ExcalidrawImperativeAPI | undefined, event: PointerEvent): void {
+    const onCanvas = event
+        .composedPath()
+        .some((node) => node instanceof HTMLElement && node.matches("canvas.excalidraw__canvas"));
+    const state = api?.getAppState();
+    if (!onCanvas || !api || !state || (!state.openMenu && !state.openPopup)) {
+        return;
+    }
+    api.updateScene({ appState: { openMenu: null, openPopup: null } });
+}
+
+/** The editor's menu-bar canvas actions: what a CRDT-backed drawing offers and what it must not. */
+const UI_OPTIONS: ExcalidrawProps["UIOptions"] = {
+    canvasActions: {
+        // A drawing is saved continuously into a CRDT. Loading a file over it, or saving
+        // it to one, would be a second idea of where the truth is.
+        loadScene: false,
+        saveToActiveFile: false,
+        export: false,
+        saveAsImage: true,
+        clearCanvas: true,
+        // The canvas colour is this plugin's own control, in the menu below — see
+        // `CanvasBackground.tsx`. This turns off the one it replaces, along with its
+        // entry in the command palette.
+        changeViewBackgroundColor: false,
+        // The theme follows the product's, from the shell.
+        toggleTheme: false
+    }
+};
+
+/** The main menu, as a child of `<Excalidraw>`: the canvas colour only for somebody editing. */
+function mainMenu(viewMode: boolean, api: ExcalidrawImperativeAPI | undefined): JSX.Element {
+    return (
+        <MainMenu>
+            <MainMenu.DefaultItems.SearchMenu />
+            {!viewMode && (
+                <MainMenu.ItemCustom>
+                    <CanvasBackground api={api} />
+                </MainMenu.ItemCustom>
+            )}
+            <MainMenu.DefaultItems.SaveAsImage />
+            <MainMenu.Separator />
+            <MainMenu.DefaultItems.ClearCanvas />
+            <MainMenu.DefaultItems.Help />
+        </MainMenu>
+    );
+}
+
+/** The empty canvas's greeting, as children of `<Excalidraw>`. */
+function welcomeScreen(): JSX.Element {
+    return (
+        <WelcomeScreen>
+            <WelcomeScreen.Center>
+                <WelcomeScreen.Center.Heading>
+                    Draw here — everyone with access sees it as you go.
+                </WelcomeScreen.Center.Heading>
+                <WelcomeScreen.Center.Menu>
+                    <WelcomeScreen.Center.MenuItemHelp />
+                </WelcomeScreen.Center.Menu>
+            </WelcomeScreen.Center>
+            <WelcomeScreen.Hints.ToolbarHint />
+            <WelcomeScreen.Hints.HelpHint />
+        </WelcomeScreen>
+    );
 }
 
 function Editor(options: EditorOptions): JSX.Element {
@@ -193,48 +254,10 @@ function Editor(options: EditorOptions): JSX.Element {
             validateEmbeddable={(link) => containerOf({ link }) !== undefined}
             renderEmbeddable={renderEmbeddable}
             aiEnabled={false}
-            UIOptions={{
-                canvasActions: {
-                    // A drawing is saved continuously into a CRDT. Loading a file over it, or saving
-                    // it to one, would be a second idea of where the truth is.
-                    loadScene: false,
-                    saveToActiveFile: false,
-                    export: false,
-                    saveAsImage: true,
-                    clearCanvas: true,
-                    // The canvas colour is this plugin's own control, in the menu below — see
-                    // `CanvasBackground.tsx`. This turns off the one it replaces, along with its
-                    // entry in the command palette.
-                    changeViewBackgroundColor: false,
-                    // The theme follows the product's, from the shell.
-                    toggleTheme: false
-                }
-            }}
+            UIOptions={UI_OPTIONS}
         >
-            <MainMenu>
-                <MainMenu.DefaultItems.SearchMenu />
-                {!options.viewMode && (
-                    <MainMenu.ItemCustom>
-                        <CanvasBackground api={api} />
-                    </MainMenu.ItemCustom>
-                )}
-                <MainMenu.DefaultItems.SaveAsImage />
-                <MainMenu.Separator />
-                <MainMenu.DefaultItems.ClearCanvas />
-                <MainMenu.DefaultItems.Help />
-            </MainMenu>
-            <WelcomeScreen>
-                <WelcomeScreen.Center>
-                    <WelcomeScreen.Center.Heading>
-                        Draw here — everyone with access sees it as you go.
-                    </WelcomeScreen.Center.Heading>
-                    <WelcomeScreen.Center.Menu>
-                        <WelcomeScreen.Center.MenuItemHelp />
-                    </WelcomeScreen.Center.Menu>
-                </WelcomeScreen.Center>
-                <WelcomeScreen.Hints.ToolbarHint />
-                <WelcomeScreen.Hints.HelpHint />
-            </WelcomeScreen>
+            {mainMenu(options.viewMode, api)}
+            {welcomeScreen()}
         </Excalidraw>
     );
 }

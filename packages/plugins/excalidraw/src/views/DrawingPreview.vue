@@ -3,11 +3,20 @@
 // sources while its own module body runs, and a bundler is free to order this plugin's code after it.
 import "../react/fonts.js";
 import { loadFiles } from "../lib/files.js";
-import { EXPORT_PADDING, readBackground, readElements, sceneBounds, TRANSPARENT } from "../lib/scene.js";
+import {
+    EXPORT_PADDING,
+    readBackground,
+    readElements,
+    sceneBounds,
+    TRANSPARENT,
+    type StoredElement
+} from "../lib/scene.js";
 import type { ContainerContext } from "@note/plugin-api";
 import { embedInlineSize } from "@note/ui/lib/embed-scale";
 import type { ExportSceneData } from "@excalidraw/excalidraw";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { LoroDoc } from "loro-crdt";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -51,6 +60,56 @@ let stopRemote: (() => void) | undefined;
 let pending: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 
+/**
+ * The scene as an SVG that scales to the box it is put in, its text in the page's fonts, and the pixel
+ * size the export stamped on it before that was taken off.
+ */
+async function exportSvg(
+    ctx: ContainerContext,
+    doc: LoroDoc,
+    elements: StoredElement[],
+    files: BinaryFiles
+): Promise<{ svg: SVGSVGElement; natural: { width: number; height: number } }> {
+    const { exportScene, Fonts } = await import("@excalidraw/excalidraw");
+    /*
+     * **The page's fonts, not copies inlined into the picture.** By default the export embeds every
+     * font the drawing uses, cut down to the glyphs it needs — and the cutting is Emscripten code
+     * that builds functions with `new Function`, which the shell's CSP refuses (D4, no
+     * `'unsafe-eval'`, ever). Each preview then waited a second for a subsetting worker that could
+     * not start, logged two errors, and inlined the whole font anyway. The picture is only ever shown
+     * in this page, so the fonts are loaded into the page instead — from this plugin's own assets
+     * (`react/fonts.ts`) — and the SVG names them. A font that does not load leaves the text in a
+     * fallback face rather than leaving the drawing undrawn.
+     */
+    await Fonts.loadElementsFonts(elements as unknown as OrderedExcalidrawElement[]).catch(() => []);
+    const background = readBackground(doc);
+    // "transparent" is what a drawing that never chose a colour stores, and painting it would put
+    // a white rectangle in the middle of a dark page.
+    const painted = background !== undefined && background !== TRANSPARENT;
+    const svg = await exportScene({
+        type: "svg",
+        data: { elements: elements as unknown as ExportSceneData["elements"], files },
+        config: {
+            canvasBackgroundColor: painted ? background : false,
+            // The same inversion the editor uses for a dark theme, so a drawing made in the light
+            // one does not glare out of a dark page.
+            theme: ctx.platform.theme.value === "dark" ? "dark" : "light",
+            embedScene: false,
+            padding: EXPORT_PADDING,
+            skipInliningFonts: true
+        }
+    });
+
+    // Sized by the box it is in rather than by the scene: `exportScene` stamps the drawing's own
+    // pixel size on the root, which in a narrow column is a picture with its right-hand side cut
+    // off. The `viewBox` it also stamps is what makes it scale instead.
+    const natural = { width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
+    svg.removeAttribute("width");
+    svg.removeAttribute("height");
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    return { svg, natural };
+}
+
 async function draw(): Promise<void> {
     const ctx = props.ctx;
     const mine = ++generation;
@@ -75,43 +134,7 @@ async function draw(): Promise<void> {
         shape.value = sceneBounds(elements);
 
         const files = await loadFiles(ctx, handle.doc);
-        const { exportScene, Fonts } = await import("@excalidraw/excalidraw");
-        /*
-         * **The page's fonts, not copies inlined into the picture.** By default the export embeds every
-         * font the drawing uses, cut down to the glyphs it needs — and the cutting is Emscripten code
-         * that builds functions with `new Function`, which the shell's CSP refuses (D4, no
-         * `'unsafe-eval'`, ever). Each preview then waited a second for a subsetting worker that could
-         * not start, logged two errors, and inlined the whole font anyway. The picture is only ever shown
-         * in this page, so the fonts are loaded into the page instead — from this plugin's own assets
-         * (`react/fonts.ts`) — and the SVG names them. A font that does not load leaves the text in a
-         * fallback face rather than leaving the drawing undrawn.
-         */
-        await Fonts.loadElementsFonts(elements as unknown as OrderedExcalidrawElement[]).catch(() => []);
-        const background = readBackground(handle.doc);
-        // "transparent" is what a drawing that never chose a colour stores, and painting it would put
-        // a white rectangle in the middle of a dark page.
-        const painted = background !== undefined && background !== TRANSPARENT;
-        const svg = await exportScene({
-            type: "svg",
-            data: { elements: elements as unknown as ExportSceneData["elements"], files },
-            config: {
-                canvasBackgroundColor: painted ? background : false,
-                // The same inversion the editor uses for a dark theme, so a drawing made in the light
-                // one does not glare out of a dark page.
-                theme: ctx.platform.theme.value === "dark" ? "dark" : "light",
-                embedScene: false,
-                padding: EXPORT_PADDING,
-                skipInliningFonts: true
-            }
-        });
-
-        // Sized by the box it is in rather than by the scene: `exportScene` stamps the drawing's own
-        // pixel size on the root, which in a narrow column is a picture with its right-hand side cut
-        // off. The `viewBox` it also stamps is what makes it scale instead.
-        const natural = { width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
-        svg.removeAttribute("width");
-        svg.removeAttribute("height");
-        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+        const { svg, natural } = await exportSvg(ctx, handle.doc, elements, files);
 
         const host = frame.value;
         if (!host || mine !== generation) {

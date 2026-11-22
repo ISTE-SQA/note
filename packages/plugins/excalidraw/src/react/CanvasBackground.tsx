@@ -46,30 +46,7 @@ export function CanvasBackground({ api }: { api: ExcalidrawImperativeAPI | undef
             <div style={{ fontSize: ".75rem", marginBottom: ".5rem" }}>Canvas background</div>
             <div style={{ padding: "0 0.625rem" }}>
                 <div className="color-picker__top-picks note-canvas-picks">
-                    {CANVAS_PICKS.map((pick) => (
-                        <button
-                            key={pick.colour}
-                            type="button"
-                            title={pick.label}
-                            aria-label={pick.label}
-                            aria-pressed={pick.colour === colour}
-                            data-testid={`canvas-background-${pick.colour}`}
-                            className={[
-                                "color-picker__button",
-                                // Every pick is a pale paper, and Paper is white on a white menu:
-                                // Excalidraw draws the hairline only for a swatch that asks for it.
-                                "has-outline",
-                                pick.colour === colour ? "active" : "",
-                                pick.colour === TRANSPARENT ? "is-transparent" : ""
-                            ]
-                                .filter(Boolean)
-                                .join(" ")}
-                            style={{ "--swatch-color": pick.colour } as CSSProperties}
-                            onClick={() => choose(pick.colour)}
-                        >
-                            <div className="color-picker__button-outline" />
-                        </button>
-                    ))}
+                    {CANVAS_PICKS.map((pick) => pickSwatch(pick, colour, choose))}
                     {/*
                         Any other colour. A native input rather than Excalidraw's shade grid, which is
                         not exported on its own — and which would be the same five papers again.
@@ -89,5 +66,33 @@ export function CanvasBackground({ api }: { api: ExcalidrawImperativeAPI | undef
                 </div>
             </div>
         </div>
+    );
+}
+
+/** One of {@link CANVAS_PICKS} as an Excalidraw-styled swatch, pressed when it is `colour`; a click chooses it. */
+function pickSwatch(pick: (typeof CANVAS_PICKS)[number], colour: string, choose: (next: string) => void): JSX.Element {
+    return (
+        <button
+            key={pick.colour}
+            type="button"
+            title={pick.label}
+            aria-label={pick.label}
+            aria-pressed={pick.colour === colour}
+            data-testid={`canvas-background-${pick.colour}`}
+            className={[
+                "color-picker__button",
+                // Every pick is a pale paper, and Paper is white on a white menu:
+                // Excalidraw draws the hairline only for a swatch that asks for it.
+                "has-outline",
+                pick.colour === colour ? "active" : "",
+                pick.colour === TRANSPARENT ? "is-transparent" : ""
+            ]
+                .filter(Boolean)
+                .join(" ")}
+            style={{ "--swatch-color": pick.colour } as CSSProperties}
+            onClick={() => choose(pick.colour)}
+        >
+            <div className="color-picker__button-outline" />
+        </button>
     );
 }

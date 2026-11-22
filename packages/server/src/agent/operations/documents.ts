@@ -1,4 +1,5 @@
 import { documentSections, findEmbeds, flattenSections } from "@note/editor-model";
+import type { Container } from "@note/protocol";
 import { lineAt, type TextEdit } from "../../containers/text-edits.js";
 import { asNumber, maxTextChars, named, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
@@ -31,235 +32,283 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 /** How many headings and embeds a read lists before saying there are more. */
 const maxListed = 60;
 
+/** The container, checked for the grade asked for and for a body this can read as markdown. */
+async function markdownContainer(
+    deps: OperationDeps,
+    ctx: OperationContext,
+    containerId: string,
+    grade: "view" | "edit"
+): Promise<Container> {
+    await deps.acl.require(ctx.userId, containerId, grade);
+    const container = await deps.containers.get(ctx.userId, containerId);
+    if (!(await deps.content.writable(container.type))) {
+        throw new Error(
+            `"${container.title}" is a ${container.type}, and its content is not a markdown document. ` +
+                (grade === "view"
+                    ? "Use read_container for its text."
+                    : "Use edit_container with the fields that type accepts.")
+        );
+    }
+    return container;
+}
+
+/** The two markdown-source operations: `read_document` and `edit_document`. */
 export function documentOperations(deps: OperationDeps): Operation[] {
-    /** The container, checked for the grade asked for and for a body this can read as markdown. */
-    const markdownContainer = async (ctx: OperationContext, containerId: string, grade: "view" | "edit") => {
-        await deps.acl.require(ctx.userId, containerId, grade);
-        const container = await deps.containers.get(ctx.userId, containerId);
-        if (!(await deps.content.writable(container.type))) {
-            throw new Error(
-                `"${container.title}" is a ${container.type}, and its content is not a markdown document. ` +
-                    (grade === "view"
-                        ? "Use read_container for its text."
-                        : "Use edit_container with the fields that type accepts.")
-            );
-        }
-        return container;
-    };
+    return [readDocumentOperation(deps), editDocumentOperation(deps)];
+}
 
-    return [
-        {
-            name: "read_document",
-            label: "Read document source",
-            risk: "read",
-            description:
-                "Read a markdown document's source exactly as stored — markup, links and embeds included — " +
-                "with line numbers, its headings and the containers it embeds. Use this, not read_container, " +
-                "before changing part of a document with edit_document. Works for every container whose " +
-                "body is markdown: documents, mail and chat drafts. Long documents are paged by line.",
-            args: {
-                type: "object",
-                properties: {
-                    containerId: { type: "string" },
-                    fromLine: { type: "integer", minimum: 1, description: "First line to show. Default 1." },
-                    toLine: { type: "integer", minimum: 1, description: "Last line to show. Default: the end." }
-                },
-                required: ["containerId"]
-            },
-            result: {
-                type: "object",
-                properties: {
-                    containerId: { type: "string" },
-                    type: { type: "string" },
-                    title: { type: "string" },
-                    source: { type: "string" },
-                    fromLine: { type: "integer" },
-                    toLine: { type: "integer" },
-                    lines: { type: "integer" }
-                }
-            },
-            async run(ctx, args) {
-                const containerId = requireId(args.containerId);
-                const container = await markdownContainer(ctx, containerId, "view");
-                const source = await deps.content.source(containerId);
-                const heading = `# ${container.title || "(untitled)"} (${container.type}, id ${containerId})`;
+/** The machine-readable half of a `read_document` answer: the lines shown, and where they sit. */
+const readDocumentResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        type: { type: "string" },
+        title: { type: "string" },
+        source: { type: "string" },
+        fromLine: { type: "integer" },
+        toLine: { type: "integer" },
+        lines: { type: "integer" }
+    }
+};
 
-                if (source.trim() === "") {
-                    return {
-                        summary: `${container.title || "(untitled)"} — empty`,
-                        detail: `${heading}\n\nThe document is empty. Write its body with edit_container's \`content\`.`,
-                        value: {
-                            containerId,
-                            type: container.type,
-                            title: container.title,
-                            source,
-                            fromLine: 1,
-                            toLine: 0,
-                            lines: 0
-                        }
-                    };
-                }
+/** The arguments of `read_document`: which container, and optionally which lines. */
+const readDocumentArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        fromLine: { type: "integer", minimum: 1, description: "First line to show. Default 1." },
+        toLine: { type: "integer", minimum: 1, description: "Last line to show. Default: the end." }
+    },
+    required: ["containerId"]
+};
 
-                const lines = source.split("\n");
-                const first = Math.min(Math.max(1, Math.floor(asNumber(args.fromLine, 1))), lines.length);
-                const last = Math.min(Math.max(first, Math.floor(asNumber(args.toLine, lines.length))), lines.length);
-                const width = String(last).length;
+/** `read_document`: the markdown source verbatim, numbered and paged by line, with its outline and embeds. */
+function readDocumentOperation(deps: OperationDeps): Operation {
+    return {
+        name: "read_document",
+        label: "Read document source",
+        risk: "read",
+        description:
+            "Read a markdown document's source exactly as stored — markup, links and embeds included — " +
+            "with line numbers, its headings and the containers it embeds. Use this, not read_container, " +
+            "before changing part of a document with edit_document. Works for every container whose " +
+            "body is markdown: documents, mail and chat drafts. Long documents are paged by line.",
+        args: readDocumentArgs,
+        result: readDocumentResult,
+        async run(ctx, args) {
+            const containerId = requireId(args.containerId);
+            const container = await markdownContainer(deps, ctx, containerId, "view");
+            const source = await deps.content.source(containerId);
+            const heading = `# ${container.title || "(untitled)"} (${container.type}, id ${containerId})`;
 
-                // The numbered lines, stopped at the character budget rather than mid-line: a line cut
-                // in half is a `find` that can never match.
-                const shown: string[] = [];
-                let spent = 0;
-                let through = first - 1;
-                for (let number = first; number <= last; number += 1) {
-                    const line = `${String(number).padStart(width)}│ ${lines[number - 1]}`;
-                    if (shown.length > 0 && spent + line.length > maxTextChars) {
-                        break;
-                    }
-                    shown.push(line);
-                    spent += line.length + 1;
-                    through = number;
-                }
-
-                const outline = flattenSections(documentSections(source))
-                    .slice(0, maxListed)
-                    .map(
-                        (section) =>
-                            `- line ${lineAt(source, section.from)}: ${"#".repeat(section.level)} ${section.title}`
-                    );
-
-                const embeds = findEmbeds(source).slice(0, maxListed);
-                const titles = new Map<string, string>();
-                for (const id of new Set(embeds.map((embed) => embed.ref.containerId))) {
-                    titles.set(
-                        id,
-                        await deps.containers
-                            .get(ctx.userId, id)
-                            .then((target) => `"${target.title || "(untitled)"}" (${target.type})`)
-                            .catch(() => "a container you cannot open, or one that has been deleted")
-                    );
-                }
-                const embedded = embeds.map(
-                    (embed) =>
-                        `- line ${lineAt(source, embed.from)}: ${source.slice(embed.from, embed.to)} — ${titles.get(embed.ref.containerId)}`
-                );
-
-                const parts = [
-                    `${heading} — ${lines.length} line${lines.length === 1 ? "" : "s"}, showing ${first}–${through}`,
-                    "The markdown source, exactly as stored. The numbers before `│` are not part of the text. To change " +
-                        "part of it, call edit_document with the exact text to replace, copied from here without the numbers."
-                ];
-                if (outline.length > 0) {
-                    parts.push(`Headings:\n${outline.join("\n")}`);
-                }
-                if (embedded.length > 0) {
-                    parts.push(
-                        "Embedded containers (`!embed[id]{options}` on a line of its own draws that container in the page):\n" +
-                            embedded.join("\n")
-                    );
-                }
-                parts.push(shown.join("\n"));
-                if (through < last) {
-                    parts.push(
-                        `[lines ${through + 1}–${last} not shown: call read_document again with fromLine ${through + 1}]`
-                    );
-                } else if (last < lines.length) {
-                    parts.push(`[the document continues to line ${lines.length}]`);
-                }
-
+            if (source.trim() === "") {
                 return {
-                    summary: `${container.title || "(untitled)"} — lines ${first}–${through} of ${lines.length}`,
-                    detail: parts.join("\n\n"),
+                    summary: `${container.title || "(untitled)"} — empty`,
+                    detail: `${heading}\n\nThe document is empty. Write its body with edit_container's \`content\`.`,
                     value: {
                         containerId,
                         type: container.type,
                         title: container.title,
-                        source: lines.slice(first - 1, through).join("\n"),
-                        fromLine: first,
-                        toLine: through,
-                        lines: lines.length
+                        source,
+                        fromLine: 1,
+                        toLine: 0,
+                        lines: 0
                     }
                 };
             }
-        },
-        {
-            name: "edit_document",
-            label: "Edit part of a document",
-            risk: "write",
-            description:
-                "Change part of a markdown document in place. Each edit replaces the exact text `find` with " +
-                "`replace`; `find` must be copied from read_document's source — markup and embed syntax " +
-                "included, line numbers left out — and must occur exactly once unless `all` is true. Edits " +
-                "apply in order, and if one does not match nothing is changed. An empty `replace` deletes; " +
-                "to insert, include a neighbouring line in both. Prefer this to edit_container's `content`, " +
-                "which rewrites the whole document and loses whatever you did not copy back.",
-            args: {
-                type: "object",
-                properties: {
-                    containerId: { type: "string" },
-                    edits: {
-                        type: "array",
-                        minItems: 1,
-                        maxItems: 50,
-                        items: {
-                            type: "object",
-                            properties: {
-                                find: { type: "string", description: "Exact text in the source." },
-                                replace: { type: "string", description: "What it becomes." },
-                                all: { type: "boolean", description: "Replace every occurrence. Default false." }
-                            },
-                            required: ["find", "replace"]
-                        }
-                    }
-                },
-                required: ["containerId", "edits"]
-            },
-            result: {
-                type: "object",
-                properties: { containerId: { type: "string" }, edits: { type: "integer" } }
-            },
-            async describe(ctx, args) {
-                const containerId = String(args.containerId ?? "");
-                const count = Array.isArray(args.edits) ? args.edits.length : 0;
-                const container = await deps.containers.get(ctx.userId, containerId).catch(() => undefined);
-                return `Change ${count === 1 ? "a passage" : `${count} passages`} in ${named(container?.title ?? "")}`;
-            },
-            async run(ctx, args) {
-                const containerId = requireId(args.containerId);
-                const edits = readEdits(args.edits);
-                const container = await markdownContainer(ctx, containerId, "edit");
-                const { result, changed } = await deps.content.edit(containerId, edits, { assistantFor: ctx.userId });
 
-                // What the changed lines say now, numbered as read_document numbers them, so the model
-                // can see the edit landed where it meant — and has the new text if it edits again.
-                const lines = result.split("\n");
-                const wanted = new Set<number>();
-                for (const range of changed) {
-                    const start = lineAt(result, range.from);
-                    const end = lineAt(result, Math.max(range.from, range.to - 1));
-                    for (let line = Math.max(1, start - 1); line <= Math.min(lines.length, end + 1); line += 1) {
-                        wanted.add(line);
+            const lines = source.split("\n");
+            const first = Math.min(Math.max(1, Math.floor(asNumber(args.fromLine, 1))), lines.length);
+            const last = Math.min(Math.max(first, Math.floor(asNumber(args.toLine, lines.length))), lines.length);
+            const { shown, through } = numberedLines(lines, first, last);
+            const outline = outlineOf(source);
+            const embedded = await embedsOf(deps, ctx, source);
+
+            const parts = [
+                `${heading} — ${lines.length} line${lines.length === 1 ? "" : "s"}, showing ${first}–${through}`,
+                "The markdown source, exactly as stored. The numbers before `│` are not part of the text. To change " +
+                    "part of it, call edit_document with the exact text to replace, copied from here without the numbers."
+            ];
+            if (outline.length > 0) {
+                parts.push(`Headings:\n${outline.join("\n")}`);
+            }
+            if (embedded.length > 0) {
+                parts.push(
+                    "Embedded containers (`!embed[id]{options}` on a line of its own draws that container in the page):\n" +
+                        embedded.join("\n")
+                );
+            }
+            parts.push(shown.join("\n"));
+            const more = pagingNote(through, last, lines.length);
+            if (more) {
+                parts.push(more);
+            }
+
+            return {
+                summary: `${container.title || "(untitled)"} — lines ${first}–${through} of ${lines.length}`,
+                detail: parts.join("\n\n"),
+                value: {
+                    containerId,
+                    type: container.type,
+                    title: container.title,
+                    source: lines.slice(first - 1, through).join("\n"),
+                    fromLine: first,
+                    toLine: through,
+                    lines: lines.length
+                }
+            };
+        }
+    };
+}
+
+/** `edit_document`: exact find/replace edits applied all or nothing, answered with the lines as they now read. */
+function editDocumentOperation(deps: OperationDeps): Operation {
+    return {
+        name: "edit_document",
+        label: "Edit part of a document",
+        risk: "write",
+        description:
+            "Change part of a markdown document in place. Each edit replaces the exact text `find` with " +
+            "`replace`; `find` must be copied from read_document's source — markup and embed syntax " +
+            "included, line numbers left out — and must occur exactly once unless `all` is true. Edits " +
+            "apply in order, and if one does not match nothing is changed. An empty `replace` deletes; " +
+            "to insert, include a neighbouring line in both. Prefer this to edit_container's `content`, " +
+            "which rewrites the whole document and loses whatever you did not copy back.",
+        args: {
+            type: "object",
+            properties: {
+                containerId: { type: "string" },
+                edits: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 50,
+                    items: {
+                        type: "object",
+                        properties: {
+                            find: { type: "string", description: "Exact text in the source." },
+                            replace: { type: "string", description: "What it becomes." },
+                            all: { type: "boolean", description: "Replace every occurrence. Default false." }
+                        },
+                        required: ["find", "replace"]
                     }
                 }
-                const numbers = [...wanted].sort((a, b) => a - b).slice(0, 80);
-                const width = String(numbers.at(-1) ?? 1).length;
-                const excerpt: string[] = [];
-                numbers.forEach((line, index) => {
-                    if (index > 0 && line !== numbers[index - 1]! + 1) {
-                        excerpt.push("…");
-                    }
-                    excerpt.push(`${String(line).padStart(width)}│ ${lines[line - 1]}`);
-                });
+            },
+            required: ["containerId", "edits"]
+        },
+        result: {
+            type: "object",
+            properties: { containerId: { type: "string" }, edits: { type: "integer" } }
+        },
+        async describe(ctx, args) {
+            const containerId = String(args.containerId ?? "");
+            const count = Array.isArray(args.edits) ? args.edits.length : 0;
+            const container = await deps.containers.get(ctx.userId, containerId).catch(() => undefined);
+            return `Change ${count === 1 ? "a passage" : `${count} passages`} in ${named(container?.title ?? "")}`;
+        },
+        async run(ctx, args) {
+            const containerId = requireId(args.containerId);
+            const edits = readEdits(args.edits);
+            const container = await markdownContainer(deps, ctx, containerId, "edit");
+            const { result, changed } = await deps.content.edit(containerId, edits, { assistantFor: ctx.userId });
 
-                return {
-                    summary: `changed ${changed.length === 1 ? "a passage" : `${changed.length} passages`} in ${named(container.title)}`,
-                    detail:
-                        `Changed ${changed.length} passage${changed.length === 1 ? "" : "s"} in "${container.title}". ` +
-                        `Those lines now read:\n\n${excerpt.join("\n")}`,
-                    value: { containerId, edits: changed.length }
-                };
-            }
+            const excerpt = changedExcerpt(result, changed);
+
+            return {
+                summary: `changed ${changed.length === 1 ? "a passage" : `${changed.length} passages`} in ${named(container.title)}`,
+                detail:
+                    `Changed ${changed.length} passage${changed.length === 1 ? "" : "s"} in "${container.title}". ` +
+                    `Those lines now read:\n\n${excerpt.join("\n")}`,
+                value: { containerId, edits: changed.length }
+            };
         }
-    ];
+    };
+}
+
+/**
+ * The numbered lines `first`…`last`, stopped at the character budget rather than mid-line: a line cut
+ * in half is a `find` that can never match. `through` is the last line that fitted.
+ */
+function numberedLines(lines: string[], first: number, last: number): { shown: string[]; through: number } {
+    const width = String(last).length;
+    const shown: string[] = [];
+    let spent = 0;
+    let through = first - 1;
+    for (let number = first; number <= last; number += 1) {
+        const line = `${String(number).padStart(width)}│ ${lines[number - 1]}`;
+        if (shown.length > 0 && spent + line.length > maxTextChars) {
+            break;
+        }
+        shown.push(line);
+        spent += line.length + 1;
+        through = number;
+    }
+    return { shown, through };
+}
+
+/** What follows the shown lines, if anything does: the budget's cut, or the rest of the document. */
+function pagingNote(through: number, last: number, total: number): string | undefined {
+    if (through < last) {
+        return `[lines ${through + 1}–${last} not shown: call read_document again with fromLine ${through + 1}]`;
+    } else if (last < total) {
+        return `[the document continues to line ${total}]`;
+    }
+    return undefined;
+}
+
+/** The document's headings, one line each with the line they start on. */
+function outlineOf(source: string): string[] {
+    return flattenSections(documentSections(source))
+        .slice(0, maxListed)
+        .map((section) => `- line ${lineAt(source, section.from)}: ${"#".repeat(section.level)} ${section.title}`);
+}
+
+/**
+ * Every embed in the source, with the title and type of what it draws — what an embed *is* is
+ * otherwise a uuid. Looked up as the reader, one container at a time; one they cannot open is said so.
+ */
+async function embedsOf(deps: OperationDeps, ctx: OperationContext, source: string): Promise<string[]> {
+    const embeds = findEmbeds(source).slice(0, maxListed);
+    const titles = new Map<string, string>();
+    for (const id of new Set(embeds.map((embed) => embed.ref.containerId))) {
+        titles.set(
+            id,
+            await deps.containers
+                .get(ctx.userId, id)
+                .then((target) => `"${target.title || "(untitled)"}" (${target.type})`)
+                .catch(() => "a container you cannot open, or one that has been deleted")
+        );
+    }
+    return embeds.map(
+        (embed) =>
+            `- line ${lineAt(source, embed.from)}: ${source.slice(embed.from, embed.to)} — ${titles.get(embed.ref.containerId)}`
+    );
+}
+
+/**
+ * What the changed lines say now, numbered as read_document numbers them, so the model can see the
+ * edit landed where it meant — and has the new text if it edits again. A line of context either side,
+ * at most 80 lines, and `…` where the excerpt skips.
+ */
+function changedExcerpt(result: string, changed: { from: number; to: number }[]): string[] {
+    const lines = result.split("\n");
+    const wanted = new Set<number>();
+    for (const range of changed) {
+        const start = lineAt(result, range.from);
+        const end = lineAt(result, Math.max(range.from, range.to - 1));
+        for (let line = Math.max(1, start - 1); line <= Math.min(lines.length, end + 1); line += 1) {
+            wanted.add(line);
+        }
+    }
+    const numbers = [...wanted].sort((a, b) => a - b).slice(0, 80);
+    const width = String(numbers.at(-1) ?? 1).length;
+    const excerpt: string[] = [];
+    numbers.forEach((line, index) => {
+        if (index > 0 && line !== numbers[index - 1]! + 1) {
+            excerpt.push("…");
+        }
+        excerpt.push(`${String(line).padStart(width)}│ ${lines[line - 1]}`);
+    });
+    return excerpt;
 }
 
 /** The model's edit list, checked: a malformed entry is a sentence, not a crash. */

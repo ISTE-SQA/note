@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { avatarColours, initialsOf } from "../lib/avatar";
-import { containerLoader, placeOfHit } from "../lib/hits";
+import { placeOfHit } from "../lib/hits";
 import { isUpstream } from "../lib/upstream";
 import { readMessage } from "../lib/config";
-import { markWords, queryWords } from "@note/ui/lib/snippet";
-import { MarkedText } from "@note/ui/snippet";
-import { RelativeTime } from "@note/ui/time";
+import { useHitContainer } from "@note/ui/lib/hit-row";
+import { queryWords } from "@note/ui/lib/snippet";
+import { HitByline, MarkedText } from "@note/ui/snippet";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
-import { computed, shallowRef, watch } from "vue";
+import { computed } from "vue";
 
 /**
  * One chat message, drawn as a chat message (ADR 0059).
@@ -24,7 +23,7 @@ import { computed, shallowRef, watch } from "vue";
  * not — so a result list and the room it came from look like the same product.
  *
  * The container is fetched rather than carried on the hit, because the index has no idea what an
- * author is. `containerLoader` makes that one request for the whole page; until it answers, the row
+ * author is. `useHitContainer` makes that one request for the whole page; until it answers, the row
  * draws what the hit has, which is the message and where it was said.
  */
 const props = defineProps<{
@@ -41,23 +40,11 @@ const props = defineProps<{
 /** The query's words, marked in the names and places below; the snippet arrives marked already. */
 const words = computed(() => queryWords(props.query ?? ""));
 
-const container = shallowRef<Container>();
-
-watch(
-    () => props.hit.containerId,
-    (id) => {
-        container.value = undefined;
-        // An upstream hit (ADR 0062) names the *searched* container, because the message it found has
-        // never been mirrored and has no id here. Asking for it would be asking about the server.
-        if (id && props.hit.type === "rocketchat-message") {
-            void containerLoader(props.ctx)(id).then((found) => {
-                if (props.hit.containerId === id && found?.type === "rocketchat-message") {
-                    container.value = found;
-                }
-            });
-        }
-    },
-    { immediate: true }
+// Only a message is fetched: an upstream hit (ADR 0062) names the *searched* container, the server.
+const container = useHitContainer(
+    () => props.hit,
+    () => props.ctx,
+    "rocketchat-message"
 );
 
 /**
@@ -130,24 +117,7 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
                 "Anna" inside the room. The time goes to the far edge, where every chat client puts it
                 and where it stops sitting between the two things being read together.
             -->
-            <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
-                <MarkedText v-if="name" :text="markWords(name, words)" class="truncate font-semibold" />
-                <!-- Where it was said gives up its width first (ADR 0059): it is context beside a name
-                     that is the answer, so it ellipses rather than pushing the speaker out of a 340px
-                     panel. -->
-                <MarkedText
-                    v-if="place"
-                    :text="markWords(place, words)"
-                    class="min-w-0 shrink-[9] truncate text-muted-foreground"
-                />
-                <!-- At the far edge, where a chat client puts it and where it is out of the way of the
-                     two things being read together. -->
-                <RelativeTime
-                    v-if="when"
-                    :value="when"
-                    class="ml-auto flex-none pl-[0.4rem] whitespace-nowrap text-muted-foreground"
-                />
-            </span>
+            <HitByline :name="name" :place="place" :when="when" :words="words" />
             <!-- Two lines and then an ellipsis. A chat message has no length limit and a result list
                  has twenty rows: one person's paragraph must not be the whole panel. -->
             <MarkedText

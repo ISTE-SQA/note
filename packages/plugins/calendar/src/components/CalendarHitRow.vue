@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { calendarOfHit, containerLoader } from "../lib/hits";
+import { calendarOfHit } from "../lib/hits";
 import { CANCELLED_TITLE } from "../lib/chip";
 import { formatWhen, isCancelled, readEvent, startsAt, type EventFields } from "../lib/model";
+import { useHitContainer } from "@note/ui/lib/hit-row";
 import { markWords, queryWords } from "@note/ui/lib/snippet";
 import { MarkedText } from "@note/ui/snippet";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
-import { computed, shallowRef, watch } from "vue";
+import { computed } from "vue";
 
 /**
  * One appointment, drawn as an appointment (ADR 0059).
@@ -21,8 +21,12 @@ import { computed, shallowRef, watch } from "vue";
  * A result and the card it will land on look like the same event.
  *
  * The fields are fetched — the index writes an event's *title* into `search_document` and nothing
- * else, so a start date cannot come with the hit — and `containerLoader` makes that one request for
+ * else, so a start date cannot come with the hit — and `useHitContainer` makes that one request for
  * the whole page. Until it answers the row is a title and where it is, which is what the hit carries.
+ *
+ * `reveal` in this plugin makes the opposite trade for the same fact, and both are right: it fetches
+ * one container on one click, because a list of twenty rows must not fetch twenty to decide where a
+ * click *would* go. Here the twenty are what is on screen.
  */
 const props = defineProps<{
     hit: ContainerSearchHit;
@@ -38,21 +42,9 @@ const props = defineProps<{
 /** The query's words, marked in the names and places below; the snippet arrives marked already. */
 const words = computed(() => queryWords(props.query ?? ""));
 
-const container = shallowRef<Container>();
-
-watch(
-    () => props.hit.containerId,
-    (id) => {
-        container.value = undefined;
-        if (id) {
-            void containerLoader(props.ctx)(id).then((found) => {
-                if (props.hit.containerId === id) {
-                    container.value = found;
-                }
-            });
-        }
-    },
-    { immediate: true }
+const container = useHitContainer(
+    () => props.hit,
+    () => props.ctx
 );
 
 const fields = computed<EventFields | undefined>(() =>

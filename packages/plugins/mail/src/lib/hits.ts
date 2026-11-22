@@ -1,29 +1,4 @@
-import { batchLoader } from "@note/ui/lib/batch";
-import type { HitLocation, HitRowContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
-
-/**
- * The containers behind a page of search hits, fetched together (ADR 0059).
- *
- * A hit carries a title, a path and a snippet — the subject, the mailbox and the words that matched —
- * and not the two things every mail client puts first: **who it is from, and when**. Those are in the
- * message container's config, so the row has to read the container; one `get` per row would be twenty
- * round trips to put one list up, and `batchLoader` collects a tick's worth and asks once.
- *
- * One loader per panel, keyed by the context the shell built for that view, so the loader and
- * everything it remembers go when the view does.
- */
-const loaders = new WeakMap<HitRowContext, (id: string) => Promise<Container | undefined>>();
-
-/** One batching loader per hit-row context, so a page of rows asks for its containers in one request. */
-export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Container | undefined> {
-    let load = loaders.get(ctx);
-    if (!load) {
-        load = batchLoader<Container>((ids) => ctx.containers.many(ids));
-        loaders.set(ctx, load);
-    }
-    return load;
-}
+import type { HitLocation } from "@note/plugin-api";
 
 /**
  * Where a mail is, out of the location the shell worked out for the row (ADR 0059).

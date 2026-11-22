@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import MailAvatar from "./MailAvatar.vue";
-import { containerLoader, placeOfHit } from "../lib/hits";
+import { placeOfHit } from "../lib/hits";
 import { isUpstream, senderOf } from "../lib/upstream";
 import { readMessage, type MessageInfo } from "../lib/config";
+import { useHitContainer } from "@note/ui/lib/hit-row";
 import { markWords, queryWords } from "@note/ui/lib/snippet";
-import { MarkedText } from "@note/ui/snippet";
-import { RelativeTime } from "@note/ui/time";
+import { HitByline, MarkedText } from "@note/ui/snippet";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
-import { computed, shallowRef, watch } from "vue";
+import { computed } from "vue";
 
 /**
  * One mail, drawn as a mail (ADR 0059).
@@ -40,23 +39,11 @@ const props = defineProps<{
 /** The query's words, marked in the names and places below; the snippet arrives marked already. */
 const words = computed(() => queryWords(props.query ?? ""));
 
-const container = shallowRef<Container>();
-
-watch(
-    () => props.hit.containerId,
-    (id) => {
-        container.value = undefined;
-        // An upstream hit (ADR 0062) names the *searched* container, because the mail it found has
-        // never been mirrored and has no id here. Asking for it would be asking about the account.
-        if (id && props.hit.type === "mail-message") {
-            void containerLoader(props.ctx)(id).then((found) => {
-                if (props.hit.containerId === id && found?.type === "mail-message") {
-                    container.value = found;
-                }
-            });
-        }
-    },
-    { immediate: true }
+// Only a message is fetched: an upstream hit (ADR 0062) names the *searched* container, the account.
+const container = useHitContainer(
+    () => props.hit,
+    () => props.ctx,
+    "mail-message"
 );
 
 /**
@@ -119,22 +106,7 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
                 (ADR 0059): "Personal / INBOX" in the palette, "INBOX" in the account, nothing inside
                 the folder itself. The date goes to the far edge, where a mail client puts it.
             -->
-            <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
-                <MarkedText v-if="sender" :text="markWords(sender, words)" class="truncate font-semibold" />
-                <!-- Which account and which mailbox is the line's first thing to go (ADR 0059): it is
-                     context beside a name that is the answer, so it ellipses rather than pushing the
-                     sender out of the panel. -->
-                <MarkedText
-                    v-if="place"
-                    :text="markWords(place, words)"
-                    class="min-w-0 shrink-[9] truncate text-muted-foreground"
-                />
-                <RelativeTime
-                    v-if="when"
-                    :value="when"
-                    class="ml-auto flex-none pl-[0.4rem] whitespace-nowrap text-muted-foreground"
-                />
-            </span>
+            <HitByline :name="sender" :place="place" :when="when" :words="words" />
             <!--
                 The subject and the words that matched on **one** line, in that order, the way every
                 mail list writes them. Two lines put the location line, the subject and the quote in a

@@ -391,6 +391,15 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
     }
     focused = window;
 
+    followWindow(window);
+    return window;
+}
+
+/**
+ * Keeps the module's account of a window as it goes: focus, close-to-hide, throttling while hidden,
+ * and its removal (with the toasts, after the last one) once it closes.
+ */
+function followWindow(window: BrowserWindow): void {
     window.on("focus", () => {
         focused = window;
     });
@@ -423,7 +432,6 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
             notifications?.dismissAll();
         }
     });
-    return window;
 }
 
 /**

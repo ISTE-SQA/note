@@ -80,17 +80,7 @@ export function layoutGraph(
         return positions;
     }
 
-    const order = graph.nodes.map((node) => node.id);
-    const index = new Map(order.map((id, at) => [id, at]));
-    const incoming = new Map<string, string[]>(order.map((id) => [id, []]));
-    const outgoing = new Map<string, string[]>(order.map((id) => [id, []]));
-    for (const edge of graph.edges) {
-        if (!incoming.has(edge.to) || !outgoing.has(edge.from) || edge.from === edge.to) {
-            continue;
-        }
-        incoming.get(edge.to)!.push(edge.from);
-        outgoing.get(edge.from)!.push(edge.to);
-    }
+    const { order, index, incoming, outgoing } = adjacencyOf(graph);
 
     const layer = layersOf(order, incoming, outgoing);
 
@@ -103,21 +93,7 @@ export function layoutGraph(
         byLayer.set(at, [...(byLayer.get(at) ?? []), id]);
     }
 
-    const row = new Map<string, number>();
-    for (const at of [...byLayer.keys()].sort((a, b) => a - b)) {
-        const ids = byLayer.get(at)!;
-        const weighted = ids.map((id) => {
-            const parents = (incoming.get(id) ?? []).filter((parent) => row.has(parent));
-            const barycentre =
-                parents.length > 0
-                    ? parents.reduce((total, parent) => total + row.get(parent)!, 0) / parents.length
-                    : Number.POSITIVE_INFINITY;
-            return { id, barycentre };
-        });
-        weighted
-            .sort((a, b) => a.barycentre - b.barycentre || index.get(a.id)! - index.get(b.id)!)
-            .forEach((entry, at) => row.set(entry.id, at));
-    }
+    const row = rowsOf(byLayer, incoming, index);
 
     // And the coordinates. Heights are measured per card, so a column of tall triggers does not
     // overlap the column beside it.
@@ -133,6 +109,69 @@ export function layoutGraph(
 
     // Each column centred against the tallest, so a graph that fans out reads as a spine with things
     // hanging off it rather than as a staircase.
+    centreColumns(positions, byLayer, heights, rowGap);
+
+    return positions;
+}
+
+/**
+ * The nodes in document order, each one's place in it, and the edges as parents and children per
+ * node — self-loops and edges to an unknown node left out.
+ */
+function adjacencyOf(graph: WorkflowGraph): {
+    order: string[];
+    index: Map<string, number>;
+    incoming: Map<string, string[]>;
+    outgoing: Map<string, string[]>;
+} {
+    const order = graph.nodes.map((node) => node.id);
+    const index = new Map(order.map((id, at) => [id, at]));
+    const incoming = new Map<string, string[]>(order.map((id) => [id, []]));
+    const outgoing = new Map<string, string[]>(order.map((id) => [id, []]));
+    for (const edge of graph.edges) {
+        if (!incoming.has(edge.to) || !outgoing.has(edge.from) || edge.from === edge.to) {
+            continue;
+        }
+        incoming.get(edge.to)!.push(edge.from);
+        outgoing.get(edge.from)!.push(edge.to);
+    }
+    return { order, index, incoming, outgoing };
+}
+
+/**
+ * Each node's row within its layer, layers taken left to right: ordered by the barycentre of its
+ * parents' rows, ties and parentless nodes by their place in the document (`index`).
+ */
+function rowsOf(
+    byLayer: Map<number, string[]>,
+    incoming: Map<string, string[]>,
+    index: Map<string, number>
+): Map<string, number> {
+    const row = new Map<string, number>();
+    for (const at of [...byLayer.keys()].sort((a, b) => a - b)) {
+        const ids = byLayer.get(at)!;
+        const weighted = ids.map((id) => {
+            const parents = (incoming.get(id) ?? []).filter((parent) => row.has(parent));
+            const barycentre =
+                parents.length > 0
+                    ? parents.reduce((total, parent) => total + row.get(parent)!, 0) / parents.length
+                    : Number.POSITIVE_INFINITY;
+            return { id, barycentre };
+        });
+        weighted
+            .sort((a, b) => a.barycentre - b.barycentre || index.get(a.id)! - index.get(b.id)!)
+            .forEach((entry, at) => row.set(entry.id, at));
+    }
+    return row;
+}
+
+/** Shifts every column of `positions` down so that it is centred against the tallest column. */
+function centreColumns(
+    positions: Map<string, LayoutPosition>,
+    byLayer: Map<number, string[]>,
+    heights: Map<string, number>,
+    rowGap: number
+): void {
     const tallest = Math.max(
         ...[...byLayer.values()].map((ids) => ids.reduce((total, id) => total + heights.get(id)! + rowGap, -rowGap))
     );
@@ -144,8 +183,6 @@ export function layoutGraph(
             positions.set(id, { x: position.x, y: position.y + shift });
         }
     }
-
-    return positions;
 }
 
 /**

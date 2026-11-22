@@ -209,6 +209,9 @@ function placementProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>
         return `${"aeiouAEIOU".includes(name.charAt(0)) ? "an" : "a"} ${name}`;
     };
     const describe = (type: string): WorkflowContainerType | undefined => types.find((entry) => entry.type === type);
+    /** Whether a container of type `child` may be placed in one of type `parent`. */
+    const fits = (child: string, parent: string): boolean =>
+        placementAllowed({ type: child, describes: describe(child) }, { type: parent, describes: describe(parent) });
 
     if (operation === "create_container") {
         const bindings = bindingsOf(planned.node);
@@ -225,12 +228,7 @@ function placementProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>
         if (parent === undefined || !describe(parent)) {
             return [];
         }
-        return placementAllowed(
-            { type: child, describes: describe(child) },
-            { type: parent, describes: describe(parent) }
-        )
-            ? []
-            : [`${sentenceCase(label(child))} cannot be created in ${label(parent)}.`];
+        return fits(child, parent) ? [] : [`${sentenceCase(label(child))} cannot be created in ${label(parent)}.`];
     }
 
     if (operation === "move_container") {
@@ -239,12 +237,7 @@ function placementProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>
         if (child === undefined || parent === undefined || !describe(child) || !describe(parent)) {
             return [];
         }
-        return placementAllowed(
-            { type: child, describes: describe(child) },
-            { type: parent, describes: describe(parent) }
-        )
-            ? []
-            : [`${sentenceCase(label(child))} cannot be moved into ${label(parent)}.`];
+        return fits(child, parent) ? [] : [`${sentenceCase(label(child))} cannot be moved into ${label(parent)}.`];
     }
 
     return [];
@@ -387,12 +380,14 @@ function reachProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>): s
 }
 
 /**
- * Kahn's algorithm, and the cycle report is the reason it is written out rather than done with a
- * depth-first walk: what is left over when nothing has an in-degree of zero *is* the cycle, and
- * naming those nodes is the difference between "this graph has a loop" and a red ring drawn round the
- * three boxes that are in it.
+ * Each node's in-degree and children over the graph's edges, a pair wired twice counted once. A node
+ * wired to itself is reported as fatal and its wire left out; a wire to an unknown node is ignored.
  */
-function topological(graph: WorkflowGraph, nodes: Map<string, PlannedNode>, problems: GraphProblem[]): string[] {
+function dependencies(
+    graph: WorkflowGraph,
+    nodes: Map<string, PlannedNode>,
+    problems: GraphProblem[]
+): { inDegree: Map<string, number>; outgoing: Map<string, string[]> } {
     const inDegree = new Map<string, number>();
     const outgoing = new Map<string, string[]>();
     for (const id of nodes.keys()) {
@@ -423,6 +418,17 @@ function topological(graph: WorkflowGraph, nodes: Map<string, PlannedNode>, prob
         outgoing.get(edge.from)!.push(edge.to);
         inDegree.set(edge.to, inDegree.get(edge.to)! + 1);
     }
+    return { inDegree, outgoing };
+}
+
+/**
+ * Kahn's algorithm, and the cycle report is the reason it is written out rather than done with a
+ * depth-first walk: what is left over when nothing has an in-degree of zero *is* the cycle, and
+ * naming those nodes is the difference between "this graph has a loop" and a red ring drawn round the
+ * three boxes that are in it.
+ */
+function topological(graph: WorkflowGraph, nodes: Map<string, PlannedNode>, problems: GraphProblem[]): string[] {
+    const { inDegree, outgoing } = dependencies(graph, nodes, problems);
 
     const ready = [...inDegree.entries()].filter(([, degree]) => degree === 0).map(([id]) => id);
     const order: string[] = [];

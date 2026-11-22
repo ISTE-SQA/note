@@ -4,15 +4,18 @@ import {
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
+    groupSearchPaths,
     nameContainsPattern,
     nameContainsSql,
     nameTierSql,
     parseSearchWords,
     rankOrderSql,
     rankSql,
+    searchHitFromRow,
     searchMatchSql,
     searchTextConfig,
     snippetSql,
+    type SearchPathEntry,
     type SearchWords
 } from "@note/search-sql";
 import type { SearchHit, SearchResponse } from "@note/protocol";
@@ -267,17 +270,7 @@ export class LocalSearch {
         const hasMore = rows.length > query.limit;
         const page = rows.slice(0, query.limit);
         const paths = await this.paths(page.map((row) => row.container_id));
-        const hits: SearchHit[] = page.map((row) => ({
-            containerId: row.container_id,
-            type: row.type,
-            title: row.title,
-            icon: row.icon,
-            path: paths.get(row.container_id) ?? [],
-            snippet: row.snippet ?? "",
-            rank: Number(row.rank),
-            updatedAt: new Date(row.updated_at).toISOString(),
-            createdAt: new Date(row.created_at).toISOString()
-        }));
+        const hits: SearchHit[] = page.map((row) => searchHitFromRow(row, paths));
         return { hits, hasMore };
     }
 
@@ -367,10 +360,9 @@ export class LocalSearch {
      * the ACL says this user cannot see, this trims nothing and simply stops where the copy does: a
      * path here is as much of the tree as this machine has been told about.
      */
-    private async paths(ids: string[]): Promise<Map<string, { id: string; title: string; type: string }[]>> {
-        const paths = new Map<string, { id: string; title: string; type: string }[]>();
+    private async paths(ids: string[]): Promise<Map<string, SearchPathEntry[]>> {
         if (ids.length === 0) {
-            return paths;
+            return new Map();
         }
         const rows = await this.db.query<PathRow>(
             `with recursive up as (
@@ -383,11 +375,6 @@ export class LocalSearch {
              select origin, id, title, type, depth from up where depth > 0 order by origin, depth desc`,
             [ids]
         );
-        for (const row of rows) {
-            const path = paths.get(row.origin) ?? [];
-            path.push({ id: row.id, title: row.title, type: row.type });
-            paths.set(row.origin, path);
-        }
-        return paths;
+        return groupSearchPaths(rows);
     }
 }

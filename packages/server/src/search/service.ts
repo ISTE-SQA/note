@@ -14,6 +14,7 @@ import {
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
+    groupSearchPaths,
     nameContainsPattern,
     nameContainsSql,
     nameTierSql,
@@ -21,6 +22,7 @@ import {
     rankOrderSql,
     rankSql,
     refreshPathsSql,
+    searchHitFromRow,
     searchMatchSql,
     searchTextConfig,
     snippetSql,
@@ -491,17 +493,7 @@ export class SearchService {
                 // alternative is a hit that 404s the moment it is clicked.
                 continue;
             }
-            hits.push({
-                containerId: row.container_id,
-                type: row.type,
-                title: row.title,
-                icon: row.icon,
-                path: paths.get(row.container_id) ?? [],
-                snippet: row.snippet ?? "",
-                rank: Number(row.rank),
-                updatedAt: new Date(row.updated_at).toISOString(),
-                createdAt: new Date(row.created_at).toISOString()
-            });
+            hits.push(searchHitFromRow(row, paths));
         }
         return hits;
     }
@@ -848,12 +840,7 @@ export class SearchService {
             select origin, id, title, type, depth from up where depth > 0 order by origin, depth desc
         `);
 
-        const paths = new Map<string, { id: string; title: string; type: string }[]>();
-        for (const row of rows) {
-            const path = paths.get(row.origin) ?? [];
-            path.push({ id: row.id, title: row.title, type: row.type });
-            paths.set(row.origin, path);
-        }
+        const paths = groupSearchPaths(rows);
 
         // One walk for every ancestor of every hit on the page, through the same guard everything
         // else reads through.

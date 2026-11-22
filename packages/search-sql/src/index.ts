@@ -497,3 +497,5 @@ export const fuzzyExtensionSql = "create extension if not exists pg_trgm";
 export function fuzzyIndexSql(table: string, titleColumn = "title"): string {
     return `create index if not exists ${table}_title_trgm_idx on ${table} using gin (${titleColumn} gin_trgm_ops)`;
 }
+
+export * from "./hits.js";

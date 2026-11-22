@@ -1,5 +1,5 @@
 import { isSocketOp, match, paramsOf, type SocketRate } from "@note/protocol";
-import { UpstreamRefusal, type SyncGateway } from "./gateway.js";
+import { UpstreamRefusal, type SyncGateway, type UpstreamAnswer } from "./gateway.js";
 
 /**
  * Sends an HTTP-shaped call to the server as a container operation on the app's socket (ADR 0138), and
@@ -82,6 +82,38 @@ function bodiless(status: number): boolean {
     return status === 204 || status === 304 || (status >= 100 && status < 200);
 }
 
+/** A URL's query string as the plain record a socket call carries. */
+function queryOf(url: URL): Record<string, string> {
+    const query: Record<string, string> = {};
+    for (const [key, value] of url.searchParams) {
+        query[key] = value;
+    }
+    return query;
+}
+
+/** The socket's answer as the `Response` the route would have sent: status, body, `etag` and budget. */
+function responseOf(answer: UpstreamAnswer): Response {
+    const answered = rateHeaders(new Headers(), answer.rate);
+    if (answer.etag) {
+        answered.set("etag", answer.etag);
+    }
+    if (answer.text !== undefined && !bodiless(answer.status)) {
+        answered.set("content-type", "application/json; charset=utf-8");
+    }
+    return new Response(bodiless(answer.status) ? null : (answer.text ?? null), {
+        status: answer.status,
+        headers: answered
+    });
+}
+
+/** A refusal from the server as the route's own error answer: its status, `{ error }` body and budget. */
+function refusalResponse(error: UpstreamRefusal): Response {
+    return new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
+        status: statusOfRefusal(error.code),
+        headers: rateHeaders(new Headers({ "content-type": "application/json; charset=utf-8" }), error.rate)
+    });
+}
+
 /**
  * An {@link UpstreamCaller} that sends a container operation over the gateway's socket (ADR 0138),
  * or answers undefined so the caller uses `fetch` instead.
@@ -111,10 +143,7 @@ export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCa
                 return undefined;
             }
         }
-        const query: Record<string, string> = {};
-        for (const [key, value] of url.searchParams) {
-            query[key] = value;
-        }
+        const query = queryOf(url);
 
         try {
             const answer = await socket.request(
@@ -129,25 +158,12 @@ export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCa
                 signal,
                 progress
             );
-            const answered = rateHeaders(new Headers(), answer.rate);
-            if (answer.etag) {
-                answered.set("etag", answer.etag);
-            }
-            if (answer.text !== undefined && !bodiless(answer.status)) {
-                answered.set("content-type", "application/json; charset=utf-8");
-            }
-            return new Response(bodiless(answer.status) ? null : (answer.text ?? null), {
-                status: answer.status,
-                headers: answered
-            });
+            return responseOf(answer);
         } catch (error) {
             if (error instanceof UpstreamRefusal) {
                 // Nothing ran, and the server said why. Answered as the route would have answered it,
                 // so the window reads the same status and the same body either way.
-                return new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
-                    status: statusOfRefusal(error.code),
-                    headers: rateHeaders(new Headers({ "content-type": "application/json; charset=utf-8" }), error.rate)
-                });
+                return refusalResponse(error);
             }
             throw error;
         }

@@ -4,7 +4,7 @@ import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
 import { containerIdOfLink } from "../container-link.js";
 import { drawTimestamp } from "../timestamp.js";
-import { toAst, type Block, type Inline } from "@note/editor-model";
+import { toAst, type Block, type EmbedRef, type Inline } from "@note/editor-model";
 import { Fragment, h, type VNode } from "vue";
 
 /**
@@ -211,6 +211,44 @@ export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNod
     return blocks.map((block, index) => renderBlock(block, context, index));
 }
 
+/** A list, each task item drawn as a disabled checkbox beside its wrapped body. */
+function renderList(block: Extract<Block, { kind: "list" }>, options: RenderContext, key: number): VNode {
+    return h(
+        block.ordered ? "ol" : "ul",
+        {
+            key,
+            start: block.start,
+            class: block.items.some((item) => item.checked !== undefined) ? "note-tasks" : undefined
+        },
+        block.items.map((item, itemKey) =>
+            item.checked === undefined
+                ? h("li", { key: itemKey }, renderBlocks(item.children, options))
+                : // The body is wrapped, and it has to be. An item's content is *blocks* — a
+                  // paragraph, possibly a nested list under it — so a bare checkbox followed
+                  // by a `<p>` puts the text on the line below the box it belongs to. The
+                  // wrapper makes the row two things instead of one plus however many blocks
+                  // the item happens to have, which is what lets the checkbox sit beside the
+                  // whole of its content rather than above it.
+                  h("li", { key: itemKey, class: "note-task" }, [
+                      h("input", { type: "checkbox", checked: item.checked, disabled: true }),
+                      h("div", { class: "note-task-body" }, renderBlocks(item.children, options))
+                  ])
+        )
+    );
+}
+
+/** An embed, mounted through the host as a card or a reference chip. */
+function renderEmbed(ref: EmbedRef, options: RenderContext, key: number): VNode {
+    return h(EmbedHost, {
+        key,
+        containerId: ref.containerId,
+        mode: ref.mode,
+        render: options.embed,
+        width: ref.width,
+        label: options.embedLabel?.(ref.containerId)
+    });
+}
+
 function renderBlock(block: Block, options: RenderContext, key: number): VNode {
     const linked = loneContainerLink(block);
     if (linked) {
@@ -236,39 +274,11 @@ function renderBlock(block: Block, options: RenderContext, key: number): VNode {
         case "blockquote":
             return h("blockquote", { key }, renderBlocks(block.children, options));
         case "list":
-            return h(
-                block.ordered ? "ol" : "ul",
-                {
-                    key,
-                    start: block.start,
-                    class: block.items.some((item) => item.checked !== undefined) ? "note-tasks" : undefined
-                },
-                block.items.map((item, itemKey) =>
-                    item.checked === undefined
-                        ? h("li", { key: itemKey }, renderBlocks(item.children, options))
-                        : // The body is wrapped, and it has to be. An item's content is *blocks* — a
-                          // paragraph, possibly a nested list under it — so a bare checkbox followed
-                          // by a `<p>` puts the text on the line below the box it belongs to. The
-                          // wrapper makes the row two things instead of one plus however many blocks
-                          // the item happens to have, which is what lets the checkbox sit beside the
-                          // whole of its content rather than above it.
-                          h("li", { key: itemKey, class: "note-task" }, [
-                              h("input", { type: "checkbox", checked: item.checked, disabled: true }),
-                              h("div", { class: "note-task-body" }, renderBlocks(item.children, options))
-                          ])
-                )
-            );
+            return renderList(block, options, key);
         case "code":
             return h(CodeBlock, { key, code: block.value, language: block.language });
         case "embed":
-            return h(EmbedHost, {
-                key,
-                containerId: block.ref.containerId,
-                mode: block.ref.mode,
-                render: options.embed,
-                width: block.ref.width,
-                label: options.embedLabel?.(block.ref.containerId)
-            });
+            return renderEmbed(block.ref, options, key);
         case "thematicBreak":
             return h("hr", { key });
     }
@@ -338,17 +348,18 @@ function renderInlines(inlines: Inline[], options: RenderContext): (VNode | stri
     return inlines.map((inline, key) => renderInline(inline, options, key));
 }
 
+/** The element each inline that only wraps other inlines is drawn as. */
+const WRAPPING_TAGS = { strong: "strong", emphasis: "em", strike: "s" } as const;
+
 /** One inline node as a vnode, or as a string for text. */
 function renderInline(inline: Inline, options: RenderContext, key: number): VNode | string {
     switch (inline.kind) {
         case "text":
             return renderText(inline.value, options, key);
         case "strong":
-            return h("strong", { key }, renderInlines(inline.children, options));
         case "emphasis":
-            return h("em", { key }, renderInlines(inline.children, options));
         case "strike":
-            return h("s", { key }, renderInlines(inline.children, options));
+            return h(WRAPPING_TAGS[inline.kind], { key }, renderInlines(inline.children, options));
         case "code":
             return h("code", { key }, inline.value);
         case "link":
@@ -356,14 +367,7 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
         case "image":
             return renderImage(inline, options, key);
         case "embed":
-            return h(EmbedHost, {
-                key,
-                containerId: inline.ref.containerId,
-                mode: inline.ref.mode,
-                render: options.embed,
-                width: inline.ref.width,
-                label: options.embedLabel?.(inline.ref.containerId)
-            });
+            return renderEmbed(inline.ref, options, key);
         case "emoji":
             return h(
                 "span",

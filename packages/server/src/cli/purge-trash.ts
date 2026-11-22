@@ -10,7 +10,7 @@ import { TreeService } from "../containers/tree.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { containers } from "../db/schema.js";
-import { BullJobs } from "../jobs/queue.js";
+import { BullJobs, type Jobs } from "../jobs/queue.js";
 import { consoleLogger as logger } from "./console-logger.js";
 
 /**
@@ -96,7 +96,7 @@ async function reportDue(db: Database, cutoff: Date, retentionDays: number): Pro
 }
 
 /** A container service able to purge: the tree detach and the blob dereference attached, publishing nothing. */
-function purgeService(db: Database, config: Config, jobs: BullJobs): ContainerService {
+function purgeService(db: Database, config: Config, jobs: Jobs): ContainerService {
     // The container graph, plus the two things a purge needs beyond it: the tree service, whose
     // documents have to forget what is being deleted, and the blob dereference, without which
     // every attachment's refcount is left where it was and its bytes are billed forever.

@@ -43,6 +43,7 @@ import {
 } from "./plugin.js";
 import { TotpRequiredError, type IssuedSession, type SessionMeta } from "./service.js";
 
+/** What a session row records about the device that opened it: user agent (capped) and address. */
 function sessionMeta(request: FastifyRequest): SessionMeta {
     return {
         userAgent: request.headers["user-agent"]?.slice(0, 512),
@@ -66,7 +67,26 @@ function sendSession(app: FastifyInstance, reply: FastifyReply, issued: IssuedSe
     return body;
 }
 
+/**
+ * Everything under `/api/auth`, the user directory and passkeys, registered in the order the groups
+ * below appear. Each group is one concern: signing in, a session, a profile, the people on the
+ * instance, invitations, credentials, devices, passkeys.
+ */
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+    registerLoginRoute(app);
+    registerSessionRoutes(app);
+    registerProfileRoutes(app);
+    registerPeopleRoutes(app);
+    registerInviteRoutes(app);
+    registerCredentialRoutes(app);
+    registerDeviceRoutes(app);
+    registerPasskeyEnrolmentRoutes(app);
+    registerPasskeyManagementRoutes(app);
+    registerPasskeyLoginRoutes(app);
+}
+
+/** `POST /api/auth/login`: password (and TOTP) sign-in, limited per address and account. */
+function registerLoginRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
@@ -117,6 +137,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             }
         }
     );
+}
+
+/** Refreshing and ending a session through its cookie. */
+function registerSessionRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/refresh",
@@ -166,6 +191,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(204).send(null);
         }
     );
+}
+
+/** The signed-in account itself: read it, edit its profile and its settings. */
+function registerProfileRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/auth/me",
@@ -210,8 +240,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.authService.updateSettings(request.principal!.userId, request.body)
     );
+}
 
-    // --- the people on this instance ------------------------------------------------------------
+// --- the people on this instance ------------------------------------------------------------
+
+/** The user directory for sharing, and the administrator's account list. */
+function registerPeopleRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * The directory the sharing dialog picks from (ADR 0112).
@@ -278,8 +313,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.authService.updateAccount(request.principal!.userId, request.params.id, request.body)
     );
+}
 
-    // --- invitations ------------------------------------------------------------------------------
+// --- invitations ------------------------------------------------------------------------------
+
+/** Creating, listing, redeeming and revoking invitations. */
+function registerInviteRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/invites",
@@ -350,8 +390,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(204).send(null);
         }
     );
+}
 
-    // --- your own credentials (M13) ------------------------------------------------------------------
+// --- your own credentials (M13) ------------------------------------------------------------------
+
+/** Changing your password and enrolling or removing TOTP. */
+function registerCredentialRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/auth/me/password",
@@ -418,8 +463,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.authService.disableTotp(request.principal!.userId, request.body.password)
     );
+}
 
-    // --- the devices you are signed in on ------------------------------------------------------------
+// --- the devices you are signed in on ------------------------------------------------------------
+
+/** Listing your sessions and revoking one or all the others. */
+function registerDeviceRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/auth/sessions",
@@ -466,8 +516,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             revoked: await app.authService.revokeOtherSessions(request.principal!.userId, request.principal!.familyId)
         })
     );
+}
 
-    // --- passkeys (ADR 0068) --------------------------------------------------------------------------
+// --- passkeys (ADR 0068) --------------------------------------------------------------------------
+
+/** Whether passkeys work here, your passkeys, and registering a new one. */
+function registerPasskeyEnrolmentRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * Public, and deliberately so: the login page has to know whether to draw the button before
@@ -543,6 +598,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(201).send(passkey);
         }
     );
+}
+
+/** Renaming and removing one of your passkeys. */
+function registerPasskeyManagementRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.patch(
         "/api/auth/passkeys/:id",
@@ -573,6 +633,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(204).send(null);
         }
     );
+}
+
+/** Signing in with a passkey: the challenge and its verification. */
+function registerPasskeyLoginRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * The two public halves of signing in with one. Rate-limited by address alone — unlike the

@@ -590,6 +590,18 @@ function newestByMessageId(messages: MailMessage[]): Map<string, MailMessage> {
     return newest;
 }
 
+/** The folders by the mailbox path each mirrors; a folder with none is left out, a later one wins a tie. */
+function foldersByPath(folders: Container[]): Map<string, Container> {
+    const byPath = new Map<string, Container>();
+    for (const folder of folders) {
+        const path = textAt(folder, "path");
+        if (path) {
+            byPath.set(path, folder);
+        }
+    }
+    return byPath;
+}
+
 /** What {@link MailMirror.mendAccount}'s walk of the folders found. */
 interface MendingWalk {
     /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
@@ -2183,13 +2195,7 @@ export class MailMirror {
         folders: Container[],
         links: Map<string, Container[]>
     ): Promise<boolean> {
-        const byPath = new Map<string, Container>();
-        for (const folder of folders) {
-            const path = textAt(folder, "path");
-            if (path) {
-                byPath.set(path, folder);
-            }
-        }
+        const byPath = foldersByPath(folders);
         let written = 0;
         let mended = 0;
         for (const thread of conversations) {
@@ -2205,38 +2211,44 @@ export class MailMirror {
             if (!current || current.deletedAt || isFiled(current)) {
                 continue;
             }
-            for await (const child of this.deps.client.iterateChildren(thread.id)) {
-                if (child.type !== "mail-message") {
-                    continue;
-                }
-                // A mail read from a mailbox this account no longer mirrors has no folder to be a row
-                // of; the conversation is still filed, because there is nothing more to do for it.
-                const folder = byPath.get(textAt(child, "path") ?? "");
-                const held = links.get(child.id) ?? [];
-                if (!folder || held.some((link) => link.parentId === folder.id)) {
-                    continue;
-                }
-                const link = await this.deps.client.createContainer({
-                    type: "link",
-                    parentId: folder.id,
-                    title: "",
-                    linkTo: child.id,
-                    config: { conversation: current.id },
-                    ...linkDates(child)
-                });
-                links.set(child.id, [...held, link]);
-                written += 1;
-            }
-            await this.deps.client.updateContainer(current.id, {
-                config: { ...configOf(current), filed: FILED_VERSION }
-            });
-            written += 1;
+            written += await this.fileConversation(current, byPath, links);
             mended += 1;
         }
         if (mended > 0) {
             this.deps.logger.info(`filed the mail of ${mended} conversation(s) in the folders it arrived in`);
         }
         return true;
+    }
+
+    /**
+     * One conversation of {@link mendFiled}: a row in its own folder for each of its mail that has none,
+     * then the conversation marked filed. Answers the writes made, the mark included.
+     */
+    private async fileConversation(
+        current: Container,
+        byPath: Map<string, Container>,
+        links: Map<string, Container[]>
+    ): Promise<number> {
+        let written = 0;
+        for await (const child of this.deps.client.iterateChildren(current.id)) {
+            if (child.type !== "mail-message") {
+                continue;
+            }
+            // A mail read from a mailbox this account no longer mirrors has no folder to be a row
+            // of; the conversation is still filed, because there is nothing more to do for it.
+            const folder = byPath.get(textAt(child, "path") ?? "");
+            const held = links.get(child.id) ?? [];
+            if (!folder || held.some((link) => link.parentId === folder.id)) {
+                continue;
+            }
+            const link = await this.rowFor(folder, child, current.id);
+            links.set(child.id, [...held, link]);
+            written += 1;
+        }
+        await this.deps.client.updateContainer(current.id, {
+            config: { ...configOf(current), filed: FILED_VERSION }
+        });
+        return written + 1;
     }
 
     /**
@@ -2393,12 +2405,7 @@ export class MailMirror {
         key: string,
         links: Map<string, Container[]>
     ): Promise<void> {
-        const held = new Set<string>();
-        for await (const child of this.deps.client.iterateChildren(target.id)) {
-            if (child.type === "mail-message") {
-                held.add(`${textAt(child, "path")}:${numberAt(child, "uid")}`);
-            }
-        }
+        const held = await this.mailHeldBy(target);
         // Collected before anything moves: this level is being taken apart as it is read.
         const children: Container[] = [];
         for await (const child of this.deps.client.iterateChildren(thread.id)) {
@@ -2419,6 +2426,33 @@ export class MailMirror {
             }
         }
 
+        await this.relink(moved, target, folder, links);
+
+        await this.deps.client.deleteContainer(thread.id);
+        await this.resummarise([target.id]);
+    }
+
+    /** The mail a conversation already holds, by the mailbox and uid each was read from (`path:uid`). */
+    private async mailHeldBy(target: Container): Promise<Set<string>> {
+        const held = new Set<string>();
+        for await (const child of this.deps.client.iterateChildren(target.id)) {
+            if (child.type === "mail-message") {
+                held.add(`${textAt(child, "path")}:${numberAt(child, "uid")}`);
+            }
+        }
+        return held;
+    }
+
+    /**
+     * The links of mail just moved into `target` pointed at it as their conversation, and a row in
+     * `folder` for each moved mail that had none.
+     */
+    private async relink(
+        moved: Container[],
+        target: Container,
+        folder: Container,
+        links: Map<string, Container[]>
+    ): Promise<void> {
         for (const message of moved) {
             for (const link of links.get(message.id) ?? []) {
                 const current = await this.deps.client.getContainer(link.id).catch(() => undefined);
@@ -2432,20 +2466,9 @@ export class MailMirror {
             // and a row for it even when that is where the target lives, because every mail is a row
             // of its folder (FILED_VERSION). Dated by the mail, as every link is (`linkDates`).
             if ((links.get(message.id) ?? []).length === 0) {
-                const link = await this.deps.client.createContainer({
-                    type: "link",
-                    parentId: folder.id,
-                    title: "",
-                    linkTo: message.id,
-                    config: { conversation: target.id },
-                    ...linkDates(message)
-                });
-                links.set(message.id, [link]);
+                links.set(message.id, [await this.rowFor(folder, message, target.id)]);
             }
         }
-
-        await this.deps.client.deleteContainer(thread.id);
-        await this.resummarise([target.id]);
     }
 
     /** Every draft the drafts folder lists — its own, and the ones it links to — by `Message-ID`. */
@@ -2781,22 +2804,27 @@ export class MailMirror {
         if (linked.has(target.id)) {
             return;
         }
+        await this.rowFor(folder, target, home.id);
+        linked.add(target.id);
+        index.links.set(folder.id, linked);
+    }
+
+    /** The link that gives `mail` its row in `folder`, naming `conversationId` and dated by the mail. */
+    private async rowFor(folder: Container, mail: Container, conversationId: string): Promise<Container> {
         // No title: a link's title is its target's (§2.3), and a copy taken now is a copy that goes
         // stale the first time the subject is corrected. The **dates** are copied, because those the
         // platform cannot take from a target: a row is ordered by its own `sourceUpdatedAt`, and a
         // link left without one is dated the moment the mirror wrote it — so a folder ordered newest
         // first put every link to a mail from 2019 at the top on the afternoon of the import
         // (ADR 0184).
-        await this.deps.client.createContainer({
+        return await this.deps.client.createContainer({
             type: "link",
             parentId: folder.id,
             title: "",
-            linkTo: target.id,
-            config: { conversation: home.id },
-            ...linkDates(target)
+            linkTo: mail.id,
+            config: { conversation: conversationId },
+            ...linkDates(mail)
         });
-        linked.add(target.id);
-        index.links.set(folder.id, linked);
     }
 
     /**

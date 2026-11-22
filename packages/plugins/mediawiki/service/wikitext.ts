@@ -674,9 +674,9 @@ export function parseWikitext(raw: string): WikiPageAst {
 /**
  * Calls `visit` on every run of inline content in the page, in document order: headings, paragraphs,
  * quotes, list items (an item before its nested list), definition terms before their details, and
- * table cells — preceded by the table's caption only when `captions` is true.
+ * a table's caption followed by its cells.
  */
-function forEachInlineRun(ast: WikiPageAst, captions: boolean, visit: (nodes: Inline[]) => void): void {
+function forEachInlineRun(ast: WikiPageAst, visit: (nodes: Inline[]) => void): void {
     const walkList = (list: ListBlock): void => {
         for (const item of list.items) {
             visit(item.content);
@@ -704,7 +704,7 @@ function forEachInlineRun(ast: WikiPageAst, captions: boolean, visit: (nodes: In
                 }
                 break;
             case "table":
-                if (captions && block.caption) {
+                if (block.caption) {
                     visit(block.caption);
                 }
                 for (const row of block.rows) {
@@ -733,7 +733,7 @@ export function embeddedFiles(ast: WikiPageAst): string[] {
             }
         }
     };
-    forEachInlineRun(ast, false, walk);
+    forEachInlineRun(ast, walk);
     return [...names];
 }
 
@@ -750,6 +750,6 @@ export function linkedPages(ast: WikiPageAst): string[] {
             }
         }
     };
-    forEachInlineRun(ast, true, walk);
+    forEachInlineRun(ast, walk);
     return [...targets];
 }

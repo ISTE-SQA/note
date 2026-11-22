@@ -1,4 +1,4 @@
-import { linkedPages, parseWikitext, type Block, type ListBlock } from "../service/wikitext.js";
+import { embeddedFiles, linkedPages, parseWikitext, type Block, type ListBlock } from "../service/wikitext.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -391,6 +391,14 @@ describe("linkedPages", () => {
             "See [[One]].\n\n* [[Two]]\n** [[Three]]\n\n; [[Four]]\n: [[Five]]\n\n{|\n| [[Six]]\n|}"
         );
         expect(linkedPages(ast).sort()).toEqual(["Five", "Four", "One", "Six", "Three", "Two"]);
+    });
+
+    it("fetches a file a table's caption embeds, as it follows a link there", () => {
+        // The caption is drawn (markdown.ts), so a picture in it that the mirror never fetched was a
+        // picture of nothing. Links in a caption were already followed; files were not.
+        const ast = parseWikitext("{|\n|+ [[File:Map.png|The map]] and [[Legend]]\n| [[File:Cell.png]]\n|}");
+        expect(embeddedFiles(ast).sort()).toEqual(["Cell.png", "Map.png"]);
+        expect(linkedPages(ast)).toEqual(["Legend"]);
     });
 
     it("ignores external links and section-only links", () => {

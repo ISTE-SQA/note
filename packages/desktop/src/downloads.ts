@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import type { DownloadCommand, DownloadEntry } from "@note/protocol";
 import type { Logger } from "./logger.js";
 
 /**
@@ -20,21 +21,8 @@ import type { Logger } from "./logger.js";
  * path up.
  */
 
-export type DownloadState = "progressing" | "completed" | "cancelled" | "interrupted";
-
-/** One row, as the shell draws it. */
-export interface DownloadEntry {
-    id: string;
-    /** The file's name on disk, which is not always the name the server suggested: see `uniquePath`. */
-    filename: string;
-    state: DownloadState;
-    receivedBytes: number;
-    /** `0` when the server did not say how big it is. */
-    totalBytes: number;
-    startedAt: number;
-    /** A finished download whose file has since been moved or deleted. Only ever set on `completed`. */
-    missing?: boolean;
-}
+/** The row and the commands are the shell's too, so they are `@note/protocol`'s. A row's `filename` is `uniquePath`'s. */
+export type { DownloadCommand, DownloadEntry, DownloadState } from "@note/protocol";
 
 /** What is remembered about a row, which is the row plus where it is. */
 interface Stored extends Omit<DownloadEntry, "missing"> {
@@ -51,14 +39,6 @@ export interface DownloadItemLike {
     on(event: "updated", listener: (event: unknown, state: "progressing" | "interrupted") => void): unknown;
     on(event: "done", listener: (event: unknown, state: "completed" | "cancelled" | "interrupted") => void): unknown;
 }
-
-export type DownloadCommand =
-    | { action: "list" }
-    | { action: "open"; id: string }
-    | { action: "reveal"; id: string }
-    | { action: "cancel"; id: string }
-    | { action: "clear"; id: string }
-    | { action: "clearAll" };
 
 export interface DownloadsOptions {
     log: Logger;

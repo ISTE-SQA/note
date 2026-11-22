@@ -1,4 +1,10 @@
 import { logger } from "@/lib/logger";
+import {
+    downloadStates,
+    type DownloadCommand as AppDownloadCommand,
+    type DownloadEntry,
+    type DownloadState
+} from "@note/protocol";
 import { computed, ref, type Ref } from "vue";
 
 /**
@@ -11,21 +17,10 @@ import { computed, ref, type Ref } from "vue";
  * A browser has its own downloads UI and needs none of this, so there it follows nothing.
  */
 
-export type DownloadState = "progressing" | "completed" | "cancelled" | "interrupted";
+export type { DownloadEntry, DownloadState } from "@note/protocol";
 
-export interface DownloadEntry {
-    id: string;
-    filename: string;
-    state: DownloadState;
-    receivedBytes: number;
-    /** `0` when the size is not known. */
-    totalBytes: number;
-    startedAt: number;
-    /** A finished download whose file has been moved or deleted since. */
-    missing?: boolean;
-}
-
-export type DownloadCommand = { action: "open" | "reveal" | "cancel" | "clear"; id: string } | { action: "clearAll" };
+/** What this view asks of the list by id. Listing is {@link DownloadsSource.list}, so it is not one of them. */
+export type DownloadCommand = Exclude<AppDownloadCommand, { action: "list" }>;
 
 /** Where the list comes from: the desktop app's bridge, or a test's stand-in. */
 export interface DownloadsSource {
@@ -102,7 +97,7 @@ export function readEntries(value: unknown): DownloadEntry[] {
     if (!Array.isArray(value)) {
         return [];
     }
-    const states: DownloadState[] = ["progressing", "completed", "cancelled", "interrupted"];
+    const states: readonly DownloadState[] = downloadStates;
     const number = (candidate: unknown): number =>
         typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : 0;
     return value.flatMap((raw): DownloadEntry[] => {

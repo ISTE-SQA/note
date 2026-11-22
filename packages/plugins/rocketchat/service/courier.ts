@@ -299,7 +299,14 @@ export class DraftCourier {
         if (!request || !sealHolds(this.deps.key, draftId, sending)) {
             return;
         }
+        await this.deliver(draftId, draft, sending, request);
+    }
 
+    /**
+     * Posts a sealed request that has not gone yet, recording each part on the draft as it goes, and
+     * hands it over once all of it went; a failure goes to {@link failed} instead.
+     */
+    private async deliver(draftId: string, draft: Container, sending: Sending, request: SendRequest): Promise<void> {
         let posted = sending.posted ?? [];
         let stored = sending.stored;
         const plain = (request.attachments?.length ?? 0) === 0;

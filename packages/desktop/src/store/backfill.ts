@@ -1,6 +1,8 @@
 import { CONTENTS_LIMIT, NOTIFICATION_PAGE_SIZE, url, type Changes, type FirstCopy } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
+import { ContainerParts } from "./backfill/parts.js";
+import { parse, WalkRequests, type WalkPass } from "./backfill/requests.js";
 
 /**
  * The walk behind the "Everything" setting (ADR 0041).
@@ -98,7 +100,7 @@ interface FirstCopyRun {
 }
 
 /** What a container's row looks like to this walk. It reads three fields and ignores the rest. */
-interface WalkedContainer {
+export interface WalkedContainer {
     id: string;
     type: string;
     title?: string;
@@ -108,17 +110,6 @@ interface WalkedContainer {
      * listing, only to skip the tree document a leaf cannot have.
      */
     hasChildren?: boolean;
-}
-
-interface ContainerPage {
-    items: WalkedContainer[];
-    nextCursor: string | null;
-}
-
-/** A blob a container references, from `GET /api/containers/:id/blobs`. */
-interface BlobRow {
-    id: string;
-    size?: number;
 }
 
 export interface BackfillProgress {
@@ -309,46 +300,6 @@ export const sharesKey = "backfill.shares";
 export const walkVersion = 4;
 
 /**
- * How fast to go against a server that has **not said** what it will take.
- *
- * Not politeness — the reserve is what does that — but a floor under the gap between requests, so a
- * server sending no rate-limit headers at all is walked briskly rather than flooded. When a server
- * does state a limit, {@link Backfill.perSecond} spends that instead: this number used to apply
- * either way, which quietly made it the walk's real ceiling and the class's "as fast as the server
- * says it may go" a claim rather than a description.
- */
-const burstPerSecond = 50;
-
-/**
- * The absolute ceiling, whatever a header says.
- *
- * A limit is read off a response, and a response can be wrong — a proxy that rewrites headers, a
- * window that is not the minute this assumes. Five hundred a second is roughly half of what the
- * platform measurably answers on one box, so a misread header costs a burst rather than an outage.
- */
-const maxPerSecond = 500;
-
-/**
- * How many requests are in flight at once.
- *
- * Raised from six with the budget: over a tunnel or a VPN — which is how a desktop app usually
- * reaches its instance — the round trip, not the rate limit, is what decides throughput, and the only
- * answer to a round trip is to have more than one in the air. Twelve containers in flight is still
- * modest against a server that answers 800 reads a second at six.
- */
-const concurrency = 12;
-
-/**
- * How many children are asked for at a time.
- *
- * The same number the shell's sidebar asks with, and that is the whole point: the copy is keyed by
- * `pathname + search` (ADR 0041), so a walk that pages by 200 and a shell that asks for 500 fill and
- * read two different rows. Both now go through `url("containerChildren", …)`, which is the one place
- * the string is assembled — see ADR 0107.
- */
-const pageSize = 200;
-
-/**
  * A list in batch-sized pieces, which is the unit every read here now works in.
  *
  * {@link CONTENTS_LIMIT} is the protocol's, not a number chosen twice: the server caps a batched read
@@ -451,29 +402,6 @@ class Signal {
     }
 }
 
-/** How long a copy of a path is trusted before a pass fetches it again. */
-const freshFor = 24 * 60 * 60 * 1000;
-
-/** What the walk waits when the server says the bucket is empty and does not say for how long. */
-const defaultBackoffMs = 60_000;
-
-/**
- * How long to wait before asking again after a request **did not come back at all** — a timeout, a
- * reset connection, a tunnel that dropped for a moment. One entry per retry; after the last, the pass
- * stands down and the next tick carries on from where it got to.
- *
- * A pass used to end `failed` on the first of these. On a first copy that is every body batch in
- * flight thrown away along with the pager, a watermark never written, and the whole copy started
- * again from its first page a minute later — reported as "the initial fetch ran into a timeout several
- * times". A server that is slow for a moment is the ordinary case over a VPN, not a failure.
- */
-const unansweredBackoffMs = [2_000, 10_000, 30_000];
-
-/** What is left for the interactive session: a tenth of the limit, and never a trivial number. */
-function reserveFor(limit: number): number {
-    return Math.max(20, Math.floor(limit * 0.1));
-}
-
 /**
  * The "Everything" walk (ADR 0041): copies every container this account can read, and what each
  * is made of, and keeps the copy current on later passes.
@@ -488,22 +416,24 @@ export class Backfill {
         bytes: 0,
         documents: 0
     };
-    /** Whether this pass has already said out loud that the server will not give it documents. */
-    private saidRefused = false;
     /** Why the current pass gave up, so the end of it can say something better than "paused". */
     private standDown: string | undefined;
     private running = false;
     private cancelled = false;
-    /** The gap to leave between requests when the server has said nothing about its budget. */
-    private readonly unstatedGapMs: number;
-    private readonly sleep: (ms: number) => Promise<void>;
-    private lastRequestAt = 0;
-    /** What the server last said was left of this caller's minute, and when the minute turns over. */
-    private budget: { limit: number; remaining: number; resetAt: number } | undefined;
+    /** Every request the walk makes, paced against the server's budget. See `backfill/requests.ts`. */
+    private readonly requests: WalkRequests;
+    /** What a chunk of containers is made of, copied into the copy and the peer. See `backfill/parts.ts`. */
+    private readonly parts: ContainerParts;
 
     constructor(private readonly options: BackfillOptions) {
-        this.unstatedGapMs = 1000 / (options.burstPerSecond ?? burstPerSecond);
-        this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()));
+        const pass: WalkPass = {
+            cancelled: () => this.cancelled,
+            stop: (reason) => this.stop(reason),
+            progress: () => this.progressState,
+            report: (progress) => this.report(progress)
+        };
+        this.requests = new WalkRequests(options, pass);
+        this.parts = new ContainerParts(options, this.requests, pass);
     }
 
     progress(): BackfillProgress {
@@ -545,7 +475,7 @@ export class Backfill {
         if (answer?.status !== 200) {
             return;
         }
-        const parsed = this.parse<{ withMe?: WalkedContainer[] }>(answer.body);
+        const parsed = parse<{ withMe?: WalkedContainer[] }>(answer.body);
         if (!parsed || !Array.isArray(parsed.withMe)) {
             return;
         }
@@ -569,7 +499,7 @@ export class Backfill {
         this.running = true;
         this.cancelled = false;
         this.standDown = undefined;
-        this.saidRefused = false;
+        this.parts.newPass();
         this.report({
             state: "running",
             containers: 0,
@@ -696,7 +626,7 @@ export class Backfill {
             if (this.cancelled) {
                 return;
             }
-            await this.fetch(path);
+            await this.requests.fetch(path);
         }
     }
 
@@ -710,7 +640,7 @@ export class Backfill {
         // (ADR 0102). It is also the smaller answer, and the one the shell itself asks for, so this
         // warms the row the shell will read rather than a second one beside it.
         this.report({ ...this.progressState, phase: "registry" });
-        await this.fetch(url("pluginRuntime"));
+        await this.requests.fetch(url("pluginRuntime"));
         await this.launchRoutes();
 
         if (this.standing() > 0) {
@@ -738,7 +668,9 @@ export class Backfill {
 
         for (; pages < maxFeedPages && !this.cancelled; pages += 1) {
             const watermark = Number(this.options.store.meta(watermarkKey) ?? 0);
-            const feed = await this.live<Changes>(url("containerChanges", { since: watermark, limit: changeBatch }));
+            const feed = await this.requests.live<Changes>(
+                url("containerChanges", { since: watermark, limit: changeBatch })
+            );
             if (!feed) {
                 // No answer at all: no bearer, no server, or a refusal. Not a failure and not a reason
                 // to walk — the watermark stands, and the next pass asks the same question.
@@ -828,7 +760,7 @@ export class Backfill {
          * listing carried, applied to the feed. Before this the walk knew only which ids had moved and
          * had to fetch each one back.
          */
-        this.rows(live.map((row) => row.container));
+        this.parts.rows(live.map((row) => row.container));
 
         /*
          * **Destroyed, and merely in the trash, are both forgotten here — and they are not the same.**
@@ -853,14 +785,14 @@ export class Backfill {
             }
             // Fetched afresh, like every listing: it is the frontier, and a held copy of it is exactly
             // the staleness this whole mechanism is about.
-            this.rows(await this.children(chunk));
+            this.parts.rows(await this.parts.children(chunk));
         }
         for (const chunk of inChunks(live.map((row) => row.container.id))) {
             if (this.cancelled) {
                 return;
             }
-            await this.texts(chunk);
-            await this.blobs(chunk);
+            await this.parts.texts(chunk);
+            await this.parts.blobs(chunk);
         }
         for (const kind of ["content", "tree"] as const) {
             const ids = feed.documents.filter((entry) => entry.kind === kind).map((entry) => entry.containerId);
@@ -868,7 +800,7 @@ export class Backfill {
                 if (this.cancelled) {
                     return;
                 }
-                await this.snapshots(chunk, kind);
+                await this.parts.snapshots(chunk, kind);
             }
         }
     }
@@ -886,7 +818,7 @@ export class Backfill {
      * carry rows it could not read at the time. A share that has gone takes its subtree out of the copy.
      */
     private async reconcileShares(): Promise<{ gained: number; lost: number }> {
-        const answer = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
+        const answer = await this.requests.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
         if (!answer) {
             return { gained: 0, lost: 0 };
         }
@@ -931,7 +863,7 @@ export class Backfill {
             return { gained: gained.length, lost: lost.length };
         }
         if (gained.length > 0) {
-            this.rows(gained);
+            this.parts.rows(gained);
             await this.walkFrom(gained);
         }
 
@@ -968,7 +900,7 @@ export class Backfill {
          * share that has been withdrawn (ADR 0103). Fetched first, because a copy that recorded a
          * watermark without it would treat every share it just copied as newly granted.
          */
-        const shares = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
+        const shares = await this.requests.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
 
         if (await this.copyEverything()) {
             this.options.store.setMeta(sharesKey, JSON.stringify((shares?.withMe ?? []).map((row) => row.id)));
@@ -992,9 +924,9 @@ export class Backfill {
          * `since: 0` because nothing is read out of the answer except `now`; the row that comes back
          * with it is thrown away, which is cheaper than a route of its own.
          */
-        const clock = await this.live<{ now: number }>(url("containerChanges", { since: 0, limit: 1 }));
+        const clock = await this.requests.live<{ now: number }>(url("containerChanges", { since: 0, limit: 1 }));
 
-        const own = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
+        const own = (await this.requests.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
 
         /*
          * **And what other people have shared** (ADR 0112), which is the one part of the sidebar the
@@ -1016,7 +948,7 @@ export class Backfill {
         const shared = (shares?.withMe ?? []).filter((container) => !ownIds.has(container.id));
 
         const roots = [...own, ...shared];
-        this.rows(roots);
+        this.parts.rows(roots);
         await this.walkFrom(roots);
 
         if (this.cancelled) {
@@ -1089,7 +1021,7 @@ export class Backfill {
             // There is room on the queue now, which is what the pager may be waiting for.
             wake.raise();
             this.reportCurrent(chunk);
-            await this.bodies(chunk);
+            await this.parts.bodies(chunk);
             this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
         }
     }
@@ -1201,7 +1133,7 @@ export class Backfill {
             if (this.cancelled) {
                 return;
             }
-            const answer = await this.live<FirstCopy>(
+            const answer = await this.requests.live<FirstCopy>(
                 url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
             );
             /*
@@ -1225,7 +1157,7 @@ export class Backfill {
              * re-application of rows that are already upserts. See ADR 0103.
              */
             run.watermark ??= answer.now;
-            this.rows(answer.rows);
+            this.parts.rows(answer.rows);
             for (const row of answer.rows) {
                 run.ids.push(row.id);
             }
@@ -1242,23 +1174,6 @@ export class Backfill {
             }
             after = answer.nextCursor;
         }
-    }
-
-    /**
-     * Everything a chunk of containers is made of, in parallel.
-     *
-     * The four requests behind a chunk — its text projections, its blob listings, and a snapshot
-     * batch for each kind of document — are independent of one another, and they were awaited one
-     * after the next. Measured against the development instance's admin account (10,111 containers,
-     * chunks of 100): 5.3s of texts, 0.5s of blob listings, 2.7s of content snapshots and 0.5s of
-     * tree snapshots, which in sequence is 8.9 seconds per thousand containers — **112 a second**,
-     * exactly the rate that was reported as too slow. In parallel the same thousand is 3.5s, and
-     * with {@link bodyConcurrency} chunks of them in flight the whole copy runs at about **760 a
-     * second**, at which point the server is the limit rather than this.
-     */
-    private async bodies(chunk: WalkedContainer[]): Promise<void> {
-        const ids = chunk.map((container) => container.id);
-        await Promise.all([this.texts(ids), this.blobs(ids), this.documents(chunk)]);
     }
 
     /**
@@ -1286,7 +1201,7 @@ export class Backfill {
                 const chunk = level.slice(at, at + CONTENTS_LIMIT);
                 const found = await this.visit(chunk);
                 this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
-                this.rows(found);
+                this.parts.rows(found);
                 for (const child of found) {
                     if (!seen.has(child.id)) {
                         seen.add(child.id);
@@ -1317,628 +1232,14 @@ export class Backfill {
     private async visit(chunk: WalkedContainer[]): Promise<WalkedContainer[]> {
         this.reportCurrent(chunk);
         const [children] = await Promise.all([
-            this.children(chunk.map((container) => container.id)),
+            this.parts.children(chunk.map((container) => container.id)),
             // The §5 projection, which is also what the offline index reads (ADR 0041). It is the one
             // request here a plugin service answers, and `toText` is defined not to fetch upstream.
-            this.texts(chunk.map((container) => container.id)),
-            this.blobs(chunk.map((container) => container.id)),
-            this.documents(chunk)
+            this.parts.texts(chunk.map((container) => container.id)),
+            this.parts.blobs(chunk.map((container) => container.id)),
+            this.parts.documents(chunk)
         ]);
         return children;
-    }
-
-    /**
-     * The text projections for a chunk, written under the URL each container's own route has.
-     *
-     * Freshness is decided **before** asking, per container, so the resumption story {@link fetch}
-     * gives a single body survives batching: a pass that stopped half way still skips what the copy
-     * holds, and only the ids that actually need fetching go into the request.
-     */
-    private async texts(ids: string[]): Promise<void> {
-        const wanted = ids.filter((id) => !this.isFresh(url("containerText", { id })));
-        if (wanted.length === 0) {
-            return;
-        }
-        const answer = await this.batch<{ items: ({ id: string } & Record<string, unknown>)[] }>(
-            url("containerTexts", { ids: wanted.join(",") })
-        );
-        for (const item of answer?.items ?? []) {
-            const { id, ...text } = item;
-            this.options.keep(url("containerText", { id }), "application/json", Buffer.from(JSON.stringify(text)));
-        }
-    }
-
-    /**
-     * The blobs a chunk of containers reference, and then their bytes.
-     *
-     * **The fallback rather than the path, since ADR 0103.** Files ride the socket now, pushed with
-     * the rows they belong to and fetched a few at a time; this is what fills a copy against a server
-     * too old to push them, and against a machine that has not had a socket up long enough. It costs
-     * nothing when the socket did the work — {@link fetch} skips what the copy already holds and is
-     * still fresh — so the two do not race, they cover for each other.
-     *
-     * The **listing** batches and the bytes cannot: a blob body is the thing itself, asked for by the
-     * same URL the shell builds (`lib/blobs.ts`), `containerId` and all — the store is keyed by path
-     * *and* query, so a copy fetched under any other URL is a row nothing will read. Almost every
-     * container references none, which is exactly why asking one at a time was waste.
-     */
-    private async blobs(ids: string[]): Promise<void> {
-        const wanted = ids.filter((id) => !this.isFresh(url("containerBlobs", { id })));
-        const listings = new Map<string, BlobRow[]>();
-        for (const id of ids) {
-            const held = wanted.includes(id) ? undefined : this.options.held(url("containerBlobs", { id }));
-            if (held) {
-                listings.set(id, this.parse<BlobRow[]>(held.body) ?? []);
-            }
-        }
-        if (wanted.length > 0) {
-            const answer = await this.batch<{ items: { id: string; blobs: BlobRow[] }[] }>(
-                url("containerBlobsBatch", { ids: wanted.join(",") })
-            );
-            for (const item of answer?.items ?? []) {
-                this.options.keep(
-                    url("containerBlobs", { id: item.id }),
-                    "application/json",
-                    Buffer.from(JSON.stringify(item.blobs))
-                );
-                listings.set(item.id, item.blobs);
-            }
-        }
-        /*
-         * The bytes, {@link concurrency} at a time.
-         *
-         * This is the one place the chunk being a hundred containers rather than twelve would have
-         * made things *worse*: twelve containers' blobs used to be fetched in parallel, and a plain
-         * loop over the chunk would serialise every byte of a folder full of files behind the one
-         * before it. So the parallelism moves here, where it is now the only thing that needs it.
-         */
-        const bytes = [...listings].flatMap(([id, rows]) => rows.map((blob) => ({ id, blob })));
-        for (let at = 0; at < bytes.length && !this.cancelled; at += concurrency) {
-            await Promise.all(
-                bytes.slice(at, at + concurrency).map(async ({ id, blob }) => {
-                    const answer = await this.fetch(url("blobContent", { id: blob.id }, { containerId: id }));
-                    if (answer) {
-                        // Added to the count as it stands *now*, never to one read before the await:
-                        // a dozen of these run at once and every one of them would then write back a
-                        // total that predates the other eleven.
-                        this.report({ ...this.progressState, bytes: this.progressState.bytes + answer.body.length });
-                    }
-                    /*
-                     * And what the bytes are a copy *of*, which is a separate route and was never
-                     * walked. An attachment card asks this to draw a mirrored file as the container it
-                     * came from, so with no server every card in a mail became "Request failed with
-                     * 503" — on a machine that had just finished copying the mail, the blob and the
-                     * container it names. Small (one id or `null`), asked with `lib/blobs.ts`'s URL.
-                     */
-                    await this.fetch(url("blobSource", { id: blob.id }, { containerId: id }));
-                })
-            );
-        }
-    }
-
-    /**
-     * The rows a listing already carried, kept under the URLs a client would ask for them by.
-     *
-     * `/api/containers/:id` answers with `containerSchema` and a listing's items *are*
-     * `containerSchema`, so this is the platform's own answer for that container — delivered in
-     * somebody else's response. It is a quarter of the walk's requests, not made.
-     */
-    private rows(containers: WalkedContainer[]): void {
-        for (const container of containers) {
-            const path = url("container", { id: container.id });
-            const body = Buffer.from(JSON.stringify(container));
-            /*
-             * Written whenever it has **changed**, not only when it is absent.
-             *
-             * This was `if (held) continue`, which is the right instinct — a write costs a seal and
-             * a row rewrite — applied to the wrong question. The listing above is fetched afresh
-             * every pass, so the bytes in hand are the server's current answer for this container;
-             * skipping on "we have something" meant a container renamed, retyped or moved on
-             * another machine kept its old row here for as long as the copy lived, and offline the
-             * sidebar drew the old title. Comparing costs nothing extra: `held` is already being
-             * called, and it is the unseal that is expensive.
-             */
-            const held = this.options.held(path);
-            if (held?.body.equals(body)) {
-                continue;
-            }
-            this.options.keep(path, "application/json", body);
-        }
-    }
-
-    /**
-     * A page of children for every parent in the chunk, and the rest of the pages for the few that
-     * have them.
-     *
-     * **Always the server, never the copy first**, which is the rule {@link listing} exists to state:
-     * a listing read out of the copy makes the walk blind to anything created elsewhere since, so the
-     * frontier of the tree stops moving and the pass reports `done` with a full bar. The copy is still
-     * the *fallback* when the batch does not land, per parent, for the same reason it is there for a
-     * single listing — a pass that loses the network half way keeps walking.
-     *
-     * `limit` is the shell's page size, so the pages this writes are the rows the sidebar reads
-     * (ADR 0041, 0107). A parent with more children than fit is paged individually afterwards: that
-     * is the long tail, and it is short.
-     */
-    private async children(parents: string[]): Promise<WalkedContainer[]> {
-        const all: WalkedContainer[] = [];
-        const answer = await this.batch<{ items: ({ id: string } & ContainerPage)[] }>(
-            url("containerChildrenBatch", { parents: parents.join(","), limit: pageSize })
-        );
-        const pages = new Map((answer?.items ?? []).map((item) => [item.id, item]));
-        for (const id of parents) {
-            if (this.cancelled) {
-                return all;
-            }
-            const first = pages.get(id);
-            if (!first) {
-                // The batch did not carry this parent. Either the server left it out — deleted, or an
-                // ACL that does not reach here, which is an answer — or the request never landed, in
-                // which case the copy stands in exactly as it does for a single listing.
-                const held = answer
-                    ? undefined
-                    : this.parse<ContainerPage>(
-                          this.options.held(url("containerChildren", { id }, { limit: pageSize }))?.body ??
-                              Buffer.alloc(0)
-                      );
-                all.push(...(held?.items ?? []));
-                continue;
-            }
-            const page = { items: first.items, nextCursor: first.nextCursor };
-            this.options.keep(
-                url("containerChildren", { id }, { limit: pageSize }),
-                "application/json",
-                Buffer.from(JSON.stringify(page))
-            );
-            all.push(...page.items);
-            if (page.nextCursor) {
-                all.push(...(await this.remainingChildren(id, page.nextCursor)));
-            }
-        }
-        return all;
-    }
-
-    /**
-     * The pages after the first, for a parent wide enough to have them.
-     *
-     * One request each, and that is right: a parent with more than {@link pageSize} children is rare,
-     * and batching *cursors* across parents would make an answer's size depend on which parents
-     * happened to be asked together — the property the batch route exists to remove.
-     */
-    private async remainingChildren(id: string, from: string): Promise<WalkedContainer[]> {
-        const all: WalkedContainer[] = [];
-        let after: string | undefined = from;
-        // Every page, which is the half of "Everything" the cache cannot get by being used: a page
-        // nobody has ever scrolled to is a page nothing has ever fetched.
-        for (let guard = 0; guard < 1000 && !this.cancelled; guard += 1) {
-            const page: ContainerPage | undefined = await this.listing<ContainerPage>(
-                url("containerChildren", { id }, { limit: pageSize, after })
-            );
-            if (!page) {
-                return all;
-            }
-            all.push(...page.items);
-            if (!page.nextCursor) {
-                return all;
-            }
-            after = page.nextCursor;
-        }
-        return all;
-    }
-
-    /**
-     * The documents a chunk of containers has, into the peer rather than into the cache.
-     *
-     * Both kinds: `content` is what a type's own view renders and `tree` is the hierarchy a directory
-     * holds. A container the server says is a leaf has no tree document, so it is not asked for.
-     *
-     * **A document this peer already holds is not asked for again** (ADR 0103), and that one filter is
-     * most of what a pass used to cost. Measured on the development instance: 54,812 live containers,
-     * of which **563** have a document at all. Every pass asked for a snapshot of every one of them —
-     * about eighty thousand requests, each answered by the server loading a Loro document out of
-     * Postgres and exporting it — to find the handful that had anything in them. A container the peer
-     * holds is now brought up to date by the change feed, which names the documents that actually
-     * moved; a full pass still fetches everything the peer is *missing*, which is what makes a first
-     * copy work and what repairs one that lost a document.
-     *
-     * The batch is where the first copy is won, because on a first copy the peer holds nothing and
-     * that filter passes everything.
-     */
-    private async documents(chunk: WalkedContainer[]): Promise<void> {
-        const documents = this.options.documents;
-        if (!documents) {
-            return;
-        }
-        // Both kinds at once: they are two independent requests over the same chunk, and a
-        // directory-heavy instance pays for both of them on every batch.
-        await Promise.all(
-            (["content", "tree"] as const).map(async (kind) => {
-                const wanted: string[] = [];
-                for (const container of chunk) {
-                    if (kind === "tree" && container.hasChildren === false) {
-                        continue;
-                    }
-                    if (documents.has(container.id, kind)) {
-                        this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
-                        continue;
-                    }
-                    wanted.push(container.id);
-                }
-                await this.snapshots(wanted, kind);
-            })
-        );
-    }
-
-    /**
-     * Snapshots for as many containers as the server will answer for at once.
-     *
-     * The route answers **what fits in its byte budget** and names the rest in `remaining`, so this
-     * loops until the list is empty — a folder of long documents degrades towards one-per-request
-     * rather than producing a body nothing can hold, which is the whole reason the budget is there.
-     * `remaining` is not a refusal, and treating it as one would copy part of a workspace while
-     * reporting that it had copied all of it.
-     */
-    private async snapshots(ids: string[], kind: "content" | "tree"): Promise<void> {
-        const documents = this.options.documents;
-        let asking = ids;
-        // Bounded for the same reason every loop here is: a server that answered `remaining` without
-        // ever shortening it would otherwise spin for ever.
-        for (let guard = 0; documents && asking.length > 0 && guard < 1000 && !this.cancelled; guard += 1) {
-            const answer = await this.request(url("containerCrdtBatch", { ids: asking.join(","), kind }), false);
-            if (!answer) {
-                return;
-            }
-            if (answer.status !== 200) {
-                /*
-                 * **Said out loud, once, rather than swallowed.**
-                 *
-                 * This was a bare `continue`, and it hid the whole bug: the route wanted a plugin
-                 * service token, the walk carries the window's user bearer, and so every document
-                 * request on the instance was answered `401 Invalid service token` while the pass
-                 * reported itself finished. A copy that cannot fetch documents is a copy that opens
-                 * blank, and that is worth a line in the log even though the walk carries on — the
-                 * rows, listings and projections it is collecting are still worth having.
-                 */
-                if (!this.saidRefused) {
-                    this.saidRefused = true;
-                    this.options.log.warn(
-                        { kind, status: answer.status },
-                        "the server will not give this copy its documents; containers will open empty offline"
-                    );
-                }
-                return;
-            }
-            const page = this.parse<{ items: { id: string; snapshot?: string }[]; remaining?: string[] }>(answer.body);
-            if (!page) {
-                return;
-            }
-            for (const item of page.items) {
-                try {
-                    // An empty snapshot is the ordinary answer for a container with no document of
-                    // that kind, and applying nothing is not copying something.
-                    if (item.snapshot && documents.apply(item.id, kind, Buffer.from(item.snapshot, "base64"))) {
-                        this.report({ ...this.progressState, documents: this.progressState.documents + 1 });
-                    }
-                } catch (error) {
-                    this.options.log.debug({ err: error, id: item.id, kind }, "a snapshot could not be applied");
-                }
-            }
-            const remaining = page.remaining ?? [];
-            // A server that hands back everything it was asked for has made no progress; stopping is
-            // better than looping on it.
-            if (remaining.length >= asking.length) {
-                return;
-            }
-            asking = remaining;
-        }
-    }
-
-    // --- the plumbing -----------------------------------------------------------------------------
-
-    /**
-     * Whether the copy already holds this body and it is young enough to keep.
-     *
-     * The same rule {@link fetch} applies to a single body, hoisted so that a batch can apply it
-     * **before** asking — which is what keeps resumption working now that the request covers a
-     * hundred containers. Without it a pass that stopped half way would re-download everything it had
-     * already got, because one member of the chunk was missing.
-     */
-    private isFresh(path: string): boolean {
-        const held = this.options.held(path);
-        if (!held || Date.now() - held.fetchedAt >= freshFor) {
-            return false;
-        }
-        this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
-        return true;
-    }
-
-    /**
-     * A batched read: always to the server, and **never kept under its own URL**.
-     *
-     * Nothing ever asks for a batch URL again — the shell asks per container — so storing the answer
-     * would be bytes written for no reader, under a key `store/offline.ts` classifies `server`. What
-     * is kept is what the caller pulls out of it, written under the per-container URLs the shell does
-     * ask with.
-     *
-     * `undefined` means the request did not land or the server refused it, which each caller reads as
-     * its own kind of nothing — the children read falls back to the copy, the body reads do not.
-     */
-    private async batch<T>(path: string): Promise<T | undefined> {
-        // The same read as {@link live}'s: to the server, and nothing kept.
-        return this.live<T>(path);
-    }
-
-    /**
-     * A question that must reach the server, whose answer is never kept.
-     *
-     * The change feed is the one thing here that a cached copy of is worse than no copy at all: it
-     * says what has happened since a watermark, and a *held* answer to that question is not a stale
-     * version of it, it is a lie with the right shape. {@link json} goes through {@link fetch}, which
-     * answers out of the copy for anything fetched in the last day — so the feed would have been read
-     * from disk on every launch where the watermark had not moved, which is exactly the launch on
-     * which the watermark not moving is the thing being checked.
-     */
-    private async live<T>(path: string): Promise<T | undefined> {
-        const answer = await this.request(path, false);
-        return answer?.status === 200 ? this.parse<T>(answer.body) : undefined;
-    }
-
-    private parse<T>(body: Buffer): T | undefined {
-        try {
-            return JSON.parse(body.toString("utf8")) as T;
-        } catch {
-            return undefined;
-        }
-    }
-
-    /**
-     * A fetch for the answers that say **what exists**, which always goes to the server.
-     *
-     * The roots and the children listings, and nothing else. {@link fetch} below trusts a held copy
-     * for a day, which is right for a body — a projection, a blob, a container row — because the
-     * worst it costs is a day-old version of something the walk already knows about. Applied to a
-     * *listing* the same rule makes the walk blind: the frontier of the tree is read out of the copy,
-     * so a container created anywhere else since that page was last fetched is not in it, is
-     * therefore never visited, and never has its row, its text, its blobs or its document copied.
-     * The pass reports `done` with a full bar, the settings line's item count does not move, and the
-     * new page opens blank offline while opening perfectly well online — which is precisely the
-     * shape of the bug reported on 2026-09-01. The copy was not stale for the six hours between
-     * passes; it was stale for the twenty-four the listing stayed "fresh".
-     *
-     * Discovery is one request per container per pass and it is the one the walk cannot economise on.
-     *
-     * **The copy is still the fallback, and only as a fallback.** A pass that loses the network half
-     * way, or meets a 5xx or a rate limit it has already waited out, reads the held page and carries
-     * on walking — otherwise a pass with no server stops at the root and the resumption story from
-     * {@link fetch} is lost. A 403 or a 404 is not a fallback: that is the server saying this is gone
-     * or not ours, and answering it out of the copy would keep a deleted subtree alive here for ever.
-     */
-    private async listing<T>(path: string): Promise<T | undefined> {
-        const answer = await this.request(path);
-        if (answer?.status === 200) {
-            return this.parse<T>(answer.body);
-        }
-        // A 4xx is the server answering *about this page*, and it is taken at its word. A 429 is not
-        // — `request` has already waited the window out once — and neither is a 5xx or a request that
-        // never landed at all; those are the network, and the copy stands in for them below.
-        if (answer && answer.status !== 429 && answer.status < 500) {
-            return undefined;
-        }
-        const held = this.options.held(path);
-        // Not counted as a skip: the request was made and is in `requests`, and `skipped` means the
-        // copy saved a request rather than stood in for one that failed.
-        return held && this.parse<T>(held.body);
-    }
-
-    /**
-     * A fetch for a **body** — a projection, a blob listing, a blob — that skips what the copy already
-     * holds and is still fresh, and **answers from it** rather than answering nothing.
-     *
-     * The difference is the whole of resumption. A pass that stopped half way left the top of the
-     * tree held and fresh, so the next pass skips re-downloading it. Reading the held body costs one
-     * unseal and keeps the walk complete.
-     *
-     * **Not for a listing.** This used to answer the roots and the children too, and that is what
-     * made the walk blind to anything new: see {@link listing}.
-     */
-    private async fetch(path: string): Promise<{ status: number; body: Buffer } | undefined> {
-        const held = this.options.held(path);
-        if (held && Date.now() - held.fetchedAt < freshFor) {
-            this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
-            return { status: 200, body: held.body };
-        }
-        const answer = await this.request(path);
-        // A 403 or a 404 is an ordinary answer to a walk: an ACL that does not reach here, or a
-        // container deleted between being listed and being asked for. Either way there is no page to
-        // parse, and the callers of this read "nothing" rather than having to check a status.
-        return answer?.status === 200 ? answer : undefined;
-    }
-
-    /**
-     * A fetch that always goes to the server, paced and backing off when told to.
-     *
-     * **Hands back what the server said, refusal and all.** It used to answer `undefined` for anything
-     * that was not a 200, which reads well at the two call sites that only want a body and hid the
-     * only evidence of the bug at the third: every snapshot request was answered `401` and arrived
-     * here as an indistinguishable "nothing". Whether a status is worth acting on is the caller's
-     * question, and {@link fetch} above is where the "not 200 means nothing" rule now lives.
-     */
-    private async request(path: string, keep = true): Promise<{ status: number; body: Buffer } | undefined> {
-        await this.pace();
-        const answer = await this.attempt(path, keep);
-        if (answer === "unanswered") {
-            return undefined;
-        }
-        this.spent(answer);
-        this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
-        if (!answer) {
-            // No bearer, no server, or the policy turned off underneath us. Not a failure and not
-            // something the person watching did — the next tick finds the door open. Naming it is
-            // the difference between a panel that explains itself and one that says "paused".
-            this.stop("Waiting until the app has a signed-in window to copy through.");
-            return undefined;
-        }
-        if (answer.status === 429) {
-            const wait = this.retryAfter(answer);
-            this.options.log.info({ path, wait }, "the local copy is waiting out a rate limit");
-            await this.sleep(wait);
-            if (this.cancelled) {
-                return undefined;
-            }
-            await this.pace();
-            const again = await this.attempt(path, keep);
-            if (again === "unanswered") {
-                return undefined;
-            }
-            this.spent(again);
-            this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
-            return again;
-        }
-        return answer;
-    }
-
-    /**
-     * One request, asked again with a backoff when **nothing** comes back.
-     *
-     * A thrown fetch — a deadline, a reset, a network that blinked — is not an answer, so it is not the
-     * server refusing and not a reason to fail the pass. It is tried {@link unansweredBackoffMs} more
-     * times; after that the pass stands down with a reason and keeps what it has, and the next tick
-     * resumes it. `"unanswered"` is that stand-down, already reported.
-     */
-    private async attempt(path: string, keep: boolean): Promise<WarmedAnswer | undefined | "unanswered"> {
-        for (let retry = 0; ; retry += 1) {
-            try {
-                return keep ? await this.options.warm(path) : await this.options.peek(path);
-            } catch (error) {
-                const wait = unansweredBackoffMs[retry];
-                if (wait === undefined || this.cancelled) {
-                    this.options.log.warn(
-                        { err: error, path: path.split("?", 1)[0], attempts: retry + 1 },
-                        "the server did not answer the local copy; standing down until the next pass"
-                    );
-                    this.stop("The server did not answer in time. The copy carries on from here shortly.");
-                    return "unanswered";
-                }
-                this.options.log.info(
-                    { err: error, path: path.split("?", 1)[0], retry: retry + 1, wait },
-                    "a request of the local copy got no answer; asking again"
-                );
-                await this.sleep(wait);
-                if (this.cancelled) {
-                    return "unanswered";
-                }
-            }
-        }
-    }
-
-    /** Remembers what the server said is left, which is what the pacing below spends. */
-    private spent(answer: { rate?: { limit: number; remaining: number; resetSeconds: number } } | undefined): void {
-        if (answer?.rate) {
-            this.budget = {
-                limit: answer.rate.limit,
-                remaining: answer.rate.remaining,
-                resetAt: Date.now() + answer.rate.resetSeconds * 1000
-            };
-            return;
-        }
-        // No headers on this answer: keep counting down from the last one that had them, so a
-        // server that reports intermittently is still paced rather than treated as unlimited.
-        if (this.budget) {
-            this.budget = { ...this.budget, remaining: this.budget.remaining - 1 };
-        }
-    }
-
-    /**
-     * How long to wait after being refused, in order of how much the server told us.
-     *
-     * `x-ratelimit-reset` is on the 429 as well as on every other answer, so the usual case is
-     * exact. The body is looked at next because the platform's own error shape has carried a hint
-     * before now, and a flat minute is the last resort.
-     */
-    private retryAfter(answer: { body: Buffer; rate?: { resetSeconds: number } }): number {
-        if (answer.rate && answer.rate.resetSeconds > 0 && answer.rate.resetSeconds < 3600) {
-            return Math.ceil(answer.rate.resetSeconds * 1000);
-        }
-        try {
-            const parsed = JSON.parse(answer.body.toString("utf8")) as { retryAfter?: number; expiresIn?: number };
-            const seconds = parsed.retryAfter ?? parsed.expiresIn;
-            if (typeof seconds === "number" && seconds > 0 && seconds < 3600) {
-                return Math.ceil(seconds * 1000);
-            }
-        } catch {
-            // Not the shape we hoped for, which is fine: the fallback is the point of having one.
-        }
-        return defaultBackoffMs;
-    }
-
-    /**
-     * The gate every request passes through: spend the budget, then wait for the next one.
-     *
-     * Two rules and nothing else. While the server says there is more than the reserve left, go —
-     * separated by {@link Backfill.gap}, which is the server's own stated rate, or
-     * {@link burstPerSecond} if it has stated nothing. When the reserve is reached, sleep until the
-     * window turns over and start again. That is what makes the copy as fast as the instance allows
-     * and no faster, with the size of the instance and the operator's `API_READ_RATE_LIMIT` as the
-     * only inputs.
-     */
-    /**
-     * The gap to leave between requests, which is **the server's own stated rate** when it states one.
-     *
-     * `x-ratelimit-limit` is a budget per window and this platform's window is a minute, so a limit of
-     * 30,000 is five hundred a second and the walk goes at five hundred a second. That is what "as
-     * fast as the server says it may go" has always claimed and did not do: a constant capped it at
-     * fifty however generous the instance was, so raising `API_READ_RATE_LIMIT` did nothing here and
-     * the copy stayed slow for a reason no operator could see or change.
-     *
-     * Two guards on trusting a header. {@link maxPerSecond} is the ceiling whatever it says — a proxy
-     * that rewrites headers, or a deployment whose window is not a minute, then costs a burst rather
-     * than an outage. And with no header at all it falls back to {@link burstPerSecond}, which is the
-     * conservative number for a server that has told us nothing.
-     */
-    private gap(): number {
-        if (!this.budget) {
-            return this.unstatedGapMs;
-        }
-        // The server's rate, not the faster of the two: a limit is an instruction, and an instance
-        // that keeps a small one is asking to be walked slowly. It is the same throughput either way
-        // — at fifty a second against six hundred a minute the walk spent its budget in twelve
-        // seconds and slept for the other forty-eight — and this is the version without the sawtooth.
-        const perSecond = Math.min(maxPerSecond, Math.max(1, this.budget.limit / 60));
-        return 1000 / perSecond;
-    }
-
-    private async pace(): Promise<void> {
-        while (!this.cancelled && this.budget && this.budget.remaining <= reserveFor(this.budget.limit)) {
-            const wait = Math.max(1000, this.budget.resetAt - Date.now());
-            this.options.log.debug({ wait, remaining: this.budget.remaining }, "the local copy is out of budget");
-            // Said out loud rather than looking like a stall: this is the one thing the walk does
-            // that takes a visible minute and has nothing wrong with it.
-            this.report({
-                ...this.progressState,
-                state: "waiting",
-                resumesAt: new Date(Date.now() + wait).toISOString(),
-                message: "Waiting for this server's rate limit to reset."
-            });
-            await this.sleep(wait);
-            // The window has turned over; the next answer says by how much.
-            this.budget = undefined;
-        }
-        if (this.progressState.state === "waiting" && !this.cancelled) {
-            const moving = { ...this.progressState, state: "running" as const };
-            delete moving.resumesAt;
-            delete moving.message;
-            this.report(moving);
-        }
-        const wait = this.gap() - (Date.now() - this.lastRequestAt);
-        if (wait > 0) {
-            await this.sleep(wait);
-        }
-        this.lastRequestAt = Date.now();
-        if (this.budget) {
-            // Counted out here as well as in, because six of these are in flight at once and the
-            // answers that would correct it have not come back yet.
-            this.budget = { ...this.budget, remaining: this.budget.remaining - 1 };
-        }
     }
 
     private report(progress: BackfillProgress): void {

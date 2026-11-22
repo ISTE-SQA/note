@@ -1470,9 +1470,8 @@ const checkedLabel = computed(() =>
         : ""
 );
 
-onMounted(() => {
-    void load();
-
+/** Registers this list as the folder's navigator — only when it *is* the folder's view. */
+function registerFolderNavigator(): void {
     // Only when this list *is* the folder's view, and torn down with the component for the same
     // reason everything else here is: see `revealHere`, and the note on `stop` below.
     if (!props.folderId) {
@@ -1505,24 +1504,26 @@ onMounted(() => {
             })
         );
     }
+}
 
-    /**
-     * Following the tree, in the smallest redraw each change actually needs.
-     *
-     * Three kinds arrive here, and only the last of them can change which rows exist:
-     *
-     * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
-     *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
-     *    about them and drew a row that stayed bold after it had been read.
-     * 2. **a row's own container**, renamed or re-summarised: which since ADR 0027 is how most of
-     *    the first kind arrives as well, because the row a conversation draws is written on it.
-     * 3. **anything else in the folder** — a mail arriving, a conversation deleted. Only then is the
-     *    folder listed again.
-     *
-     * Both of the first two redraw one row (see {@link refreshRow}) and neither touches the scroll.
-     * Coalesced, because they arrive in bursts: reading a conversation of fifteen writes fifteen
-     * revisions, and the list wants to be redrawn once when they have all landed.
-     */
+/**
+ * Following the tree, in the smallest redraw each change actually needs.
+ *
+ * Three kinds arrive here, and only the last of them can change which rows exist:
+ *
+ * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
+ *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
+ *    about them and drew a row that stayed bold after it had been read.
+ * 2. **a row's own container**, renamed or re-summarised: which since ADR 0027 is how most of
+ *    the first kind arrives as well, because the row a conversation draws is written on it.
+ * 3. **anything else in the folder** — a mail arriving, a conversation deleted. Only then is the
+ *    folder listed again.
+ *
+ * Both of the first two redraw one row (see {@link refreshRow}) and neither touches the scroll.
+ * Coalesced, because they arrive in bursts: reading a conversation of fifteen writes fifteen
+ * revisions, and the list wants to be redrawn once when they have all landed.
+ */
+function followTree(): void {
     const dirty = new Set<string>();
     /** Conversations in the folder that changed without being rows of it — see {@link conversationChanged}. */
     const conversations = new Set<string>();
@@ -1603,7 +1604,10 @@ onMounted(() => {
         clearTimeout(pending);
         stop();
     });
+}
 
+/** Watches the pane's width and the scroller's height, which the split and the row window are built from. */
+function watchPaneSizes(): void {
     // The pane's own width, not the window's: this view is as often half a screen as all of it, and
     // the split has to close when the pane it lives in is narrowed rather than when the browser is.
     const observer = new ResizeObserver((entries) => {
@@ -1644,6 +1648,13 @@ onMounted(() => {
         sizes.disconnect();
         watchViewport();
     });
+}
+
+onMounted(() => {
+    void load();
+    registerFolderNavigator();
+    followTree();
+    watchPaneSizes();
 });
 /**
  * The "checking now" spin, which is three utilities where it used to be a rule and a `@keyframes`.

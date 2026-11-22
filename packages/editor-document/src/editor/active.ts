@@ -82,10 +82,6 @@ export function focusChanged(effects: readonly StateEffect<unknown>[]): boolean 
 }
 
 /**
- * The range that reveals as one, for a position: the outermost enclosing block construct, or the
- * line when there is none.
- */
-/**
  * Where an item's own text stops and the list nested under it begins.
  *
  * Without the cut, editing the third level of an outline would reveal the markers of both items above
@@ -102,8 +98,8 @@ function ownContentEnd(item: SyntaxNode): number {
 }
 
 /**
- * The range that reveals its markup as one when the caret is at `pos`. The orphaned comment above
- * `ownContentEnd` ("The range that reveals as one…") is this function's.
+ * The range that reveals as one, for a position: the outermost enclosing block construct, or the
+ * line when there is none.
  */
 export function activeUnit(state: EditorState, pos: number): { from: number; to: number } {
     let unit: SyntaxNode | null = null;

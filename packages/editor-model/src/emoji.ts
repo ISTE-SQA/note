@@ -114,6 +114,11 @@ export function replaceShortcodes(text: string): string {
     return out + text.slice(pos);
 }
 
+/** Every emoji in JoyPixels' order, without the skin-tone variants: what a picker lays out. */
+export function pickerEmoji(): Emoji[] {
+    return load().entries.filter((emoji) => !/_tone[1-5]$/.test(emoji.name));
+}
+
 /**
  * The emoji a half-typed name could be, best first.
  *
@@ -121,15 +126,6 @@ export function replaceShortcodes(text: string): string {
  * name containing it, a keyword starting with it — and by JoyPixels' order within a band, which puts
  * faces and hands before flags and so `:th` offers 👍 before 🇹🇭. Skin-tone variants are left out
  * unless the query asks for a tone, or the list for `:hand` would be six of every hand.
- */
-/** Every emoji in JoyPixels' order, without the skin-tone variants: what a picker lays out. */
-export function pickerEmoji(): Emoji[] {
-    return load().entries.filter((emoji) => !/_tone[1-5]$/.test(emoji.name));
-}
-
-/**
- * The emoji a half-typed name could be, at most `limit` of them; an empty query gives the first ones in
- * order. The comment above {@link pickerEmoji} describing the ranking belongs to this function.
  */
 export function searchEmoji(query: string, limit = 50): Emoji[] {
     const needle = query.toLowerCase().replace(/^:|:$/g, "");

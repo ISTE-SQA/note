@@ -687,42 +687,6 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
 }
 
 /**
- * Dropping a container into the text.
- *
- * The insertion point is the drop point, not the cursor: dragging something to a particular line and
- * having it land where the caret happened to be is the kind of small wrongness that makes an editor
- * feel untrustworthy.
- *
- * **Hold shift to drop a reference instead of an embed.** The two are the same gesture aimed at the
- * same place and differ only in how much of the container comes with it — the whole thing rendered
- * where it stands, or a badge naming it — so making the second one a second gesture (drop, undo, open
- * the slash menu, find the container again) would be asking for the same drag twice. Shift is the
- * modifier the rest of the product uses for "the smaller version of what you just asked for", and the
- * `dragover` below says which one is on offer before the mouse comes up, because a modifier whose
- * effect you can only discover by letting go is a modifier nobody presses.
- */
-/**
- * **A file dragged in from outside the product**, which is the same gesture as pasting one.
- *
- * What a dropped file becomes is what a pasted one becomes and what one dropped on the sidebar
- * becomes: a file container under the container whose text this is, embedded where it landed (§2.5).
- * Before this, an OS drop on a document did nothing at all — the handlers below took a
- * {@link CONTAINER_DRAG_TYPE} and nothing else, so the only way to get a picture into a page was to
- * copy it first, and the only way to get a PDF in was to make the container in the tree and drag it
- * back. Reported 2026-09-21: *"dragging a document there should work too"*.
- *
- * `types` rather than `files`, because a `dragover` may not read the store: the browser answers "are
- * there files" while a drag is in flight and hands over the files themselves only on the drop. A
- * container drag is checked first and carries no files, so the two can never be confused.
- *
- * **And it has to have come from outside**, which is the half that is not obvious. A picture already
- * on the page is an `<img>`, and dragging an image is a gesture the browser knows: Chromium puts the
- * image in the drag as a **file**, with a uuid for a name. So a picture dragged from one part of a
- * page to another arrived here indistinguishable from a screenshot dropped in from the desktop, and
- * was uploaded again — a second file container, a second embed, the same bytes. Reported 2026-09-21,
- * one image dragged between two sections leaving two pictures and three rows in the tree.
- */
-/**
  * Files dropped **near** an editor rather than on it — a chat room's transcript, the strip under a
  * composer — put at the end of its text, through the same path as a drop on the text itself
  * ({@link takeFiles}): a file container under `into`, embedded, drawn at once while it uploads.
@@ -787,10 +751,39 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
 }
 
 /**
- * Drag-and-drop into the text: a container (shift for a reference) or files from outside, at the drop
- * point, created under `options.containerId` or the context's container. The two orphaned comments
- * above {@link takeFilesAtEnd} ("Dropping a container into the text." and the one on files from
- * outside) describe this extension.
+ * Dropping a container into the text.
+ *
+ * The insertion point is the drop point, not the cursor: dragging something to a particular line and
+ * having it land where the caret happened to be is the kind of small wrongness that makes an editor
+ * feel untrustworthy.
+ *
+ * **Hold shift to drop a reference instead of an embed.** The two are the same gesture aimed at the
+ * same place and differ only in how much of the container comes with it — the whole thing rendered
+ * where it stands, or a badge naming it — so making the second one a second gesture (drop, undo, open
+ * the slash menu, find the container again) would be asking for the same drag twice. Shift is the
+ * modifier the rest of the product uses for "the smaller version of what you just asked for", and the
+ * `dragover` below says which one is on offer before the mouse comes up, because a modifier whose
+ * effect you can only discover by letting go is a modifier nobody presses.
+ *
+ * **A file dragged in from outside the product**, which is the same gesture as pasting one.
+ *
+ * What a dropped file becomes is what a pasted one becomes and what one dropped on the sidebar
+ * becomes: a file container under the container whose text this is, embedded where it landed (§2.5).
+ * Before this, an OS drop on a document did nothing at all — the handlers below took a
+ * {@link CONTAINER_DRAG_TYPE} and nothing else, so the only way to get a picture into a page was to
+ * copy it first, and the only way to get a PDF in was to make the container in the tree and drag it
+ * back. Reported 2026-09-21: *"dragging a document there should work too"*.
+ *
+ * `types` rather than `files`, because a `dragover` may not read the store: the browser answers "are
+ * there files" while a drag is in flight and hands over the files themselves only on the drop. A
+ * container drag is checked first and carries no files, so the two can never be confused.
+ *
+ * **And it has to have come from outside**, which is the half that is not obvious. A picture already
+ * on the page is an `<img>`, and dragging an image is a gesture the browser knows: Chromium puts the
+ * image in the drag as a **file**, with a uuid for a name. So a picture dragged from one part of a
+ * page to another arrived here indistinguishable from a screenshot dropped in from the desktop, and
+ * was uploaded again — a second file container, a second embed, the same bytes. Reported 2026-09-21,
+ * one image dragged between two sections leaving two pictures and three rows in the tree.
  */
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;

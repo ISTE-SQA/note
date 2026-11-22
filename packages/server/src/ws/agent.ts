@@ -89,60 +89,77 @@ export class AgentHub {
         });
     }
 
-    async send(connection: Connection, message: ClientAgentSend): Promise<void> {
-        const userId = connection.principal.userId;
-        if (connection.principal.scope) {
-            // A render token photographs one container. Letting it start a conversation would make the
-            // one credential that runs untrusted plugin code also the one that can write and create.
-            this.fail(connection, "This session may only read");
-            return;
-        }
-
-        try {
-            await this.turns.send({
-                userId,
-                chatId: message.chatId,
-                userNodeId: message.userNodeId,
-                agentNodeId: message.agentNodeId,
-                parentId: message.parentId,
-                text: message.text,
-                model: message.model,
-                context: message.context
-            });
-        } catch (error) {
-            // Everything the turn itself can fail at is reported as an `error` event with a stored
-            // node. What reaches here is the turn never starting — a permission refusal, an unknown
-            // chat, a duplicate node id, a turn already running in this chat — which has no node to
-            // attach itself to.
-            const detail = error instanceof AppError ? error.message : "The agent could not start this turn";
-            this.log.warn({ err: error, chatId: message.chatId }, "an agent turn could not start");
-            this.fail(connection, detail);
-        }
+    send(connection: Connection, message: ClientAgentSend): Promise<void> {
+        return this.startTurn(
+            connection,
+            (userId) =>
+                this.turns.send({
+                    userId,
+                    chatId: message.chatId,
+                    userNodeId: message.userNodeId,
+                    agentNodeId: message.agentNodeId,
+                    parentId: message.parentId,
+                    text: message.text,
+                    model: message.model,
+                    context: message.context
+                }),
+            message.chatId,
+            "The agent could not start this turn",
+            "an agent turn could not start"
+        );
     }
 
     /**
      * Something written while a turn runs (see `AgentTurns.steer`), which starts a turn of its own
      * when the one it was meant for has already settled.
      */
-    async steer(connection: Connection, message: ClientAgentSteer): Promise<void> {
+    steer(connection: Connection, message: ClientAgentSteer): Promise<void> {
+        return this.startTurn(
+            connection,
+            (userId) =>
+                this.turns.steer({
+                    userId,
+                    chatId: message.chatId,
+                    userNodeId: message.id,
+                    agentNodeId: randomUUID(),
+                    parentId: message.parentId,
+                    text: message.text,
+                    model: message.model,
+                    context: message.context
+                }),
+            message.chatId,
+            "The agent could not take this message",
+            "a message for a running turn was refused"
+        );
+    }
+
+    /**
+     * Runs `start` for the connection's person, unless the session may only read. A turn that never
+     * starts is answered with an `agent_failed` frame — the `AppError`'s message, or `fallback` — and
+     * logged as `logLine`.
+     */
+    private async startTurn(
+        connection: Connection,
+        start: (userId: string) => Promise<void>,
+        chatId: string,
+        fallback: string,
+        logLine: string
+    ): Promise<void> {
         if (connection.principal.scope) {
+            // A render token photographs one container. Letting it start a conversation would make the
+            // one credential that runs untrusted plugin code also the one that can write and create.
             this.fail(connection, "This session may only read");
             return;
         }
         try {
-            await this.turns.steer({
-                userId: connection.principal.userId,
-                chatId: message.chatId,
-                userNodeId: message.id,
-                agentNodeId: randomUUID(),
-                parentId: message.parentId,
-                text: message.text,
-                model: message.model,
-                context: message.context
-            });
+            await start(connection.principal.userId);
         } catch (error) {
-            const detail = error instanceof AppError ? error.message : "The agent could not take this message";
-            this.log.warn({ err: error, chatId: message.chatId }, "a message for a running turn was refused");
+            // Everything the turn itself can fail at is reported as an `error` event with a stored
+            // node. What reaches here is the turn never starting — a permission refusal, an unknown
+            // chat, a duplicate node id, a turn already running in this chat — which has no node to
+            // attach itself to.
+            const detail = error instanceof AppError ? error.message : fallback;
+            this.log.warn({ err: error, chatId }, logLine);
             this.fail(connection, detail);
         }
     }

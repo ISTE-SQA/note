@@ -12,7 +12,10 @@ import {
     toTextAction
 } from "@note/plugin-sdk-server";
 import { configText, type Container, type PluginRpcEnvelope } from "@note/protocol";
-import { ChatMirror, roomsToSearch, titleOf, type ImportProgress } from "./mirror.js";
+import { ChatMirror } from "./mirror.js";
+import type { ImportProgress } from "./mirror/import.js";
+import { titleOf } from "./mirror/messages.js";
+import { roomsToSearch } from "./mirror/rooms.js";
 import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";

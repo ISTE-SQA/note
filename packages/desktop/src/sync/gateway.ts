@@ -23,9 +23,6 @@ import { UpstreamWatchdog } from "./gateway/watchdog.js";
 import { GatewayWindows } from "./gateway/windows.js";
 import { toBuffer } from "./gateway/wire.js";
 
-export type { GatewayTiming } from "./gateway/timing.js";
-export { UpstreamRefusal, type UpstreamAnswer, type UpstreamCall } from "./gateway/calls.js";
-
 /** The header of one piece of a file, as `frames.ts` describes it. */
 type BlobPiece = { blobId: string; containerId: string; contentType: string; last: boolean };
 

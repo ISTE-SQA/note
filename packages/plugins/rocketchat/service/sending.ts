@@ -8,7 +8,7 @@
  */
 import { ownedOrUnder } from "@note/plugin-sdk-server";
 import { configOf, configText, type Container, type PluginRpcEnvelope } from "@note/protocol";
-import { saysSomething } from "./mirror.js";
+import { saysSomething } from "./mirror/messages.js";
 import {
     DraftCourier,
     readSendingState,

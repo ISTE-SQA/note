@@ -1,4 +1,4 @@
-import { bound, platform } from "./context.js";
+import { bound, logger, platform } from "./context.js";
 import { api, report } from "./chat-api.js";
 import { chatSession, knownSession } from "./state.js";
 import type { ChatSummary } from "@note/protocol";

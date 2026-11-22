@@ -8,7 +8,8 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
-import { chatSession, newChat, recentChats, refreshRecentChats, showChat } from "../lib/state.js";
+import { newChat, recentChats, refreshRecentChats, showChat } from "../lib/agent-tab.js";
+import { chatSession } from "../lib/state.js";
 import { platform } from "../lib/context.js";
 import { Check, FolderCog, History, MessageSquare, Plus, Settings2, Zap } from "@lucide/vue";
 import type { AgentMode } from "@note/protocol";

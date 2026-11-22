@@ -126,7 +126,7 @@ export function usePaneLayout(ctx: ContainerContext): PaneLayout {
  */
 function useComposerCeiling(): { viewHeight: Ref<number>; composerCeiling: ComputedRef<Record<string, string>> } {
     const viewHeight = ref(0);
-    const composerCeiling = computed<Record<string, string>>(() =>
+    const composerCeiling = computed((): Record<string, string> =>
         viewHeight.value > 0 ? { "--note-composer-max": `calc(${Math.round(viewHeight.value / 2)}px - 1.5rem)` } : {}
     );
     return { viewHeight, composerCeiling };

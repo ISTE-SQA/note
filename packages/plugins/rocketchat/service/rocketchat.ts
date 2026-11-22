@@ -53,7 +53,6 @@ import {
 } from "./rocketchat/apps.js";
 
 /** Kept here for the realtime half, which reads a frame with the same reader as a REST answer. */
-export { messageFromFrame } from "./rocketchat/wire.js";
 
 /**
  * The most of one `chat.syncMessages` answer that is read (see `fetchSincePaged`). A normal pass's

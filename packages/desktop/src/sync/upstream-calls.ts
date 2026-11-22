@@ -1,5 +1,6 @@
 import { isSocketOp, match, paramsOf, type SocketRate } from "@note/protocol";
-import { UpstreamRefusal, type SyncGateway, type UpstreamAnswer } from "./gateway.js";
+import type { SyncGateway } from "./gateway.js";
+import { UpstreamRefusal, type UpstreamAnswer } from "./gateway/calls.js";
 
 /**
  * Sends an HTTP-shaped call to the server as a container operation on the app's socket (ADR 0138), and

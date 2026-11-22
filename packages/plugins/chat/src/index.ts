@@ -1,7 +1,9 @@
 import ChatContainerView from "./views/ChatContainerView.vue";
 import DraftChat from "./views/DraftChat.vue";
 import { bindChat } from "./lib/context.js";
-import { agentBlank, agentButtonLabel, ensureAgentModelsLoaded, listenForTurns, openAgent } from "./lib/state.js";
+import { ensureAgentModelsLoaded } from "./lib/agent-models.js";
+import { agentBlank, agentButtonLabel, openAgent } from "./lib/agent-tab.js";
+import { listenForTurns } from "./lib/state.js";
 import { listenForApprovals } from "./lib/approvals.js";
 import "./style.css";
 import { manifest } from "../manifest.js";

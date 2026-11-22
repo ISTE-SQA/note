@@ -1,7 +1,8 @@
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { DdpConnection, type DdpEvent, type DdpSocketFactory, type Presence } from "./ddp.js";
-import { RocketChatSource, messageFromFrame } from "./rocketchat.js";
+import { RocketChatSource } from "./rocketchat.js";
+import { messageFromFrame } from "./rocketchat/wire.js";
 import { missingCredential, readSettings, type ChatAccountSettings, type ChatMessage } from "./source.js";
 
 /**

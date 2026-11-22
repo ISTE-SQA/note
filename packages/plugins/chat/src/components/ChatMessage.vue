@@ -8,7 +8,7 @@ import ToolStep from "./ToolStep.vue";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
 import type { ApprovalRequest } from "@note/protocol";
-import type { ChatTurn } from "../lib/state.js";
+import type { ChatTurn } from "../lib/session-tree.js";
 import { messageBody } from "../lib/message-documents.js";
 import { asFarAsItIsWritten } from "../lib/streaming-markdown.js";
 import type { EmbedRenderer } from "@note/editor-document";

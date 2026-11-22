@@ -8,17 +8,15 @@
 import { configOf, configText, type Container, type PluginRpcEnvelope } from "@note/protocol";
 import { commandIn, readCommands } from "../../src/lib/commands.js";
 import {
-    checkAnswers,
     currentValues,
-    stepsNeeded,
     formFields,
     matchAnswers,
     resolveControl,
-    readKnownForm,
     findViewAction,
     readForm,
     readFormValues
 } from "../../src/lib/surface.js";
+import { checkAnswers, readKnownForm, stepsNeeded } from "../../src/lib/surface/known-form.js";
 import { record } from "../../src/lib/uikit.js";
 import type { FormContext } from "../forms.js";
 import { draftIn, placeOf, pressOn, runCommand } from "./gestures.js";

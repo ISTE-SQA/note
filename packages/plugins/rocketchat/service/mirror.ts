@@ -24,10 +24,6 @@ import { syncCustomEmoji, syncSettings } from "./mirror/server-facts.js";
 import { RoomUpkeep } from "./mirror/upkeep.js";
 import { storedMessages, storeMessage, writeRoom } from "./mirror/writer.js";
 
-export type { ImportProgress } from "./mirror/import.js";
-export { saysSomething, titleOf } from "./mirror/messages.js";
-export { roomsToSearch } from "./mirror/rooms.js";
-
 /**
  * Mirroring a RocketChat server into the tree (§7.7): server → section → room → message.
  *

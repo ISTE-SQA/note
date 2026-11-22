@@ -12,7 +12,8 @@ import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
-import { SyncGateway, type GatewayTiming } from "../src/sync/gateway.js";
+import { SyncGateway } from "../src/sync/gateway.js";
+import type { GatewayTiming } from "../src/sync/gateway/timing.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**

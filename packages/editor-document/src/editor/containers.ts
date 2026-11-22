@@ -13,9 +13,6 @@ import { cardAtCaret, placeEmbed, resolveMode } from "./embed-placement.js";
 import { pendingPastes, takeFiles } from "./file-upload.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 
-export { announceBlockTaken, draggedContainer } from "./block-move.js";
-export { appendEmbed, appendEmbedToEditor, placeEmbedInEditor, type AppendEmbedOptions } from "./embed-placement.js";
-
 /**
  * The two ways another container gets into text: the slash menu, and dragging one in (§7.1).
  *

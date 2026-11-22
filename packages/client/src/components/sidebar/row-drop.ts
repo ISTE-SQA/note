@@ -16,6 +16,7 @@ import type { Container } from "@note/protocol";
 import { computed, type ComputedRef, type Ref } from "vue";
 import type { DropPosition } from "./state";
 import { addDropped, carriesExternalFiles, fileDropTarget, fileTargetFor, readDrop } from "./uploads";
+import { clearMarks } from "./selection";
 
 /** What the drop targets read of the row they belong to — all of it the row's own state. */
 interface DropRow {

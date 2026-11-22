@@ -7,7 +7,8 @@ import { badRequest } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
-import { toDto, type ContainerService } from "./service.js";
+import type { ContainerService } from "./service.js";
+import { toDto } from "./service/dto.js";
 
 /**
  * How often the retention sweep is offered to the queue. Well under the shortest retention the config

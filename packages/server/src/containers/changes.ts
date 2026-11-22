@@ -7,7 +7,7 @@ type Executor = Pick<Database, "execute">;
 
 import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
 import { maxTreeDepth, type AclService } from "./acl.js";
-import { childCounts, toDto } from "./service.js";
+import { childCounts, toDto } from "./service/dto.js";
 
 /**
  * What has changed on this instance since a watermark (ADR 0103).

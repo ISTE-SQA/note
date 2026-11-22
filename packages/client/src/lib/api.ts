@@ -76,7 +76,6 @@ import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
 import { ApiTransport } from "@/lib/api/transport";
 
 export { Gate } from "@/lib/api/gate";
-export type { ApiClientOptions } from "@/lib/api/transport";
 export { ApiRequestError, answeringOffline } from "@/lib/api/transport";
 
 /**

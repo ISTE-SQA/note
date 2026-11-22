@@ -17,22 +17,6 @@ import type { PlatformChannel, PluginContext } from "@note/plugin-api";
 import type { AgentEvent, AgentMode, Chat, ChatNode, ChatStep } from "@note/protocol";
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
 
-// Moved out of this module; kept importable from here until the importers name the new paths.
-export type { ChatTurn } from "./session-tree.js";
-export {
-    agentBlank,
-    agentButtonLabel,
-    agentRequests,
-    draftChatPending,
-    newChat,
-    openAgent,
-    recentChats,
-    refreshRecentChats,
-    showChat,
-    startDraftChat
-} from "./agent-tab.js";
-export { agentModels, agentProvider, defaultModel, ensureAgentModelsLoaded } from "./agent-models.js";
-
 let channel: PlatformChannel | undefined;
 
 /**

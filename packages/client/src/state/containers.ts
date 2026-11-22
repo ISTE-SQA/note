@@ -36,12 +36,9 @@ export {
     containersById,
     dropContainer,
     expanded,
-    hasLoadedChildren,
     homeContainer,
     isExpandable,
     levelPending,
-    loadingChildren,
-    roots,
     selectedContainerId,
     sharedRoots,
     topLevel,
@@ -74,7 +71,7 @@ export {
     rename,
     setAppearance
 } from "@/state/containers/edits";
-export { placeWritten, resetContainers } from "@/state/containers/sync";
+export { placeWritten } from "@/state/containers/sync";
 
 /**
  * Where a row is drawn. Two rows naming one container in two sections are two rows.

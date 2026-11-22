@@ -35,8 +35,6 @@ import { asInstant, childCounts, toDto } from "./service/dto.js";
 import { childConditions, matchedWithinReach, sortExpression } from "./service/listing.js";
 import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
 
-export { childCounts, toDto } from "./service/dto.js";
-
 /**
  * Container CRUD and the containment tree (Note.md §3.1).
  *

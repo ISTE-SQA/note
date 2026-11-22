@@ -4,7 +4,8 @@ import ChatComposer from "../components/ChatComposer.vue";
 import ChatToolbar from "../components/ChatToolbar.vue";
 import { useChatDropTarget } from "../lib/chat-drop.js";
 import { agentContext } from "../lib/agent-context.js";
-import { agentRequests, chatSession, draftChatPending, startDraftChat } from "../lib/state.js";
+import { agentRequests, draftChatPending, startDraftChat } from "../lib/agent-tab.js";
+import { chatSession } from "../lib/state.js";
 import type { ViewStateApi } from "@note/plugin-api";
 import { computed, nextTick, onMounted, useTemplateRef, watch } from "vue";
 

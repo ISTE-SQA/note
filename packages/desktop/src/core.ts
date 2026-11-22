@@ -9,7 +9,7 @@ import { closeCopy, prepareCopy } from "./core/copy.js";
 import { app, copy, sinceLaunch } from "./core/state.js";
 
 export { configure } from "./core/configure.js";
-export { backgroundPass, networkAllowed, nudge, setAway, setMetered, type BackgroundPass } from "./core/network.js";
+export { backgroundPass, networkAllowed, nudge, setAway, setMetered } from "./core/network.js";
 export { offline } from "./core/offline-settings.js";
 export { survival } from "./core/survival.js";
 

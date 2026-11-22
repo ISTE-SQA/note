@@ -16,7 +16,7 @@ import { storeMessage } from "./writer.js";
  */
 
 /** How much of a room an import asks for (ADR 0069). */
-export type ImportDepth =
+type ImportDepth =
     /** The account's configured window — `recent`, 100 by default. What opening a room costs. */
     | "window"
     /** From now back to the room's first message. Asked for by a person, paced, and slow. */

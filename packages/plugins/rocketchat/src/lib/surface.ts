@@ -35,7 +35,6 @@ import {
 import { answerPairs, asStrings, normal } from "./surface/answers";
 
 // The form the server remembers is checked in a module of its own; the service still imports it from here.
-export { checkAnswers, readKnownForm, stepsNeeded } from "./surface/known-form";
 
 /** A field the person fills in. `actionId` is the name the app reads its value back under. */
 type UiField =

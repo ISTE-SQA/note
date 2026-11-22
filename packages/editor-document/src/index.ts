@@ -31,15 +31,17 @@ export { clipboard } from "./editor/clipboard.js";
  */
 export { dropPointAt, hideDropCaret, showDropCaret } from "./editor/drop-caret.js";
 export { endTextDrag, isTextDrag, offerTextDrag, takeTextDrag, textDrag } from "./editor/text-drag.js";
+export { announceBlockTaken, draggedContainer } from "./editor/block-move.js";
 export {
     appendEmbed,
-    announceBlockTaken,
-    draggedContainer,
+    appendEmbedToEditor,
+    placeEmbedInEditor,
+    type AppendEmbedOptions
+} from "./editor/embed-placement.js";
+export {
     endBlockDrop,
     offerBlockDrop,
-    placeEmbedInEditor,
     takeBlockDrop,
-    appendEmbedToEditor,
     containerCommands,
     containerDrop,
     containerFromDrag,
@@ -47,7 +49,6 @@ export {
     isFileDrag,
     tableCommand,
     takeFilesAtEnd,
-    type AppendEmbedOptions,
     type ContainerCommandOptions,
     type ContainerDropOptions
 } from "./editor/containers.js";

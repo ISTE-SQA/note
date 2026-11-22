@@ -812,9 +812,7 @@ export class ChatMirror {
     ): Promise<
         { server: Container; settings: ChatAccountSettings; container: Container } | "unknown room" | undefined
     > {
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
+        const { server, settings } = await this.accountOf(serverId);
         if (missingCredential(settings)) {
             return undefined;
         }
@@ -914,6 +912,13 @@ export class ChatMirror {
         }
     }
 
+    /** The server container and its account settings, read from its config and its secrets in that order. */
+    private async accountOf(serverId: string): Promise<{ server: Container; settings: ChatAccountSettings }> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        return { server, settings: readSettings(configOf(server), secrets) };
+    }
+
     /**
      * The container for an upstream room, remembered once found.
      *
@@ -954,9 +959,7 @@ export class ChatMirror {
         return this.inLine(this.peopleLine, serverId, async () => {
             // Read now rather than handed in: avatars are written onto this container, and a copy taken
             // before the wait would put back whatever changed on it meanwhile.
-            const server = await this.deps.client.getContainer(serverId);
-            const secrets = await this.deps.client.getSecrets(serverId);
-            const settings = readSettings(configOf(server), secrets);
+            const { server, settings } = await this.accountOf(serverId);
             const source = this.connect(settings);
             try {
                 // Asked of the session rather than read off the config: a token account has no username
@@ -1292,8 +1295,7 @@ export class ChatMirror {
             }
         }
         if (broken.length > 0) {
-            const server = await this.deps.client.getContainer(serverId);
-            const settings = readSettings(configOf(server), await this.deps.client.getSecrets(serverId));
+            const { settings } = await this.accountOf(serverId);
             const source = this.connect(settings);
             try {
                 for (const container of broken.slice(0, QUOTES_PER_TURN)) {
@@ -1336,9 +1338,7 @@ export class ChatMirror {
 
     /** The first turn of a pass: every room's row, created, moved or renamed to match the listing. */
     private async listServer(serverId: string): Promise<ServerListing | undefined> {
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
+        const { server, settings } = await this.accountOf(serverId);
         const missing = missingCredential(settings);
         if (missing) {
             this.unconfigured.warn(serverId, `${server.title} is not configured yet: ${missing}; skipping`);
@@ -1950,9 +1950,7 @@ export class ChatMirror {
         roomContainerId: string,
         unopenedOnly: boolean | undefined
     ): Promise<{ settings: ChatAccountSettings; container: Container; room: ChatRoom } | undefined> {
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
+        const { settings } = await this.accountOf(serverId);
         const container = await this.deps.client.getContainer(roomContainerId).catch(() => undefined);
         if (unopenedOnly && (!container || textAt(container, "lastSync"))) {
             return undefined;
@@ -2191,9 +2189,7 @@ export class ChatMirror {
     }
 
     private async fetchAndStore(serverId: string, roomId: string, messageId: string): Promise<string | undefined> {
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
+        const { settings } = await this.accountOf(serverId);
         const source = this.connect(settings);
         try {
             const { room, sections } = await this.findRoom(serverId, roomId);
@@ -2243,26 +2239,8 @@ export class ChatMirror {
         serverId: string,
         roomId: string
     ): Promise<{ room?: Container; sections: Map<RoomGroup, Container> }> {
-        const sections = new Map<RoomGroup, Container>();
-        let room: Container | undefined;
-        for await (const child of this.deps.client.iterateChildren(serverId)) {
-            if (child.type === "rocketchat-group") {
-                const group = textAt(child, "group");
-                if (group) {
-                    sections.set(group as RoomGroup, child);
-                }
-                for await (const candidate of this.deps.client.iterateChildren(child.id)) {
-                    if (textAt(candidate, "channelId") === roomId) {
-                        room = candidate;
-                    }
-                }
-                continue;
-            }
-            // The older shape: rooms directly under the server, which a pass moves down.
-            if (textAt(child, "channelId") === roomId) {
-                room = child;
-            }
-        }
+        const { sections, existing } = await this.mirroredRooms(serverId);
+        const room = existing.get(roomId);
         return { ...(room && { room }), sections };
     }
 

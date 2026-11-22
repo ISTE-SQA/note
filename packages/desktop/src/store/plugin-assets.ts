@@ -324,15 +324,7 @@ export class PluginAssets {
 
         const detailed = await this.filesFor(stale.map((bundle) => bundle.id));
         if (!detailed) {
-            this.progressState = {
-                state: "incomplete",
-                ...totals(recorded),
-                bytes: 0,
-                checkedAt: new Date().toISOString(),
-                bundles: listing(recorded.bundles),
-                checked,
-                message: "The rest needs the server. It carries on when there is one."
-            };
+            this.settleWithoutFiles(recorded, checked);
             return;
         }
 
@@ -344,8 +336,24 @@ export class PluginAssets {
         // What each stale plugin should hold, and what is missing from it now.
         const work = this.planWork(detailed, kept);
 
-        const { bytes, failed, stop } = await this.copyAll(work, kept, { undeclared, checked });
+        const tally = await this.copyAll(work, kept, { undeclared, checked });
 
+        this.settleCopied(kept, answered, version, tally, { undeclared, checked });
+    }
+
+    /**
+     * The pass's end after copying: `kept` recorded, as settled at `version` only when every plugin
+     * answered, every file is here and nothing failed or stopped; the progress names what is missing.
+     */
+    private settleCopied(
+        kept: Record<string, RecordedBundle>,
+        answered: boolean,
+        version: number | undefined,
+        tally: CopyTally,
+        pass: { undeclared: number; checked: { plugins: number; moved: number } }
+    ): void {
+        const { bytes, failed, stop } = tally;
+        const { undeclared, checked } = pass;
         const complete = answered && Object.values(kept).every((one) => one.held === one.files);
         this.remember({
             version: complete && !stop && failed === 0 ? version : undefined,
@@ -446,6 +454,19 @@ export class PluginAssets {
                     ? "The rest needs the server. It carries on when there is one."
                     : "Waiting until the app has a signed-in window to copy through."
             })
+        };
+    }
+
+    /** The pass's end when plugins had moved but their file lists could not be asked for: incomplete. */
+    private settleWithoutFiles(recorded: Recorded, checked: { plugins: number; moved: number }): void {
+        this.progressState = {
+            state: "incomplete",
+            ...totals(recorded),
+            bytes: 0,
+            checkedAt: new Date().toISOString(),
+            bundles: listing(recorded.bundles),
+            checked,
+            message: "The rest needs the server. It carries on when there is one."
         };
     }
 

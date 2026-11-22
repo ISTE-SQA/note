@@ -1,4 +1,11 @@
-import { branchPresets, portsFromSchema, shapeOf, transformPresets } from "@note/container-model";
+import {
+    branchPresets,
+    portsFromSchema,
+    shapeOf,
+    transformPresets,
+    type BranchPreset,
+    type TransformPreset
+} from "@note/container-model";
 import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
 import { allTriggers } from "./triggers.js";
 import type { Operation, OperationRegistry } from "../agent/operations/index.js";
@@ -157,6 +164,23 @@ function pushOperationTemplates(templates: WorkflowNodeTemplate[], registry: Ope
     }
 }
 
+/** What the picker says the `analyze` step does. */
+const analyzeDescription =
+    "Reads text and fills a shape you describe: `schema` is a JSON Schema, and every property " +
+    "in it becomes an output port to wire from — so asking for a field in the prompt and not " +
+    "in the schema gets you neither. It calls no tools and changes nothing.";
+
+/** What the picker says the `agent` step does. */
+const agentDescription =
+    "Give it a task and it works out the steps, calling the same operations the assistant has — " +
+    "within the authority you set here. Use it where you cannot draw the steps in advance.";
+
+/** What the picker says the `notify` step does. */
+const notifyDescription =
+    "Puts a line in the owner's notification centre. The icon and its colour are yours to " +
+    "choose — set them here, or wire them in so a step further up decides how much this one " +
+    "matters.";
+
 /** The built-in steps: read a container, ask a model, an agent, and notify. */
 function pushStepTemplates(templates: WorkflowNodeTemplate[]): void {
     templates.push({
@@ -180,10 +204,7 @@ function pushStepTemplates(templates: WorkflowNodeTemplate[]): void {
         id: "analyze",
         kind: "analyze",
         label: "Ask a model",
-        description:
-            "Reads text and fills a shape you describe: `schema` is a JSON Schema, and every property " +
-            "in it becomes an output port to wire from — so asking for a field in the prompt and not " +
-            "in the schema gets you neither. It calls no tools and changes nothing.",
+        description: analyzeDescription,
         icon: "sparkles",
         group: "Steps",
         config: analyzeConfig,
@@ -207,9 +228,7 @@ function pushStepTemplates(templates: WorkflowNodeTemplate[]): void {
         id: "agent",
         kind: "agent",
         label: "Agent",
-        description:
-            "Give it a task and it works out the steps, calling the same operations the assistant has — " +
-            "within the authority you set here. Use it where you cannot draw the steps in advance.",
+        description: agentDescription,
         icon: "bot",
         group: "Steps",
         config: { task: "", model: "", authority: "read", reach: "everything" },
@@ -220,10 +239,7 @@ function pushStepTemplates(templates: WorkflowNodeTemplate[]): void {
         id: "notify",
         kind: "notify",
         label: "Notify",
-        description:
-            "Puts a line in the owner's notification centre. The icon and its colour are yours to " +
-            "choose — set them here, or wire them in so a step further up decides how much this one " +
-            "matters.",
+        description: notifyDescription,
         icon: "bell",
         group: "Steps",
         config: {},
@@ -249,17 +265,7 @@ function pushLogicTemplates(templates: WorkflowNodeTemplate[]): void {
     });
 
     for (const preset of branchPresets) {
-        const config = { preset: preset.id, condition: preset.condition };
-        templates.push({
-            id: `branch:${preset.id}`,
-            kind: "branch",
-            label: preset.label,
-            description: preset.description,
-            icon: preset.icon,
-            group: preset.group,
-            config,
-            ...shapeIn(templates, node("branch", config))
-        });
+        pushPreset(templates, "branch", preset, { preset: preset.id, condition: preset.condition });
     }
 
     templates.push({
@@ -275,18 +281,31 @@ function pushLogicTemplates(templates: WorkflowNodeTemplate[]): void {
     });
 
     for (const preset of transformPresets) {
-        const config = { preset: preset.id, expression: preset.expression, inputs: preset.inputs };
-        templates.push({
-            id: `transform:${preset.id}`,
-            kind: "transform",
-            label: preset.label,
-            description: preset.description,
-            icon: preset.icon,
-            group: preset.group,
-            config,
-            ...shapeIn(templates, node("transform", config))
+        pushPreset(templates, "transform", preset, {
+            preset: preset.id,
+            expression: preset.expression,
+            inputs: preset.inputs
         });
     }
+}
+
+/** One preset's template: a `kind` node with the preset's own wording and `config`, shaped against the catalogue so far. */
+function pushPreset(
+    templates: WorkflowNodeTemplate[],
+    kind: "branch" | "transform",
+    preset: BranchPreset | TransformPreset,
+    config: Record<string, unknown>
+): void {
+    templates.push({
+        id: `${kind}:${preset.id}`,
+        kind,
+        label: preset.label,
+        description: preset.description,
+        icon: preset.icon,
+        group: preset.group,
+        config,
+        ...shapeIn(templates, node(kind, config))
+    });
 }
 
 /**

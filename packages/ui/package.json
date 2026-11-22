@@ -58,6 +58,10 @@
             "types": "./src/components/time/index.ts",
             "import": "./src/components/time/index.ts"
         },
+        "./glyph": {
+            "types": "./src/components/glyph/index.ts",
+            "import": "./src/components/glyph/index.ts"
+        },
         "./base.css": "./src/base.css",
         "./plugin.css": "./src/plugin.css",
         "./*": {

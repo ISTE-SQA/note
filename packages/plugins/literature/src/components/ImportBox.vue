@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
 import { parseBibtex } from "../lib/bibtex";
@@ -417,15 +418,7 @@ defineExpose({
                 data-tip="Close"
                 @click="emit('close')"
             >
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path
-                        d="M18 6 6 18M6 6l12 12"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    />
-                </svg>
+                <Glyph name="close" :size="14" />
             </Button>
         </div>
         <div class="flex items-start gap-2">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { convert } from "../lib/outbound";
 import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/draft";
 import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
@@ -1521,16 +1522,7 @@ const outbound = computed(() => ({
                 class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
                 data-slot="composer-correcting"
             >
-                <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-                    <path
-                        d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
+                <Glyph name="pencil" :size="12" />
                 <span class="select-none">Correcting<span class="note-key-hint"> · Esc to cancel</span></span>
             </p>
             <!-- A command in the box (ADR 0231): that Enter runs it rather than posting it, and what it is. -->
@@ -1753,15 +1745,7 @@ const outbound = computed(() => ({
                             data-testid="draft-new"
                             @click="another()"
                         >
-                            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                                <path
-                                    d="M12 5v14M5 12h14"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                />
-                            </svg>
+                            <Glyph name="plus" :size="14" />
                         </button>
                     </div>
                 </div>

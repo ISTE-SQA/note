@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MessageBody from "./MessageBody.vue";
 import ReactionPicker from "./ReactionPicker.vue";
+import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { Popover, PopoverTrigger } from "@note/ui/popover";
 import StatusDot from "./StatusDot.vue";
@@ -800,16 +801,7 @@ const GLYPH = "size-[15px]";
                 type="button"
                 @click="emit('openThread', container)"
             >
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path
-                        d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
+                <Glyph name="speech" :size="14" />
                 {{ replyLabel }}
             </button>
         </div>

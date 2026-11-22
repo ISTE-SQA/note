@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { embeddedReader } from "@note/ui/lib/embedded-reader";
@@ -1679,17 +1680,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     data-tip="Check for new mail now — the server checks on its own every minute"
                     @click="refresh"
                 >
-                    <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <Glyph name="refresh" />
                 </Button>
             </header>
 
@@ -1943,16 +1934,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     data-tip="Open in a tab"
                     @click="openInTab"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <Glyph name="open-in-tab" />
                 </Button>
                 <Button
                     v-if="!stacked"
@@ -1964,15 +1946,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     data-tip="Close"
                     @click="closeReader"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M18 6 6 18M6 6l12 12"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
+                    <Glyph name="close" />
                 </Button>
             </header>
             <!-- The shell mounts the thread in here, in a shadow root of its own. -->

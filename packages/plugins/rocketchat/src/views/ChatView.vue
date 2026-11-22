@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { Button } from "@note/ui/button";
@@ -747,15 +748,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                         data-testid="chat-new-channel-button"
                         @click="makingChannel = true"
                     >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M12 5v14M5 12h14"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                            />
-                        </svg>
+                        <Glyph name="plus" />
                     </Button>
                     <Button
                         class="size-8 text-muted-foreground"
@@ -768,16 +761,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                         data-tip="Check now"
                         @click="refresh"
                     >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
+                        <Glyph name="refresh" />
                     </Button>
                 </div>
             </header>
@@ -865,16 +849,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                                             })
                                         "
                                     >
-                                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                                            <path
-                                                d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                stroke-width="2"
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                            />
-                                        </svg>
+                                        <Glyph name="open-in-tab" :size="14" />
                                     </Button>
                                 </div>
 

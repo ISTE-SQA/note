@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Composer from "../components/Composer.vue";
+import { Glyph } from "@note/ui/glyph";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
@@ -2950,16 +2951,7 @@ defineExpose({
                 data-testid="chat-room-back"
                 @click="emit('back')"
             >
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                        d="M19 12H5m7-7-7 7 7 7"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
+                <Glyph name="back" />
             </Button>
             <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
                  height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
@@ -3035,16 +3027,7 @@ defineExpose({
                     data-testid="chat-threads-button"
                     @click="togglePanel('threads')"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <Glyph name="speech" />
                 </Button>
 
                 <!-- The discussions panel, where there can be one: RocketChat has no discussion under
@@ -3098,16 +3081,7 @@ defineExpose({
                     data-tip="Check now"
                     @click="refresh"
                 >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <Glyph name="refresh" />
                 </Button>
             </div>
         </header>
@@ -3366,16 +3340,7 @@ defineExpose({
                         data-testid="chat-thread-back"
                         @click="backToList"
                     >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M19 12H5m7-7-7 7 7 7"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
+                        <Glyph name="back" />
                     </Button>
                     <span class="min-w-0 flex-1 truncate" :class="!threadParent && 'pl-[0.35rem]'">{{
                         threadParent ? "Thread" : showing === "discussions" ? "Discussions" : "Threads"
@@ -3390,15 +3355,7 @@ defineExpose({
                         data-testid="chat-panel-close"
                         @click="closePanel"
                     >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M18 6 6 18M6 6l12 12"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                            />
-                        </svg>
+                        <Glyph name="close" />
                     </Button>
                 </header>
 

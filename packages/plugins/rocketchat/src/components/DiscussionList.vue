@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -57,15 +58,7 @@ const rows = computed(() => props.discussions.filter((row) => matchesDiscussion(
                 data-testid="chat-new-discussion-from-panel"
                 @click="emit('create')"
             >
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                        d="M12 5v14M5 12h14"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    />
-                </svg>
+                <Glyph name="plus" />
             </Button>
         </div>
 

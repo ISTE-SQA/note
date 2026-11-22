@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
@@ -269,17 +270,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 data-tip="Check the wiki for changes now — the server checks on its own every five minutes"
                 @click="refresh"
             >
-                <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                        d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
+                <Glyph name="refresh" />
             </Button>
         </header>
 

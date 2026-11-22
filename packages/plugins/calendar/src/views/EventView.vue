@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { Checkbox } from "@note/ui/checkbox";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Field, FieldLabel } from "@note/ui/field";
@@ -579,16 +580,7 @@ function openSeries(): void {
                     data-testid="event-card-open"
                     @click="openFromCard"
                 >
-                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                        <path
-                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
+                    <Glyph name="open-in-tab" :size="15" />
                 </Button>
             </div>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { readDraft } from "../lib/draft";
 import type { ContainerContext } from "@note/plugin-api";
@@ -65,16 +66,7 @@ const subject = computed(() => fields.value.subject.trim() || props.draft.title 
         <!-- A pencil where a message has a face: the column is the same width either way, and what
              stands in for the sender of a mail nobody has sent is the fact that it is being written. -->
         <span class="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                <path
-                    d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                />
-            </svg>
+            <Glyph name="pencil" :size="14" />
         </span>
 
         <div class="min-w-0">

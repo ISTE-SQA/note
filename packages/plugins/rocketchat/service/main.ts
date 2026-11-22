@@ -213,6 +213,47 @@ async function roomContainer(serverId: string, upstreamRoomId: string): Promise<
 }
 
 /**
+ * Makes or opens a room upstream with `open` on a session to `server` (closed whatever happens), then
+ * runs a mirror pass of the server, and answers the room's upstream id and the container the mirror
+ * keeps for it ({@link roomContainer}).
+ */
+async function openRoomUpstream(
+    server: Container,
+    open: (source: RocketChatSource) => Promise<string>
+): Promise<{ roomId: string; containerId: string | undefined }> {
+    const source = await connect(server);
+    let roomId: string;
+    try {
+        roomId = await open(source);
+    } finally {
+        await source.close();
+    }
+    mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
+    await mirror.syncServer(server.id);
+    return { roomId, containerId: await roomContainer(server.id, roomId) };
+}
+
+/**
+ * The channel container `containerId` names, with its upstream room id. Throws
+ * "`<action>` must be called on a channel" for any other container, and "That channel has no
+ * upstream id" for a channel without one.
+ */
+async function upstreamChannel(
+    containerId: string,
+    action: string
+): Promise<{ channel: Container; channelId: string }> {
+    const channel = await service.client.getContainer(containerId);
+    if (channel.type !== "rocketchat-channel") {
+        throw new Error(`${action} must be called on a channel`);
+    }
+    const channelId = configText(channel, "channelId");
+    if (!channelId) {
+        throw new Error("That channel has no upstream id");
+    }
+    return { channel, channelId };
+}
+
+/**
  * How long an action that has already reached RocketChat waits to see itself mirrored.
  *
  * The read-back is a courtesy — it is what puts a sent message where it was typed rather than at the
@@ -304,14 +345,7 @@ async function post(
     envelope: PluginRpcEnvelope,
     payload: SendPayload
 ): Promise<{ channel: Container; server: Container; posted: string[] }> {
-    const channel = await service.client.getContainer(envelope.containerId);
-    if (channel.type !== "rocketchat-channel") {
-        throw new Error("send must be called on a channel");
-    }
-    const channelId = configText(channel, "channelId");
-    if (!channelId) {
-        throw new Error("That channel has no upstream id");
-    }
+    const { channel, channelId } = await upstreamChannel(envelope.containerId, "send");
     const server = await serverOf(channel.id);
     const source = await connect(server);
     const markdown = payload.markdown ?? "";
@@ -905,20 +939,10 @@ const rpc = serveRpc({
                 throw new Error("That person has no handle");
             }
             const server = await serverOf(person.id);
-            const source = await connect(server);
-            let roomId: string;
-            try {
-                roomId = await source.openDirect(username);
-            } finally {
-                await source.close();
-            }
-            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
-            await mirror.syncServer(server.id);
-
             // The room the mirror has just made (or already had), found by the upstream id it keeps.
             // Upstream knowing about it while this pass did not see it is a subscription that has not
             // landed yet, and the caller gets that truth rather than an id that is not one.
-            return { roomId, containerId: await roomContainer(server.id, roomId) };
+            return await openRoomUpstream(server, (source) => source.openDirect(username));
         },
 
         /**
@@ -949,21 +973,14 @@ const rpc = serveRpc({
             if (!name) {
                 throw new Error("A channel needs a name");
             }
-            const source = await connect(server);
-            let roomId: string;
-            try {
-                roomId = await source.createChannel({
+            return await openRoomUpstream(server, (source) =>
+                source.createChannel({
                     name,
                     private: payload.private === true,
                     topic: payload.topic?.trim() || undefined,
                     members: payload.members?.filter((entry) => entry.trim().length > 0)
-                });
-            } finally {
-                await source.close();
-            }
-            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
-            await mirror.syncServer(server.id);
-            return { roomId, containerId: await roomContainer(server.id, roomId) };
+                })
+            );
         },
 
         /**
@@ -984,14 +1001,7 @@ const rpc = serveRpc({
                 parentMessageId?: string;
                 members?: string[];
             };
-            const room = await service.client.getContainer(envelope.containerId);
-            if (room.type !== "rocketchat-channel") {
-                throw new Error("createDiscussion must be called on a channel");
-            }
-            const channelId = configText(room, "channelId");
-            if (!channelId) {
-                throw new Error("That channel has no upstream id");
-            }
+            const { channel: room, channelId } = await upstreamChannel(envelope.containerId, "createDiscussion");
             if (configText(room, "parentRoomId")) {
                 throw new Error("A discussion cannot hang off another discussion");
             }
@@ -1000,22 +1010,15 @@ const rpc = serveRpc({
                 throw new Error("A discussion needs a name");
             }
             const server = await serverOf(room.id);
-            const source = await connect(server);
-            let roomId: string;
-            try {
-                roomId = await source.createDiscussion({
+            return await openRoomUpstream(server, (source) =>
+                source.createDiscussion({
                     parentRoomId: channelId,
                     name,
                     parentMessageId: payload.parentMessageId?.trim() || undefined,
                     message: payload.message?.trim() || undefined,
                     members: payload.members?.filter((entry) => entry.trim().length > 0)
-                });
-            } finally {
-                await source.close();
-            }
-            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
-            await mirror.syncServer(server.id);
-            return { roomId, containerId: await roomContainer(server.id, roomId) };
+                })
+            );
         },
 
         /**
@@ -1277,14 +1280,7 @@ const rpc = serveRpc({
          * while RocketChat was being told.
          */
         read: async (envelope: PluginRpcEnvelope) => {
-            const room = await service.client.getContainer(envelope.containerId);
-            if (room.type !== "rocketchat-channel") {
-                throw new Error("read must be called on a channel");
-            }
-            const channelId = configText(room, "channelId");
-            if (!channelId) {
-                throw new Error("That channel has no upstream id");
-            }
+            const { channel: room, channelId } = await upstreamChannel(envelope.containerId, "read");
             const server = await serverOf(room.id);
             mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             await mirror.markRead(server, room.id, channelId);

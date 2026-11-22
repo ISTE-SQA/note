@@ -1,4 +1,5 @@
-import { apiCandidates, MediaWikiSource } from "../service/mediawiki.js";
+import { MediaWikiSource } from "../service/mediawiki.js";
+import { apiCandidates } from "../service/mediawiki/session.js";
 import { MAX_SCAN, readSettings } from "../service/source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -1,5 +1,4 @@
 import type { LabelColor } from "@note/protocol";
-import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import {
     isLocalGroupId,
@@ -9,7 +8,6 @@ import {
     writeLayoutDrafts,
     writeLocalGroups
 } from "@/lib/local-view-groups";
-import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 // A namespace import, unusually for this codebase: the store's own exports are `closeTab`,
@@ -18,6 +16,7 @@ import { shellEvents } from "@/lib/shell-events";
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
 import { compact } from "@/state/compact";
+import { reportFailure } from "@/state/failure-toast";
 import { retainContainerSearches } from "@/state/container-search";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { popViewStep, retainViewSteps } from "@/state/tab-history";
@@ -38,7 +37,7 @@ import { toast } from "vue-sonner";
  * - **Persistence.** A mutation is applied locally and *then* written back, coalesced on a debounce.
  *   A splitter drag emits a layout per frame; none of them may become a write, and the last one must
  *   survive the tab being closed — hence {@link flushLayout} and the listeners on the way out.
- * - **Failure.** The same `report()` toast-and-log as the container store.
+ * - **Failure.** The same `reportFailure()` toast-and-log as the container store.
  *
  * **A layout is written back to this browser, and to the server only when asked.** An unpinned
  * workspace is where this window is pointing and never leaves the browser at all; a *saved* one is a
@@ -181,7 +180,7 @@ async function load(): Promise<void> {
         // to be stuck in. The local groups are already adopted, so the window still opens on what it
         // was showing — which is most of what the user wanted from this call anyway.
         loading = undefined;
-        report("Could not load your saved workspaces", error);
+        reportFailure("Could not load your saved workspaces", error);
     }
 
     const restored = mostRecent(openGroups.value);
@@ -292,7 +291,7 @@ export async function createViewGroup(
         }
         return created;
     } catch (error) {
-        report("Could not create a workspace", error);
+        reportFailure("Could not create a workspace", error);
         return undefined;
     }
 }
@@ -348,7 +347,7 @@ export async function activateViewGroup(id: string): Promise<void> {
     // on a mobile network — while the card grid redrew for the workspace being left for. `adopt` keeps
     // any layout edited in the meantime, so a late answer cannot undo what was opened since.
     void api.updateViewGroup(id, patch).then(adopt, (error: unknown) => {
-        report("Could not switch to that workspace", error);
+        reportFailure("Could not switch to that workspace", error);
     });
 }
 
@@ -399,7 +398,7 @@ export async function closeViewGroup(id: string): Promise<void> {
             await api.deleteViewGroup(id);
         }
     } catch (error) {
-        report("Could not close that workspace", error);
+        reportFailure("Could not close that workspace", error);
     }
 }
 
@@ -464,7 +463,7 @@ export async function deleteViewGroup(id: string): Promise<void> {
     try {
         await api.deleteViewGroup(id);
     } catch (error) {
-        report("Could not delete that workspace", error);
+        reportFailure("Could not delete that workspace", error);
     }
     // Deleting one of two members leaves a box around the other one.
     await dissolveThinFolders();
@@ -530,7 +529,7 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
         }
         persistLocal();
     } catch (error) {
-        report("Could not save that workspace", error);
+        reportFailure("Could not save that workspace", error);
     }
 }
 
@@ -705,7 +704,7 @@ async function place(id: string, afterId: string | null, folder?: string | null)
         }
     } catch (error) {
         groupsById.set(id, group);
-        report("Could not move that workspace", error);
+        reportFailure("Could not move that workspace", error);
     }
 }
 
@@ -729,7 +728,7 @@ async function patchGroup(
         adopt(await api.updateViewGroup(id, patch));
     } catch (error) {
         groupsById.set(id, group);
-        report(message, error);
+        reportFailure(message, error);
     }
 }
 
@@ -1201,7 +1200,7 @@ export async function saveWorkspace(id: string): Promise<void> {
         adopt(await api.updateViewGroup(id, { layout, pinned: true }));
         forgetDraft(id);
     } catch (error) {
-        report("Could not save that workspace", error);
+        reportFailure("Could not save that workspace", error);
     }
 }
 
@@ -1288,22 +1287,4 @@ function adopt(group: ViewGroup): void {
      */
     const working = (dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined) ?? drafts.get(group.id);
     groupsById.set(group.id, working ? { ...group, layout: working } : group);
-}
-
-function report(message: string, error: unknown): void {
-    logger.warn(message, error);
-    /*
-     * An offline failure gets the words the app wrote for it, and the line about whether waiting
-     * helps (`describeFailure`). Everything else keeps the platform's own message. Before the
-     * envelope was fixed both arrived here as `Request failed with 503`, so a toast reporting a
-     * container that would not load said the same thing whether the copy was mid-pass, whether the
-     * route needs the server, or whether something was actually broken.
-     */
-    const offline = describeFailure(error);
-    if (offline) {
-        toast.error(offline.headline, offline.detail ? { description: offline.detail } : undefined);
-        return;
-    }
-    const detail = error instanceof ApiRequestError ? error.message : undefined;
-    toast.error(message, detail ? { description: detail } : undefined);
 }

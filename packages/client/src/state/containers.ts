@@ -3,11 +3,11 @@ import { api, currentUser } from "@/state/auth";
 import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import { forgetReads, sharedRead } from "@/lib/shared-read";
-import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { openMark } from "@/lib/open-trace";
 import { shellEvents } from "@/lib/shell-events";
 import { asOneGesture, record, type Reversible } from "@/state/undo";
+import { reportFailure } from "@/state/failure-toast";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
 import type { ChildrenSort, Container, ContainerPage, LabelColor, SortDirection, SyncContainers } from "@note/protocol";
 import {
@@ -188,7 +188,7 @@ export async function loadRoots(force = false): Promise<void> {
             await loadChildren(home.id, force);
         }
     } catch (error) {
-        report("Could not load the container tree", error);
+        reportFailure("Could not load the container tree", error);
     } finally {
         rootsLoading.value = false;
     }
@@ -291,7 +291,7 @@ async function listFirstPages(parentId: string, force: boolean): Promise<void> {
             forget(parentId);
             return;
         }
-        report("Could not load the contents of that container", error);
+        reportFailure("Could not load the contents of that container", error);
     } finally {
         loadingChildren.delete(parentId);
     }
@@ -351,7 +351,7 @@ async function listNextPage(parentId: string, after: string): Promise<void> {
         childPages.set(parentId, (childPages.get(parentId) ?? 1) + 1);
         appendChildren(parentId, result.items);
     } catch (error) {
-        report("Could not load the rest of that container", error);
+        reportFailure("Could not load the rest of that container", error);
     } finally {
         loadingChildren.delete(parentId);
     }
@@ -914,7 +914,7 @@ export async function create(parentId: string, type: string, title: string): Pro
         record(wasCreated(created, () => create(parentId, type, title)));
         return created;
     } catch (error) {
-        report("Could not create that container", error);
+        reportFailure("Could not create that container", error);
         return undefined;
     }
 }
@@ -935,7 +935,7 @@ export async function createConfigured(
         await place(created);
         return created;
     } catch (error) {
-        report("Could not create that container", error);
+        reportFailure("Could not create that container", error);
         return undefined;
     }
 }
@@ -951,7 +951,7 @@ export async function reconfigure(
         cache(updated);
         return updated;
     } catch (error) {
-        report("Could not save that configuration", error);
+        reportFailure("Could not save that configuration", error);
         return undefined;
     }
 }
@@ -968,7 +968,7 @@ export async function copy(id: string, parentId: string, index?: number): Promis
         record(wasCreated(created, () => copy(id, parentId, index)));
         return created;
     } catch (error) {
-        report("Could not copy that container", error);
+        reportFailure("Could not copy that container", error);
         return undefined;
     }
 }
@@ -988,7 +988,7 @@ export async function link(targetId: string, parentId: string, index?: number): 
         record(wasCreated(created, () => link(targetId, parentId, index)));
         return created;
     } catch (error) {
-        report("Could not link that container", error);
+        reportFailure("Could not link that container", error);
         return undefined;
     }
 }
@@ -1013,7 +1013,7 @@ export async function setAppearance(
         return true;
     } catch (error) {
         containersById.set(id, existing);
-        report("Could not change that appearance", error);
+        reportFailure("Could not change that appearance", error);
         return false;
     }
 }
@@ -1031,7 +1031,7 @@ export async function rename(id: string, title: string): Promise<boolean> {
         return true;
     } catch (error) {
         containersById.set(id, existing);
-        report("Could not rename that container", error);
+        reportFailure("Could not rename that container", error);
         return false;
     }
 }
@@ -1060,7 +1060,7 @@ export async function move(id: string, parentId: string, index?: number): Promis
         }
         return true;
     } catch (error) {
-        report("Could not move that container", error);
+        reportFailure("Could not move that container", error);
         return false;
     }
 }
@@ -1079,7 +1079,7 @@ export async function remove(id: string): Promise<boolean> {
         }
         return true;
     } catch (error) {
-        report("Could not delete that container", error);
+        reportFailure("Could not delete that container", error);
         return false;
     }
 }
@@ -1095,7 +1095,7 @@ export async function restore(id: string): Promise<boolean> {
         record(wasRestored(restored));
         return true;
     } catch (error) {
-        report("Could not restore that container", error);
+        reportFailure("Could not restore that container", error);
         return false;
     }
 }
@@ -1177,9 +1177,10 @@ function wasDeleted(row: Container): Reversible {
     };
 }
 
-function wasAdded(row: { id: string; title: string }): Reversible {
+/** The undo entry for a row that came into the tree: undoing sends it to the trash, redoing brings it back. */
+function trashedOnUndo(label: string, row: { id: string }): Reversible {
     return {
-        label: `Added “${named(row)}”`,
+        label,
         subject: row.id,
         changed: (action) => (action === "undo" ? present(row.id) : gone(row.id)),
         undo: () => must(remove(row.id)),
@@ -1187,14 +1188,12 @@ function wasAdded(row: { id: string; title: string }): Reversible {
     };
 }
 
+function wasAdded(row: { id: string; title: string }): Reversible {
+    return trashedOnUndo(`Added “${named(row)}”`, row);
+}
+
 function wasRestored(row: Container): Reversible {
-    return {
-        label: `Restored “${named(row)}”`,
-        subject: row.id,
-        changed: (action) => (action === "undo" ? present(row.id) : gone(row.id)),
-        undo: () => must(remove(row.id)),
-        redo: () => must(restore(row.id))
-    };
+    return trashedOnUndo(`Restored “${named(row)}”`, row);
 }
 
 /**
@@ -1736,17 +1735,4 @@ function forget(id: string): void {
             selectedId.value = undefined;
         }
     }
-}
-
-function report(message: string, error: unknown): void {
-    logger.warn(message, error);
-    // An offline failure gets the words the app wrote for it (`describeFailure`); everything else keeps
-    // the platform's own message.
-    const offline = describeFailure(error);
-    if (offline) {
-        toast.error(offline.headline, offline.detail ? { description: offline.detail } : undefined);
-        return;
-    }
-    const detail = error instanceof ApiRequestError ? error.message : undefined;
-    toast.error(message, detail ? { description: detail } : undefined);
 }

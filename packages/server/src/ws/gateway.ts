@@ -197,7 +197,9 @@ interface GatewayDeps {
  * One socket's state, shared by the handlers for its frames.
  *
  * `connection` and `service` are set at most once each, by the hello that authenticates the socket,
- * and never both. Everything else is fixed when the socket opens.
+ * and never both; that hello also sets `requests`. `handshake` is replaced by every hello frame,
+ * including a second one that is refused, and `handshakeTimer` is set by the caller right after
+ * {@link openSession}. Everything else is fixed when the socket opens.
  */
 interface SocketSession {
     readonly socket: WebSocket;

@@ -314,8 +314,9 @@ export class ChangeFeed {
     }
 
     /**
-     * The changes past `watermark` this account may see — rows, documents and removals — up to one
-     * frontier, with the watermark a reader should store next.
+     * The changes past `watermark` for this account, up to one frontier, with the watermark a reader
+     * should store next. Rows and documents are the ones it may read; removals are every removal,
+     * unfiltered, for the reason the module comment gives (ADR 0103).
      */
     async since(userId: string, watermark: number, limit: number): Promise<Changes> {
         const { rowCandidates, docCandidates, goneCandidates } = await this.candidates(watermark, limit);

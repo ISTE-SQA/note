@@ -291,7 +291,7 @@ async function capabilityNames(deps: OperationDeps): Promise<string[]> {
     return [...names];
 }
 
-/** The actions a container's type offers a turn, `never` ones left out. Empty for a container that cannot be read. */
+/** The actions a container's type offers a turn, `never` ones left out. Empty for a container that does not exist. */
 async function actionsFor(deps: OperationDeps, containerId: string) {
     const row = await deps.containers.row(containerId).catch(() => undefined);
     const descriptor = row ? (await deps.types.ready()).get(row.type) : undefined;
@@ -326,7 +326,7 @@ async function findAction(deps: OperationDeps, args: Record<string, unknown>) {
     return action && descriptor ? { descriptor, action } : undefined;
 }
 
-/** Titles for the approval sentence. A container the reader cannot see is named by nothing. */
+/** Titles for the approval sentence. A container that does not exist is named by nothing. */
 async function titleOf(deps: OperationDeps, containerId: string): Promise<string> {
     const row = await deps.containers.row(containerId).catch(() => undefined);
     return row?.title ?? "";

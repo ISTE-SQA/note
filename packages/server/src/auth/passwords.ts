@@ -36,8 +36,8 @@ export async function verifyPassword(storedHash: string, password: string): Prom
 }
 
 /**
- * Whether a stored hash is not argon2id at today's parameters or stronger, and so should be redone
- * at the next login.
+ * Whether a stored hash should be redone at the next login: it is not argon2id, its memory or time
+ * cost is below today's, or its parallelism differs from today's in either direction.
  */
 export function needsRehash(storedHash: string): boolean {
     const match = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)\$/.exec(storedHash);

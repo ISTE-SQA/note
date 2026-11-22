@@ -173,7 +173,6 @@ interface RecordedBundle {
     declared: boolean;
 }
 
-/** How many files are fetched at once. The same six the container walk uses, for the same reason. */
 /** One stale plugin's part of a pass: what it should hold, and what of that is missing now. */
 interface BundleWork {
     bundle: PluginBundle;
@@ -188,6 +187,7 @@ interface CopyTally {
     stop: string | undefined;
 }
 
+/** How many files are fetched at once. The same six the container walk uses, for the same reason. */
 const concurrency = 6;
 
 /**

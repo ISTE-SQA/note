@@ -274,9 +274,10 @@ const SHAPES: { [K in WorkflowNode["kind"]]: (node: WorkflowNode, ctx: NodeConte
 /**
  * The ports of one node as configured.
  *
- * Never throws, and reports a `problem` instead — a canvas has to draw a node whose operation has
+ * Never throws for a node of a known kind, and reports a `problem` instead — a canvas has to draw a node whose operation has
  * been uninstalled, and drawing it with its wires and a red line under it is how somebody finds out.
- * The runner reads the same field and refuses the run.
+ * The runner reads the same field and refuses the run. A kind outside `workflowNodeKinds` is not a
+ * node at all — `readGraph` drops it before anything asks for a shape — and fails the lookup.
  */
 export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
     return SHAPES[node.kind](node, ctx);

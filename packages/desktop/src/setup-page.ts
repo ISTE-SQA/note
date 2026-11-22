@@ -28,7 +28,7 @@
 
 // `connect-src 'self'` is for the Android app, whose bridge is HTTP to this origin rather than IPC
 // (ADR 0211); the page itself fetches nothing.
-/** The setup page's content security policy. Its script is {@link setupScript}, so none of it is inline. */
+/** The setup page's content security policy. Its script is {@link setupScript}, so no script is inline; styles are. */
 export const setupPolicy =
     "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none';";
 

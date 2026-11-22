@@ -90,7 +90,11 @@ export function rangesOf(blocks: readonly number[]): Array<[number, number]> {
     return ranges;
 }
 
-/** Reads the listed files ahead of need, so the next launch finds them in the page cache. */
+/**
+ * Reads the listed files ahead of need, so the open under way finds them in the page cache while
+ * PGlite compiles. The list is the one the previous open recorded; {@link writeWarmList} writes the
+ * next one.
+ */
 export function warm(root: string, list: WarmList | undefined): Warming {
     const started = Date.now();
     let stopped = false;

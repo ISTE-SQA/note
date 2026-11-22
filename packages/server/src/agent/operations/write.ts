@@ -1,7 +1,7 @@
-import type { Risk } from "@note/protocol";
+import type { Container, Risk } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
-import { describeFields, describesCreation, filterAgentFields } from "./fields.js";
-import { asNumber, asRecord, named, requireId, subtreeSize } from "./helpers.js";
+import { describeFields, describesCreation, filterAgentFields, type AgentFields } from "./fields.js";
+import { asNumber, asRecord, containerIdArgs, named, requireId, subtreeSize } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
 /**
@@ -62,6 +62,55 @@ export function writeOperations(deps: OperationDeps): Operation[] {
     ];
 }
 
+/** What `create_container` tells the model it does. `index.ts` appends the installed types to it. */
+const createContainerDescription =
+    "Create a container. `fields` carries the type's own content and configuration, and each " +
+    "type declares what it accepts — anything it does not declare is dropped. Types and their " +
+    "fields are listed below; a `*` marks a required one.";
+
+/** The arguments of `create_container`: where, of what type, called what, and the type's own fields. */
+const createContainerArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        parentId: { type: "string", description: "The container to create it inside." },
+        type: { type: "string", description: "One of the types listed in this operation's description." },
+        title: { type: "string" },
+        fields: {
+            type: "object",
+            description:
+                "The type's own fields. `content` is markdown for types whose body is markdown; " +
+                "everything else is that type's configuration.",
+            additionalProperties: true
+        }
+    },
+    required: ["parentId", "type", "title"]
+};
+
+/** The machine-readable half of a `create_container` answer: what was made. */
+const createContainerResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        type: { type: "string" },
+        title: { type: "string" }
+    }
+};
+
+/**
+ * The descriptor of a type the assistant is about to create, or the refusal for one whose plugin has
+ * not said what goes in it (see {@link describesCreation}).
+ */
+async function creatableDescriptor(deps: OperationDeps, type: string): Promise<ContainerTypeDescriptor | undefined> {
+    const descriptor = (await deps.types.ready()).get(type);
+    if (!describesCreation(descriptor)) {
+        throw new Error(
+            `A ${type} cannot be created by the assistant: its plugin publishes no agentSchema, ` +
+                "so there is no way to say what should be in it. Its own view can make one."
+        );
+    }
+    return descriptor;
+}
+
 /** `create_container`: a new container of an offered type, filled from the type's own create schema. `confirm` when the parent is a mirror. */
 function createContainerOperation(deps: OperationDeps): Operation {
     return {
@@ -69,34 +118,9 @@ function createContainerOperation(deps: OperationDeps): Operation {
         label: "Create container",
         risk: "write",
         creates: true,
-        description:
-            "Create a container. `fields` carries the type's own content and configuration, and each " +
-            "type declares what it accepts — anything it does not declare is dropped. Types and their " +
-            "fields are listed below; a `*` marks a required one.",
-        args: {
-            type: "object",
-            properties: {
-                parentId: { type: "string", description: "The container to create it inside." },
-                type: { type: "string", description: "One of the types listed in this operation's description." },
-                title: { type: "string" },
-                fields: {
-                    type: "object",
-                    description:
-                        "The type's own fields. `content` is markdown for types whose body is markdown; " +
-                        "everything else is that type's configuration.",
-                    additionalProperties: true
-                }
-            },
-            required: ["parentId", "type", "title"]
-        },
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                type: { type: "string" },
-                title: { type: "string" }
-            }
-        },
+        description: createContainerDescription,
+        args: createContainerArgs,
+        result: createContainerResult,
         async classify(_ctx, args) {
             const parentId = typeof args.parentId === "string" ? args.parentId : "";
             return parentId && (await intoAMirror(deps, parentId)) ? "confirm" : "write";
@@ -107,13 +131,7 @@ function createContainerOperation(deps: OperationDeps): Operation {
         },
         async run(ctx, args) {
             const type = String(args.type ?? "document");
-            const descriptor = (await deps.types.ready()).get(type);
-            if (!describesCreation(descriptor)) {
-                throw new Error(
-                    `A ${type} cannot be created by the assistant: its plugin publishes no agentSchema, ` +
-                        "so there is no way to say what should be in it. Its own view can make one."
-                );
-            }
+            const descriptor = await creatableDescriptor(deps, type);
             const given = { ...asRecord(args.fields), title: args.title };
             const { fields, missing, dropped, malformed } = filterAgentFields(descriptor, "create", given);
             if (missing.length > 0) {
@@ -158,32 +176,41 @@ function createContainerOperation(deps: OperationDeps): Operation {
     };
 }
 
+/** What `edit_container` tells the model it does, and that `content` is the whole body. */
+const editContainerDescription =
+    "Change a container's content or configuration. `fields` accepts whatever that type's edit " +
+    "schema declares — `content` replaces a markdown body, `append` adds to the end, and " +
+    "anything else is configuration. `content` rewrites the WHOLE body and discards what is " +
+    "there: to change part of a document (a sentence, a heading, an embed) use edit_document.";
+
+/** The arguments of `edit_container`: which container, and the type's own fields. */
+const editContainerArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        fields: { type: "object", description: "The type's own fields.", additionalProperties: true }
+    },
+    required: ["containerId", "fields"]
+};
+
+/** The machine-readable half of an `edit_container` answer: which fields were written. */
+const editContainerResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        changed: { type: "array", items: { type: "string" } }
+    }
+};
+
 /** `edit_container`: title, configuration (merged) and markdown body, through the type's edit schema. */
 function editContainerOperation(deps: OperationDeps): Operation {
     return {
         name: "edit_container",
         label: "Change container",
         risk: "write",
-        description:
-            "Change a container's content or configuration. `fields` accepts whatever that type's edit " +
-            "schema declares — `content` replaces a markdown body, `append` adds to the end, and " +
-            "anything else is configuration. `content` rewrites the WHOLE body and discards what is " +
-            "there: to change part of a document (a sentence, a heading, an embed) use edit_document.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                fields: { type: "object", description: "The type's own fields.", additionalProperties: true }
-            },
-            required: ["containerId", "fields"]
-        },
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                changed: { type: "array", items: { type: "string" } }
-            }
-        },
+        description: editContainerDescription,
+        args: editContainerArgs,
+        result: editContainerResult,
         async describe(_ctx, args) {
             return `Change ${named(await title(deps, String(args.containerId ?? "")))}`;
         },
@@ -202,28 +229,7 @@ function editContainerOperation(deps: OperationDeps): Operation {
                 throw new Error(`That edit needs ${missing.join(", ")}.`);
             }
 
-            const changed: string[] = [];
-            if (fields.title !== undefined) {
-                await deps.containers.update(ctx.userId, containerId, { title: fields.title });
-                changed.push("title");
-            }
-            if (Object.keys(fields.config).length > 0) {
-                // Merged, not replaced: an edit schema that offers three of a type's twelve
-                // configuration keys must not blank the other nine by saying nothing about them.
-                const existing = (container.config ?? {}) as Record<string, unknown>;
-                await deps.containers.update(ctx.userId, containerId, {
-                    config: { ...existing, ...fields.config }
-                });
-                changed.push(...Object.keys(fields.config));
-            }
-            if (fields.content !== undefined) {
-                await writeMarkdown(deps, ctx.userId, containerId, container.type, fields.content, "replace");
-                changed.push("content");
-            }
-            if (fields.append !== undefined) {
-                await writeMarkdown(deps, ctx.userId, containerId, container.type, fields.append, "append");
-                changed.push("append");
-            }
+            const changed = await writeFields(deps, ctx.userId, containerId, container, fields);
             if (changed.length === 0) {
                 throw nothingChanged(container.type, descriptor, dropped, malformed);
             }
@@ -237,6 +243,54 @@ function editContainerOperation(deps: OperationDeps): Operation {
         }
     };
 }
+
+/**
+ * An `edit_container`'s filtered fields, written one after another — title, configuration (merged),
+ * body, appended body — and the names of what was written, in that order.
+ */
+async function writeFields(
+    deps: OperationDeps,
+    userId: string,
+    containerId: string,
+    container: Container,
+    fields: AgentFields
+): Promise<string[]> {
+    const changed: string[] = [];
+    if (fields.title !== undefined) {
+        await deps.containers.update(userId, containerId, { title: fields.title });
+        changed.push("title");
+    }
+    if (Object.keys(fields.config).length > 0) {
+        // Merged, not replaced: an edit schema that offers three of a type's twelve
+        // configuration keys must not blank the other nine by saying nothing about them.
+        const existing = (container.config ?? {}) as Record<string, unknown>;
+        await deps.containers.update(userId, containerId, {
+            config: { ...existing, ...fields.config }
+        });
+        changed.push(...Object.keys(fields.config));
+    }
+    if (fields.content !== undefined) {
+        await writeMarkdown(deps, userId, containerId, container.type, fields.content, "replace");
+        changed.push("content");
+    }
+    if (fields.append !== undefined) {
+        await writeMarkdown(deps, userId, containerId, container.type, fields.append, "append");
+        changed.push("append");
+    }
+    return changed;
+}
+
+/** The arguments of `remember`: the one line. */
+const rememberArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        text: {
+            type: "string",
+            description: "One line, in the third person: “Prefers British English”, not “I will use…”."
+        }
+    },
+    required: ["text"]
+};
 
 /** `remember`: one line appended to the person's Memory document (ADR 0050). */
 function rememberOperation(deps: OperationDeps): Operation {
@@ -254,16 +308,7 @@ function rememberOperation(deps: OperationDeps): Operation {
             "— a preference, a name, where something lives. Not for the answer to the question " +
             "being asked now. It is appended to an ordinary document called Memory in their tree, " +
             "which they can edit, and which you are given at the start of every conversation.",
-        args: {
-            type: "object",
-            properties: {
-                text: {
-                    type: "string",
-                    description: "One line, in the third person: “Prefers British English”, not “I will use…”."
-                }
-            },
-            required: ["text"]
-        },
+        args: rememberArgs,
         result: {
             type: "object",
             properties: { containerId: { type: "string" }, created: { type: "boolean" } }
@@ -470,11 +515,7 @@ function restoreContainerOperation(deps: OperationDeps): Operation {
         label: "Restore from trash",
         risk: "write",
         description: "Bring a container back out of the trash, with everything that went in with it.",
-        args: {
-            type: "object",
-            properties: { containerId: { type: "string" } },
-            required: ["containerId"]
-        },
+        args: containerIdArgs,
         result: { type: "object", properties: { containerId: { type: "string" }, title: { type: "string" } } },
         async describe(_ctx, args) {
             return `Restore ${named(await title(deps, String(args.containerId ?? "")))}`;
@@ -509,11 +550,7 @@ function deleteContainerOperation(deps: OperationDeps): Operation {
             "it is deleted for good, and you have no way to bring it back or to empty the trash " +
             "early. A mirrored container (a mail, a wiki page, a chat message) is refused: its " +
             "plugin decides whether it exists. This always asks the user first, in every mode.",
-        args: {
-            type: "object",
-            properties: { containerId: { type: "string" } },
-            required: ["containerId"]
-        },
+        args: containerIdArgs,
         result: { type: "object", properties: { containerId: { type: "string" }, contained: { type: "number" } } },
         /**
          * The count is the point of the sentence. "Delete “Archive”" and "Delete “Archive” and the

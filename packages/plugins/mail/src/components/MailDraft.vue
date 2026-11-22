@@ -570,131 +570,154 @@ async function send(): Promise<void> {
             throw new Error("This draft is not inside a mail account");
         }
 
-        // What this mail answers or forwards goes under it here, at the send, so the box above stays
-        // what was typed (`trail.ts`).
-        const trail = await quotedTrail(props.ctx, fields.value, props.draft.id);
-
-        // Every embedded container becomes a file on the way out, stored under the draft — which is
-        // where it belongs and, more to the point, a container this plugin's service may read: the
-        // send handler is given ids and fetches the bytes server-side rather than making this browser
-        // upload a forwarded attachment twice (ADR 0010).
-        // A table or a picture is written into the body where it stands, which needs no export at all;
-        // everything else is exported and attached (ADR 0025).
-        const outbound = await exportEmbeds(props.ctx, markdown, {
-            storeIn: props.draft.id,
-            accepts: ACCEPTS,
-            asFiles: true,
-            inline: true,
-            onProgress: (label) => (progress.value = `Preparing ${label}…`)
-        });
-        const attached = outbound.attachments.filter((attachment) => !attachment.cid);
-        progress.value = attached.length > 0 ? "Sending with attachments…" : "Sending…";
-
-        // After a blank line, because a `---` directly under a line of text makes that line a heading.
-        const text = trail ? `${outbound.text}\n${trail.markdown}`.trim() : outbound.text;
-        // The export always draws the HTML when asked to `inline`; were it ever not to, the service
-        // draws it from the markdown, which an empty string here would stop it doing.
-        const html = outbound.html === undefined ? undefined : `${outbound.html}${trail?.html ?? ""}`;
-        // A picture the quote shows is a part of the body, not an attachment — and a forward lists
-        // the original's files, those pictures among them, so each is sent once, inline.
-        const quotedParts = new Set(trail?.inline.map((part) => part.id));
-        const inline = [
-            ...outbound.attachments.flatMap((attachment) =>
-                attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
-            ),
-            ...(trail?.inline ?? [])
-        ];
-
-        const answer = (await props.ctx.rpc({
-            containerId: account.id,
-            action: "send",
-            payload: {
-                to,
-                cc: parseAddresses(ccField.value),
-                subject: subjectField.value,
-                markdown: text,
-                ...(html === undefined ? {} : await htmlPayload(html)),
-                attachmentIds: [
-                    ...fields.value.attachmentIds.filter((id) => !quotedParts.has(id)),
-                    ...attached.map((attachment) => attachment.containerId)
-                ],
-                inline,
-                // What this mail was written in, so the copy in the server's drafts mailbox goes with
-                // the send rather than waiting on the deletion that follows it (ADR 0164).
-                draftId: props.draft.id,
-                // The `From` line's name when the account sets none: the person pressing Send.
-                fromName: props.ctx.platform.user.displayName,
-                // A forward starts a conversation with somebody who was not in this one, so it carries
-                // no threading headers; a reply carries the id of what it answers so their client
-                // groups it.
-                ...(fields.value.mode === "forward"
-                    ? {}
-                    : { inReplyTo: fields.value.inReplyTo, references: fields.value.references })
-            }
-        })) as { queued?: boolean; draftRemoved?: boolean; accepted?: boolean; already?: boolean } | null;
-
+        const answer = await requestSend(account.id, to, markdown);
         if (answer?.accepted) {
-            /*
-             * **The service has it.** It sends it, tries again if the server is not there, and deletes
-             * this draft once the mail has gone — with or without this window (`service/courier.ts`).
-             * Nothing is pending here any more: the headers were written before the hand-over, and
-             * the box is locked until the service says how it went.
-             */
-            staleRequest = fields.value.sending?.at;
-            handedOver.value = true;
-            clearTimeout(timer);
-            clearTimeout(pushTimer);
-            headersPending = false;
-            dirty = false;
-            props.ctx.ui.toast("Sending", { kind: "info" });
-            await props.afterSend?.();
-            emit("sent");
+            await handedOverToService();
             return;
         }
-
         if (answer?.queued) {
-            /*
-             * **Not sent: waiting to be.** The desktop app has the mail in its outbox and will send it
-             * when this machine can reach the server (ADR 0042). The draft stays, marked, until then —
-             * the service deletes it once the mail has actually gone — because deleting it now was a
-             * second queued call that went through even when the send was refused, and took the mail
-             * with it.
-             */
-            forget();
-            fields.value = { ...fields.value, queuedAt: new Date().toISOString() };
-            await props.ctx.containers
-                .update(props.draft.id, { config: { ...(props.draft.config ?? {}), ...draftConfig(fields.value) } })
-                .catch(() => undefined);
-            props.ctx.ui.toast("Waiting to send", {
-                kind: "info",
-                description: "It goes when this machine can reach the server."
-            });
-            await props.afterSend?.();
-            emit("sent");
+            await queuedForLater();
             return;
         }
-
-        // Gone once it has gone. What was sent comes back through the mirror as a message in the Sent
-        // folder, which is the copy that is a record; a draft left behind here would be a second one
-        // that quietly stops matching it.
-        forget();
-        // The service deletes it with the send now, so that a send nobody is waiting for — one the
-        // desktop app delivered later — does not leave its draft behind. An older service does not.
-        if (!answer?.draftRemoved) {
-            await props.ctx.containers.remove(props.draft.id).catch(() => undefined);
-        }
-        props.ctx.ui.toast("Sent", { kind: "success" });
-        // In that order: the reader is moved once the mail has gone and the draft with it, so nothing
-        // lands on a folder that still lists what was just sent. See {@link afterSend} for why this is
-        // a call rather than the event on the line below.
-        await props.afterSend?.();
-        emit("sent");
+        await sentNow(answer);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         sending.value = false;
         progress.value = "";
     }
+}
+
+/** What the account's `send` action answers. */
+type SendAnswer = { queued?: boolean; draftRemoved?: boolean; accepted?: boolean; already?: boolean } | null;
+
+/**
+ * Builds the mail — the quoted trail, the exported embeds, the HTML — and hands it to the account's
+ * `send` action.
+ */
+async function requestSend(accountId: string, to: string[], markdown: string): Promise<SendAnswer> {
+    // What this mail answers or forwards goes under it here, at the send, so the box above stays
+    // what was typed (`trail.ts`).
+    const trail = await quotedTrail(props.ctx, fields.value, props.draft.id);
+
+    // Every embedded container becomes a file on the way out, stored under the draft — which is
+    // where it belongs and, more to the point, a container this plugin's service may read: the
+    // send handler is given ids and fetches the bytes server-side rather than making this browser
+    // upload a forwarded attachment twice (ADR 0010).
+    // A table or a picture is written into the body where it stands, which needs no export at all;
+    // everything else is exported and attached (ADR 0025).
+    const outbound = await exportEmbeds(props.ctx, markdown, {
+        storeIn: props.draft.id,
+        accepts: ACCEPTS,
+        asFiles: true,
+        inline: true,
+        onProgress: (label) => (progress.value = `Preparing ${label}…`)
+    });
+    const attached = outbound.attachments.filter((attachment) => !attachment.cid);
+    progress.value = attached.length > 0 ? "Sending with attachments…" : "Sending…";
+
+    // After a blank line, because a `---` directly under a line of text makes that line a heading.
+    const text = trail ? `${outbound.text}\n${trail.markdown}`.trim() : outbound.text;
+    // The export always draws the HTML when asked to `inline`; were it ever not to, the service
+    // draws it from the markdown, which an empty string here would stop it doing.
+    const html = outbound.html === undefined ? undefined : `${outbound.html}${trail?.html ?? ""}`;
+    // A picture the quote shows is a part of the body, not an attachment — and a forward lists
+    // the original's files, those pictures among them, so each is sent once, inline.
+    const quotedParts = new Set(trail?.inline.map((part) => part.id));
+    const inline = [
+        ...outbound.attachments.flatMap((attachment) =>
+            attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
+        ),
+        ...(trail?.inline ?? [])
+    ];
+
+    return (await props.ctx.rpc({
+        containerId: accountId,
+        action: "send",
+        payload: {
+            to,
+            cc: parseAddresses(ccField.value),
+            subject: subjectField.value,
+            markdown: text,
+            ...(html === undefined ? {} : await htmlPayload(html)),
+            attachmentIds: [
+                ...fields.value.attachmentIds.filter((id) => !quotedParts.has(id)),
+                ...attached.map((attachment) => attachment.containerId)
+            ],
+            inline,
+            // What this mail was written in, so the copy in the server's drafts mailbox goes with
+            // the send rather than waiting on the deletion that follows it (ADR 0164).
+            draftId: props.draft.id,
+            // The `From` line's name when the account sets none: the person pressing Send.
+            fromName: props.ctx.platform.user.displayName,
+            // A forward starts a conversation with somebody who was not in this one, so it carries
+            // no threading headers; a reply carries the id of what it answers so their client
+            // groups it.
+            ...(fields.value.mode === "forward"
+                ? {}
+                : { inReplyTo: fields.value.inReplyTo, references: fields.value.references })
+        }
+    })) as { queued?: boolean; draftRemoved?: boolean; accepted?: boolean; already?: boolean } | null;
+}
+
+/** The service took the send over: this window locks the box and lets go of the draft. */
+async function handedOverToService(): Promise<void> {
+    /*
+     * **The service has it.** It sends it, tries again if the server is not there, and deletes
+     * this draft once the mail has gone — with or without this window (`service/courier.ts`).
+     * Nothing is pending here any more: the headers were written before the hand-over, and
+     * the box is locked until the service says how it went.
+     */
+    staleRequest = fields.value.sending?.at;
+    handedOver.value = true;
+    clearTimeout(timer);
+    clearTimeout(pushTimer);
+    headersPending = false;
+    dirty = false;
+    props.ctx.ui.toast("Sending", { kind: "info" });
+    await props.afterSend?.();
+    emit("sent");
+}
+
+/** The desktop app's outbox holds the send: the draft stays, marked as waiting. */
+async function queuedForLater(): Promise<void> {
+    /*
+     * **Not sent: waiting to be.** The desktop app has the mail in its outbox and will send it
+     * when this machine can reach the server (ADR 0042). The draft stays, marked, until then —
+     * the service deletes it once the mail has actually gone — because deleting it now was a
+     * second queued call that went through even when the send was refused, and took the mail
+     * with it.
+     */
+    forget();
+    fields.value = { ...fields.value, queuedAt: new Date().toISOString() };
+    await props.ctx.containers
+        .update(props.draft.id, { config: { ...(props.draft.config ?? {}), ...draftConfig(fields.value) } })
+        .catch(() => undefined);
+    props.ctx.ui.toast("Waiting to send", {
+        kind: "info",
+        description: "It goes when this machine can reach the server."
+    });
+    await props.afterSend?.();
+    emit("sent");
+}
+
+/** The mail went: the draft goes too, unless the service already removed it. */
+async function sentNow(answer: SendAnswer): Promise<void> {
+    // Gone once it has gone. What was sent comes back through the mirror as a message in the Sent
+    // folder, which is the copy that is a record; a draft left behind here would be a second one
+    // that quietly stops matching it.
+    forget();
+    // The service deletes it with the send now, so that a send nobody is waiting for — one the
+    // desktop app delivered later — does not leave its draft behind. An older service does not.
+    if (!answer?.draftRemoved) {
+        await props.ctx.containers.remove(props.draft.id).catch(() => undefined);
+    }
+    props.ctx.ui.toast("Sent", { kind: "success" });
+    // In that order: the reader is moved once the mail has gone and the draft with it, so nothing
+    // lands on a folder that still lists what was just sent. See {@link afterSend} for why this is
+    // a call rather than the event on the line below.
+    await props.afterSend?.();
+    emit("sent");
 }
 
 /**

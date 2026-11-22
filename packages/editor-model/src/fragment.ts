@@ -22,6 +22,7 @@ export interface NoteFragment {
     embeds: EmbedRef[];
 }
 
+/** The clipboard payload for a markdown substring, with each embedded container listed once per mode. */
 export function createFragment(source: string): NoteFragment {
     const seen = new Set<string>();
     const embeds: EmbedRef[] = [];
@@ -35,6 +36,7 @@ export function createFragment(source: string): NoteFragment {
     return { version: 1, source, embeds };
 }
 
+/** The fragment as the string put on the clipboard under {@link FRAGMENT_MIME}; {@link parseFragment} reads it back. */
 export function serializeFragment(fragment: NoteFragment): string {
     return JSON.stringify(fragment);
 }

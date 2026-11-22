@@ -127,6 +127,10 @@ export function pickerEmoji(): Emoji[] {
     return load().entries.filter((emoji) => !/_tone[1-5]$/.test(emoji.name));
 }
 
+/**
+ * The emoji a half-typed name could be, at most `limit` of them; an empty query gives the first ones in
+ * order. The comment above {@link pickerEmoji} describing the ranking belongs to this function.
+ */
 export function searchEmoji(query: string, limit = 50): Emoji[] {
     const needle = query.toLowerCase().replace(/^:|:$/g, "");
     if (!needle) {

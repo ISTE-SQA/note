@@ -32,6 +32,10 @@ const NAMED: Record<string, string> = {
 
 const ENTITY = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g;
 
+/**
+ * Decodes numeric references and the named entities in `NAMED`. Anything else — an unknown name, a
+ * surrogate, a code point out of range — is left exactly as written rather than throwing.
+ */
 export function decodeEntities(text: string): string {
     if (!text.includes("&")) {
         return text;
@@ -54,6 +58,7 @@ export function escapeHtmlText(text: string): string {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** Escapes a value for a double-quoted attribute: {@link escapeHtmlText} plus `"`. */
 export function escapeHtmlAttribute(value: string): string {
     return escapeHtmlText(value).replace(/"/g, "&quot;");
 }

@@ -47,6 +47,10 @@ export interface EmbedRef {
 /** `embed` (render the target) is the default; `link` (a reference badge) is the opt-in. */
 const DEFAULT_MODE: EmbedMode = "embed";
 
+/**
+ * The `!embed[id]{mode=…}` source for a reference. Only options that were actually chosen are written, so
+ * a later, better default can still apply to everything else.
+ */
 export function encodeEmbed(ref: EmbedRef): string {
     const options = [`mode=${ref.mode}`];
     // Written only when it was chosen. A document full of `width=100` would be a document in which

@@ -13,6 +13,7 @@ import { toAst } from "./ast.js";
 
 const TITLE_LIMIT = 120;
 
+/** The §5 plain-text projection of a markdown source, blocks separated by a blank line. See the module comment. */
 export function toPlainText(source: string): string {
     return blocksToText(toAst(source).blocks);
 }

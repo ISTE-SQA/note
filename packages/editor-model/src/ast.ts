@@ -83,6 +83,7 @@ const MARKS: ReadonlySet<string> = new Set([
     "CodeText"
 ]);
 
+/** Parses markdown in Note's dialect into the block/inline tree the renderers and projections walk. */
 export function toAst(source: string): DocumentAst {
     return { blocks: blocksIn(parseMarkdown(source).topNode, source) };
 }

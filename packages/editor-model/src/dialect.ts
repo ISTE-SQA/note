@@ -237,6 +237,7 @@ export const noteMarkdownExtensions: MarkdownExtension[] = [
 
 export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);
 
+/** Parses source with {@link noteMarkdownParser}, the full dialect. The one parse every projection starts from. */
 export function parseMarkdown(source: string): Tree {
     return noteMarkdownParser.parse(source);
 }

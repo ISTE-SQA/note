@@ -231,11 +231,7 @@ class FormatBar {
                     return;
                 }
                 const { anchor, frame } = measured;
-                const height = this.bar.offsetHeight || 32;
-                const width = this.bar.offsetWidth || 160;
-                const viewport = this.view.dom.ownerDocument.defaultView;
-                const floor = viewport?.innerHeight ?? frame.bottom;
-                const ceiling = viewport?.innerWidth ?? frame.right;
+                const { height, width, floor, ceiling } = barRoom(this.view, this.bar, frame, 160);
 
                 const above = anchor.top - height - GAP;
                 const below = anchor.bottom + GAP;
@@ -256,6 +252,27 @@ class FormatBar {
             }
         });
     }
+}
+
+/** A floating bar's size, and the window's bottom (`floor`) and right edge (`ceiling`) it must stay inside. */
+export interface BarRoom {
+    height: number;
+    width: number;
+    floor: number;
+    ceiling: number;
+}
+
+/**
+ * Measures `bar` — `32` tall and `fallbackWidth` wide while it has no layout — and the window it floats
+ * in, falling back to the editor's `frame` when there is no window.
+ */
+export function barRoom(view: EditorView, bar: HTMLElement, frame: DOMRect, fallbackWidth: number): BarRoom {
+    const height = bar.offsetHeight || 32;
+    const width = bar.offsetWidth || fallbackWidth;
+    const viewport = view.dom.ownerDocument.defaultView;
+    const floor = viewport?.innerHeight ?? frame.bottom;
+    const ceiling = viewport?.innerWidth ?? frame.right;
+    return { height, width, floor, ceiling };
 }
 
 /** The floating format bar over a mouse selection; it stands aside for a touch selection (`touch.ts`). */

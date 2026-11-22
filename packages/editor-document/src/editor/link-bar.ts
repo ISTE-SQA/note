@@ -4,6 +4,7 @@ import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { safeUrl } from "@note/editor-model";
 import type { SyntaxNode } from "@lezer/common";
 import { containerIdOfLink } from "../container-link.js";
+import { barRoom } from "./format-bar.js";
 import { showIcon } from "./icons.js";
 
 /**
@@ -140,11 +141,7 @@ class LinkBar {
                     return;
                 }
                 const { at, frame } = measured;
-                const height = this.bar.offsetHeight || 32;
-                const width = this.bar.offsetWidth || 200;
-                const viewport = this.view.dom.ownerDocument.defaultView;
-                const floor = viewport?.innerHeight ?? frame.bottom;
-                const ceiling = viewport?.innerWidth ?? frame.right;
+                const { height, width, floor, ceiling } = barRoom(this.view, this.bar, frame, 200);
                 // Below, where it covers the line under the link rather than the one being read. Above
                 // when below would leave the window — the last line of a page, a one-line composer.
                 const below = at.bottom + GAP;

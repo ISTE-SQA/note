@@ -246,6 +246,14 @@ interface Operate {
  */
 const heldAnswers = 100;
 
+/** A socket's answer as the `Response` the same HTTP call would have had: no body for a 204 or none sent. */
+function answerResponse(answer: { status: number; body: unknown }): Response {
+    return new Response(answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: answer.body === undefined ? {} : { "content-type": "application/json" }
+    });
+}
+
 /** The HTTP status a socket refusal stands for — what the identical HTTP call would have answered. */
 function statusOfRefusal(code: string): number {
     switch (code) {
@@ -1413,16 +1421,7 @@ export class ApiClient {
     private async operate<T>(op: SocketOp, call: Operate = {}): Promise<T> {
         const socket = this.options.socket;
         if (!socket) {
-            const route = routes[op];
-            const path = route.pattern.includes(":")
-                ? url(op as never, call.params as never, call.query)
-                : url(op as never, call.query);
-            return this.request<T>(path, {
-                method: route.method,
-                ...(call.body !== undefined && { body: call.body }),
-                ...(call.signal && { signal: call.signal }),
-                ...(call.background === true && { background: true })
-            });
+            return this.operateOverHttp<T>(op, call);
         }
 
         const read = isSocketRead(op);
@@ -1472,15 +1471,22 @@ export class ApiClient {
                     this.answers.delete(this.answers.keys().next().value!);
                 }
             }
-            const response = new Response(
-                answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
-                {
-                    status: answer.status,
-                    headers: answer.body === undefined ? {} : { "content-type": "application/json" }
-                }
-            );
-            return this.readAnswer<T>(response);
+            return this.readAnswer<T>(answerResponse(answer));
         }
+    }
+
+    /** {@link operate} with no socket: the operation's own HTTP route, to the window's origin. */
+    private operateOverHttp<T>(op: SocketOp, call: Operate): Promise<T> {
+        const route = routes[op];
+        const path = route.pattern.includes(":")
+            ? url(op as never, call.params as never, call.query)
+            : url(op as never, call.query);
+        return this.request<T>(path, {
+            method: route.method,
+            ...(call.body !== undefined && { body: call.body }),
+            ...(call.signal && { signal: call.signal }),
+            ...(call.background === true && { background: true })
+        });
     }
 
     private async parse(response: Response): Promise<unknown> {

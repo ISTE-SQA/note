@@ -268,6 +268,21 @@ async function storedHtml(blobId: unknown, draftId: unknown, envelope: PluginRpc
     return new TextDecoder().decode(bytes);
 }
 
+/** The mail a message or a conversation stands for: the message itself, or every message directly in the thread. */
+async function mailsOf(target: Container): Promise<Container[]> {
+    const messages: Container[] = [];
+    if (target.type === "mail-message") {
+        messages.push(target);
+    } else {
+        for await (const child of service.client.iterateChildren(target.id)) {
+            if (child.type === "mail-message") {
+                messages.push(child);
+            }
+        }
+    }
+    return messages;
+}
+
 /**
  * Delete, Junk and Not junk, on one mail or a whole conversation (ADR 0164).
  *
@@ -280,16 +295,7 @@ async function moveMail(envelope: PluginRpcEnvelope, to: "trash" | "junk" | "inb
     if (target.type !== "mail-message" && target.type !== "mail-thread") {
         throw new Error("Only a mail or a conversation can be moved");
     }
-    const messages: Container[] = [];
-    if (target.type === "mail-message") {
-        messages.push(target);
-    } else {
-        for await (const child of service.client.iterateChildren(target.id)) {
-            if (child.type === "mail-message") {
-                messages.push(child);
-            }
-        }
-    }
+    const messages = await mailsOf(target);
     const folder = await ancestorOfType(target, "mail-folder");
     const account = await ancestorOfType(folder, "mail-account");
     const fallback = configOf(folder).path;
@@ -671,6 +677,118 @@ async function remoteImagesOf(container: Container): Promise<Set<string>> {
         }
     }
     return found;
+}
+
+/** The remote images this message already holds as files, by the address each was fetched from. */
+async function storedImagesOf(container: Container): Promise<Map<string, { blobId: string; containerId: string }>> {
+    const stored = new Map<string, { blobId: string; containerId: string }>();
+    for await (const child of service.client.iterateChildren(container.id)) {
+        const config = (child.config as Record<string, unknown> | null) ?? {};
+        if (typeof config.remoteUrl === "string" && typeof config.blobId === "string") {
+            stored.set(config.remoteUrl, { blobId: config.blobId, containerId: child.id });
+        }
+    }
+    return stored;
+}
+
+/**
+ * One remote image of `container`, fetched from here and stored as a file under it — or nothing when
+ * the answer is not an image, is too large, or does not come (logged).
+ */
+async function fetchImage(
+    container: Container,
+    url: string
+): Promise<{ url: string; blobId: string; containerId: string } | undefined> {
+    try {
+        // `safePublicFetch`, not `fetch`: a public address only, checked against what the
+        // hostname *resolves to* rather than how it is spelled, and re-checked on every
+        // redirect hop — a public host answering `302 http://169.254.169.254/` is
+        // otherwise all it takes to undo the check on the first one.
+        const response = await safePublicFetch(url, {
+            // Nothing that identifies the reader. A mail client that sends its user agent
+            // and a referrer here has told the sender most of what the pixel was for.
+            headers: { accept: "image/*" },
+            referrer: "",
+            signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS)
+        });
+        const type = response.headers.get("content-type") ?? "application/octet-stream";
+        if (!response.ok || !type.startsWith("image/")) {
+            return undefined;
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength > MAX_IMAGE_BYTES) {
+            return undefined;
+        }
+        // A container of its own, exactly like an attachment (§7.6). Once these bytes have
+        // been fetched they are *ours*: stored where every other byte in this product is
+        // stored, permissioned like the message they belong to, and — the point — never
+        // asked of the sender again. `remoteUrl` is what makes that reusable, and is how
+        // the reader knows this file is a picture from the body rather than an enclosure.
+        const file = await service.client.createContainer({
+            type: "file",
+            parentId: container.id,
+            title: imageNameFrom(url, type)
+        });
+        const blob = await service.client.uploadBlob(file.id, bytes, {
+            contentType: type,
+            safety: "unsafe"
+        });
+        await service.client.updateContainer(file.id, {
+            config: {
+                blobId: blob.id,
+                filename: imageNameFrom(url, type),
+                contentType: type,
+                size: bytes.byteLength,
+                remoteUrl: url
+            }
+        });
+        return { url, blobId: blob.id, containerId: file.id };
+    } catch (error) {
+        // One image that will not load is one image that will not load. The rest of the
+        // mail is worth showing, and a dead URL in a mail from 2019 is the normal case.
+        logger.warn(`could not fetch a remote image for ${container.id}`, error);
+    }
+    return undefined;
+}
+
+/**
+ * The flagged mail grouped by the mailbox each was read from, `fallback` for one mirrored before that
+ * was recorded; `upstream` is the mail that has a mailbox, in order, and a mail with none is left out.
+ */
+function uidsByUpstreamPath(
+    flagged: Container[],
+    fallback: unknown
+): { byPath: Map<string, number[]>; upstream: Container[] } {
+    const byPath = new Map<string, number[]>();
+    const upstream: Container[] = [];
+    for (const message of flagged) {
+        const path = configOf(message).path ?? fallback;
+        if (typeof path !== "string" || !path) {
+            continue;
+        }
+        byPath.set(path, [...(byPath.get(path) ?? []), configOf(message).uid as number]);
+        upstream.push(message);
+    }
+    return { byPath, upstream };
+}
+
+/** Each conversation's row counted again from what is in it (ADR 0027); an id no longer a thread is skipped. */
+async function recountThreads(threadIds: Iterable<string>): Promise<void> {
+    for (const threadId of threadIds) {
+        const thread = await service.client.getContainer(threadId).catch(() => undefined);
+        if (thread?.type !== "mail-thread") {
+            continue;
+        }
+        const children: Container[] = [];
+        for await (const child of service.client.iterateChildren(threadId)) {
+            children.push(child);
+        }
+        const summary = summarise(children);
+        await service.client.updateContainer(threadId, {
+            config: withSummary(thread, summary),
+            ...threadDates(summary)
+        });
+    }
 }
 
 /**
@@ -1152,13 +1270,7 @@ const rpc = serveRpc({
             // What this message already has. A second reading of the same mail must not be a second
             // request to the sender's server: the first one is the read receipt, and every one after
             // it says "opened again, at this time" just as loudly.
-            const stored = new Map<string, { blobId: string; containerId: string }>();
-            for await (const child of service.client.iterateChildren(container.id)) {
-                const config = (child.config as Record<string, unknown> | null) ?? {};
-                if (typeof config.remoteUrl === "string" && typeof config.blobId === "string") {
-                    stored.set(config.remoteUrl, { blobId: config.blobId, containerId: child.id });
-                }
-            }
+            const stored = await storedImagesOf(container);
 
             for (const url of urls) {
                 const already = stored.get(url);
@@ -1166,54 +1278,9 @@ const rpc = serveRpc({
                     images.push({ url, ...already });
                     continue;
                 }
-                try {
-                    // `safePublicFetch`, not `fetch`: a public address only, checked against what the
-                    // hostname *resolves to* rather than how it is spelled, and re-checked on every
-                    // redirect hop — a public host answering `302 http://169.254.169.254/` is
-                    // otherwise all it takes to undo the check on the first one.
-                    const response = await safePublicFetch(url, {
-                        // Nothing that identifies the reader. A mail client that sends its user agent
-                        // and a referrer here has told the sender most of what the pixel was for.
-                        headers: { accept: "image/*" },
-                        referrer: "",
-                        signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS)
-                    });
-                    const type = response.headers.get("content-type") ?? "application/octet-stream";
-                    if (!response.ok || !type.startsWith("image/")) {
-                        continue;
-                    }
-                    const bytes = new Uint8Array(await response.arrayBuffer());
-                    if (bytes.byteLength > MAX_IMAGE_BYTES) {
-                        continue;
-                    }
-                    // A container of its own, exactly like an attachment (§7.6). Once these bytes have
-                    // been fetched they are *ours*: stored where every other byte in this product is
-                    // stored, permissioned like the message they belong to, and — the point — never
-                    // asked of the sender again. `remoteUrl` is what makes that reusable, and is how
-                    // the reader knows this file is a picture from the body rather than an enclosure.
-                    const file = await service.client.createContainer({
-                        type: "file",
-                        parentId: container.id,
-                        title: imageNameFrom(url, type)
-                    });
-                    const blob = await service.client.uploadBlob(file.id, bytes, {
-                        contentType: type,
-                        safety: "unsafe"
-                    });
-                    await service.client.updateContainer(file.id, {
-                        config: {
-                            blobId: blob.id,
-                            filename: imageNameFrom(url, type),
-                            contentType: type,
-                            size: bytes.byteLength,
-                            remoteUrl: url
-                        }
-                    });
-                    images.push({ url, blobId: blob.id, containerId: file.id });
-                } catch (error) {
-                    // One image that will not load is one image that will not load. The rest of the
-                    // mail is worth showing, and a dead URL in a mail from 2019 is the normal case.
-                    logger.warn(`could not fetch a remote image for ${container.id}`, error);
+                const image = await fetchImage(container, url);
+                if (image) {
+                    images.push(image);
                 }
             }
 
@@ -1254,16 +1321,7 @@ const rpc = serveRpc({
                 throw new Error("read must be called on a message or a thread");
             }
 
-            const messages: Container[] = [];
-            if (target.type === "mail-message") {
-                messages.push(target);
-            } else {
-                for await (const child of service.client.iterateChildren(target.id)) {
-                    if (child.type === "mail-message") {
-                        messages.push(child);
-                    }
-                }
-            }
+            const messages = await mailsOf(target);
             // A uid of zero is a message mirrored without one — there is nothing on the server to
             // flag, and asking to store on uid 0 is a malformed command rather than a no-op.
             const flagged = messages.filter((message) => {
@@ -1288,17 +1346,7 @@ const rpc = serveRpc({
              * fallback for anything mirrored before it was.
              */
             const folder = await ancestorOfType(target, "mail-folder");
-            const fallback = configOf(folder).path;
-            const byPath = new Map<string, number[]>();
-            const upstream: Container[] = [];
-            for (const message of flagged) {
-                const path = configOf(message).path ?? fallback;
-                if (typeof path !== "string" || !path) {
-                    continue;
-                }
-                byPath.set(path, [...(byPath.get(path) ?? []), configOf(message).uid as number]);
-                upstream.push(message);
-            }
+            const { byPath, upstream } = uidsByUpstreamPath(flagged, configOf(folder).path);
             if (byPath.size === 0) {
                 throw new Error("That folder has no upstream path");
             }
@@ -1330,21 +1378,7 @@ const rpc = serveRpc({
             // The row each conversation draws goes with it (ADR 0027): a folder listing reads
             // `summary.unread` rather than counting, so a thread whose last unread mail has just been
             // read here would otherwise stay bold in the list beside it.
-            for (const threadId of touched) {
-                const thread = await service.client.getContainer(threadId).catch(() => undefined);
-                if (thread?.type !== "mail-thread") {
-                    continue;
-                }
-                const children: Container[] = [];
-                for await (const child of service.client.iterateChildren(threadId)) {
-                    children.push(child);
-                }
-                const summary = summarise(children);
-                await service.client.updateContainer(threadId, {
-                    config: withSummary(thread, summary),
-                    ...threadDates(summary)
-                });
-            }
+            await recountThreads(touched);
             logger.info(`marked ${upstream.length} message(s) read in ${[...byPath.keys()].join(", ")}`);
             return { read: upstream.length };
         },

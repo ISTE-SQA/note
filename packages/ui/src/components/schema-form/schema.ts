@@ -221,7 +221,34 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
         return { name, label: name, required, kind: "unsupported", detail: "a property that is not a schema" };
     }
 
-    const base: FieldBase = {
+    const base = fieldBase(name, raw, required);
+
+    for (const combinator of ["oneOf", "anyOf", "allOf", "not", "$ref"]) {
+        if (raw[combinator] !== undefined) {
+            return { ...base, kind: "unsupported", detail: `\`${combinator}\`` };
+        }
+    }
+
+    if (raw.enum !== undefined) {
+        return enumField(base, raw);
+    }
+
+    const children = raw[CHILDREN_ANNOTATION];
+    if (isRecord(children)) {
+        return childrenField(base, raw, children);
+    }
+
+    const annotation = raw[CONTAINER_ANNOTATION];
+    if (isRecord(annotation)) {
+        return containerField(base, raw, annotation);
+    }
+
+    return typedField(base, raw);
+}
+
+/** What every field has, drawable or not: its name, label, `required`, description and visibility rule. */
+function fieldBase(name: string, raw: Record<string, unknown>, required: boolean): FieldBase {
+    return {
         name,
         label: stringOrUndefined(raw.title) ?? name,
         required,
@@ -233,57 +260,59 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
             visibleWhen: visibleWhen(raw[VISIBLE_WHEN_ANNOTATION])
         })
     };
+}
 
-    for (const combinator of ["oneOf", "anyOf", "allOf", "not", "$ref"]) {
-        if (raw[combinator] !== undefined) {
-            return { ...base, kind: "unsupported", detail: `\`${combinator}\`` };
-        }
+/** A property with an `enum`: a select of its values, or unsupported unless they are all scalars. */
+function enumField(base: FieldBase, raw: Record<string, unknown>): SchemaField {
+    if (!Array.isArray(raw.enum) || raw.enum.length === 0 || !raw.enum.every(isScalar)) {
+        return { ...base, kind: "unsupported", detail: "an `enum` of non-scalar values" };
     }
+    const labels = raw[ENUM_LABELS_ANNOTATION];
+    const labelled = isRecord(labels) ? labels : {};
+    return {
+        ...base,
+        kind: "enum",
+        ...(raw.default !== undefined && { default: raw.default }),
+        options: raw.enum.map((value) => ({
+            key: String(value),
+            label: stringOrUndefined(labelled[String(value)]) ?? String(value),
+            value
+        }))
+    };
+}
 
-    if (raw.enum !== undefined) {
-        if (!Array.isArray(raw.enum) || raw.enum.length === 0 || !raw.enum.every(isScalar)) {
-            return { ...base, kind: "unsupported", detail: "an `enum` of non-scalar values" };
-        }
-        const labels = raw[ENUM_LABELS_ANNOTATION];
-        const labelled = isRecord(labels) ? labels : {};
+/** A property carrying {@link CHILDREN_ANNOTATION}: a checklist, or unsupported when the annotation is incomplete. */
+function childrenField(base: FieldBase, raw: Record<string, unknown>, children: Record<string, unknown>): SchemaField {
+    const items = isRecord(raw.items) ? raw.items : {};
+    const childType = stringOrUndefined(children.type);
+    const valueKey = stringOrUndefined(children.value);
+    if (raw.type !== "array" || items.type !== "string" || childType === undefined || valueKey === undefined) {
         return {
             ...base,
-            kind: "enum",
-            ...(raw.default !== undefined && { default: raw.default }),
-            options: raw.enum.map((value) => ({
-                key: String(value),
-                label: stringOrUndefined(labelled[String(value)]) ?? String(value),
-                value
-            }))
+            kind: "unsupported",
+            detail: `\`${CHILDREN_ANNOTATION}\` needs an array of strings, a \`type\` and a \`value\``
         };
     }
+    return { ...base, kind: "children", containerType: childType, valueKey };
+}
 
-    const children = raw[CHILDREN_ANNOTATION];
-    if (isRecord(children)) {
-        const items = isRecord(raw.items) ? raw.items : {};
-        const childType = stringOrUndefined(children.type);
-        const valueKey = stringOrUndefined(children.value);
-        if (raw.type !== "array" || items.type !== "string" || childType === undefined || valueKey === undefined) {
-            return {
-                ...base,
-                kind: "unsupported",
-                detail: `\`${CHILDREN_ANNOTATION}\` needs an array of strings, a \`type\` and a \`value\``
-            };
-        }
-        return { ...base, kind: "children", containerType: childType, valueKey };
+/** A property carrying {@link CONTAINER_ANNOTATION}: a picker, or unsupported without a string type to filter by. */
+function containerField(
+    base: FieldBase,
+    raw: Record<string, unknown>,
+    annotation: Record<string, unknown>
+): SchemaField {
+    const wanted = stringOrUndefined(annotation.type);
+    if (raw.type !== "string" || wanted === undefined) {
+        // A pointer is a string, and a picker with no type to filter by would offer the whole
+        // tree — including everything the target could never legally be.
+        return { ...base, kind: "unsupported", detail: `\`${CONTAINER_ANNOTATION}\` without a string type` };
     }
+    return { ...base, kind: "container", containerType: wanted };
+}
 
-    const annotation = raw[CONTAINER_ANNOTATION];
-    if (isRecord(annotation)) {
-        const wanted = stringOrUndefined(annotation.type);
-        if (raw.type !== "string" || wanted === undefined) {
-            // A pointer is a string, and a picker with no type to filter by would offer the whole
-            // tree — including everything the target could never legally be.
-            return { ...base, kind: "unsupported", detail: `\`${CONTAINER_ANNOTATION}\` without a string type` };
-        }
-        return { ...base, kind: "container", containerType: wanted };
-    }
-
+/** A property by its plain `type`: number, integer, string or boolean, and unsupported for anything else. */
+function typedField(base: FieldBase, raw: Record<string, unknown>): SchemaField {
     const type = raw.type;
     if (type === "number" || type === "integer") {
         return {
@@ -426,33 +455,40 @@ export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<
             continue;
         }
 
-        if (entry.kind === "enum") {
-            const option = entry.options?.find((candidate) => candidate.key === text);
-            if (!option) {
-                errors[entry.name] = "Pick one of the offered values";
-                continue;
-            }
-            values[entry.name] = option.value;
-            continue;
-        }
-
-        if (entry.kind === "string" || entry.kind === "container") {
-            // A container reference is a plain id string; the picker is what makes it choosable.
-            values[entry.name] = text;
-            continue;
-        }
-
-        const parsed = Number(text);
-        if (!Number.isFinite(parsed)) {
-            errors[entry.name] = "Enter a number";
-        } else if (entry.kind === "integer" && !Number.isInteger(parsed)) {
-            errors[entry.name] = "Enter a whole number";
+        const read = readText(entry, text);
+        if ("error" in read) {
+            errors[entry.name] = read.error;
         } else {
-            values[entry.name] = parsed;
+            values[entry.name] = read.value;
         }
     }
 
     return Object.keys(errors).length > 0 ? { errors } : { values, errors };
+}
+
+/** A non-blank text box's value for an enum, string, container or number field, or why it is refused. */
+function readText(entry: SupportedField, text: string): { value: unknown } | { error: string } {
+    if (entry.kind === "enum") {
+        const option = entry.options?.find((candidate) => candidate.key === text);
+        if (!option) {
+            return { error: "Pick one of the offered values" };
+        }
+        return { value: option.value };
+    }
+
+    if (entry.kind === "string" || entry.kind === "container") {
+        // A container reference is a plain id string; the picker is what makes it choosable.
+        return { value: text };
+    }
+
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed)) {
+        return { error: "Enter a number" };
+    } else if (entry.kind === "integer" && !Number.isInteger(parsed)) {
+        return { error: "Enter a whole number" };
+    } else {
+        return { value: parsed };
+    }
 }
 
 function describeType(type: unknown): string {

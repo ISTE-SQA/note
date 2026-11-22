@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-22 — desktop 1.0.37 and android 1.0.19 are published; the cluster is still on v1.0.50.**
+This checkout is a fresh clone, and the deployment state, the cluster6 certificates, the FCM key and
+both signing files were copied into `infra/tofu` and `packages/android/app` from the previous checkout
+(now `../note2`). `terraform init` succeeds against them and `image_tag` is set to `v1.0.51`, whose
+twelve images the devonport pipeline had already built and pushed — the plan resolves all twelve
+digests and is 5 Jobs to add, 12 deployments to change, nothing to destroy. **The apply has not been
+run**, so the server half of everything since v1.0.50 (the socket answer window, `rate` on every
+response, ADR 0232's relay fix) is not live yet.
+
+Both natives were built and published, and the `sha512` in `win-x64/latest.yml` matches the installer
+on disk byte for byte; both artefacts serve a 200 with the right `Content-Length` through
+`note.sqa.iste.uni-stuttgart.de`. The APK carries `packages/desktop/dist`, which is why the socket
+reads in the copy's walk needed both halves rather than the installer alone.
+
+Two traps found on the way:
+
+- **Termux had dropped `nodejs-lts 24.22.2-1`** and the pinned download 404s, exactly as the pin's
+  own comment predicts. Bumped to `24.22.3` from the repository's `Packages` index for both ABIs, so
+  the sha256s are the index's rather than guessed. Only that one package moved — libicu is still
+  79.1, so `prepare.mjs`'s `libicu*.so.79` renames were left alone.
+- **`../note2/node_modules/@note/*` are absolute symlinks into `git/note`**, written when that
+  checkout *was* `note`. They now all resolve into this clone, so note2 cannot build and its
+  `node_modules` cannot stand in for one here. `scripts/publish-desktop-release.mjs` imports exactly
+  one thing (`releasePlatforms`) and this clone has no `node_modules`, which is the whole reason the
+  publish needed a resolution supplied from outside both repositories.
+
+**Known broken, untouched:** `npm run format:check` fails on this file — prettier wants it reflowed.
+It fails at `83deab81`, before any change in this session, so the gate is red on committed state.
+
 **2026-11-20 — a failed insert may have been stored, and a replica holding pending ops re-reads the
 log (ADR 0232, decisions 6 and 7).** Rerunning the chaos harness at `b5a0582892` left `db-down` stuck in
 2 of 13 runs: instance B and its tabs stayed 39 and 51 edits behind instance A and the database until a

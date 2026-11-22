@@ -86,22 +86,7 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
         const dark = data.dark === true;
         document.documentElement.style.colorScheme = dark ? "dark" : "light";
         try {
-            shown = await open({
-                host,
-                bytes: data.bytes,
-                options: {
-                    wasmUrl: dataUrl(data.wasm),
-                    useGoogleFonts: false,
-                    enableHyperlinks: false,
-                    resourceLimits: {
-                        maxArchiveEntryBytes: 64 * MiB,
-                        maxTotalInflatedBytes: 128 * MiB,
-                        maxArchiveEntries: 4096
-                    },
-                    // The component's choice, from the shell's theme (`OfficeViewer.vue`'s `desk`).
-                    background: typeof data.background === "string" ? data.background : dark ? "#1c1c1f" : "#ececee"
-                }
-            });
+            shown = await open({ host, bytes: data.bytes, options: viewerOptions(data.wasm, dark, data.background) });
             // The library's scroller, with the shell's bar over it (`scrollbars.ts`).
             bars = drawScrollbars(host);
             port.postMessage({ type: "shown" });
@@ -110,6 +95,22 @@ export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
         }
     };
     port.postMessage({ type: "booted" });
+}
+
+/** The {@link ViewerOptions} a file is opened with, given the parser, the theme and the component's background. */
+function viewerOptions(wasm: ArrayBuffer, dark: boolean, background: unknown): ViewerOptions {
+    return {
+        wasmUrl: dataUrl(wasm),
+        useGoogleFonts: false,
+        enableHyperlinks: false,
+        resourceLimits: {
+            maxArchiveEntryBytes: 64 * MiB,
+            maxTotalInflatedBytes: 128 * MiB,
+            maxArchiveEntries: 4096
+        },
+        // The component's choice, from the shell's theme (`OfficeViewer.vue`'s `desk`).
+        background: typeof background === "string" ? background : dark ? "#1c1c1f" : "#ececee"
+    };
 }
 
 /** The parser as a `data:` URL, which the library decodes itself rather than fetching. */

@@ -86,7 +86,24 @@ function barsFor(scroller: HTMLElement): () => void {
     });
     resized.observe(scroller);
 
-    const drags = [
+    const drags = dragsFor(s);
+
+    return () => {
+        clearTimeout(s.hiding);
+        resized.disconnect();
+        drags.forEach((remove) => remove());
+        area.removeEventListener("pointerenter", enter);
+        area.removeEventListener("pointerleave", leave);
+        scroller.removeEventListener("scroll", scrolled);
+        vertical.track.remove();
+        horizontal.track.remove();
+    };
+}
+
+/** Wires the vertical and the horizontal bar to scroll their scroller. Returns what unwires each. */
+function dragsFor(s: BarsState): (() => void)[] {
+    const { scroller, vertical, horizontal } = s;
+    return [
         drag(
             s,
             vertical,
@@ -102,17 +119,6 @@ function barsFor(scroller: HTMLElement): () => void {
             () => scroller.scrollWidth - scroller.clientWidth
         )
     ];
-
-    return () => {
-        clearTimeout(s.hiding);
-        resized.disconnect();
-        drags.forEach((remove) => remove());
-        area.removeEventListener("pointerenter", enter);
-        area.removeEventListener("pointerleave", leave);
-        scroller.removeEventListener("scroll", scrolled);
-        vertical.track.remove();
-        horizontal.track.remove();
-    };
 }
 
 /** Lays both bars over the scroller's box, leaving the corner free when both are needed. */

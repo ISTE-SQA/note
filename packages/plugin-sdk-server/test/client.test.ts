@@ -188,6 +188,21 @@ describe("retry policy", () => {
         expect(calls).toHaveLength(1);
     });
 
+    it("finds nothing for a 404 and still throws for anything else", async () => {
+        const { fetch } = stubFetch([
+            () => apiError("not_found", 404),
+            () => json(container),
+            () => apiError("forbidden", 403)
+        ]);
+        const client = makeClient(fetch);
+
+        await expect(client.findContainer("gone")).resolves.toBeUndefined();
+        await expect(client.findContainer("c1")).resolves.toEqual(container);
+        const refused = settle(client.findContainer("c1"));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await refused).toMatchObject({ code: "forbidden", status: 403 });
+    });
+
     it("retries a 500 and returns the eventual success", async () => {
         const { fetch, calls } = stubFetch([() => apiError("internal", 500), () => json(container)]);
         const client = makeClient(fetch);

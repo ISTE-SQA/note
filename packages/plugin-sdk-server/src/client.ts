@@ -138,6 +138,23 @@ export class PluginServiceClient {
         return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { signal });
     }
 
+    /**
+     * A container, or `undefined` when the platform says there is none (404): the read for code to
+     * which "gone" is an answer. Every other failure — a 403, a 5xx past the retries, no answer at
+     * all — still throws, because an outage is not an empty tree, and code that took one for the
+     * other acted on something that was there.
+     */
+    async findContainer(id: string, signal?: AbortSignal): Promise<Container | undefined> {
+        try {
+            return await this.getContainer(id, signal);
+        } catch (error) {
+            if (error instanceof PluginApiError && error.status === 404) {
+                return undefined;
+            }
+            throw error;
+        }
+    }
+
     /** One keyset-paged level of children. `after` is the id of the last item of the previous page. */
     async listChildren(
         id: string,

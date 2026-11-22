@@ -26,6 +26,7 @@ function endpoint(baseUrl: string, path: string): string {
     return base.endsWith("/v1") ? `${base}${path}` : `${base}/v1${path}`;
 }
 
+/** The part of one streamed chunk this client reads. */
 interface StreamChoiceDelta {
     content?: string | null;
     reasoning_content?: string | null;
@@ -37,6 +38,7 @@ interface StreamChoiceDelta {
     }[];
 }
 
+/** The provider in front of a LiteLLM gateway: model listing and streamed completions. */
 export class LiteLlmProvider implements LlmProvider {
     readonly name = "litellm" as const;
 
@@ -83,56 +85,7 @@ export class LiteLlmProvider implements LlmProvider {
             method: "POST",
             headers: { ...this.headers(), "content-type": "application/json" },
             signal: request.signal,
-            body: JSON.stringify({
-                model: request.model,
-                stream: true,
-                messages: request.messages.map((message) => ({
-                    role: message.role,
-                    content: message.content,
-                    ...(message.toolCalls
-                        ? {
-                              tool_calls: message.toolCalls.map((call) => ({
-                                  id: call.id,
-                                  type: "function",
-                                  function: { name: call.name, arguments: call.arguments }
-                              }))
-                          }
-                        : {}),
-                    ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {})
-                })),
-                ...(request.tools.length > 0
-                    ? {
-                          tools: request.tools.map((tool) => ({
-                              type: "function",
-                              function: {
-                                  name: tool.name,
-                                  description: tool.description,
-                                  parameters: tool.parameters
-                              }
-                          })),
-                          tool_choice: "auto"
-                      }
-                    : {}),
-                /*
-                 * `strict: true` is what turns "please answer in this shape" into a decoding
-                 * constraint. A gateway or a model that does not support it answers 400 rather than
-                 * quietly producing prose, which is the failure worth having: `analyze` parses what
-                 * comes back and a graph branches on it, so a silently unconstrained answer would be
-                 * a wrong path taken rather than an error reported.
-                 */
-                ...(request.responseFormat
-                    ? {
-                          response_format: {
-                              type: "json_schema",
-                              json_schema: {
-                                  name: request.responseFormat.name,
-                                  schema: request.responseFormat.schema,
-                                  strict: true
-                              }
-                          }
-                      }
-                    : {})
-            })
+            body: JSON.stringify(completionRequest(request))
         });
 
         if (!response.ok || !response.body) {
@@ -168,18 +121,9 @@ export class LiteLlmProvider implements LlmProvider {
                 yield { type: "text", delta: delta.content };
             }
             for (const [position, fragment] of (delta.tool_calls ?? []).entries()) {
-                const index = fragment.index ?? position;
-                const existing = calls.get(index) ?? { id: "", name: "", arguments: "" };
-                const next = {
-                    id: fragment.id ?? existing.id,
-                    name: fragment.function?.name ?? existing.name,
-                    arguments: existing.arguments + (fragment.function?.arguments ?? "")
-                };
-                calls.set(index, next);
-                // Said the moment the name is known, which is the first fragment on every server this
-                // has met — see `toolStart`. The fallback id is the one the finished call gets below.
-                if (!existing.name && next.name) {
-                    yield { type: "toolStart", id: next.id || `call_${index}`, name: next.name };
+                const started = mergeToolFragment(calls, fragment, position);
+                if (started) {
+                    yield started;
                 }
             }
         }
@@ -198,6 +142,85 @@ export class LiteLlmProvider implements LlmProvider {
     private headers(): Record<string, string> {
         return this.config.LLM_API_KEY ? { authorization: `Bearer ${this.config.LLM_API_KEY}` } : {};
     }
+}
+
+/** The OpenAI-compatible `/chat/completions` body for one request, always streamed. */
+function completionRequest(request: LlmRequest): Record<string, unknown> {
+    return {
+        model: request.model,
+        stream: true,
+        messages: request.messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+            ...(message.toolCalls
+                ? {
+                      tool_calls: message.toolCalls.map((call) => ({
+                          id: call.id,
+                          type: "function",
+                          function: { name: call.name, arguments: call.arguments }
+                      }))
+                  }
+                : {}),
+            ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {})
+        })),
+        ...(request.tools.length > 0
+            ? {
+                  tools: request.tools.map((tool) => ({
+                      type: "function",
+                      function: {
+                          name: tool.name,
+                          description: tool.description,
+                          parameters: tool.parameters
+                      }
+                  })),
+                  tool_choice: "auto"
+              }
+            : {}),
+        /*
+         * `strict: true` is what turns "please answer in this shape" into a decoding
+         * constraint. A gateway or a model that does not support it answers 400 rather than
+         * quietly producing prose, which is the failure worth having: `analyze` parses what
+         * comes back and a graph branches on it, so a silently unconstrained answer would be
+         * a wrong path taken rather than an error reported.
+         */
+        ...(request.responseFormat
+            ? {
+                  response_format: {
+                      type: "json_schema",
+                      json_schema: {
+                          name: request.responseFormat.name,
+                          schema: request.responseFormat.schema,
+                          strict: true
+                      }
+                  }
+              }
+            : {})
+    };
+}
+
+/**
+ * Folds one tool-call fragment into the calls accumulated so far. Answers the `toolStart` to emit when
+ * this fragment is the one that names its call.
+ */
+function mergeToolFragment(
+    calls: Map<number, LlmToolCall>,
+    fragment: NonNullable<StreamChoiceDelta["tool_calls"]>[number],
+    position: number
+): ProviderEvent | undefined {
+    const index = fragment.index ?? position;
+    const existing = calls.get(index) ?? { id: "", name: "", arguments: "" };
+    const next = {
+        id: fragment.id ?? existing.id,
+        name: fragment.function?.name ?? existing.name,
+        arguments: existing.arguments + (fragment.function?.arguments ?? "")
+    };
+    calls.set(index, next);
+    // Said the moment the name is known, which is the first fragment on every server this
+    // has met — see `toolStart`. The fallback id is the one the finished call gets below.
+    if (!existing.name && next.name) {
+        return { type: "toolStart", id: next.id || `call_${index}`, name: next.name };
+    }
+    return undefined;
 }
 
 /**

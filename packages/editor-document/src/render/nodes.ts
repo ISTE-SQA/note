@@ -205,6 +205,7 @@ function linkText(children: Inline[]): string {
         .trim();
 }
 
+/** A document's blocks as vnodes, for read-only rendering outside the editor. */
 export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
     const context: RenderContext = { ...options, gallery: (options as RenderContext).gallery ?? [] };
     return blocks.map((block, index) => renderBlock(block, context, index));
@@ -332,10 +333,12 @@ function splitAtCards(inlines: Inline[], options: RenderContext): VNode[] {
     return out;
 }
 
+/** A run of inlines, keyed by position. */
 function renderInlines(inlines: Inline[], options: RenderContext): (VNode | string)[] {
     return inlines.map((inline, key) => renderInline(inline, options, key));
 }
 
+/** One inline node as a vnode, or as a string for text. */
 function renderInline(inline: Inline, options: RenderContext, key: number): VNode | string {
     switch (inline.kind) {
         case "text":
@@ -348,62 +351,10 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
             return h("s", { key }, renderInlines(inline.children, options));
         case "code":
             return h("code", { key }, inline.value);
-        case "link": {
-            // A link to a container here is a reference to it — a badge with its icon and title,
-            // which is what the reader wants and what the same link renders as everywhere else.
-            const referenced = containerIdOfLink(inline.href);
-            if (referenced) {
-                return h(EmbedHost, {
-                    key,
-                    containerId: referenced,
-                    mode: "link",
-                    render: options.embed,
-                    fallbackHref: inline.href,
-                    label: linkText(inline.children) || inline.href
-                });
-            }
-            // `rel` is not optional: a document can contain anyone's link, including one pasted from
-            // a mail we mirrored, and `noopener` is what stops the target reaching back into the tab.
-            //
-            // A markdown title — `[text](url "the title")` — is drawn by the shell like every other
-            // label in the product rather than by the browser (ADR 0018). It stays a `title` in the
-            // *markup* `astToHtml` writes, which is the interchange format and is read back as one.
-            return h(
-                "a",
-                {
-                    key,
-                    href: inline.href,
-                    "data-tip": inline.title,
-                    target: "_blank",
-                    rel: "noopener noreferrer"
-                },
-                // No mention inside a link: a button in an anchor is two clicks in one place.
-                renderInlines(inline.children, { ...options, mention: undefined })
-            );
-        }
-        case "image": {
-            // Clicking it opens the shell's viewer, wherever this is being rendered — see
-            // `preview.ts`. The cursor says so; without that the picture looks like an illustration
-            // and the gesture is one nobody tries.
-            const gallery = options.gallery ?? [];
-            const index = gallery.length;
-            gallery.push({ src: inline.src, alt: inline.alt, caption: inline.title ?? inline.alt });
-            return h("img", {
-                key,
-                src: inline.src,
-                alt: inline.alt,
-                "data-tip": inline.title,
-                class: "note-image",
-                // A width chosen for this one picture, in the document that holds it (`options.ts`).
-                style: inline.width === undefined ? undefined : { inlineSize: `${inline.width}%` },
-                onClick: (event: MouseEvent) => {
-                    const target = event.currentTarget;
-                    if (target) {
-                        askForImagePreview(target, gallery, index);
-                    }
-                }
-            });
-        }
+        case "link":
+            return renderLink(inline, options, key);
+        case "image":
+            return renderImage(inline, options, key);
         case "embed":
             return h(EmbedHost, {
                 key,
@@ -419,20 +370,84 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 { key, class: "note-emoji", role: "img", "aria-label": inline.name, "data-tip": `:${inline.name}:` },
                 inline.char
             );
-        case "timestamp": {
-            const { time, format } = inline;
-            // Drawn by the same function as the editor's widget, through a ref, because a relative
-            // one rewrites its own words as time passes and that is not a re-render of the message.
-            return h("time", {
-                key: `${key}:${time}:${format}`,
-                ref: (element) => {
-                    if (element instanceof HTMLElement) {
-                        drawTimestamp(element, time, format);
-                    }
-                }
-            });
-        }
+        case "timestamp":
+            return renderTimestamp(inline, key);
         case "break":
             return h("br", { key });
     }
+}
+
+/** A link: a container reference as its badge, anything else as an anchor that cannot reach back. */
+function renderLink(inline: Extract<Inline, { kind: "link" }>, options: RenderContext, key: number): VNode {
+    // A link to a container here is a reference to it — a badge with its icon and title,
+    // which is what the reader wants and what the same link renders as everywhere else.
+    const referenced = containerIdOfLink(inline.href);
+    if (referenced) {
+        return h(EmbedHost, {
+            key,
+            containerId: referenced,
+            mode: "link",
+            render: options.embed,
+            fallbackHref: inline.href,
+            label: linkText(inline.children) || inline.href
+        });
+    }
+    // `rel` is not optional: a document can contain anyone's link, including one pasted from
+    // a mail we mirrored, and `noopener` is what stops the target reaching back into the tab.
+    //
+    // A markdown title — `[text](url "the title")` — is drawn by the shell like every other
+    // label in the product rather than by the browser (ADR 0018). It stays a `title` in the
+    // *markup* `astToHtml` writes, which is the interchange format and is read back as one.
+    return h(
+        "a",
+        {
+            key,
+            href: inline.href,
+            "data-tip": inline.title,
+            target: "_blank",
+            rel: "noopener noreferrer"
+        },
+        // No mention inside a link: a button in an anchor is two clicks in one place.
+        renderInlines(inline.children, { ...options, mention: undefined })
+    );
+}
+
+/** A picture, entered into the gallery the shell's viewer pages through. */
+function renderImage(inline: Extract<Inline, { kind: "image" }>, options: RenderContext, key: number): VNode {
+    // Clicking it opens the shell's viewer, wherever this is being rendered — see
+    // `preview.ts`. The cursor says so; without that the picture looks like an illustration
+    // and the gesture is one nobody tries.
+    const gallery = options.gallery ?? [];
+    const index = gallery.length;
+    gallery.push({ src: inline.src, alt: inline.alt, caption: inline.title ?? inline.alt });
+    return h("img", {
+        key,
+        src: inline.src,
+        alt: inline.alt,
+        "data-tip": inline.title,
+        class: "note-image",
+        // A width chosen for this one picture, in the document that holds it (`options.ts`).
+        style: inline.width === undefined ? undefined : { inlineSize: `${inline.width}%` },
+        onClick: (event: MouseEvent) => {
+            const target = event.currentTarget;
+            if (target) {
+                askForImagePreview(target, gallery, index);
+            }
+        }
+    });
+}
+
+/** A timestamp, drawn (and kept current) by the editor's own function. */
+function renderTimestamp(inline: Extract<Inline, { kind: "timestamp" }>, key: number): VNode {
+    const { time, format } = inline;
+    // Drawn by the same function as the editor's widget, through a ref, because a relative
+    // one rewrites its own words as time passes and that is not a re-render of the message.
+    return h("time", {
+        key: `${key}:${time}:${format}`,
+        ref: (element) => {
+            if (element instanceof HTMLElement) {
+                drawTimestamp(element, time, format);
+            }
+        }
+    });
 }

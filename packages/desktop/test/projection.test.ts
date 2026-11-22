@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Container } from "@note/protocol";
 import { createLogger } from "../src/logger.js";
 import { loadKey } from "../src/store/crypto.js";
@@ -100,6 +100,20 @@ describe("the projection", () => {
         // Text, not jsonb: the bytes come back as they were given, key order and all. A plugin that
         // compares the config it wrote against the config it reads is a mirror that never settles.
         expect(row?.config).toBe('{"url":"https://w.example"}');
+    });
+
+    it("goes on draining after one flush failed", async () => {
+        // One failed drain used to leave the chain rejected, so every flush after it failed without
+        // writing anything and the copy stopped taking rows until the app restarted.
+        vi.spyOn(projection as unknown as { drain(): Promise<void> }, "drain").mockRejectedValueOnce(
+            new Error("disk full")
+        );
+        projection.absorb("application/json", json({ items: [container()] }));
+        await expect(projection.flush()).rejects.toThrow("disk full");
+
+        projection.absorb("application/json", json({ items: [container()] }));
+        await projection.flush();
+        expect(await rowFor(note)).toMatchObject({ complete: true });
     });
 
     it("takes a container that is only mentioned, and marks it incomplete", async () => {

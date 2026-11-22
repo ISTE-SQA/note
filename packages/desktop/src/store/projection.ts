@@ -432,9 +432,13 @@ export class Projection {
         clearTimeout(this.timer);
         this.timer = undefined;
         // Serialised, because two flushes at once on a single connection is one of them waiting while
-        // holding a batch that the other has already taken.
-        this.flushing = (this.flushing ?? Promise.resolve()).then(() => this.drain());
-        await this.flushing;
+        // holding a batch that the other has already taken. After the previous one *settles*: a drain
+        // that failed has told its own caller, and chained with `then` alone it would have failed every
+        // flush after it without draining, so the projection stopped until the app restarted.
+        const previous = this.flushing ?? Promise.resolve();
+        const run = previous.catch(() => undefined).then(() => this.drain());
+        this.flushing = run;
+        await run;
     }
 
     /**

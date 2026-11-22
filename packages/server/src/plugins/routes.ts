@@ -30,7 +30,9 @@ const paramsSchema = z.object({ id: z.string().min(1).max(200) });
  */
 export async function registerPluginRoutes(app: FastifyInstance): Promise<void> {
     registerUserPluginRoutes(app);
-    registerAdminPluginRoutes(app);
+    registerUserSettingsRoute(app);
+    registerPluginInstallRoutes(app);
+    registerPluginConfigureRoutes(app);
     registerServiceTokenRoutes(app);
 
     // Calling a plugin service (`POST /api/plugins/:id/rpc`, ADR 0010) is a container operation and is
@@ -39,7 +41,7 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
     await registerAssetProxy(app);
 }
 
-/** What a signed-in user needs: the runtime list, bundle fingerprints, and their own settings. */
+/** What a signed-in user needs to load plugins: the runtime list and bundle fingerprints. */
 function registerUserPluginRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const registry = app.pluginRegistry;
@@ -87,6 +89,12 @@ function registerUserPluginRoutes(app: FastifyInstance): void {
                     .filter((id) => id.length > 0)
             )
     );
+}
+
+/** `PATCH /api/plugins/:id/user-settings`: a signed-in user's own settings for one plugin. */
+function registerUserSettingsRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const registry = app.pluginRegistry;
 
     /**
      * A user's own settings for one plugin. `requireUser`, not `requireAdmin`: these are theirs, and
@@ -116,8 +124,8 @@ function registerUserPluginRoutes(app: FastifyInstance): void {
     );
 }
 
-/** Listing, installing, configuring and uninstalling plugins — administrators only. */
-function registerAdminPluginRoutes(app: FastifyInstance): void {
+/** Listing and installing plugins — administrators only. */
+function registerPluginInstallRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const registry = app.pluginRegistry;
 
@@ -150,6 +158,12 @@ function registerAdminPluginRoutes(app: FastifyInstance): void {
             return reply.status(201).send(plugin);
         }
     );
+}
+
+/** Configuring and uninstalling a plugin — administrators only. */
+function registerPluginConfigureRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const registry = app.pluginRegistry;
 
     routes.patch(
         "/api/plugins/:id",

@@ -19,7 +19,14 @@ import {
     type OperationContext,
     type OperationDeps
 } from "./operations/index.js";
-import { ProviderError, type LlmMessage, type LlmProvider, type LlmToolCall, type LlmToolSpec } from "./provider.js";
+import {
+    ProviderError,
+    type LlmMessage,
+    type LlmProvider,
+    type LlmResponseFormat,
+    type LlmToolCall,
+    type LlmToolSpec
+} from "./provider.js";
 
 /**
  * One turn, from the user's message to the settled answer (Note.md §8.1).
@@ -202,6 +209,25 @@ const titleMaxChars = 80;
 /** How much of the first answer goes into the request: enough to know what it was about. */
 const titleAnswerChars = 2000;
 
+/** The system message that asks for a conversation's name, from its first exchange. */
+const titleInstruction =
+    "Name this conversation for a list of conversations. The user message holds the " +
+    "person's first message, followed by the assistant's reply between <reply> tags. " +
+    "Answer with a title of two to six words saying what the conversation is about — " +
+    "not a sentence, not a question, no quotes, no closing punctuation, no emoji. Use " +
+    "the language the person wrote in, and keep names and terms they used.";
+
+/** The shape a title is asked for in: one string, and nothing around it. */
+const titleFormat: LlmResponseFormat = {
+    name: "chat_title",
+    schema: {
+        type: "object",
+        properties: { title: { type: "string" } },
+        required: ["title"],
+        additionalProperties: false
+    }
+};
+
 /**
  * A model's title, tidied: one line, no quotes or `Title:` around it, no closing full stop. Models
  * add all three now and then however plainly they are asked not to.
@@ -297,15 +323,7 @@ export class AgentRuntime {
         }
         const answer = state.answer.trim();
         const messages: LlmMessage[] = [
-            {
-                role: "system",
-                content:
-                    "Name this conversation for a list of conversations. The user message holds the " +
-                    "person's first message, followed by the assistant's reply between <reply> tags. " +
-                    "Answer with a title of two to six words saying what the conversation is about — " +
-                    "not a sentence, not a question, no quotes, no closing punctuation, no emoji. Use " +
-                    "the language the person wrote in, and keep names and terms they used."
-            },
+            { role: "system", content: titleInstruction },
             {
                 role: "user",
                 content:
@@ -321,15 +339,7 @@ export class AgentRuntime {
             messages,
             tools: [],
             // Structured, so the answer is the title and not "Sure! Here is a title: …" around it.
-            responseFormat: {
-                name: "chat_title",
-                schema: {
-                    type: "object",
-                    properties: { title: { type: "string" } },
-                    required: ["title"],
-                    additionalProperties: false
-                }
-            },
+            responseFormat: titleFormat,
             signal: AbortSignal.timeout(titleTimeoutMs)
         })) {
             if (event.type === "text") {
@@ -397,6 +407,7 @@ export class AgentRuntime {
         }
 
         const remember = (): Promise<void> => this.remember(state, ctx, recorded, save);
+        const turn: Turn = { state, control, emit, ctx, mode, registry, remember };
 
         for (; state.round <= maxRounds; state.round += 1) {
             if (control.signal.aborted) {
@@ -412,71 +423,14 @@ export class AgentRuntime {
              */
             const pending = pendingCalls(state.messages);
             if (pending.length > 0) {
-                const outcome = await this.runCalls(pending, state, ctx, mode, registry, emit, remember);
+                const outcome = await this.runCalls(pending, turn);
                 if (outcome) {
                     return outcome;
                 }
                 continue;
             }
 
-            const finishing = await this.prepareRound(state, control, emit, remember);
-
-            const round0 = Date.now();
-            const { thinking, text, calls, interrupted } = await this.streamRound(
-                state,
-                control,
-                emit,
-                finishing ? [] : specs
-            );
-            if (thinking.trim()) {
-                state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
-            }
-            if (interrupted) {
-                state.answer += text;
-                await remember();
-                return { state: "aborted" };
-            }
-
-            /*
-             * A round that would have been the answer, except that the person has said something
-             * since it started. Answering past them would ignore what they just wrote, so the text
-             * becomes narration — a row, as for any round that goes on — and the loop takes another
-             * round with their message in it.
-             */
-            if (calls.length === 0 && !control.signal.aborted && !finishing) {
-                const said = text;
-                if (await this.steer(state, control, emit, () => said)) {
-                    await remember();
-                    continue;
-                }
-            }
-
-            if (calls.length === 0 || control.signal.aborted) {
-                // Nothing follows, so this round's text is the answer.
-                state.answer += text;
-                await remember();
-                return { state: control.signal.aborted ? "aborted" : "done" };
-            }
-
-            /*
-             * The round goes on, so what it said was narration and not the reply: a row on the rail,
-             * in the place it was said, rather than a paragraph appended to an answer that has not
-             * been written yet. Appending it was how a turn's whole commentary — "Found the Samples
-             * directory", "All three steps exist" — ended up collected under a rail it was describing
-             * step by step, in the place where the answer goes.
-             */
-            if (text.trim()) {
-                state.steps.push({ kind: "said", text });
-            }
-
-            // The assistant turn that asked for the tools has to be in the history, or the results
-            // that follow are answers to a question the model never sees itself having asked. It is
-            // written down *before* the calls run, which is what makes an interrupted round
-            // resumable: the pending calls are read back from here.
-            state.messages.push({ role: "assistant", content: text, toolCalls: calls });
-            await remember();
-
-            const outcome = await this.runCalls(calls, state, ctx, mode, registry, emit, remember);
+            const outcome = await this.modelRound(turn, specs);
             if (outcome) {
                 return outcome;
             }
@@ -484,6 +438,74 @@ export class AgentRuntime {
 
         await remember();
         return { state: "done" };
+    }
+
+    /**
+     * Asks the model for one round and acts on what it said: the answer that settles the turn,
+     * narration before the person's steering, or the tools it asked for, run.
+     *
+     * Answers an outcome when the turn stops here, and nothing when another round follows.
+     */
+    private async modelRound(turn: Turn, specs: LlmToolSpec[]): Promise<TurnOutcome | undefined> {
+        const { state, control, emit, remember } = turn;
+        const finishing = await this.prepareRound(state, control, emit, remember);
+
+        const round0 = Date.now();
+        const { thinking, text, calls, interrupted } = await this.streamRound(
+            state,
+            control,
+            emit,
+            finishing ? [] : specs
+        );
+        if (thinking.trim()) {
+            state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+        }
+        if (interrupted) {
+            state.answer += text;
+            await remember();
+            return { state: "aborted" };
+        }
+
+        /*
+         * A round that would have been the answer, except that the person has said something
+         * since it started. Answering past them would ignore what they just wrote, so the text
+         * becomes narration — a row, as for any round that goes on — and the loop takes another
+         * round with their message in it.
+         */
+        if (calls.length === 0 && !control.signal.aborted && !finishing) {
+            const said = text;
+            if (await this.steer(state, control, emit, () => said)) {
+                await remember();
+                return undefined;
+            }
+        }
+
+        if (calls.length === 0 || control.signal.aborted) {
+            // Nothing follows, so this round's text is the answer.
+            state.answer += text;
+            await remember();
+            return { state: control.signal.aborted ? "aborted" : "done" };
+        }
+
+        /*
+         * The round goes on, so what it said was narration and not the reply: a row on the rail,
+         * in the place it was said, rather than a paragraph appended to an answer that has not
+         * been written yet. Appending it was how a turn's whole commentary — "Found the Samples
+         * directory", "All three steps exist" — ended up collected under a rail it was describing
+         * step by step, in the place where the answer goes.
+         */
+        if (text.trim()) {
+            state.steps.push({ kind: "said", text });
+        }
+
+        // The assistant turn that asked for the tools has to be in the history, or the results
+        // that follow are answers to a question the model never sees itself having asked. It is
+        // written down *before* the calls run, which is what makes an interrupted round
+        // resumable: the pending calls are read back from here.
+        state.messages.push({ role: "assistant", content: text, toolCalls: calls });
+        await remember();
+
+        return this.runCalls(calls, turn);
     }
 
     /**
@@ -641,18 +663,7 @@ export class AgentRuntime {
                         // rail says what is coming instead of nothing (see `toolStart`). Only
                         // emitted, never stored: `callTool` emits the real step under the same
                         // `callId` a moment after the stream ends, and that one replaces it.
-                        emit({
-                            kind: "tool",
-                            step: {
-                                kind: "tool",
-                                callId: event.id,
-                                tool: event.name,
-                                args: {},
-                                state: "running",
-                                summary: "",
-                                detail: ""
-                            }
-                        });
+                        emit({ kind: "tool", step: runningStep(event.id, event.name, {}) });
                         break;
                     case "toolCalls":
                         calls = event.calls;
@@ -712,15 +723,8 @@ export class AgentRuntime {
      * refusal, an unknown tool, an operation that threw — is a *result* handed back to the model,
      * because the model asked for something it could not have and the useful thing is to say so.
      */
-    private async runCalls(
-        calls: LlmToolCall[],
-        state: TurnState,
-        ctx: OperationContext,
-        mode: AgentMode,
-        registry: OperationRegistry,
-        emit: TurnSink,
-        remember: () => Promise<void>
-    ): Promise<TurnOutcome | undefined> {
+    private async runCalls(calls: LlmToolCall[], turn: Turn): Promise<TurnOutcome | undefined> {
+        const { state, ctx, mode, registry, emit, remember } = turn;
         for (const call of calls) {
             if (state.messages.some((message) => message.role === "tool" && message.toolCallId === call.id)) {
                 continue;
@@ -855,15 +859,7 @@ export class AgentRuntime {
         // here would end the turn over a typo.
         const args = parseArguments(call.arguments);
 
-        const running: ChatStep = {
-            kind: "tool",
-            callId: call.id,
-            tool: call.name,
-            args,
-            state: "running",
-            summary: "",
-            detail: ""
-        };
+        const running = runningStep(call.id, call.name, args);
         emit({ kind: "tool", step: running });
 
         const finish = (step: ChatStep): CallOutcome => settleStep(steps, call.id, step, emit);
@@ -931,19 +927,15 @@ export class AgentRuntime {
         const waved =
             risk === "write" &&
             ((await this.deps.approvals.granted(state.chatId, call.name)) || insideOwn(operation, ctx, args));
+        const attempt: Attempt = { call, operation, args, risk, running, started, finish };
         if (asks && !waved) {
-            const stop = await this.askFirst(
-                { call, operation, args, risk, running, started, finish },
-                ctx,
-                state,
-                emit
-            );
+            const stop = await this.askFirst(attempt, ctx, state, emit);
             if (stop) {
                 return stop;
             }
         }
 
-        return this.runOperation({ call, operation, args, risk, running, started, finish }, ctx);
+        return this.runOperation(attempt, ctx);
     }
 
     /**
@@ -1099,13 +1091,33 @@ function notPermitted(name: string, args: Record<string, unknown>): string {
     );
 }
 
+/** A tool call's row on the rail. */
+type ToolStep = Extract<ChatStep, { kind: "tool" }>;
+
+/** A call's row while it runs: no class yet, and nothing to say about it until it settles. */
+function runningStep(callId: string, tool: string, args: Record<string, unknown>): ToolStep {
+    return { kind: "tool", callId, tool, args, state: "running", summary: "", detail: "" };
+}
+
+/** What every round of one turn works against: its state, its controls, and where its calls run. */
+interface Turn {
+    state: TurnState;
+    control: TurnControl;
+    emit: TurnSink;
+    ctx: OperationContext;
+    mode: AgentMode;
+    registry: OperationRegistry;
+    /** Saves the turn at a boundary (see `remember`). */
+    remember: () => Promise<void>;
+}
+
 /** One tool call while it is being decided: what it is, its class, its running row, and how it settles. */
 interface Attempt {
     call: LlmToolCall;
     operation: Operation;
     args: Record<string, unknown>;
     risk: Risk;
-    running: Extract<ChatStep, { kind: "tool" }>;
+    running: ToolStep;
     started: number;
     finish: (step: ChatStep) => CallOutcome;
 }

@@ -591,6 +591,16 @@ const rereadQuietRoomMs = 60 * 60_000;
 /** Which end of a server's queue a turn joins; see `ChatMirror.queues`. */
 type Lane = "now" | "later";
 
+/** What a pass's listing turn hands the rest of the pass: the open session and every room's row. */
+interface ServerListing {
+    server: Container;
+    settings: ChatAccountSettings;
+    source: ChatSource;
+    listed: { room: ChatRoom; containerId: string }[];
+    containers: Container[];
+    speakers: Set<string>;
+}
+
 interface ServerQueue {
     busy: boolean;
     now: (() => Promise<void>)[];
@@ -1158,7 +1168,16 @@ export class ChatMirror {
             await source.close();
         }
         await this.meetSpeakers(serverId, speakers, { settings: true });
-        for (const room of listing.containers) {
+        await this.upkeepRooms(serverId, listing.containers, settings.trustFiles);
+    }
+
+    /**
+     * The once-per-room catching up after a pass, each in a `later` turn of its own and only for a room
+     * not yet stamped: what its messages carry, its forwarded messages read again, and its files'
+     * trust brought in line with `trusted`. A failure is logged and leaves the room unstamped.
+     */
+    private async upkeepRooms(serverId: string, containers: Container[], trusted: boolean): Promise<void> {
+        for (const room of containers) {
             if (configOf(room)[FACTS_KEY] === FACTS_VERSION) {
                 continue;
             }
@@ -1169,7 +1188,7 @@ export class ChatMirror {
                 this.deps.logger.warn(`could not record what the messages in ${room.title} carry`, error);
             });
         }
-        for (const room of listing.containers) {
+        for (const room of containers) {
             if (configOf(room)[QUOTES_KEY] === true) {
                 continue;
             }
@@ -1179,8 +1198,7 @@ export class ChatMirror {
                 }
             );
         }
-        const trusted = settings.trustFiles;
-        for (const room of listing.containers) {
+        for (const room of containers) {
             if ((configOf(room)[TRUSTED_KEY] === true) === trusted) {
                 continue;
             }
@@ -1316,17 +1334,7 @@ export class ChatMirror {
     }
 
     /** The first turn of a pass: every room's row, created, moved or renamed to match the listing. */
-    private async listServer(serverId: string): Promise<
-        | {
-              server: Container;
-              settings: ChatAccountSettings;
-              source: ChatSource;
-              listed: { room: ChatRoom; containerId: string }[];
-              containers: Container[];
-              speakers: Set<string>;
-          }
-        | undefined
-    > {
+    private async listServer(serverId: string): Promise<ServerListing | undefined> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
@@ -1340,30 +1348,7 @@ export class ChatMirror {
         const source = this.connect(settings);
         try {
             const rooms = await source.listRooms();
-            const sections = new Map<RoomGroup, Container>();
-            const existing = new Map<string, Container>();
-
-            // Two levels, because both shapes exist: sections with rooms under them, and — in a tree
-            // mirrored before sections did — rooms directly under the server, which are moved below.
-            for await (const child of this.deps.client.iterateChildren(serverId)) {
-                if (child.type === "rocketchat-group") {
-                    const group = textAt(child, "group");
-                    if (group) {
-                        sections.set(group as RoomGroup, child);
-                    }
-                    for await (const room of this.deps.client.iterateChildren(child.id)) {
-                        const id = textAt(room, "channelId");
-                        if (id) {
-                            existing.set(id, room);
-                        }
-                    }
-                    continue;
-                }
-                const id = textAt(child, "channelId");
-                if (id) {
-                    existing.set(id, child);
-                }
-            }
+            const { sections, existing } = await this.mirroredRooms(serverId);
 
             /** Everybody who said something in this pass, so their faces can be fetched once at the end. */
             const speakers = new Set<string>();
@@ -1389,6 +1374,40 @@ export class ChatMirror {
             await source.close();
             throw error;
         }
+    }
+
+    /**
+     * What is already mirrored under a server: its sections by group, and every room's row by its
+     * upstream id — whether under a section or, in a tree mirrored before sections, under the server.
+     */
+    private async mirroredRooms(
+        serverId: string
+    ): Promise<{ sections: Map<RoomGroup, Container>; existing: Map<string, Container> }> {
+        const sections = new Map<RoomGroup, Container>();
+        const existing = new Map<string, Container>();
+
+        // Two levels, because both shapes exist: sections with rooms under them, and — in a tree
+        // mirrored before sections did — rooms directly under the server, which are moved below.
+        for await (const child of this.deps.client.iterateChildren(serverId)) {
+            if (child.type === "rocketchat-group") {
+                const group = textAt(child, "group");
+                if (group) {
+                    sections.set(group as RoomGroup, child);
+                }
+                for await (const room of this.deps.client.iterateChildren(child.id)) {
+                    const id = textAt(room, "channelId");
+                    if (id) {
+                        existing.set(id, room);
+                    }
+                }
+                continue;
+            }
+            const id = textAt(child, "channelId");
+            if (id) {
+                existing.set(id, child);
+            }
+        }
+        return { sections, existing };
     }
 
     /**

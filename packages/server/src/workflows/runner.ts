@@ -198,6 +198,35 @@ interface NodeOutcome {
     park?: { approvalId: string; question: string; tool: string; risk: Risk; args: Record<string, unknown> };
 }
 
+/**
+ * The state of one walk of {@link WorkflowRunner.execute}: the run as loaded, its plan, and what the
+ * walk has settled so far. `walked` counts the nodes visited, against {@link maxNodesPerRun}.
+ */
+interface Walk {
+    runId: string;
+    run: typeof workflowRuns.$inferSelect;
+    graph: WorkflowGraph;
+    ctx: { node: NodeContext; registry: OperationRegistry };
+    planned: Plan;
+    done: Map<string, { state: WorkflowNodeState; outputs: Record<string, unknown> }>;
+    operationContext: OperationContext;
+    outputs: Record<string, Record<string, unknown>>;
+    entryNodeId: string | undefined;
+    walked: number;
+}
+
+/** What every attempt and round of one agent node shares: its bound, model, tools and opening. */
+interface AgentLoop {
+    scope: AgentScope;
+    model: string;
+    tools: LlmToolSpec[];
+    byName: Map<string, Operation>;
+    check: ScopeCheck;
+    opening: LlmMessage[];
+    operations: OperationContext;
+}
+
+/** Starts runs and walks their graphs; the file comment above is its execution model. */
 export class WorkflowRunner {
     /**
      * How long a model step waits and how often it asks again (ADR 0149). A field rather than the
@@ -339,7 +368,7 @@ export class WorkflowRunner {
 
         const ctx = await this.context();
         const planned = plan(graph.data, ctx.node);
-        const done = new Map<string, { state: WorkflowNodeState; outputs: Record<string, unknown> }>();
+        const done: Walk["done"] = new Map();
         for (const row of await this.deps.db.select().from(workflowRunNodes).where(eq(workflowRunNodes.runId, runId))) {
             done.set(row.nodeId, { state: row.state as WorkflowNodeState, outputs: row.outputs });
         }
@@ -353,87 +382,121 @@ export class WorkflowRunner {
             operationContext.pulls.spend();
         }
 
-        const outputs: Record<string, Record<string, unknown>> = { ...run.outputs };
-        const entryNodeId = typeof run.trigger.nodeId === "string" ? run.trigger.nodeId : undefined;
-        let walked = 0;
+        const walk: Walk = {
+            runId,
+            run,
+            graph: graph.data,
+            ctx,
+            planned,
+            done,
+            operationContext,
+            outputs: { ...run.outputs },
+            entryNodeId: typeof run.trigger.nodeId === "string" ? run.trigger.nodeId : undefined,
+            walked: 0
+        };
 
         for (const nodeId of planned.order) {
-            const existing = done.get(nodeId);
-            if (existing && existing.state !== "pending" && existing.state !== "awaiting") {
-                continue;
-            }
-            const node = planned.nodes.get(nodeId);
-            if (!node) {
-                continue;
-            }
-            if ((walked += 1) > maxNodesPerRun) {
-                await this.fail(runId, "This run visited more steps than a workflow is allowed to.");
-                return;
-            }
-
-            const resolved = this.resolveInputs(node, outputs, done);
-            if (!resolved) {
-                await this.record(runId, node, { state: "skipped", summary: "not on this path", outputs: {} });
-                done.set(nodeId, { state: "skipped", outputs: {} });
-                continue;
-            }
-
-            // An `ask` node that has already been put to the owner arrives here with its answer in
-            // hand — read from the approval row, so a run parked before a restart is answerable after
-            // one. A question that is still pending leaves `answered` undefined and the node parks
-            // again, which is what a question nobody has answered yet should do. Since ADR 0035 the
-            // `ask` node is the only thing that reaches this.
-            const answered =
-                existing?.state === "awaiting" && run.awaitingApprovalId
-                    ? (await this.deps.approvals.outcomeOf(run.awaitingApprovalId))?.approved
-                    : undefined;
-            let outcome = await this.runNode(node, resolved, {
-                run,
-                graph: graph.data,
-                ctx,
-                operationContext,
-                entryNodeId,
-                answered
-            });
-
-            if (outcome.park) {
-                await this.park(runId, node, outcome, operationContext);
-                return;
-            }
-
-            // A model step that failed for good fires `failed` with what went wrong (ADR 0149). It is
-            // recorded whether or not anything is wired to it, so the history carries the sentence;
-            // only a wire makes it a path rather than the end of the run.
-            if (outcome.state === "error" && node.shape.outputs.some((port) => port.id === failedPort.id)) {
-                outcome = { ...outcome, outputs: { [failedPort.id]: outcome.error ?? outcome.summary } };
-            }
-
-            await this.record(runId, node, outcome);
-            done.set(nodeId, { state: outcome.state, outputs: outcome.outputs });
-            outputs[nodeId] = outcome.outputs;
-            await this.deps.db
-                .update(workflowRuns)
-                .set({
-                    outputs,
-                    created: [...operationContext.own],
-                    pullsSpent: operationContext.pulls.spent,
-                    state: "running",
-                    awaitingApprovalId: null,
-                    updatedAt: new Date()
-                })
-                .where(eq(workflowRuns.id, runId));
-
-            if (
-                outcome.state === "error" &&
-                node.node.config.continueOnError !== true &&
-                !failureIsWired(planned, nodeId)
-            ) {
-                await this.fail(runId, outcome.error ?? outcome.summary);
+            if ((await this.step(walk, nodeId)) === "stop") {
                 return;
             }
         }
 
         await this.finish(runId, "done", null);
+    }
+
+    /**
+     * One node of {@link execute}'s walk: skipped when already settled or off the path, otherwise run
+     * and recorded. `"stop"` when the run parked or ended here.
+     */
+    private async step(walk: Walk, nodeId: string): Promise<"next" | "stop"> {
+        const { runId, run, done } = walk;
+        const existing = done.get(nodeId);
+        if (existing && existing.state !== "pending" && existing.state !== "awaiting") {
+            return "next";
+        }
+        const node = walk.planned.nodes.get(nodeId);
+        if (!node) {
+            return "next";
+        }
+        if ((walk.walked += 1) > maxNodesPerRun) {
+            await this.fail(runId, "This run visited more steps than a workflow is allowed to.");
+            return "stop";
+        }
+
+        const resolved = this.resolveInputs(node, walk.outputs, done);
+        if (!resolved) {
+            await this.record(runId, node, { state: "skipped", summary: "not on this path", outputs: {} });
+            done.set(nodeId, { state: "skipped", outputs: {} });
+            return "next";
+        }
+
+        // An `ask` node that has already been put to the owner arrives here with its answer in
+        // hand — read from the approval row, so a run parked before a restart is answerable after
+        // one. A question that is still pending leaves `answered` undefined and the node parks
+        // again, which is what a question nobody has answered yet should do. Since ADR 0035 the
+        // `ask` node is the only thing that reaches this.
+        const answered =
+            existing?.state === "awaiting" && run.awaitingApprovalId
+                ? (await this.deps.approvals.outcomeOf(run.awaitingApprovalId))?.approved
+                : undefined;
+        let outcome = await this.runNode(node, resolved, {
+            run,
+            graph: walk.graph,
+            ctx: walk.ctx,
+            operationContext: walk.operationContext,
+            entryNodeId: walk.entryNodeId,
+            answered
+        });
+
+        if (outcome.park) {
+            await this.park(runId, node, outcome, walk.operationContext);
+            return "stop";
+        }
+
+        // A model step that failed for good fires `failed` with what went wrong (ADR 0149). It is
+        // recorded whether or not anything is wired to it, so the history carries the sentence;
+        // only a wire makes it a path rather than the end of the run.
+        if (outcome.state === "error" && node.shape.outputs.some((port) => port.id === failedPort.id)) {
+            outcome = { ...outcome, outputs: { [failedPort.id]: outcome.error ?? outcome.summary } };
+        }
+        return this.settle(walk, nodeId, node, outcome);
+    }
+
+    /**
+     * Writes a node's outcome into the history and the run row, and ends the run on an error nothing
+     * is wired to catch.
+     */
+    private async settle(
+        walk: Walk,
+        nodeId: string,
+        node: PlannedNode,
+        outcome: NodeOutcome
+    ): Promise<"next" | "stop"> {
+        const { runId, outputs, operationContext } = walk;
+        await this.record(runId, node, outcome);
+        walk.done.set(nodeId, { state: outcome.state, outputs: outcome.outputs });
+        outputs[nodeId] = outcome.outputs;
+        await this.deps.db
+            .update(workflowRuns)
+            .set({
+                outputs,
+                created: [...operationContext.own],
+                pullsSpent: operationContext.pulls.spent,
+                state: "running",
+                awaitingApprovalId: null,
+                updatedAt: new Date()
+            })
+            .where(eq(workflowRuns.id, runId));
+
+        if (
+            outcome.state === "error" &&
+            node.node.config.continueOnError !== true &&
+            !failureIsWired(walk.planned, nodeId)
+        ) {
+            await this.fail(runId, outcome.error ?? outcome.summary);
+            return "stop";
+        }
+        return "next";
     }
 
     // --- inputs ----------------------------------------------------------------------------------
@@ -790,15 +853,27 @@ export class WorkflowRunner {
             typeof node.node.config.model === "string" && node.node.config.model.length > 0
                 ? node.node.config.model
                 : this.deps.provider.defaultModel();
+        const opening = await this.agentOpening(task, scope, inputs, context.operationContext.userId);
+        const agent: AgentLoop = { scope, model, tools, byName, check, opening, operations: context.operationContext };
+        return this.withRetries(async (signal) => this.agentAttempt(agent, signal));
+    }
+
+    /** The system prompt (task, bound, skills, clock) and the task as the opening user message. */
+    private async agentOpening(
+        task: string,
+        scope: AgentScope,
+        inputs: Record<string, unknown>,
+        userId: string
+    ): Promise<LlmMessage[]> {
         const material = String(inputs.text ?? "").trim();
-        const opening: LlmMessage[] = [
+        return [
             {
                 role: "system",
                 content: agentSystemPrompt(
                     task,
                     scope,
                     skillsBlock(await allSkills(this.deps.operations.plugins)),
-                    clockBlock(new Date(), await timeZoneOf(this.deps.db, context.operationContext.userId))
+                    clockBlock(new Date(), await timeZoneOf(this.deps.db, userId))
                 )
             },
             {
@@ -806,84 +881,95 @@ export class WorkflowRunner {
                 content: material === "" ? task : `${task}\n\n--- What this is about ---\n${material}`
             }
         ];
+    }
 
-        return this.withRetries(async (attempt) => {
-            const messages: LlmMessage[] = [...opening];
-            const used: string[] = [];
-            /*
-             * Asking again is safe while nothing has been done. A read-only agent can only have read;
-             * a writing one that has called anything may have changed something, and a retry would
-             * change it twice — so its failure is reported, not repeated (ADR 0149).
-             */
-            const repeatable = () => scope.authority === "read" || used.length === 0;
-            let answer = "";
-            try {
-                for (let round = 0; round < agentRounds; round += 1) {
-                    const last = round === agentRounds - 1;
-                    let text = "";
-                    let calls: LlmToolCall[] = [];
-                    for await (const event of streamWatched(
-                        this.deps.provider,
-                        {
-                            model,
-                            messages,
-                            // The last round is given no tools at all, which is what makes the bound
-                            // produce an answer rather than a truncation.
-                            tools: last ? [] : tools
-                        },
-                        this.modelLimits,
-                        attempt
-                    )) {
-                        if (event.type === "text") {
-                            text += event.delta;
-                        } else if (event.type === "toolCalls") {
-                            calls = event.calls;
-                        }
-                        // `reasoning` is deliberately ignored, not stored, not returned.
-                    }
-                    answer = text.trim() === "" ? answer : text.trim();
-                    if (calls.length === 0 || last) {
-                        break;
-                    }
-                    messages.push({ role: "assistant", content: text, toolCalls: calls });
-                    for (const call of calls) {
-                        const result = await this.callForAgent(call, byName, check, context.operationContext);
-                        if (result.used) {
-                            used.push(call.name);
-                        }
-                        messages.push({ role: "tool", content: result.content, toolCallId: call.id });
-                    }
+    /**
+     * One attempt of the agent node: up to `agentRounds` rounds of model and tool calls, the last with
+     * no tools, judged at the end by whether it said anything.
+     */
+    private async agentAttempt(agent: AgentLoop, signal: AbortSignal): Promise<Attempt> {
+        const messages: LlmMessage[] = [...agent.opening];
+        const used: string[] = [];
+        /*
+         * Asking again is safe while nothing has been done. A read-only agent can only have read;
+         * a writing one that has called anything may have changed something, and a retry would
+         * change it twice — so its failure is reported, not repeated (ADR 0149).
+         */
+        const repeatable = () => agent.scope.authority === "read" || used.length === 0;
+        let answer = "";
+        try {
+            for (let round = 0; round < agentRounds; round += 1) {
+                const last = round === agentRounds - 1;
+                // The last round is given no tools at all, which is what makes the bound
+                // produce an answer rather than a truncation.
+                const { text, calls } = await this.agentRound(agent.model, messages, last ? [] : agent.tools, signal);
+                answer = text.trim() === "" ? answer : text.trim();
+                if (calls.length === 0 || last) {
+                    break;
                 }
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                return {
-                    again: repeatable() && worthRetrying(error),
-                    outcome: { state: "error", summary: "the agent failed", outputs: {}, error: message }
-                };
-            }
-
-            if (answer === "") {
-                return {
-                    again: repeatable(),
-                    outcome: {
-                        state: "error",
-                        summary: "no answer",
-                        outputs: {},
-                        error: "The agent finished without saying anything."
+                messages.push({ role: "assistant", content: text, toolCalls: calls });
+                for (const call of calls) {
+                    const result = await this.callForAgent(call, agent.byName, agent.check, agent.operations);
+                    if (result.used) {
+                        used.push(call.name);
                     }
-                };
+                    messages.push({ role: "tool", content: result.content, toolCallId: call.id });
+                }
             }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
             return {
-                again: false,
+                again: repeatable() && worthRetrying(error),
+                outcome: { state: "error", summary: "the agent failed", outputs: {}, error: message }
+            };
+        }
+
+        if (answer === "") {
+            return {
+                again: repeatable(),
                 outcome: {
-                    state: "done",
-                    // What it *did* rather than what it said, because that is the question a replayed
-                    // canvas is being read to answer. The answer itself is on the port.
-                    summary: used.length > 0 ? `${used.length} call(s): ${[...new Set(used)].join(", ")}` : "answered",
-                    outputs: { answer }
+                    state: "error",
+                    summary: "no answer",
+                    outputs: {},
+                    error: "The agent finished without saying anything."
                 }
             };
-        });
+        }
+        return {
+            again: false,
+            outcome: {
+                state: "done",
+                // What it *did* rather than what it said, because that is the question a replayed
+                // canvas is being read to answer. The answer itself is on the port.
+                summary: used.length > 0 ? `${used.length} call(s): ${[...new Set(used)].join(", ")}` : "answered",
+                outputs: { answer }
+            }
+        };
+    }
+
+    /** One streamed model turn of the agent loop: the text it said and the tool calls it asked for. */
+    private async agentRound(
+        model: string,
+        messages: LlmMessage[],
+        tools: LlmToolSpec[],
+        signal: AbortSignal
+    ): Promise<{ text: string; calls: LlmToolCall[] }> {
+        let text = "";
+        let calls: LlmToolCall[] = [];
+        for await (const event of streamWatched(
+            this.deps.provider,
+            { model, messages, tools },
+            this.modelLimits,
+            signal
+        )) {
+            if (event.type === "text") {
+                text += event.delta;
+            } else if (event.type === "toolCalls") {
+                calls = event.calls;
+            }
+            // `reasoning` is deliberately ignored, not stored, not returned.
+        }
+        return { text, calls };
     }
 
     /**

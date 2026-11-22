@@ -69,6 +69,7 @@ function labelOf(operation: Operation): string {
     return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** A bare node of one kind, placed nowhere, for asking `shapeOf` what that kind's ports are. */
 const node = (kind: WorkflowNode["kind"], config: Record<string, unknown> = {}): WorkflowNode => ({
     id: "",
     kind,
@@ -86,13 +87,30 @@ function shapeIn(
     return { inputs: shape.inputs, outputs: shape.outputs };
 }
 
+/**
+ * Every template the picker offers, in its order: triggers, operations, the steps, then logic.
+ *
+ * Built into one array in that order because the later templates are shaped *against* it — `shapeIn`
+ * resolves a node's ports with the catalogue so far as its context.
+ */
 export async function buildCatalogue(
     plugins: PluginRegistry,
     registry: OperationRegistry
 ): Promise<WorkflowNodeTemplate[]> {
     const templates: WorkflowNodeTemplate[] = [];
+    pushTriggerTemplates(templates, await allTriggers(plugins));
+    pushOperationTemplates(templates, registry);
+    pushStepTemplates(templates);
+    pushLogicTemplates(templates);
+    return templates;
+}
 
-    for (const trigger of await allTriggers(plugins)) {
+/** One template per trigger, platform and plugin alike, with the outputs its declaration names. */
+function pushTriggerTemplates(
+    templates: WorkflowNodeTemplate[],
+    triggers: Awaited<ReturnType<typeof allTriggers>>
+): void {
+    for (const trigger of triggers) {
         templates.push({
             id: `trigger:${trigger.id}`,
             kind: "trigger",
@@ -108,7 +126,10 @@ export async function buildCatalogue(
             ...(trigger.configSchema && { configSchema: trigger.configSchema })
         });
     }
+}
 
+/** One template per offered operation, its ports read off the operation's argument and result schemas. */
+function pushOperationTemplates(templates: WorkflowNodeTemplate[], registry: OperationRegistry): void {
     /*
      * `never` operations are absent because `offered()` is what excludes them — the same filter the
      * agent's tool list goes through, not a second rule to keep in step with it (ADR 0035: they are
@@ -134,7 +155,10 @@ export async function buildCatalogue(
             risk: operation.risk
         });
     }
+}
 
+/** The built-in steps: read a container, ask a model, an agent, and notify. */
+function pushStepTemplates(templates: WorkflowNodeTemplate[]): void {
     templates.push({
         id: "read",
         kind: "read",
@@ -206,7 +230,10 @@ export async function buildCatalogue(
         ...shapeIn(templates, node("notify")),
         risk: "write"
     });
+}
 
+/** Branching (plain and presets), asking a person, and the transform presets. */
+function pushLogicTemplates(templates: WorkflowNodeTemplate[]): void {
     templates.push({
         id: "branch",
         kind: "branch",
@@ -260,8 +287,6 @@ export async function buildCatalogue(
             ...shapeIn(templates, node("transform", config))
         });
     }
-
-    return templates;
 }
 
 /**

@@ -24,7 +24,23 @@ import { registerAssetProxy } from "./assets.js";
 /** Plugin ids are reverse-DNS strings, not UUIDs, so `idSchema` is the wrong shape here. */
 const paramsSchema = z.object({ id: z.string().min(1).max(200) });
 
+/**
+ * Registers the registry's routes — what every user needs, the administrator's, the service-token
+ * ones — and then the asset proxy, in that order.
+ */
 export async function registerPluginRoutes(app: FastifyInstance): Promise<void> {
+    registerUserPluginRoutes(app);
+    registerAdminPluginRoutes(app);
+    registerServiceTokenRoutes(app);
+
+    // Calling a plugin service (`POST /api/plugins/:id/rpc`, ADR 0010) is a container operation and is
+    // registered with the others from `http/operations.ts`, which both transports share (ADR 0138).
+
+    await registerAssetProxy(app);
+}
+
+/** What a signed-in user needs: the runtime list, bundle fingerprints, and their own settings. */
+function registerUserPluginRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const registry = app.pluginRegistry;
 
@@ -98,6 +114,12 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             return { settings };
         }
     );
+}
+
+/** Listing, installing, configuring and uninstalling plugins — administrators only. */
+function registerAdminPluginRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const registry = app.pluginRegistry;
 
     routes.get(
         "/api/plugins",
@@ -168,8 +190,14 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             return reply.status(204).send(null);
         }
     );
+}
 
-    // --- service tokens (D9) --------------------------------------------------------------------------
+// --- service tokens (D9) --------------------------------------------------------------------------
+
+/** Issuing a plugin's service token, and the service asking who it is. */
+function registerServiceTokenRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const registry = app.pluginRegistry;
 
     routes.post(
         "/api/plugins/:id/token",
@@ -203,9 +231,4 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             containerTypes: request.service!.containerTypes
         })
     );
-
-    // Calling a plugin service (`POST /api/plugins/:id/rpc`, ADR 0010) is a container operation and is
-    // registered with the others from `http/operations.ts`, which both transports share (ADR 0138).
-
-    await registerAssetProxy(app);
 }

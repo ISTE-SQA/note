@@ -36,7 +36,15 @@ function actorOf(request: FastifyRequest): Actor {
     return request.service ? { service: request.service } : request.principal!.userId;
 }
 
+/** Registers the upload, download and metadata routes, in that order; the file comment says why. */
 export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
+    await registerUploadRoutes(app);
+    registerDownloadRoute(app);
+    registerBlobMetadataRoutes(app);
+}
+
+/** Asking to upload, and the streaming `PUT` of the bytes in its own parser scope. */
+async function registerUploadRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const blobs = app.blobService;
 
@@ -101,6 +109,12 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
                 blobs.receiveUpload(actorOf(request), request.params.id, request.query.containerId, request.raw)
         );
     });
+}
+
+/** `GET /api/blobs/:id/content`: the bytes streamed out, with ranges, ETags and a sandboxing CSP. */
+function registerDownloadRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const blobs = app.blobService;
 
     /**
      * The bytes, on their way out: read from the store and written to the response.
@@ -165,6 +179,12 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             return reply.send(content.body);
         }
     );
+}
+
+/** A blob's source container, its metadata, and setting its safety flag. */
+function registerBlobMetadataRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const blobs = app.blobService;
 
     /**
      * "What is this a picture of?" — the container these bytes were exported from, when the caller may

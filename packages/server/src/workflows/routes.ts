@@ -34,6 +34,13 @@ const idParam = z.object({ id: idSchema });
  * to happen.
  */
 export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void> {
+    registerCatalogueAndHistoryRoutes(app);
+    registerRunRoutes(app);
+    registerTriggerRoute(app);
+}
+
+/** What the picker may offer, and a workflow's run history page by page. */
+function registerCatalogueAndHistoryRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
@@ -112,6 +119,11 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
             };
         }
     );
+}
+
+/** One run of a workflow, and starting one by hand. */
+function registerRunRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/workflows/:id/runs/:runId",
@@ -195,6 +207,11 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
             return reply.code(202).send({ runId });
         }
     );
+}
+
+/** `POST /api/plugin/triggers`: the door a plugin service knocks on when its trigger fires. */
+function registerTriggerRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * A plugin service reporting that one of its triggers fired (ADR 0037 item 5).
@@ -240,6 +257,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
     );
 }
 
+/** Each run's node rows, in the order they started, keyed by run id. One query per run. */
 async function nodesFor(
     app: FastifyInstance,
     runIds: string[]
@@ -259,6 +277,7 @@ async function nodesFor(
     return byRun;
 }
 
+/** A run row and its nodes as the wire's `WorkflowRun`, tolerating a trigger stored loosely typed. */
 function toRun(row: typeof workflowRuns.$inferSelect, nodes: (typeof workflowRunNodes.$inferSelect)[]): WorkflowRun {
     const trigger = row.trigger;
     return {
@@ -280,6 +299,7 @@ function toRun(row: typeof workflowRuns.$inferSelect, nodes: (typeof workflowRun
     };
 }
 
+/** A node row as the wire's `WorkflowRunNode`. */
 function toRunNode(row: typeof workflowRunNodes.$inferSelect): WorkflowRunNode {
     return {
         nodeId: row.nodeId,

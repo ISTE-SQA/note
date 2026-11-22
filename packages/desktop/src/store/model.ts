@@ -166,6 +166,34 @@ function likePattern(query: string): string {
 }
 
 /**
+ * The conditions and bind parameters of one page of a parent's children, in bind order: the parent
+ * as `$1`, the type when one is asked for, the cursor and the limit (one more than the page, to tell
+ * whether another follows). `order` and `comparison` are the sort's expression and its `>` or `<`.
+ */
+function pageConditions(
+    parentId: string,
+    options: ChildrenOptions,
+    order: string,
+    comparison: string
+): { conditions: string[]; params: unknown[]; cursorParam: string; limitParam: string } {
+    const conditions = ["c.parent_id = $1", "c.complete", "c.deleted_at is null"];
+    const params: unknown[] = [parentId];
+    if (options.type) {
+        params.push(options.type);
+        conditions.push(`c.type = $${params.length}`);
+    }
+    // The cursor's own value under this order, so that a page boundary means what the ORDER BY
+    // means. Resolved in the query rather than in a round trip of its own; the cursor is known to
+    // be a child of this parent by now, so the left join always finds it when one was given.
+    params.push(options.after ?? null);
+    const cursorParam = `$${params.length}`;
+    params.push(options.limit + 1);
+    const limitParam = `$${params.length}`;
+    conditions.push(`(cursor_row.id is null or (${order}, c.id) ${comparison} (cursor_row.at, cursor_row.id))`);
+    return { conditions, params, cursorParam, limitParam };
+}
+
+/**
  * `hasChildren`, read off the rows rather than out of the column (ADR 0103).
  *
  * The column is what the server said when it last sent the row, and the server does not re-send a
@@ -411,18 +439,10 @@ export class ContainerModel {
     }
 
     /**
-     * A page of a container's children, re-paged from rows.
-     *
-     * `undefined` — not an empty page — when this machine has not seen the level to its end. The
-     * difference is the whole reason `listed` exists: a folder holding two hundred of five hundred
-     * children would otherwise answer as a folder holding two hundred children, with a `nextCursor`
-     * of null because the table ran out rather than because the folder did. "The copy does not have
-     * this yet" is a sentence somebody can act on; a listing that is quietly short is not.
+     * True when {@link children} has to decline this listing and fall through to the server: the trash
+     * was asked for, this machine has not seen the level to its end, or the cursor is not a child of it.
      */
-    async children(
-        parentId: string,
-        options: ChildrenOptions
-    ): Promise<{ items: Container[]; nextCursor: string | null } | undefined> {
+    private async cannotList(parentId: string, options: ChildrenOptions): Promise<boolean> {
         /*
          * **The trash is not in the copy**, so a listing that asks for it cannot be answered here.
          *
@@ -431,13 +451,13 @@ export class ContainerModel {
          * flag that says it is more — a restore dialog drawn empty. Falling through says so (ADR 0103).
          */
         if (options.includeDeleted) {
-            return undefined;
+            return true;
         }
         const [parent] = await this.db.query<{ listed: boolean }>("select listed from container where id = $1", [
             parentId
         ]);
         if (!parent?.listed) {
-            return undefined;
+            return true;
         }
         /*
          * **A cursor from somewhere else is not a first page.** The server answers 400 for one that is
@@ -451,30 +471,35 @@ export class ContainerModel {
                 [options.after, parentId]
             );
             if (!cursor) {
-                return undefined;
+                return true;
             }
         }
+        return false;
+    }
 
+    /**
+     * A page of a container's children, re-paged from rows.
+     *
+     * `undefined` — not an empty page — when this machine has not seen the level to its end. The
+     * difference is the whole reason `listed` exists: a folder holding two hundred of five hundred
+     * children would otherwise answer as a folder holding two hundred children, with a `nextCursor`
+     * of null because the table ran out rather than because the folder did. "The copy does not have
+     * this yet" is a sentence somebody can act on; a listing that is quietly short is not.
+     */
+    async children(
+        parentId: string,
+        options: ChildrenOptions
+    ): Promise<{ items: Container[]; nextCursor: string | null } | undefined> {
+        if (await this.cannotList(parentId, options)) {
+            return undefined;
+        }
         const sort = options.sort ?? "tree";
         const ascending = (options.dir ?? "asc") === "asc";
         const order = sortExpression(sort);
         const direction = ascending ? "asc" : "desc";
         const comparison = ascending ? ">" : "<";
 
-        const conditions = ["c.parent_id = $1", "c.complete", "c.deleted_at is null"];
-        const params: unknown[] = [parentId];
-        if (options.type) {
-            params.push(options.type);
-            conditions.push(`c.type = $${params.length}`);
-        }
-        // The cursor's own value under this order, so that a page boundary means what the ORDER BY
-        // means. Resolved in the query rather than in a round trip of its own; the cursor is known to
-        // be a child of this parent by now, so the left join always finds it when one was given.
-        params.push(options.after ?? null);
-        const cursorParam = `$${params.length}`;
-        params.push(options.limit + 1);
-        const limitParam = `$${params.length}`;
-        conditions.push(`(cursor_row.id is null or (${order}, c.id) ${comparison} (cursor_row.at, cursor_row.id))`);
+        const { conditions, params, cursorParam, limitParam } = pageConditions(parentId, options, order, comparison);
 
         /*
          * The filter, as the server writes it (`ContainerService.filterMatches`): a page of the rows

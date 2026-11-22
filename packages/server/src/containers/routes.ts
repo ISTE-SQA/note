@@ -35,7 +35,23 @@ function actorOf(request: FastifyRequest): Actor {
     return request.service ? { service: request.service } : request.principal!.userId;
 }
 
+/**
+ * The container routes outside the shared operations (`http/operations.ts`, ADR 0138): text, CRDT,
+ * the service-only doors, server-written content, secrets, grants and the type listing — registered
+ * in that order.
+ */
 export async function registerContainerRoutes(app: FastifyInstance): Promise<void> {
+    registerDocumentReadRoutes(app);
+    registerDocumentWriteRoute(app);
+    registerServiceRoutes(app);
+    registerContentRoutes(app);
+    registerSecretRoutes(app);
+    registerAclRoutes(app);
+    registerContainerTypeRoutes(app);
+}
+
+/** A container's text projection and its CRDT snapshot — the two ways to read what it holds. */
+function registerDocumentReadRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const containers = app.containerService;
     const acl = app.aclService;
@@ -130,6 +146,12 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             };
         }
     );
+}
+
+/** `PUT /api/containers/:id/crdt`: a plugin service writing the content document of its own type. */
+function registerDocumentWriteRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const containers = app.containerService;
 
     /**
      * The same document, written — the other half of the read above, and new since 2026-08-24.
@@ -193,6 +215,12 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             return { applied: applied.payload.length };
         }
     );
+}
+
+/** What only a plugin service may do across its own types: discard a mirror, list by type. */
+function registerServiceRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const containers = app.containerService;
 
     /**
      * Drops what a mirror put under a container, so it can put it there again (ADR 0069).
@@ -258,8 +286,14 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 limit: request.query.limit
             })
     );
+}
 
-    // --- content, written by the server (ADR 0010) --------------------------------------------------
+// --- content, written by the server (ADR 0010) --------------------------------------------------
+
+/** Markdown written into a container by a service or an editing user (ADR 0010). */
+function registerContentRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const containers = app.containerService;
 
     /**
      * Replaces or appends to a container's markdown.
@@ -297,29 +331,36 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             return { written };
         }
     );
+}
 
-    /*
-     * ---------------------------------------------------------------------------------------------
-     * The batched reads a copy is made of (ADR 0132).
-     *
-     * The three below and `containerBlobsBatch` next door exist for the desktop walk, and the
-     * arithmetic is the argument: four requests per container over 58,595 of them is ~235,000
-     * requests for one pass of "Everything", which at the default read budget is nine minutes of
-     * sustained four-hundred-a-second against an instance somebody else is using. By a hundred it is
-     * a little over two thousand.
-     *
-     * **They save round trips, not work.** Each does the same per-container work and the same
-     * per-container permission check inside its loop; what goes away is the request, the
-     * authentication, the rate-limit token and the round trip around each one. Over a tunnel or a
-     * VPN — how a desktop app usually reaches its instance — that is nearly all of the elapsed time.
-     *
-     * Static paths before `:id`, for the reason `/roots` establishes. A container the caller may not
-     * read is **left out** rather than reported, which is the rule `children` follows and for the same
-     * reason: the answer must not disclose that an id exists.
-     * ---------------------------------------------------------------------------------------------
-     */
+/*
+ * ---------------------------------------------------------------------------------------------
+ * The batched reads a copy is made of (ADR 0132).
+ *
+ * The three below and `containerBlobsBatch` next door exist for the desktop walk, and the
+ * arithmetic is the argument: four requests per container over 58,595 of them is ~235,000
+ * requests for one pass of "Everything", which at the default read budget is nine minutes of
+ * sustained four-hundred-a-second against an instance somebody else is using. By a hundred it is
+ * a little over two thousand.
+ *
+ * **They save round trips, not work.** Each does the same per-container work and the same
+ * per-container permission check inside its loop; what goes away is the request, the
+ * authentication, the rate-limit token and the round trip around each one. Over a tunnel or a
+ * VPN — how a desktop app usually reaches its instance — that is nearly all of the elapsed time.
+ *
+ * Static paths before `:id`, for the reason `/roots` establishes. A container the caller may not
+ * read is **left out** rather than reported, which is the rule `children` follows and for the same
+ * reason: the answer must not disclose that an id exists.
+ * ---------------------------------------------------------------------------------------------
+ */
 
-    // --- secrets (ADR 0010) -------------------------------------------------------------------------
+// --- secrets (ADR 0010) -------------------------------------------------------------------------
+
+/** A container's secrets: values for its own service, names and writes for an editor. */
+function registerSecretRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const containers = app.containerService;
+    const acl = app.aclService;
 
     /**
      * The values, for the plugin service that owns them — and for nobody else, which is why this route
@@ -373,8 +414,14 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             return { names: await app.secrets.names(request.params.id) };
         }
     );
+}
 
-    // --- sharing ------------------------------------------------------------------------------------
+// --- sharing ------------------------------------------------------------------------------------
+
+/** `GET /api/containers/:id/acl`: the grants on a container and those it inherits. */
+function registerAclRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const acl = app.aclService;
 
     routes.get(
         "/api/containers/:id/acl",
@@ -413,8 +460,13 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             };
         }
     );
+}
 
-    // --- container types ------------------------------------------------------------------------------
+// --- container types ------------------------------------------------------------------------------
+
+/** `GET /api/container-types`: every known type, or those creatable under one parent. */
+function registerContainerTypeRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     const typeSchema = z.object({
         type: z.string(),

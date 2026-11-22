@@ -27,12 +27,20 @@ const idParam = z.object({ id: idSchema });
  * which is why nothing in it consults `AclService`.
  */
 export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
-    const routes = app.withTypeProvider<ZodTypeProvider>();
+    registerViewGroupCollectionRoutes(app);
+    registerViewGroupItemRoutes(app);
+    registerNotificationCentreRoutes(app);
+    registerNotificationMuteAndClearRoutes(app);
+}
 
-    // --- view groups --------------------------------------------------------------------------------
-    //
-    // Every write says `readChanged` to this person's other windows and devices (ADR 0135): the
-    // listing is a launch read the desktop copy answers without asking, and this is how it hears.
+// --- view groups --------------------------------------------------------------------------------
+//
+// Every write says `readChanged` to this person's other windows and devices (ADR 0135): the
+// listing is a launch read the desktop copy answers without asking, and this is how it hears.
+
+/** Listing and creating view groups. */
+function registerViewGroupCollectionRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/view-groups",
@@ -62,6 +70,11 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(201).send(group);
         }
     );
+}
+
+/** Updating, deleting and reordering one view group; each write tells the person's other windows. */
+function registerViewGroupItemRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.patch(
         "/api/view-groups/:id",
@@ -125,8 +138,13 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
             return group;
         }
     );
+}
 
-    // --- notifications ------------------------------------------------------------------------------
+// --- notifications ------------------------------------------------------------------------------
+
+/** The notification centre, marking read, and the mutes and sources a person can choose between. */
+function registerNotificationCentreRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/notifications",
@@ -183,6 +201,11 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.notifications.sources(request.principal!.userId)
     );
+}
+
+/** Setting mutes, and emptying the centre or removing one notification. */
+function registerNotificationMuteAndClearRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.put(
         "/api/notifications/mutes",

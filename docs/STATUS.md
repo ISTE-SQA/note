@@ -10,7 +10,9 @@ of lines), with `npm run dupes:check` failing `check` on any new one. Shared cod
 separator drag, autosave, file chooser, pane width), `Glyph`, `scripts/lib/`, one `notePluginConfig` for
 the plugins' Vite configs. Four independent reviews read every commit for behaviour changes and found
 none; typecheck, build, 4,084 unit and 919 server integration tests are green. **Not run: `test:e2e`,
-`test:desktop`, `test:offline`** — see below for what was. Real bugs found on the way and fixed: the
+`test:desktop`, `test:offline`**: this checkout has no `.env` (neither has `../note2`), so the
+API cannot start; the stack needs the fresh-box setup before they can run, and they should, because
+`origin.ts` and the client moved the most. Real bugs found on the way and fixed: the
 agent's `remember` lost its result for workflows; a created-date-only search never asked; a dragged
 block highlighted from the top of the document; a file in a wiki table's caption was never fetched;
 chat's check-now never spun. **`packages/desktop/src` changed a great deal (origin, core, store, sync)

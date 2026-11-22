@@ -488,6 +488,19 @@ function digestOf(seen: Map<number, boolean>): string {
     return `${seen.size}:${hash.toString(16)}`;
 }
 
+/** The uids whose read state a pass asks about: up to {@link flagWindow} of them at or below `lastUid`, ascending. */
+function flagWindowBelow(lastUid: number): number[] {
+    // The window, as numbers: uids at or below the mark, newest first, and no container
+    // listed to build it. A server with CONDSTORE ignores the list beyond using it as a
+    // filter, so this is only really a bound on the servers that need one.
+    const window: number[] = [];
+    for (let uid = lastUid; uid > 0 && window.length < flagWindow; uid -= 1) {
+        window.push(uid);
+    }
+    window.reverse();
+    return window;
+}
+
 /** The upstream identity of one mirrored mail, as the index keys it. */
 function uidKey(path: string, uid: number): string {
     return `${path}:${uid}`;
@@ -515,6 +528,16 @@ function owesRedecode(message: Container, conversations: ReadonlySet<string>): b
         !textAt(message, "htmlBlobId") &&
         (numberAt(message, "bodyDecoded") ?? 0) < BODY_DECODED
     );
+}
+
+/** Mail by the mailbox it was read from, `""` for one with none recorded, each group in the order given. */
+function groupByStoredPath(messages: Container[]): Map<string, Container[]> {
+    const byPath = new Map<string, Container[]>();
+    for (const message of messages) {
+        const path = textAt(message, "path") ?? "";
+        byPath.set(path, [...(byPath.get(path) ?? []), message]);
+    }
+    return byPath;
 }
 
 /** What {@link MailMirror.mendAccount}'s walk of the folders found. */
@@ -744,18 +767,9 @@ export class MailMirror {
         // Walked, not taken from the `path:uid` index: two mails can share a key there (a mailbox that
         // renumbered), and the one it drops would never be looked at while the account was marked done.
         const { conversations } = await index();
-        const owed: Container[] = [];
-        for await (const message of this.deps.client.iterateByType("mail-message", { limit: 500 })) {
-            if (owesRedecode(message, conversations)) {
-                owed.push(message);
-            }
-        }
+        const owed = await this.owingRedecode(conversations);
         const batch = owed.slice(0, REDECODED_PER_PASS);
-        const byPath = new Map<string, Container[]>();
-        for (const message of batch) {
-            const path = textAt(message, "path") ?? "";
-            byPath.set(path, [...(byPath.get(path) ?? []), message]);
-        }
+        const byPath = groupByStoredPath(batch);
         const upstreamPaths = new Set((await provider.listFolders()).map((folder) => folder.path));
         const threads = new Set<string>();
         let unfinished = false;
@@ -791,6 +805,17 @@ export class MailMirror {
                 config: { ...configOf(latest), bodiesMended: MENDED_BODIES }
             });
         }
+    }
+
+    /** Every stored mail of these conversations that {@link owesRedecode}, in the platform's order. */
+    private async owingRedecode(conversations: ReadonlySet<string>): Promise<Container[]> {
+        const owed: Container[] = [];
+        for await (const message of this.deps.client.iterateByType("mail-message", { limit: 500 })) {
+            if (owesRedecode(message, conversations)) {
+                owed.push(message);
+            }
+        }
+        return owed;
     }
 
     /**
@@ -852,18 +877,9 @@ export class MailMirror {
                 continue;
             }
 
-            // The window, as numbers: uids at or below the mark, newest first, and no container
-            // listed to build it. A server with CONDSTORE ignores the list beyond using it as a
-            // filter, so this is only really a bound on the servers that need one.
-            const window: number[] = [];
-            for (let uid = lastUid; uid > 0 && window.length < flagWindow; uid -= 1) {
-                window.push(uid);
-            }
-            window.reverse();
-
             let read;
             try {
-                read = await provider.fetchFlags(path, window, storedModseq);
+                read = await provider.fetchFlags(path, flagWindowBelow(lastUid), storedModseq);
             } catch (error) {
                 // A folder that will not answer about its flags is one folder's worth of stale bold,
                 // not a failed pass.
@@ -886,26 +902,7 @@ export class MailMirror {
             const digest = digestOf(read.seen);
             const changed = digest !== textAt(current, "flagDigest");
             if (read.seen.size > 0 && usable && changed) {
-                const known = await (await index()).messages();
-                /** The conversations whose rows have moved, so each is counted again once. */
-                const touched = new Set<string>();
-                for (const [uid, seen] of read.seen) {
-                    const message = known.get(uidKey(path, uid));
-                    if (!message) {
-                        continue;
-                    }
-                    const config = configOf(message);
-                    if (config.seen === seen) {
-                        continue;
-                    }
-                    // Both directions. A mail marked unread again in another client is unread here,
-                    // which is the half a "mark it read here too" implementation quietly leaves out.
-                    await this.deps.client.updateContainer(message.id, { config: { ...config, seen } });
-                    if (message.parentId) {
-                        touched.add(message.parentId);
-                    }
-                }
-                await this.resummarise(touched);
+                await this.applySeen(path, read.seen, index);
             }
 
             if (!usable) {
@@ -922,6 +919,37 @@ export class MailMirror {
                 await this.deps.client.updateContainer(current.id, { config: { ...configOf(current), ...marks } });
             }
         }
+    }
+
+    /**
+     * The server's read state written onto each mirrored mail of `path` whose own differs, and the
+     * conversations they are in counted again.
+     */
+    private async applySeen(
+        path: string,
+        seenByUid: Map<number, boolean>,
+        index: () => Promise<AccountIndex>
+    ): Promise<void> {
+        const known = await (await index()).messages();
+        /** The conversations whose rows have moved, so each is counted again once. */
+        const touched = new Set<string>();
+        for (const [uid, seen] of seenByUid) {
+            const message = known.get(uidKey(path, uid));
+            if (!message) {
+                continue;
+            }
+            const config = configOf(message);
+            if (config.seen === seen) {
+                continue;
+            }
+            // Both directions. A mail marked unread again in another client is unread here,
+            // which is the half a "mark it read here too" implementation quietly leaves out.
+            await this.deps.client.updateContainer(message.id, { config: { ...config, seen } });
+            if (message.parentId) {
+                touched.add(message.parentId);
+            }
+        }
+        await this.resummarise(touched);
     }
 
     /**
@@ -1067,14 +1095,7 @@ export class MailMirror {
             // only happens when the pass files something: a mailbox rebuilt *empty* — a restarted
             // GreenMail, a server restored before its mail — kept the old mark under the new validity,
             // and every message below it in the new numbering was never read.
-            const kept = { ...configOf(folder) };
-            for (const key of ["lastUid", "oldestUid", "historyComplete", "gapsChecked", "flagModseq", "flagDigest"]) {
-                delete kept[key];
-            }
-            await this.deps.client.updateContainer(folder.id, {
-                config: { ...kept, uidValidity: read.uidValidity }
-            });
-            current = await this.deps.client.getContainer(folder.id);
+            current = await this.renumber(folder, read.uidValidity);
         }
 
         if (owedGapCheck(current)) {
@@ -1101,14 +1122,50 @@ export class MailMirror {
         // would leave it stuck above every uid the server now has, so the folder would re-read its
         // whole window on every pass for ever and never advance.
         const baseline = read.uidValidity === uidValidity ? (lastUid ?? 0) : 0;
-        let highest = baseline;
         // The one place the account's index is needed, and the reason it is a thunk: a folder with
         // nothing new asks for nothing, which on an imported mailbox is the difference between
         // listing forty thousand containers a minute and listing none.
         const known = await index();
+        const highest = Math.max(baseline, await this.storeUntilRefused(folder, messages, path, account, known));
+
+        if (highest > baseline) {
+            await this.deps.client.updateContainer(current.id, {
+                config: { ...configOf(current), lastUid: highest }
+            });
+        }
+        return read.exists;
+    }
+
+    /**
+     * The folder's uid-shaped marks dropped and `uidValidity` stored in their place, for a mailbox the
+     * server has rebuilt; answers the folder as it now reads.
+     */
+    private async renumber(folder: Container, uidValidity: number): Promise<Container> {
+        const kept = { ...configOf(folder) };
+        for (const key of ["lastUid", "oldestUid", "historyComplete", "gapsChecked", "flagModseq", "flagDigest"]) {
+            delete kept[key];
+        }
+        await this.deps.client.updateContainer(folder.id, {
+            config: { ...kept, uidValidity }
+        });
+        return await this.deps.client.getContainer(folder.id);
+    }
+
+    /**
+     * `messages` filed in order until one will not store, which is logged and ends the run; answers the
+     * highest uid filed, 0 when none was.
+     */
+    private async storeUntilRefused(
+        folder: Container,
+        messages: MailMessage[],
+        path: string,
+        account: Container,
+        index: AccountIndex
+    ): Promise<number> {
+        let highest = 0;
         for (const message of messages) {
             try {
-                await this.storeMessage(folder, message, path, account, known);
+                await this.storeMessage(folder, message, path, account, index);
                 highest = Math.max(highest, message.uid);
             } catch (error) {
                 // A message that cannot be stored — a body the platform refuses, an attachment over
@@ -1118,13 +1175,7 @@ export class MailMirror {
                 break;
             }
         }
-
-        if (highest > baseline) {
-            await this.deps.client.updateContainer(current.id, {
-                config: { ...configOf(current), lastUid: highest }
-            });
-        }
-        return read.exists;
+        return highest;
     }
 
     /**

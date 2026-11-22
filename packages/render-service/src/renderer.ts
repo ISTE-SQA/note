@@ -99,43 +99,7 @@ export class Renderer {
                 throw new RenderRefusal(refusal);
             }
 
-            // **The page may have made the file itself** (§5.2). An event is an iCalendar object and
-            // a diagram is an SVG; neither is a picture of a view, and photographing one produced a
-            // plausible file that was not a copy of the thing. When the container type answered for
-            // its own format, the bytes are already in the page and this service's whole job is to
-            // carry them — which is why a format nobody here has heard of needs no code here.
-            //
-            // Base64 rather than a `Uint8Array`: what crosses this boundary goes through Playwright's
-            // structured serialisation, and a megabyte as an array of numbers is a megabyte of
-            // JSON-encoded integers.
-            const produced = await page.evaluate(() => (window as { noteExportBytes?: string }).noteExportBytes);
-            if (produced !== undefined) {
-                return Buffer.from(produced, "base64");
-            }
-
-            if (details.mimeType === PNG) {
-                // The **content**, not the page it is laid out on. `fullPage` photographs the sheet
-                // of paper: a viewport-tall white rectangle with a paragraph at the top of it and a
-                // margin either side, which is what a chat message carrying an exported note actually
-                // looked like — a picture of nothing with some text in the corner. The element is the
-                // exportable projection itself, so what comes back is as tall as what it says.
-                const content = page.locator(".note-export-page");
-                if ((await content.count()) > 0) {
-                    return await content.screenshot({ type: "png" });
-                }
-                return await page.screenshot({ type: "png", fullPage: true });
-            }
-
-            if (details.mimeType !== PDF) {
-                // The page said it was ready and produced nothing, for a type this service cannot
-                // make. Deterministic — the same container will answer the same way next time — so
-                // it is a refusal with the reason in it rather than two more attempts and a timeout.
-                throw new RenderRefusal(
-                    `Nothing can produce ${details.mimeType} for this container: its type offered the format and then rendered a page instead of the file.`
-                );
-            }
-
-            return await this.printPdf(page);
+            return await this.fileOf(page, details);
         } catch (error) {
             if (error instanceof RenderRefusal) {
                 throw error;
@@ -147,6 +111,50 @@ export class Renderer {
             // that was in its URL.
             await context.close().catch(() => undefined);
         }
+    }
+
+    /**
+     * The file a ready export page stands for: the bytes it made itself when it made them, otherwise a
+     * PNG or PDF of it. Any other format the page did not make is a {@link RenderRefusal}.
+     */
+    private async fileOf(page: Page, details: RenderJobDetails): Promise<Uint8Array> {
+        // **The page may have made the file itself** (§5.2). An event is an iCalendar object and
+        // a diagram is an SVG; neither is a picture of a view, and photographing one produced a
+        // plausible file that was not a copy of the thing. When the container type answered for
+        // its own format, the bytes are already in the page and this service's whole job is to
+        // carry them — which is why a format nobody here has heard of needs no code here.
+        //
+        // Base64 rather than a `Uint8Array`: what crosses this boundary goes through Playwright's
+        // structured serialisation, and a megabyte as an array of numbers is a megabyte of
+        // JSON-encoded integers.
+        const produced = await page.evaluate(() => (window as { noteExportBytes?: string }).noteExportBytes);
+        if (produced !== undefined) {
+            return Buffer.from(produced, "base64");
+        }
+
+        if (details.mimeType === PNG) {
+            // The **content**, not the page it is laid out on. `fullPage` photographs the sheet
+            // of paper: a viewport-tall white rectangle with a paragraph at the top of it and a
+            // margin either side, which is what a chat message carrying an exported note actually
+            // looked like — a picture of nothing with some text in the corner. The element is the
+            // exportable projection itself, so what comes back is as tall as what it says.
+            const content = page.locator(".note-export-page");
+            if ((await content.count()) > 0) {
+                return await content.screenshot({ type: "png" });
+            }
+            return await page.screenshot({ type: "png", fullPage: true });
+        }
+
+        if (details.mimeType !== PDF) {
+            // The page said it was ready and produced nothing, for a type this service cannot
+            // make. Deterministic — the same container will answer the same way next time — so
+            // it is a refusal with the reason in it rather than two more attempts and a timeout.
+            throw new RenderRefusal(
+                `Nothing can produce ${details.mimeType} for this container: its type offered the format and then rendered a page instead of the file.`
+            );
+        }
+
+        return await this.printPdf(page);
     }
 
     /**

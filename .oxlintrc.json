@@ -39,7 +39,15 @@
         "curly": ["error", "multi-line"],
         "prefer-const": "error",
         "no-var": "error",
-        "typescript/no-explicit-any": "error"
+        "typescript/no-explicit-any": "error",
+        "max-lines-per-function": [
+            "error",
+            {
+                "max": 80,
+                "skipBlankLines": true,
+                "skipComments": true
+            }
+        ]
     },
     "overrides": [
         {
@@ -59,7 +67,8 @@
         {
             "files": ["**/test/**", "**/*.test.ts", "e2e/**", "e2e-desktop/**", "e2e-offline/**"],
             "rules": {
-                "typescript/no-explicit-any": "off"
+                "typescript/no-explicit-any": "off",
+                "max-lines-per-function": "off"
             }
         }
     ]

@@ -57,6 +57,10 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - Linting is `oxlint`: `no-console` is an **error** outside the CLI — use the pino logger on the
   server and the client's logger util in the browser. `// eslint-disable-next-line <rule>` still
   works; oxlint reads those comments.
+- **A function is at most 80 lines**, blanks and comments not counted (`max-lines-per-function`, an
+  error outside tests since 2026-11-22). A route registrar is one `register…` per route group, called
+  in order; a factory of closures shares an explicit state object with module-level steps. Every
+  exported function, class and const-function has a doc comment saying its contract, not its signature.
 - `import type` is enforced (`consistent-type-imports`).
 - TypeScript: `strict`, `NodeNext` modules, project references. Every package builds with `tsc -b`.
 - Server files use `.js` extensions in relative imports (NodeNext ESM). The client uses the `@/` alias.

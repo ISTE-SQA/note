@@ -9,6 +9,13 @@ export const maxTextChars = 20_000;
 /** How many rows a single tree walk may produce, however deep it was asked to go. */
 export const maxTreeNodes = 300;
 
+/** The argument schema of an operation that takes one container and nothing else. Read, never mutated. */
+export const containerIdArgs: Record<string, unknown> = {
+    type: "object",
+    properties: { containerId: { type: "string" } },
+    required: ["containerId"]
+};
+
 /**
  * When a row last changed, on the row itself.
  *

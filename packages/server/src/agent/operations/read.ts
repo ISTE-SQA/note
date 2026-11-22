@@ -2,6 +2,7 @@ import {
     asId,
     asNumber,
     asStringArray,
+    containerIdArgs,
     describeHit,
     maxTextChars,
     maxTreeNodes,
@@ -10,7 +11,7 @@ import {
     ancestry,
     references
 } from "./helpers.js";
-import { shownCreatedAt, shownUpdatedAt } from "@note/protocol";
+import { shownCreatedAt, shownUpdatedAt, type Container } from "@note/protocol";
 import type { Operation, OperationContext, OperationDeps, OperationResult } from "./registry.js";
 
 /**
@@ -167,37 +168,43 @@ const listChildrenResult: Record<string, unknown> = {
     }
 };
 
+/** What `list_children` tells the model it does: one level, the roots without an id, or a walk. */
+const listChildrenDescription =
+    "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
+    "content is its children. Each row carries when it last changed — for mirrored things " +
+    "the date it changed where it came from — so the newest or " +
+    "oldest thing in a folder can be picked out without opening any of them. Omit " +
+    "containerId to list the roots — the top level of the tree, which is where a container " +
+    "with no parent lives. Pass depth to walk further down in one call and get the subtree " +
+    "as an indented listing.";
+
+/** The arguments of `list_children`: which container (none for the roots), how deep, how many. */
+const listChildrenArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: {
+            type: "string",
+            description: "The container to look inside. Omit it for the top level."
+        },
+        depth: {
+            type: "integer",
+            minimum: 1,
+            maximum: 4,
+            description: "How many levels to descend. 1 (the default) is the direct children."
+        },
+        limit: { type: "integer", minimum: 1, maximum: 100 }
+    },
+    required: []
+};
+
 /** `list_children`: one level, or a bounded walk, of the tree under a container. */
 function listChildrenOperation(deps: OperationDeps): Operation {
     return {
         name: "list_children",
         label: "List what is inside",
         risk: "read",
-        description:
-            "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
-            "content is its children. Each row carries when it last changed — for mirrored things " +
-            "the date it changed where it came from — so the newest or " +
-            "oldest thing in a folder can be picked out without opening any of them. Omit " +
-            "containerId to list the roots — the top level of the tree, which is where a container " +
-            "with no parent lives. Pass depth to walk further down in one call and get the subtree " +
-            "as an indented listing.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: {
-                    type: "string",
-                    description: "The container to look inside. Omit it for the top level."
-                },
-                depth: {
-                    type: "integer",
-                    minimum: 1,
-                    maximum: 4,
-                    description: "How many levels to descend. 1 (the default) is the direct children."
-                },
-                limit: { type: "integer", minimum: 1, maximum: 100 }
-            },
-            required: []
-        },
+        description: listChildrenDescription,
+        args: listChildrenArgs,
         result: listChildrenResult,
         /**
          * The roots are reachable *without* an id, and they have to be: they have no parent to be
@@ -280,33 +287,42 @@ async function listRoots(
     };
 }
 
+/** What `read_container` tells the model it does: the text, for every type, or a sentence why not. */
+const readContainerDescription =
+    "Read a container's text. Every container type has one: a document's markdown, a file's " +
+    "extracted text, an event's date and place, a mail thread's messages, a table's cells. A " +
+    "type whose plugin publishes none says so rather than answering with nothing.";
+
+/** The machine-readable half of a `read_container` answer: the text and which door produced it. */
+const readContainerResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        type: { type: "string" },
+        title: { type: "string" },
+        text: { type: "string" },
+        /** Which branch of the projection door answered — `title` means there was none. */
+        source: { type: "string" },
+        truncated: { type: "boolean" }
+    }
+};
+
+/** What every `read_container` value starts with: which container answered. */
+interface ReadBase {
+    containerId: string;
+    type: string;
+    title: string;
+}
+
 /** `read_container`: a container's text projection (ADR 0036), clipped to what a turn can hold. */
 function readContainerOperation(deps: OperationDeps): Operation {
     return {
         name: "read_container",
         label: "Read container text",
         risk: "read",
-        description:
-            "Read a container's text. Every container type has one: a document's markdown, a file's " +
-            "extracted text, an event's date and place, a mail thread's messages, a table's cells. A " +
-            "type whose plugin publishes none says so rather than answering with nothing.",
-        args: {
-            type: "object",
-            properties: { containerId: { type: "string" } },
-            required: ["containerId"]
-        },
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                type: { type: "string" },
-                title: { type: "string" },
-                text: { type: "string" },
-                /** Which branch of the projection door answered — `title` means there was none. */
-                source: { type: "string" },
-                truncated: { type: "boolean" }
-            }
-        },
+        description: readContainerDescription,
+        args: containerIdArgs,
+        result: readContainerResult,
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
             const container = await deps.containers.get(ctx.userId, containerId);
@@ -314,20 +330,7 @@ function readContainerOperation(deps: OperationDeps): Operation {
             const base = { containerId, type: container.type, title: container.title };
 
             if (projection.source === "children") {
-                // The door answers a container-of-containers with the titles of what is in it,
-                // which is right for the index and half of what a *model* needs: it navigates by
-                // id, and a listing without them is a set of names it then has to search for. So
-                // the walk is repeated here, with the ids on, rather than putting uuids into
-                // everybody's search index.
-                const lines = await walk(deps, ctx, containerId, 1, 50, { left: maxTreeNodes }, 0);
-                const detail =
-                    `"${container.title}" is a ${container.type}; its content is what is inside it:\n` +
-                    lines.join("\n");
-                return {
-                    summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
-                    detail,
-                    value: { ...base, text: detail, source: "children", truncated: false }
-                };
+                return childrenAnswer(deps, ctx, container, base);
             }
 
             if (projection.source === "title") {
@@ -364,31 +367,81 @@ function readContainerOperation(deps: OperationDeps): Operation {
                 };
             }
 
-            const text = projection.text;
-            const clipped = text.length > maxTextChars;
-            // A markdown body read as text has lost its markup — headings, links and every embed —
-            // so it is not something to edit from, and saying so is what stops a model rewriting a
-            // page out of it (see `documents.ts`).
-            const markdown = projection.source === "document" && (await deps.content.writable(container.type));
-            return {
-                summary: `${container.title || "(untitled)"} — ${text.length} chars`,
-                detail:
-                    `# ${container.title} (${container.type})\n\n` +
-                    (markdown
-                        ? "(Plain text: markup, links and embeds are not shown. To change this document, read its source with read_document and edit it with edit_document.)\n\n"
-                        : "") +
-                    text.slice(0, maxTextChars) +
-                    (clipped || projection.truncated ? "\n\n[…truncated]" : ""),
-                value: {
-                    ...base,
-                    text: text.slice(0, maxTextChars),
-                    source: projection.source,
-                    truncated: clipped || projection.truncated
-                }
-            };
+            return textAnswer(deps, container, projection, base);
         }
     };
 }
+
+/** `read_container` for a container-of-containers: what is inside it, one level, with the ids on. */
+async function childrenAnswer(
+    deps: OperationDeps,
+    ctx: OperationContext,
+    container: Container,
+    base: ReadBase
+): Promise<OperationResult> {
+    // The door answers a container-of-containers with the titles of what is in it,
+    // which is right for the index and half of what a *model* needs: it navigates by
+    // id, and a listing without them is a set of names it then has to search for. So
+    // the walk is repeated here, with the ids on, rather than putting uuids into
+    // everybody's search index.
+    const lines = await walk(deps, ctx, base.containerId, 1, 50, { left: maxTreeNodes }, 0);
+    const detail =
+        `"${container.title}" is a ${container.type}; its content is what is inside it:\n` + lines.join("\n");
+    return {
+        summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
+        detail,
+        value: { ...base, text: detail, source: "children", truncated: false }
+    };
+}
+
+/** `read_container` for a non-blank projection: the text, clipped to {@link maxTextChars}. */
+async function textAnswer(
+    deps: OperationDeps,
+    container: Container,
+    projection: { text: string; source: string; truncated: boolean },
+    base: ReadBase
+): Promise<OperationResult> {
+    const text = projection.text;
+    const clipped = text.length > maxTextChars;
+    // A markdown body read as text has lost its markup — headings, links and every embed —
+    // so it is not something to edit from, and saying so is what stops a model rewriting a
+    // page out of it (see `documents.ts`).
+    const markdown = projection.source === "document" && (await deps.content.writable(container.type));
+    return {
+        summary: `${container.title || "(untitled)"} — ${text.length} chars`,
+        detail:
+            `# ${container.title} (${container.type})\n\n` +
+            (markdown
+                ? "(Plain text: markup, links and embeds are not shown. To change this document, read its source with read_document and edit it with edit_document.)\n\n"
+                : "") +
+            text.slice(0, maxTextChars) +
+            (clipped || projection.truncated ? "\n\n[…truncated]" : ""),
+        value: {
+            ...base,
+            text: text.slice(0, maxTextChars),
+            source: projection.source,
+            truncated: clipped || projection.truncated
+        }
+    };
+}
+
+/** The machine-readable half of a `container_info` answer: its dates, its path and its embeds. */
+const containerInfoResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        type: { type: "string" },
+        title: { type: "string" },
+        parentId: { type: ["string", "null"] },
+        updatedAt: { type: "string" },
+        createdAt: { type: "string" },
+        /** Whether these dates are the source's own — set only for a mirrored container. */
+        mirrored: { type: "boolean" },
+        path: { type: "array", items: { type: "string" } },
+        embeds: { type: "array", items: { type: "string" } },
+        embeddedBy: { type: "array", items: { type: "string" } }
+    }
+};
 
 /** `container_info`: what a container is, where it lives and what points at it, without its content. */
 function containerInfoOperation(deps: OperationDeps): Operation {
@@ -399,27 +452,8 @@ function containerInfoOperation(deps: OperationDeps): Operation {
         description:
             "Where a container sits and what it is connected to: its type, its dates, its path from " +
             "the root, the containers it embeds, and the containers that embed it.",
-        args: {
-            type: "object",
-            properties: { containerId: { type: "string" } },
-            required: ["containerId"]
-        },
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                type: { type: "string" },
-                title: { type: "string" },
-                parentId: { type: ["string", "null"] },
-                updatedAt: { type: "string" },
-                createdAt: { type: "string" },
-                /** Whether these dates are the source's own — set only for a mirrored container. */
-                mirrored: { type: "boolean" },
-                path: { type: "array", items: { type: "string" } },
-                embeds: { type: "array", items: { type: "string" } },
-                embeddedBy: { type: "array", items: { type: "string" } }
-            }
-        },
+        args: containerIdArgs,
+        result: containerInfoResult,
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
             const container = await deps.containers.get(ctx.userId, containerId);
@@ -433,25 +467,9 @@ function containerInfoOperation(deps: OperationDeps): Operation {
             // only in that case, because it is a fact about a mirror rather than about the thing,
             // and for everything else it would be the same two dates twice (ADR 0184).
             const mirrored = container.sourceCreatedAt !== null || container.sourceUpdatedAt !== null;
-            const lines = [
-                `title: ${container.title || "(untitled)"}`,
-                `type: ${container.type}`,
-                `id: ${container.id}`,
-                `created: ${shownCreatedAt(container)}`,
-                `updated: ${shownUpdatedAt(container)}`,
-                ...(mirrored
-                    ? [
-                          "those two are the source's own dates — written, sent or edited where this " + "came from",
-                          `copied here: ${container.updatedAt}`
-                      ]
-                    : []),
-                `path: ${path.join(" / ") || "(root)"}`,
-                `embeds: ${outgoing.join(", ") || "none"}`,
-                `embedded by: ${incoming.join(", ") || "none"}`
-            ];
             return {
                 summary: container.title || container.type,
-                detail: lines.join("\n"),
+                detail: infoLines(container, { mirrored, path, embeds: outgoing, embeddedBy: incoming }).join("\n"),
                 value: {
                     containerId,
                     type: container.type,
@@ -467,6 +485,29 @@ function containerInfoOperation(deps: OperationDeps): Operation {
             };
         }
     };
+}
+
+/** `container_info`'s answer as the model reads it: one `key: value` line per fact. */
+function infoLines(
+    container: Container,
+    facts: { mirrored: boolean; path: string[]; embeds: string[]; embeddedBy: string[] }
+): string[] {
+    return [
+        `title: ${container.title || "(untitled)"}`,
+        `type: ${container.type}`,
+        `id: ${container.id}`,
+        `created: ${shownCreatedAt(container)}`,
+        `updated: ${shownUpdatedAt(container)}`,
+        ...(facts.mirrored
+            ? [
+                  "those two are the source's own dates — written, sent or edited where this " + "came from",
+                  `copied here: ${container.updatedAt}`
+              ]
+            : []),
+        `path: ${facts.path.join(" / ") || "(root)"}`,
+        `embeds: ${facts.embeds.join(", ") || "none"}`,
+        `embedded by: ${facts.embeddedBy.join(", ") || "none"}`
+    ];
 }
 
 /** An ISO instant, or nothing. A malformed date is dropped rather than failing the whole search. */

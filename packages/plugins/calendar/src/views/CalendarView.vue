@@ -4,7 +4,7 @@ import { useReserved } from "@note/ui/lib/reserve";
 import { Button } from "@note/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@note/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
-import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
+import CalendarMenu from "../components/CalendarMenu.vue";
 import EventCard from "../components/EventCard.vue";
 import EventMount from "../components/EventMount.vue";
 import QuickCreate from "../components/QuickCreate.vue";
@@ -32,20 +32,17 @@ import {
     formatWhen,
     isCancelled,
     monthGrid,
-    movedToToday,
     startOfDay,
-    occurrenceStamp,
-    readEvent,
     startsAt,
     timedRange,
     weekDays,
     type EventFields
 } from "../lib/model";
-import { invitedAlready, sendOutcome, sendPending, tellInvitees } from "../lib/invitations";
-import { isOverride, overrideFields, splitPlan } from "../lib/series";
-import { fileFor, periodOf, refile } from "../lib/periods";
-import { looksLikeIcs, parseIcs } from "../lib/ics";
-import { collectEvents, describeImport, planImport, runImport } from "../lib/import";
+import { sendOutcome, sendPending } from "../lib/invitations";
+import { actOnEvent, fileInto, type EntryActionScope } from "../lib/entry-actions";
+import { entryMenuItems } from "../lib/entry-menu";
+import { useSweep, useSwipe } from "../lib/grid-motion";
+import { useIcsImport } from "../lib/ics-import-view";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
 import { revealTrace } from "../lib/debug";
@@ -417,54 +414,8 @@ useReserved(useTemplateRef<HTMLElement>("fab"), (element) => props.ctx.ui.reserv
  * plainly sideways — twice as far across as down — so scrolling the hours never pages by accident; and
  * only on the narrow bar, where the arrows are small and far from the thumb.
  */
-const SWIPE = 60;
-let swipeFrom: { x: number; y: number } | undefined;
-function swipeStart(event: TouchEvent): void {
-    const touch = event.touches[0];
-    swipeFrom =
-        compact.value && event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : undefined;
-}
-function swipeEnd(event: TouchEvent): void {
-    const from = swipeFrom;
-    const touch = event.changedTouches[0];
-    swipeFrom = undefined;
-    if (!from || !touch) {
-        return;
-    }
-    const dx = touch.clientX - from.x;
-    const dy = touch.clientY - from.y;
-    if (Math.abs(dx) > SWIPE && Math.abs(dx) > 2 * Math.abs(dy)) {
-        step(dx < 0 ? 1 : -1);
-    }
-}
-const stillness = 260;
-let movedAt = 0;
-let moving: Animation | undefined;
-
-function sweep(direction: -1 | 0 | 1): void {
-    const element = surface.value;
-    // Not the `now` ref above: that one is the clock, and this is only how long since the last step.
-    const at = Date.now();
-    const rapid = at - movedAt < stillness;
-    movedAt = at;
-
-    moving?.cancel();
-    if (!element || rapid || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        return;
-    }
-    // A step travels; a change of mode is the same view of the same days, so it only fades.
-    const from = direction === 0 ? "none" : `translateX(${direction * 1.25}rem)`;
-    moving = element.animate(
-        [
-            { transform: from, opacity: 0.35 },
-            { transform: "none", opacity: 1 }
-        ],
-        {
-            duration: 170,
-            easing: "ease-out"
-        }
-    );
-}
+const { swipeStart, swipeEnd } = useSwipe(compact, step);
+const sweep = useSweep(surface);
 
 /** Moves the calendar and lets the surface follow, working the direction out from the dates. */
 async function goTo(day: Date): Promise<void> {
@@ -728,26 +679,16 @@ function draftFromBar(event: MouseEvent): void {
     });
 }
 
-/**
- * Where an entry goes: `calendar / 2026 / August`, made on the way if this is the first thing that
- * month.
- *
- * A calendar that cannot be filed into still takes the event — loose, as its direct child, which is
- * where everything used to live and which every reader still handles. Filing is how the tree stays
- * legible; it is not a condition of being allowed to keep an appointment.
- */
-async function fileInto(fields: EventFields): Promise<string> {
-    if (fields.recurrence) {
-        // Loose in the calendar, like `refile`: a repeating event belongs to no one month (ADR 0029).
-        return props.ctx.containerId;
-    }
-    try {
-        return await fileFor(props.ctx.containers, props.ctx.containerId, periodOf(fields), locale);
-    } catch (error) {
-        props.ctx.log.warn("could not file the entry under its month", { error: String(error) });
-        return props.ctx.containerId;
-    }
-}
+/** What the context menu's actions need from this view (`entry-actions.ts`). */
+const actions: EntryActionScope = {
+    get ctx() {
+        return props.ctx;
+    },
+    entries,
+    canEdit,
+    locale,
+    load
+};
 
 /**
  * Writes the draft: Save is the only thing in the popup that creates anything — **and, when there are
@@ -771,7 +712,7 @@ async function create(input: { title: string; fields: EventFields }): Promise<vo
     try {
         const created = await props.ctx.containers.create({
             type: "calendar-event",
-            parentId: await fileInto(input.fields),
+            parentId: await fileInto(actions, input.fields),
             title: input.title,
             config: eventConfig(input.fields)
         });
@@ -833,83 +774,8 @@ function openMenu(request: MenuRequest): void {
     menu.value = request;
 }
 
-/**
- * What may be done to what was right-clicked.
- *
- * Reading is always offered and editing is offered greyed out rather than hidden: a menu whose
- * length depends on your permission is one where the item you are looking for has silently moved.
- */
-const menuItems = computed<MenuItem[]>(() => {
-    const request = menu.value;
-    if (!request) {
-        return [];
-    }
-    if (request.target.kind === "event") {
-        const entry = request.target.entry;
-
-        /*
-         * A chip that **is** a changed occurrence (ADR 0029): a container of its own, filed under the
-         * series. Its items are about the pair — this one, and the series it came out of — because
-         * every one of them is otherwise ambiguous. "Delete" in particular: deleting the container
-         * alone puts the occurrence back at the rule's time, which is a restore and not a delete, so
-         * the two are separate items that say which they are.
-         */
-        if (isOverride(entry.fields)) {
-            return [
-                { id: "open", label: "Open" },
-                { id: "open-series", label: "Open the series" },
-                { id: "restore", label: "Put it back in the series", disabled: !canEdit.value },
-                { id: "skip-override", label: "Skip this one", danger: true, disabled: !canEdit.value }
-            ];
-        }
-
-        // A chip for one occurrence of a repeating event is a chip for a *series* (ADR 0029), and
-        // three of these items would otherwise quietly mean something else: "delete" would take the
-        // whole series, "move to today" would move all of it, and "duplicate" would make a second
-        // series. So the series says so, and gains the things only an occurrence can be asked: to
-        // happen differently, to be the start of a change from here on, or not to happen.
-        if (entry.occurrence) {
-            return [
-                { id: "open", label: "Open the series" },
-                { id: "change-one", label: "Change just this one", disabled: !canEdit.value },
-                {
-                    id: "change-following",
-                    label: "Change this and all following",
-                    // A split writes a second series with a `UID` of its own, which is a new meeting.
-                    // Doing that to a meeting somebody else called would be a fork of *their* series
-                    // that their next update overwrites — so it is offered only for ours.
-                    disabled: !canEdit.value || Boolean(readEvent(entry.container.config).organizer)
-                },
-                { id: "skip", label: "Skip this one", disabled: !canEdit.value },
-                { id: "duplicate", label: "Copy this one out", disabled: !canEdit.value },
-                { id: "delete", label: "Delete the series", danger: true, disabled: !canEdit.value }
-            ];
-        }
-        // An event people were actually invited to is **cancelled**, not deleted (ADR 0029). The item
-        // says so rather than deleting quietly and leaving everybody holding a meeting that no longer
-        // exists — which is what this menu did, and it is the one place a calendar can lie to other
-        // people's calendars. Deleting is still what happens to an event nobody was told about.
-        // Any other event can be marked cancelled too, and kept struck through (2026-09-21).
-        const told = invitedAlready(entry.fields).length > 0 && !entry.fields.organizer;
-        const cancelling: MenuItem = isCancelled(entry.fields)
-            ? { id: "uncancel", label: "Not cancelled", disabled: !canEdit.value }
-            : told
-              ? { id: "cancel", label: "Cancel and tell guests", danger: true, disabled: !canEdit.value }
-              : { id: "cancel", label: "Mark as cancelled", disabled: !canEdit.value };
-        return [
-            { id: "open", label: "Open" },
-            { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
-            { id: "today", label: "Move to today", disabled: !canEdit.value },
-            cancelling,
-            ...(told ? [] : [{ id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }])
-        ];
-    }
-    return [
-        { id: "new", label: "New event", disabled: !canEdit.value },
-        { id: "new-all-day", label: "New all-day event", disabled: !canEdit.value },
-        { id: "open-day", label: "Open this day" }
-    ];
-});
+/** What may be done to what was right-clicked (`entry-menu.ts`). */
+const menuItems = computed(() => entryMenuItems(menu.value, canEdit));
 
 /**
  * Closes first, then acts. A `confirm` raised while the menu was still up would be drawn behind it,
@@ -927,7 +793,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
     const target = request.target;
     try {
         if (target.kind === "event") {
-            await actOnEvent(id, target.entry);
+            await actOnEvent(actions, id, target.entry);
             return;
         }
 
@@ -952,278 +818,6 @@ async function act(id: string, request: MenuRequest): Promise<void> {
     }
 }
 
-/** A menu item chosen on an event chip; {@link act} reports what fails. */
-async function actOnEvent(id: string, entry: CalendarEntry): Promise<void> {
-    if (id === "open") {
-        // `exact` (ADR 0028): "Open" on a chip means the appointment's own view. This calendar
-        // captures it, and capture would hand it straight back here to be flashed where it
-        // already is — a menu item that appears to do nothing.
-        props.ctx.ui.open(entry.container.id, { exact: true, permanent: true });
-    } else if (id === "skip") {
-        // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
-        // what every other client writes for the same gesture — so the meeting is missing
-        // from that Thursday in Outlook too, rather than only here.
-        const series = readEvent(entry.container.config);
-        const stamp = occurrenceStamp(startsAt(entry.fields), series.allDay);
-        if (!series.exdates.includes(stamp)) {
-            await props.ctx.containers.update(entry.container.id, {
-                config: eventConfig({ ...series, exdates: [...series.exdates, stamp] })
-            });
-        }
-        await load();
-    } else if (id === "open-series" && entry.container.parentId) {
-        props.ctx.ui.open(entry.container.parentId, { exact: true, permanent: true });
-    } else if (id === "change-one") {
-        await changeOne(entry);
-    } else if (id === "change-following") {
-        await changeFollowing(entry);
-    } else if (id === "restore") {
-        // The container goes and the rule takes the occurrence back at the time it always
-        // said. Nothing is written to the series: it never knew the occurrence had moved.
-        await props.ctx.containers.remove(entry.container.id);
-        await load();
-    } else if (id === "skip-override") {
-        await skipOverride(entry);
-    } else if (id === "duplicate") {
-        // A copy of *this* occurrence, and only of it: duplicating a series into a second
-        // series is not what anybody means by the word, and it is two standups for ever.
-        const copied = { ...entry.fields, recurrence: "", exdates: [] };
-        await props.ctx.containers.create({
-            type: "calendar-event",
-            parentId: await fileInto(copied),
-            title: `${entry.title} (copy)`,
-            config: eventConfig(copied)
-        });
-        await load();
-    } else if (id === "today") {
-        // Stamped as a change to the appointment, exactly as dragging the fields in the editor
-        // would be: this is the one gesture out here that moves a meeting, and without the
-        // stamp the guests' invitations would silently stop matching (ADR 0029).
-        const moved = { ...movedToToday(entry.fields, new Date()), changedAt: new Date().toISOString() };
-        await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
-        // Today is very often a different month from wherever it was, and an entry that keeps
-        // its old folder after its date changes is what makes the filing stop meaning anything.
-        await refile(props.ctx.containers, entry.container, moved, locale);
-        await load();
-        await offerUpdate(entry, moved);
-    } else if (id === "cancel") {
-        await cancelEntry(entry);
-    } else if (id === "uncancel") {
-        await uncancelEntry(entry);
-    } else if (id === "delete") {
-        if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
-            await props.ctx.containers.remove(entry.container.id);
-            await load();
-        }
-    }
-}
-
-/**
- * "Change just this one": mints the exception and opens it (ADR 0029).
- *
- * The exception is created rather than the editor being opened on a copy, because there is no editor
- * that could hold an unsaved one — `EventView` writes as you type. So the gesture is the whole
- * commitment: a container that says "this occurrence, differently", identical to the occurrence until
- * somebody changes something. Identical on purpose: an exception that changed nothing is invisible in
- * every view and in every export, so a person who opens one and thinks better of it has broken
- * nothing, and "put it back in the series" is one item away.
- */
-async function changeOne(entry: CalendarEntry): Promise<void> {
-    const series = readEvent(entry.container.config);
-    const fields = overrideFields({
-        series,
-        occurrence: entry.fields,
-        // The identity every other client matches by. An event of ours has no `UID` of its own and
-        // borrows its container id — the *series'* id, which is what the exception has to quote.
-        seriesUid: series.uid || entry.container.id
-    });
-    const created = await props.ctx.containers.create({
-        type: "calendar-event",
-        parentId: entry.container.id,
-        title: entry.title,
-        config: eventConfig(fields)
-    });
-    await load();
-    props.ctx.ui.open(created.id, { exact: true, permanent: true });
-}
-
-/**
- * "Change this and all following": the series is stopped before this occurrence and a second one
- * begins at it (ADR 0029).
- *
- * **Written in the order that is safe to interrupt.** The tail is created first, then the exceptions
- * after the seam are moved under it, and only then is the master truncated. A failure anywhere leaves
- * occurrences drawn twice, which is visible and reversible; the other order loses them, which is
- * neither.
- */
-async function changeFollowing(entry: CalendarEntry): Promise<void> {
-    const series = readEvent(entry.container.config);
-    const at = startsAt(entry.fields);
-    const plan = splitPlan({
-        series,
-        occurrence: entry.fields,
-        at,
-        overrides: entry.exceptions ?? [],
-        now: new Date()
-    });
-    if (!plan) {
-        props.ctx.ui.toast("This is where the series starts", {
-            description: "Changing it from here is changing the whole series — open it and edit it."
-        });
-        return;
-    }
-
-    const parentId = entry.container.parentId ?? props.ctx.containerId;
-    const tail = await props.ctx.containers.create({
-        type: "calendar-event",
-        parentId,
-        title: entry.title,
-        config: eventConfig(plan.tail)
-    });
-
-    // The exceptions after the seam belong to the new series now. They keep their stamps — a
-    // `RECURRENCE-ID` is a moment, not a position — so all that changes is which series they hang
-    // under, which is also what keeps them inside the grant that covers it (ADR 0112).
-    for (const stamp of plan.moved) {
-        const override = overrideAt(entry.container.id, stamp);
-        if (override) {
-            await props.ctx.containers.move(override.container.id, { parentId: tail.id });
-        }
-    }
-
-    await props.ctx.containers.update(entry.container.id, { config: eventConfig(plan.master) });
-    await load();
-    props.ctx.ui.open(tail.id, { exact: true, permanent: true });
-}
-
-/**
- * "Skip this one" on an occurrence that had already been changed: the exception goes **and** the
- * series is told not to draw that day.
- *
- * Both, because either alone is wrong. Deleting the container alone brings the occurrence back at the
- * rule's time — the meeting people were told had moved, reappearing where it used to be. Writing the
- * `EXDATE` alone leaves an exception for an occurrence the series no longer has, which is a component
- * every other client will either draw as a stray appointment or discard.
- */
-async function skipOverride(entry: CalendarEntry): Promise<void> {
-    const seriesId = entry.container.parentId;
-    const series = seriesId ? entries.value.find((row) => row.container.id === seriesId) : undefined;
-    if (series) {
-        const fields = readEvent(series.container.config);
-        const stamp = entry.fields.recurrenceId;
-        if (!fields.exdates.includes(stamp)) {
-            await props.ctx.containers.update(series.container.id, {
-                config: eventConfig({ ...fields, exdates: [...fields.exdates, stamp] })
-            });
-        }
-    }
-    await props.ctx.containers.remove(entry.container.id);
-    await load();
-}
-
-/** The exception under `seriesId` that replaces `stamp`, out of what this view has already loaded. */
-function overrideAt(seriesId: string, stamp: string): CalendarEntry | undefined {
-    return entries.value.find((row) => row.container.parentId === seriesId && row.fields.recurrenceId === stamp);
-}
-
-/**
- * Sends `method` about `entry`, as `fields` describe it, to everybody who already has an invitation;
- * the stamps it writes go straight onto the entry's container.
- */
-function tellEntryGuests(
-    entry: CalendarEntry,
-    fields: EventFields,
-    method: "REQUEST" | "CANCEL"
-): ReturnType<typeof tellInvitees> {
-    return tellInvitees({
-        ctx: props.ctx,
-        title: entry.title,
-        fields,
-        method,
-        containerId: entry.container.id,
-        persist: async (next) => {
-            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
-        }
-    });
-}
-
-/**
- * Offers to tell the guests that a meeting has moved, from out here (ADR 0029).
- *
- * A `confirm` rather than the event screen's bar, because there is no screen to put a bar on: the
- * chip is half a line high and the gesture that moved it is already over. Declining is safe — the
- * stamp `act` wrote stays on the event, so the bar is waiting the next time it is opened, and the
- * offer is never the last chance to make it.
- *
- * Silent when nobody has been invited yet, which is most events.
- */
-async function offerUpdate(entry: CalendarEntry, moved: EventFields): Promise<void> {
-    const recipients = invitedAlready(moved);
-    if (recipients.length === 0 || !canEdit.value) {
-        return;
-    }
-    const yes = await props.ctx.ui.confirm("Tell the people who are coming?", {
-        description:
-            `${recipients.length === 1 ? "One person has" : `${recipients.length} people have`} the old time. ` +
-            "They will get an update on the channel they were invited on.",
-        confirmLabel: "Send update"
-    });
-    if (!yes) {
-        return;
-    }
-    const outcome = await tellEntryGuests(entry, moved, "REQUEST");
-    await load();
-    props.ctx.ui.toast(outcome.failed === 0 ? "Everybody has the new time" : `${outcome.failed} could not be told`, {
-        kind: outcome.failed === 0 ? "success" : "warning"
-    });
-}
-
-/**
- * Calls a meeting off from the grid: the same `METHOD:CANCEL` the event screen sends, and the event
- * kept and marked rather than deleted (ADR 0029).
- */
-async function cancelEntry(entry: CalendarEntry): Promise<void> {
-    const recipients = entry.fields.organizer ? [] : invitedAlready(entry.fields);
-    if (recipients.length === 0) {
-        // Nobody to tell: only the mark, which "Not cancelled" takes back, so no question first.
-        await props.ctx.containers.update(entry.container.id, {
-            config: eventConfig({ ...readEvent(entry.container.config), status: "CANCELLED" })
-        });
-        await load();
-        return;
-    }
-    const yes = await props.ctx.ui.confirm(`Cancel “${entry.title}”?`, {
-        description:
-            `${recipients.length === 1 ? "One person" : `${recipients.length} people`} will be told it is off. ` +
-            "The event stays in the calendar, marked cancelled.",
-        confirmLabel: "Cancel the event"
-    });
-    if (!yes) {
-        return;
-    }
-    const outcome = await tellEntryGuests(entry, entry.fields, "CANCEL");
-    await load();
-    props.ctx.ui.toast(
-        outcome.failed === 0
-            ? "Cancelled, and everybody has been told"
-            : `Cancelled — ${outcome.failed} could not be told`,
-        { kind: outcome.failed === 0 ? "success" : "warning" }
-    );
-}
-
-/**
- * Takes the mark back. Guests who were told it was off are not mailed from a menu: the change is
- * stamped, so the event's own "send update" bar offers to tell them it is on again (ADR 0029).
- */
-async function uncancelEntry(entry: CalendarEntry): Promise<void> {
-    const fields = readEvent(entry.container.config);
-    const told = !fields.organizer && invitedAlready(fields).length > 0;
-    await props.ctx.containers.update(entry.container.id, {
-        config: eventConfig({ ...fields, status: "", ...(told ? { changedAt: new Date().toISOString() } : {}) })
-    });
-    await load();
-}
-
 /** An agenda row has the same menu as anything else that draws an event. */
 function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
     openMenu({ target: { kind: "event", entry }, at: anchorOf(event) });
@@ -1241,122 +835,17 @@ function whenLabel(entry: CalendarEntry): string {
     return isCancelled(entry.fields) ? `Cancelled · ${written}` : written;
 }
 
-const importing = ref(false);
-const importInput = ref<HTMLInputElement | null>(null);
-
-/** The file chosen from the menu's "Import .ics file…". */
-async function importFile(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    // Cleared at once, so choosing the same file again — the updated timetable — fires `change`.
-    input.value = "";
-    if (file) {
-        await importFiles([file]);
+const { importing, importInput, importFile, droppingFiles, onFileDragOver, onFileDragLeave, onFileDrop } = useIcsImport(
+    {
+        get ctx() {
+            return props.ctx;
+        },
+        locale,
+        isEmbed,
+        canEdit,
+        load
     }
-}
-
-/**
- * Reads `.ics` files into this calendar (ADR 0153), from the menu or from a drop. Repeatable: events
- * the calendar already holds are matched by `UID` and updated rather than added twice — see
- * `lib/import.ts`. One at a time, so the second file is matched against what the first one wrote.
- *
- * Judged by the contents and not the name: an invitation saved from a mail client is as often
- * `invite.ics` as `meeting` with no extension at all, and a file called `.ics` that is not one is
- * refused by name in the toast rather than by a cursor that says no and does not say why.
- */
-async function importFiles(files: readonly File[]): Promise<void> {
-    if (files.length === 0 || importing.value) {
-        return;
-    }
-    importing.value = true;
-    const refused: string[] = [];
-    try {
-        for (const file of files) {
-            const text = await file.text();
-            if (!looksLikeIcs(text)) {
-                refused.push(file.name);
-                continue;
-            }
-            const existing = await collectEvents(props.ctx.containers, props.ctx.containerId);
-            const plan = planImport(parseIcs(text), existing);
-            const result = await runImport(
-                props.ctx.containers,
-                props.ctx.containerId,
-                locale,
-                plan,
-                existing,
-                (error) => props.ctx.log.warn("an imported event could not be written", { error: String(error) })
-            );
-            props.ctx.ui.toast(describeImport(result), { kind: result.failed > 0 ? "warning" : "success" });
-        }
-        if (refused.length > 0) {
-            props.ctx.ui.toast(
-                refused.length === 1 ? "That is not an iCalendar file" : "Those are not iCalendar files",
-                {
-                    description: `${refused.join(", ")} — a calendar takes .ics files exported from a calendar.`,
-                    kind: "error"
-                }
-            );
-        }
-        if (refused.length < files.length) {
-            await load();
-        }
-    } catch (error) {
-        props.ctx.ui.toast("The file could not be imported", { description: String(error), kind: "error" });
-    } finally {
-        importing.value = false;
-    }
-}
-
-/**
- * **Dropping an `.ics` on the calendar imports it**, the same as choosing it from the menu.
- *
- * Nothing used to listen, so the browser refused the drop with a no-entry cursor while the menu
- * beside it read the same file perfectly well (reported 2026-10-06). The whole view is the target
- * rather than a box somebody has to find, because there is only one thing a file dropped on a
- * calendar can mean. Only a file drag: a container dragged in from the tree is the pane's, which
- * opens or files it, and the grid's own moves and resizes are pointer events, not drags.
- *
- * Not in an embed — that is a block of the document around it, whose own drop takes files — and not
- * without edit permission, where the import would only fail.
- */
-const droppingFiles = ref(false);
-
-function takesFiles(event: DragEvent): boolean {
-    return !isEmbed && canEdit.value && [...(event.dataTransfer?.types ?? [])].includes("Files");
-}
-
-function onFileDragOver(event: DragEvent): void {
-    if (!takesFiles(event)) {
-        return;
-    }
-    // `types` says "Files" and nothing about which, so every file is taken here and the ones that
-    // are not calendars are named on drop.
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer!.dropEffect = "copy";
-    droppingFiles.value = true;
-}
-
-/** Crossing onto a child is a `dragleave` too; only leaving the view ends the highlight. */
-function onFileDragLeave(event: DragEvent): void {
-    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
-        droppingFiles.value = false;
-    }
-}
-
-function onFileDrop(event: DragEvent): void {
-    droppingFiles.value = false;
-    if (!takesFiles(event)) {
-        return;
-    }
-    // Both: without `preventDefault` the browser opens the file in place of the application, and the
-    // pane around this view has drop handlers of its own.
-    event.preventDefault();
-    event.stopPropagation();
-    // Read before anything is awaited: the transfer is emptied when this handler returns.
-    void importFiles([...(event.dataTransfer?.files ?? [])]);
-}
+);
 
 function agendaDay(entry: CalendarEntry): string {
     return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(startsAt(entry.fields));

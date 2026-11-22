@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
-import { entryBox, EVENT_CARD_SLOT, OPEN_FROM_CARD, sideForBox, type Anchor } from "../lib/interaction";
+import { anchorRect, cardSide, entryBox, EVENT_CARD_SLOT, OPEN_FROM_CARD, type Anchor } from "../lib/interaction";
 import { describeFocus, describeTarget, revealTrace } from "../lib/debug";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import type { ContainerContext } from "@note/plugin-api";
@@ -86,14 +86,9 @@ const WIDTH = 416;
  */
 const drawn = ref(entryBox(props.surface, props.containerId));
 
-const reference = anchorAt(() => {
-    const box = drawn.value;
-    return box
-        ? { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top }
-        : { x: props.at.x, y: props.at.y };
-});
+const reference = anchorAt(() => anchorRect(drawn.value, props.at));
 
-const side = computed(() => (drawn.value ? sideForBox(drawn.value, WIDTH) : "bottom"));
+const side = computed(() => cardSide(drawn.value, WIDTH));
 
 /**
  * The shell floats the agent's button over the bottom right of the pane, and it is opaque and above

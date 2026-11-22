@@ -161,6 +161,21 @@ export function sideForBox(box: Box, panelWidth: number): "right" | "bottom" {
     return box.right - box.left > panelWidth ? "bottom" : "right";
 }
 
+/** The side a card opens on: {@link sideForBox} beside the box the grid drew, below the pointer when there is none. */
+export function cardSide(box: Box | null, panelWidth: number): "right" | "bottom" {
+    return box ? sideForBox(box, panelWidth) : "bottom";
+}
+
+/**
+ * What a card opened over the grid is anchored to, as `anchorAt` takes it: the box the grid drew, or
+ * `at` when there is none.
+ */
+export function anchorRect(box: Box | null, at: Anchor): { x: number; y: number; width?: number; height?: number } {
+    return box
+        ? { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top }
+        : { x: at.x, y: at.y };
+}
+
 /**
  * The event card (`EventCard`) and the event's own view (`EventView`), which the card mounts through
  * `ui.embed` into a shadow root of its own — so the two cannot share a component tree, and the card's

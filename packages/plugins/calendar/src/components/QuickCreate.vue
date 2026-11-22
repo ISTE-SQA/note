@@ -8,7 +8,7 @@ import { TimeField } from "@note/ui/date-time";
 import Invitees from "./Invitees.vue";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
-import { drawnBox, sideForBox, untitled, type Anchor } from "../lib/interaction";
+import { anchorRect, cardSide, drawnBox, untitled, type Anchor } from "../lib/interaction";
 import {
     endsAt,
     formatDay,
@@ -176,13 +176,8 @@ const WIDTH = 304;
  * and could not be placed before it was measured, and the first frame was a jump across the pane.
  */
 const drawn = ref<ReturnType<typeof drawnBox>>(null);
-const reference = anchorAt(() => {
-    const box = drawn.value;
-    return box
-        ? { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top }
-        : { x: props.at.x, y: props.at.y };
-});
-const side = computed(() => (drawn.value ? sideForBox(drawn.value, WIDTH) : "bottom"));
+const reference = anchorAt(() => anchorRect(drawn.value, props.at));
+const side = computed(() => cardSide(drawn.value, WIDTH));
 
 /**
  * The shell floats the agent's button over the bottom right corner of the pane, and a popup is exactly

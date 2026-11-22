@@ -101,6 +101,17 @@ export const applyResponseArgs = {
     }
 } as const;
 
+/** What the agent may set on an event, the same when it creates one as when it edits one. */
+const eventAgentProperties = {
+    title: { type: "string" },
+    start: { type: "string" },
+    end: { type: "string" },
+    allDay: { type: "boolean" },
+    location: { type: "string" },
+    notes: { type: "string" },
+    priority: { type: "string", enum: ["", "low", "medium", "high"] }
+};
+
 export const manifest = {
     id: "dev.note.calendar",
     name: "Calendar",
@@ -399,27 +410,11 @@ is no such event, there is nothing to apply.`
                 create: {
                     type: "object",
                     required: ["title", "start"],
-                    properties: {
-                        title: { type: "string" },
-                        start: { type: "string" },
-                        end: { type: "string" },
-                        allDay: { type: "boolean" },
-                        location: { type: "string" },
-                        notes: { type: "string" },
-                        priority: { type: "string", enum: ["", "low", "medium", "high"] }
-                    }
+                    properties: eventAgentProperties
                 },
                 edit: {
                     type: "object",
-                    properties: {
-                        title: { type: "string" },
-                        start: { type: "string" },
-                        end: { type: "string" },
-                        allDay: { type: "boolean" },
-                        location: { type: "string" },
-                        notes: { type: "string" },
-                        priority: { type: "string", enum: ["", "low", "medium", "high"] }
-                    }
+                    properties: eventAgentProperties
                 }
             }
         }

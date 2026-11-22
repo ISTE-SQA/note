@@ -1,4 +1,4 @@
-import { clip } from "../src/workflows/runner.js";
+import { clip } from "../src/workflows/runner/nodes.js";
 import { describe, expect, it } from "vitest";
 
 /** A Notify step's title and body are bounded, and the bound must not cut a character in half. */

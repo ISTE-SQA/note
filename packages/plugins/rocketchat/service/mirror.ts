@@ -1893,20 +1893,11 @@ export class ChatMirror {
     ): Promise<ImportReport> {
         doing(`importing room ${roomContainerId} (${options.depth})`);
         const skipped = { added: 0, reachedStart: false, cancelled: false };
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
-        const container = await this.deps.client.getContainer(roomContainerId).catch(() => undefined);
-        if (how.unopenedOnly && (!container || textAt(container, "lastSync"))) {
+        const target = await this.importTarget(serverId, roomContainerId, how.unopenedOnly);
+        if (!target) {
             return skipped;
         }
-        if (!container) {
-            throw new Error("That room is no longer here");
-        }
-        const room = roomOf(container);
-        if (!room.id) {
-            throw new Error("That room has no upstream id");
-        }
+        const { settings, container, room } = target;
 
         const source = this.connect(settings);
         const speakers = new Set<string>();
@@ -1948,6 +1939,33 @@ export class ChatMirror {
         }
     }
 
+    /**
+     * The account settings and the room an import is for, read in that order. Undefined for an
+     * `unopenedOnly` import of a room that is gone or already opened; throws for any other import of a
+     * room that is gone, and for a room with no upstream id.
+     */
+    private async importTarget(
+        serverId: string,
+        roomContainerId: string,
+        unopenedOnly: boolean | undefined
+    ): Promise<{ settings: ChatAccountSettings; container: Container; room: ChatRoom } | undefined> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        const settings = readSettings(configOf(server), secrets);
+        const container = await this.deps.client.getContainer(roomContainerId).catch(() => undefined);
+        if (unopenedOnly && (!container || textAt(container, "lastSync"))) {
+            return undefined;
+        }
+        if (!container) {
+            throw new Error("That room is no longer here");
+        }
+        const room = roomOf(container);
+        if (!room.id) {
+            throw new Error("That room has no upstream id");
+        }
+        return { settings, container, room };
+    }
+
     /** The writing half of an import: one turn of the queue, from the discard to the new mark. */
     private async writeImport(
         source: ChatSource,
@@ -1969,16 +1987,7 @@ export class ChatMirror {
             // so it holds messages the collection may not: whatever arrived after the newest page. They
             // are about to be discarded, so they are asked for again and written with the rest. The
             // socket's writes need saying separately because they leave the mark alone (ADR 0069).
-            const since = await source.fetchSince(room, settings.recent, mark || context.markBefore);
-            for (const message of since.messages) {
-                if (!message.system) {
-                    messages.set(message.id, message);
-                }
-            }
-            for (const id of since.deletedIds) {
-                messages.delete(id);
-            }
-            mark = since.mark || mark;
+            mark = (await this.foldSince(source, room, settings.recent, messages, mark || context.markBefore)) || mark;
         }
 
         // Messages sent from Note hold what was written and the containers embedded in it, and
@@ -2003,19 +2012,7 @@ export class ChatMirror {
                 continue;
             }
             try {
-                const kept = written.byId.get(message.id);
-                const stored_ = await this.storeMessage(
-                    source,
-                    container,
-                    message,
-                    stored,
-                    settings.trustFiles ? "safe" : "unsafe",
-                    {},
-                    kept
-                );
-                if (kept) {
-                    await this.putBackWritten(stored_, kept);
-                }
+                await this.storeImported(source, container, message, stored, settings, written.byId.get(message.id));
                 added += 1;
                 options.progress?.({
                     phase: "writing",
@@ -2031,12 +2028,76 @@ export class ChatMirror {
         }
         await this.releaseAside(written.holder, container);
 
+        await this.markImported(container, reachedStart, options.depth, mark);
+
+        return { added, reachedStart, cancelled: false };
+    }
+
+    /**
+     * One message of an import, stored into the room — and, for one sent from Note (`kept`), what it
+     * held put back under it.
+     */
+    private async storeImported(
+        source: ChatSource,
+        container: Container,
+        message: ChatMessage,
+        stored: Map<string, Container>,
+        settings: ChatAccountSettings,
+        kept: WrittenMessage | undefined
+    ): Promise<void> {
+        const stored_ = await this.storeMessage(
+            source,
+            container,
+            message,
+            stored,
+            settings.trustFiles ? "safe" : "unsafe",
+            {},
+            kept
+        );
+        if (kept) {
+            await this.putBackWritten(stored_, kept);
+        }
+    }
+
+    /**
+     * What happened in a room since `since`, folded into an import's collected `messages`: new and
+     * changed ones set (system messages left out), deleted ones taken away. Answers the read's mark.
+     */
+    private async foldSince(
+        source: ChatSource,
+        room: ChatRoom,
+        recent: number,
+        messages: Map<string, ChatMessage>,
+        since: string | undefined
+    ): Promise<string> {
+        const read = await source.fetchSince(room, recent, since);
+        for (const message of read.messages) {
+            if (!message.system) {
+                messages.set(message.id, message);
+            }
+        }
+        for (const id of read.deletedIds) {
+            messages.delete(id);
+        }
+        return read.mark;
+    }
+
+    /**
+     * The end of an import, on the room's config: whether it reached the start, when and how deep it
+     * went, the old backfill cursor gone, and `lastSync` at `mark` (now, for an empty room).
+     */
+    private async markImported(
+        container: Container,
+        reachedStart: boolean,
+        depth: ImportDepth,
+        mark: string
+    ): Promise<void> {
         const config = configOf(container);
         const patch: Record<string, unknown> = {
             ...config,
             reachedStart,
             importedAt: new Date().toISOString(),
-            importedDepth: options.depth,
+            importedDepth: depth,
             // The cursor the old backfill kept. Nothing reads it any more and a stale one would
             // read as "this room has been paged back to 2019", so it goes with the mechanism.
             oldestSeen: undefined,
@@ -2045,8 +2106,6 @@ export class ChatMirror {
             lastSync: mark || new Date().toISOString()
         };
         await this.deps.client.updateContainer(container.id, { config: patch });
-
-        return { added, reachedStart, cancelled: false };
     }
 
     /**

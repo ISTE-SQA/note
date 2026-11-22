@@ -22,7 +22,7 @@ const idParam = z.object({ id: idSchema });
 /**
  * The workflow REST surface (Note.md §8.2, ADR 0037).
  *
- * Four routes, and what is *not* here is the interesting part: **there is no route that writes a
+ * Five routes, and what is *not* here is the interesting part: **there is no route that writes a
  * graph**. A workflow's content is a CRDT like a document's, so the canvas edits it over the sync
  * socket and this file never sees a node. What is left is the three things a graph cannot answer
  * about itself — what the picker may offer, what has happened, and "run it now" — plus the one door a

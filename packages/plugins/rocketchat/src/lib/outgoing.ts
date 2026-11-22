@@ -2,7 +2,7 @@ import { convert } from "./outbound";
 import { draftConfig, readDraft, readSending, type DraftSending } from "./draft";
 import { embeddedIds, quoteLink, unembedQuotes } from "./quote";
 import type { UploadPolicy } from "./config";
-import { exportEmbeds } from "@note/editor-document";
+import { exportEmbeds, type Outbound } from "@note/editor-document";
 import { findEmbeds } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -176,6 +176,26 @@ async function persistFailure(ctx: ContainerContext, entry: Outgoing): Promise<v
     }
 }
 
+/** The service's `send` request for a prepared draft: the RocketChat markdown, thread, attachments and draft. */
+function sendPayload(outbound: Outbound, target: DeliveryTarget, entry: Outgoing): Record<string, unknown> {
+    return {
+        markdown: convert(outbound.text).trim(),
+        ...(target.threadId ? { threadId: target.threadId } : {}),
+        ...(outbound.attachments.length > 0
+            ? {
+                  attachments: outbound.attachments.map((attachment) => ({
+                      blobId: attachment.blobId,
+                      containerId: attachment.containerId,
+                      filename: attachment.filename,
+                      contentType: attachment.contentType
+                  }))
+              }
+            : {}),
+        draftId: entry.draft.id,
+        written: entry.body
+    };
+}
+
 /**
  * Prepares one draft — its embeds rendered and stored, its text translated — and **hands it to the
  * service**, which answers at once and does the sending (ADR 0025 §5, `service/courier.ts`).
@@ -208,22 +228,7 @@ export async function deliver(ctx: ContainerContext, target: DeliveryTarget, ent
         const answer = (await ctx.rpc({
             containerId: target.roomId,
             action: "send",
-            payload: {
-                markdown: convert(outbound.text).trim(),
-                ...(target.threadId ? { threadId: target.threadId } : {}),
-                ...(outbound.attachments.length > 0
-                    ? {
-                          attachments: outbound.attachments.map((attachment) => ({
-                              blobId: attachment.blobId,
-                              containerId: attachment.containerId,
-                              filename: attachment.filename,
-                              contentType: attachment.contentType
-                          }))
-                      }
-                    : {}),
-                draftId: entry.draft.id,
-                written: entry.body
-            }
+            payload: sendPayload(outbound, target, entry)
         })) as { queued?: boolean } | null;
         if (answer?.queued) {
             // The desktop app holds the request and will hand it over when there is a network (ADR 0042).

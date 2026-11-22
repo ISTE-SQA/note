@@ -106,13 +106,94 @@ async function shimFor(specifier, runtimeKey) {
 }
 
 /**
+ * The half that rewrites an import of a module the shell owns to a shim reading the shell's
+ * instance off `globalThis.__noteRuntime`, for a plugin that could resolve the module itself.
+ */
+function runtimeShared() {
+    /** @type {Map<string, string>} */
+    const shims = new Map();
+    return {
+        name: "note:runtime-shared",
+        enforce: "pre",
+        async resolveId(source) {
+            if (source.startsWith(virtualPrefix)) {
+                return source;
+            }
+            const runtimeKey = shared[source];
+            if (!runtimeKey) {
+                return null;
+            }
+            // Only shim what the plugin could actually resolve locally; a plugin that does not
+            // depend on loro-crdt should get the normal "unresolved import" error, not a shim.
+            try {
+                require.resolve(source, { paths: [process.cwd()] });
+            } catch {
+                return null;
+            }
+            const id = `${virtualPrefix}${source}`;
+            if (!shims.has(id)) {
+                shims.set(id, await shimFor(source, runtimeKey));
+            }
+            return id;
+        },
+        load(id) {
+            return id.startsWith(virtualPrefix) ? shims.get(id) : null;
+        }
+    };
+}
+
+/** The Vite build settings every plugin is built with: relative base, one CSS file, hashed names. */
+function buildConfig(entry) {
+    return {
+        /**
+         * Relative, and it has to be.
+         *
+         * A plugin is served from its own origin and reached through the platform's asset
+         * proxy at `/api/plugins/<id>/assets/*`, so it has no idea at build time what
+         * path it will be loaded from. With the default base of `/`, Vite's preload
+         * helper turns a dynamic import into `/assets/<chunk>.js` — absolute, and
+         * therefore resolved against whatever origin the *page* is on. Every chunk 404s
+         * against the client's dev server, and a plugin that code-splits fails to load
+         * at all rather than failing to load one feature.
+         *
+         * `"./"` makes the helper resolve against `import.meta.url`, which is the proxied
+         * module URL, which is correct from any origin and any mount path.
+         */
+        base: "./",
+        build: {
+            target: "es2022",
+            outDir: "dist",
+            assetsDir: "assets",
+            emptyOutDir: true,
+            sourcemap: true,
+            // One CSS file for the whole plugin: it is adopted into every shadow root
+            // this plugin mounts into, and per-chunk stylesheets would mean tracking
+            // which root has which sheet for no benefit at this size.
+            cssCodeSplit: false,
+            rollupOptions: {
+                // A plugin is a library that happens not to use `build.lib`, and Vite's
+                // application default (`false`) lets Rollup treat the entry's exports as
+                // dead code: the bundle keeps the side effects and drops `export default`,
+                // so the loader imports it and finds nothing.
+                preserveEntrySignatures: "exports-only",
+                input: entry,
+                output: {
+                    format: "es",
+                    entryFileNames: "assets/[name]-[hash].js",
+                    chunkFileNames: "assets/[name]-[hash].js",
+                    assetFileNames: "assets/[name]-[hash][extname]"
+                }
+            }
+        }
+    };
+}
+
+/**
  * @param {object} options
  * @param {object} options.manifest The manifest without its `frontend` section — see `manifest.ts`.
  * @param {string} [options.entry] Entry module, relative to the plugin package. Defaults to src/index.ts.
  */
 export function notePlugin({ manifest, entry = "src/index.ts" }) {
-    /** @type {Map<string, string>} */
-    const shims = new Map();
     /**
      * What `generateBundle` worked out, held until the output directory is finished.
      *
@@ -121,34 +202,7 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
     let pending;
 
     return [
-        {
-            name: "note:runtime-shared",
-            enforce: "pre",
-            async resolveId(source) {
-                if (source.startsWith(virtualPrefix)) {
-                    return source;
-                }
-                const runtimeKey = shared[source];
-                if (!runtimeKey) {
-                    return null;
-                }
-                // Only shim what the plugin could actually resolve locally; a plugin that does not
-                // depend on loro-crdt should get the normal "unresolved import" error, not a shim.
-                try {
-                    require.resolve(source, { paths: [process.cwd()] });
-                } catch {
-                    return null;
-                }
-                const id = `${virtualPrefix}${source}`;
-                if (!shims.has(id)) {
-                    shims.set(id, await shimFor(source, runtimeKey));
-                }
-                return id;
-            },
-            load(id) {
-                return id.startsWith(virtualPrefix) ? shims.get(id) : null;
-            }
-        },
+        runtimeShared(),
         {
             name: "note:manifest",
             // `generateBundle` must run after Vite's own `vite:css-post`, which is where the extracted
@@ -156,48 +210,7 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
             // sourcemap but no CSS, and every plugin would ship a manifest claiming it has no styles.
             enforce: "post",
             config() {
-                return {
-                    /**
-                     * Relative, and it has to be.
-                     *
-                     * A plugin is served from its own origin and reached through the platform's asset
-                     * proxy at `/api/plugins/<id>/assets/*`, so it has no idea at build time what
-                     * path it will be loaded from. With the default base of `/`, Vite's preload
-                     * helper turns a dynamic import into `/assets/<chunk>.js` — absolute, and
-                     * therefore resolved against whatever origin the *page* is on. Every chunk 404s
-                     * against the client's dev server, and a plugin that code-splits fails to load
-                     * at all rather than failing to load one feature.
-                     *
-                     * `"./"` makes the helper resolve against `import.meta.url`, which is the proxied
-                     * module URL, which is correct from any origin and any mount path.
-                     */
-                    base: "./",
-                    build: {
-                        target: "es2022",
-                        outDir: "dist",
-                        assetsDir: "assets",
-                        emptyOutDir: true,
-                        sourcemap: true,
-                        // One CSS file for the whole plugin: it is adopted into every shadow root
-                        // this plugin mounts into, and per-chunk stylesheets would mean tracking
-                        // which root has which sheet for no benefit at this size.
-                        cssCodeSplit: false,
-                        rollupOptions: {
-                            // A plugin is a library that happens not to use `build.lib`, and Vite's
-                            // application default (`false`) lets Rollup treat the entry's exports as
-                            // dead code: the bundle keeps the side effects and drops `export default`,
-                            // so the loader imports it and finds nothing.
-                            preserveEntrySignatures: "exports-only",
-                            input: entry,
-                            output: {
-                                format: "es",
-                                entryFileNames: "assets/[name]-[hash].js",
-                                chunkFileNames: "assets/[name]-[hash].js",
-                                assetFileNames: "assets/[name]-[hash][extname]"
-                            }
-                        }
-                    }
-                };
+                return buildConfig(entry);
             },
             generateBundle(options, bundle) {
                 const entryChunk = Object.values(bundle).find((output) => output.type === "chunk" && output.isEntry);

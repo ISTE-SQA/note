@@ -318,25 +318,74 @@ function build(target) {
 function main() {
     // --- what is watched --------------------------------------------------------------------------
 
-    const chosen = (() => {
-        const flag = process.argv.slice(2).find((arg) => arg.startsWith("--plugins="));
-        if (process.argv.includes("--no-plugins")) {
-            return new Set();
-        }
-        return flag ? new Set(flag.slice("--plugins=".length).split(",").filter(Boolean)) : undefined;
-    })();
-
+    const chosen = chosenPlugins();
     /** Kept warm on purpose: a `vite build --watch` for these, at about a gigabyte each. */
-    const warm = (() => {
-        const flag = process.argv.slice(2).find((arg) => arg.startsWith("--warm="));
-        return new Set(flag ? flag.slice("--warm=".length).split(",").filter(Boolean) : []);
-    })();
+    const warm = warmTargets();
 
     const active = targets.filter((target) => target.shell || !chosen || chosen.has(target.label));
     for (const target of active) {
         state.set(target.label, { target, queued: false, running: undefined, again: false });
     }
 
+    const { watchers, dependents } = watchSources(active);
+
+    // --- warm watchers, for the one target somebody is living in ----------------------------------
+
+    /**
+     * `--warm=shell-build` keeps the old behaviour for a named target.
+     *
+     * The trade is stated rather than hidden: about a gigabyte for a rebuild that is roughly half as
+     * long. For a session spent on the shell's CSS — where the loop is edit, rebuild, reload, look — that
+     * is worth paying for one target. It is not worth paying fifteen times, which is where this started.
+     */
+    const warmed = keepWarm(active, warm);
+
+    // --- the first pass ---------------------------------------------------------------------------
+
+    /**
+     * Builds what is out of date, and nothing else.
+     *
+     * With watchers, every start was fifteen full builds because a watcher builds once before it starts
+     * watching. Here a restart on a warm tree costs a directory walk: `dist` is either newer than every
+     * input or it is not.
+     */
+    queueStale(active, warm, dependents);
+
+    const stale = queue.length;
+    note(
+        `watching ${active.length} bundle${active.length === 1 ? "" : "s"}; ` +
+            `${stale === 0 ? "all up to date" : `${stale} to build`}` +
+            `${warmed.length > 0 ? `, ${warm.size} kept warm (~1 GB each)` : ""}`
+    );
+
+    // --- shutdown ---------------------------------------------------------------------------------
+
+    handleShutdown(watchers, warmed);
+
+    pump();
+}
+
+/** The `--plugins=` selection, an empty set for `--no-plugins`, and undefined for every plugin. */
+function chosenPlugins() {
+    const flag = process.argv.slice(2).find((arg) => arg.startsWith("--plugins="));
+    if (process.argv.includes("--no-plugins")) {
+        return new Set();
+    }
+    return flag ? new Set(flag.slice("--plugins=".length).split(",").filter(Boolean)) : undefined;
+}
+
+/** The labels named by `--warm=`. */
+function warmTargets() {
+    const flag = process.argv.slice(2).find((arg) => arg.startsWith("--warm="));
+    return new Set(flag ? flag.slice("--warm=".length).split(",").filter(Boolean) : []);
+}
+
+/**
+ * Watches each active target's own sources and the shared packages it depends on, queuing a build
+ * a moment after its inputs settle. Answers with the watch handles, and with which targets each
+ * shared directory feeds.
+ */
+function watchSources(active) {
     const packages = workspacePackages();
     const watchers = [];
 
@@ -415,15 +464,11 @@ function main() {
         });
     }
 
-    // --- warm watchers, for the one target somebody is living in ----------------------------------
+    return { watchers, dependents };
+}
 
-    /**
-     * `--warm=shell-build` keeps the old behaviour for a named target.
-     *
-     * The trade is stated rather than hidden: about a gigabyte for a rebuild that is roughly half as
-     * long. For a session spent on the shell's CSS — where the loop is edit, rebuild, reload, look — that
-     * is worth paying for one target. It is not worth paying fifteen times, which is where this started.
-     */
+/** A resident `vite build --watch` for each `--warm=` target, taken out of the one-shot queue. */
+function keepWarm(active, warm) {
     const warmed = [];
     for (const target of active) {
         if (!warm.has(target.label)) {
@@ -446,16 +491,11 @@ function main() {
         child.stderr.on("data", relay);
         warmed.push(child);
     }
+    return warmed;
+}
 
-    // --- the first pass ---------------------------------------------------------------------------
-
-    /**
-     * Builds what is out of date, and nothing else.
-     *
-     * With watchers, every start was fifteen full builds because a watcher builds once before it starts
-     * watching. Here a restart on a warm tree costs a directory walk: `dist` is either newer than every
-     * input or it is not.
-     */
+/** Queues every target whose `dist` marker is older than its newest input. */
+function queueStale(active, warm, dependents) {
     for (const target of active) {
         if (warm.has(target.label)) {
             continue;
@@ -479,31 +519,26 @@ function main() {
             enqueue(target);
         }
     }
+}
 
-    const stale = queue.length;
-    note(
-        `watching ${active.length} bundle${active.length === 1 ? "" : "s"}; ` +
-            `${stale === 0 ? "all up to date" : `${stale} to build`}` +
-            `${warmed.length > 0 ? `, ${warm.size} kept warm (~1 GB each)` : ""}`
-    );
-
-    // --- shutdown ---------------------------------------------------------------------------------
-
-    function signal(child, sig) {
-        if (!child?.pid) {
-            return;
-        }
+/** Sends a signal to a build's whole process group, or to the child itself when that fails. */
+function signal(child, sig) {
+    if (!child?.pid) {
+        return;
+    }
+    try {
+        process.kill(-child.pid, sig);
+    } catch {
         try {
-            process.kill(-child.pid, sig);
+            child.kill(sig);
         } catch {
-            try {
-                child.kill(sig);
-            } catch {
-                // Already gone, which is what was being asked for.
-            }
+            // Already gone, which is what was being asked for.
         }
     }
+}
 
+/** Stops the watches and signals every build on SIGINT, SIGTERM and SIGHUP, and on exit. */
+function handleShutdown(watchers, warmed) {
     function stop() {
         if (stopping) {
             return;
@@ -544,8 +579,6 @@ function main() {
             signal(child, "SIGTERM");
         }
     });
-
-    pump();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

@@ -392,7 +392,26 @@ async function main() {
     const made = [];
 
     // 1. The ordinary case: shapes, words, a curve and a canvas that is not white.
-    const sketch = await ensure("excalidraw", "Architecture sketch", home.id);
+    const sketch = await seedSketch(home.id);
+    made.push(sketch);
+
+    // 2. Containers on the canvas, in both of the shapes a drop can take.
+    made.push(await seedEmbeds(home.id));
+
+    // 3. A picture, whose bytes are a blob rather than base64 in the document.
+    made.push(await seedPhoto(home.id));
+
+    // 4. The other direction: a drawing inside a page, which is a picture rather than an editor.
+    made.push(await seedAbout(home.id, sketch));
+
+    for (const container of made) {
+        console.log(`${container.type.padEnd(10)} ${container.title.padEnd(24)} ${BASE}/c/${container.id}`);
+    }
+}
+
+/** A plain drawing: shapes, words, arrows and an ellipse on a transparent canvas. */
+async function seedSketch(homeId) {
+    const sketch = await ensure("excalidraw", "Architecture sketch", homeId);
     await editDocument(
         sketch.id,
         scene(
@@ -436,10 +455,12 @@ async function main() {
             TRANSPARENT
         )
     );
-    made.push(sketch);
+    return sketch;
+}
 
-    // 2. Containers on the canvas, in both of the shapes a drop can take.
-    const checklist = await ensure("document", "Release checklist", home.id);
+/** A page to embed, and a drawing holding it twice: as a live embed and as a reference. */
+async function seedEmbeds(homeId) {
+    const checklist = await ensure("document", "Release checklist", homeId);
     await api(`/api/containers/${checklist.id}/content`, {
         method: "PUT",
         body: JSON.stringify({
@@ -455,7 +476,7 @@ async function main() {
             ].join("\n")
         })
     });
-    const embeds = await ensure("excalidraw", "Embeds on a canvas", home.id);
+    const embeds = await ensure("excalidraw", "Embeds on a canvas", homeId);
     await editDocument(
         embeds.id,
         scene(
@@ -492,10 +513,12 @@ async function main() {
             TRANSPARENT
         )
     );
-    made.push(embeds);
+    return embeds;
+}
 
-    // 3. A picture, whose bytes are a blob rather than base64 in the document.
-    const photo = await ensure("excalidraw", "Photo on a canvas", home.id);
+/** A drawing with a picture whose bytes are an uploaded blob. */
+async function seedPhoto(homeId) {
+    const photo = await ensure("excalidraw", "Photo on a canvas", homeId);
     const bytes = new Uint8Array(await readFile(join(HERE, "fixtures", "export-pipeline.png")));
     const blobId = await upload(photo.id, bytes, "image/png", "image");
     const fileId = createHash("sha256").update("seed-photo").digest("hex").slice(0, 40);
@@ -520,10 +543,12 @@ async function main() {
             TRANSPARENT
         )(doc);
     });
-    made.push(photo);
+    return photo;
+}
 
-    // 4. The other direction: a drawing inside a page, which is a picture rather than an editor.
-    const about = await ensure("document", "About the sketch", home.id);
+/** A page with the sketch embedded in it. */
+async function seedAbout(homeId, sketch) {
+    const about = await ensure("document", "About the sketch", homeId);
     await api(`/api/containers/${about.id}/content`, {
         method: "PUT",
         body: JSON.stringify({
@@ -540,11 +565,7 @@ async function main() {
             ].join("\n")
         })
     });
-    made.push(about);
-
-    for (const container of made) {
-        console.log(`${container.type.padEnd(10)} ${container.title.padEnd(24)} ${BASE}/c/${container.id}`);
-    }
+    return about;
 }
 
 await main();

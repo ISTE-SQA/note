@@ -371,6 +371,10 @@ export function prefixLexeme(word: string): string {
 /** The words `websearch_to_tsquery` treats as operators rather than as text. */
 const operators = new Set(["and", "or", "not"]);
 
+/**
+ * Splits what the reader typed into what `websearch_to_tsquery` reads and the one unfinished word to
+ * match as a prefix — see {@link SearchWords}.
+ */
 export function parseSearchWords(input: string): SearchWords {
     const words = input.trim();
     const none: SearchWords = { head: words, prefix: "", combine: "and" };
@@ -489,6 +493,7 @@ export function fuzzyMatchSql(titleColumn: string, queryExpression: string): str
  */
 export const fuzzyExtensionSql = "create extension if not exists pg_trgm";
 
+/** The `create index` for the trigram index on a table's title column. */
 export function fuzzyIndexSql(table: string, titleColumn = "title"): string {
     return `create index if not exists ${table}_title_trgm_idx on ${table} using gin (${titleColumn} gin_trgm_ops)`;
 }

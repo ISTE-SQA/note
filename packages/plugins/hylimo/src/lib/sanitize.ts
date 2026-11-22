@@ -108,6 +108,7 @@ function rebuild(source: Node, into: Node, document: Document): void {
     }
 }
 
+/** HTML rebuilt from what it is allowed to keep, as a string to render. */
 export function sanitizeHtml(html: string): string {
     const parsed = new DOMParser().parseFromString(html, "text/html");
     const clean = parsed.createElement("div");

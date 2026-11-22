@@ -67,6 +67,7 @@ export function finished(entry: Outgoing, adopted: ReadonlySet<string>): boolean
     return entry.sending.adoptedAs !== undefined || (first !== undefined && adopted.has(first));
 }
 
+/** Whether this draft is on its way out of this window, in this room. */
 export function isOutgoing(roomId: string, draftId: string): boolean {
     return rooms.value.get(roomId)?.has(draftId) ?? false;
 }
@@ -93,6 +94,7 @@ export function outgoingGone(draftId: string): void {
     gone.add(draftId);
 }
 
+/** Holds a draft as on its way out of this room — unless it was deleted or has already become a message. */
 export function putOutgoing(roomId: string, entry: Outgoing): void {
     if (gone.has(entry.draft.id) || entry.sending.adoptedAs !== undefined) {
         return;
@@ -115,6 +117,7 @@ function patch(roomId: string, draftId: string, change: Partial<Outgoing>): Outg
     return next;
 }
 
+/** Lets go of a draft that is no longer on its way out of this room. */
 export function dropOutgoing(roomId: string, draftId: string): void {
     if (rooms.value.get(roomId)?.delete(draftId)) {
         triggerRef(rooms);

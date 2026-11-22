@@ -24,6 +24,7 @@ export interface UpstreamLocator {
     };
 }
 
+/** Whether a locator names a hit that came from the wiki's own search rather than the mirror. */
 export function isUpstream(locator: unknown): locator is UpstreamLocator {
     return typeof locator === "object" && locator !== null && "upstream" in locator;
 }

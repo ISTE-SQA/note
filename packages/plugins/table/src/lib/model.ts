@@ -87,6 +87,7 @@ const ROWS = "rows";
 const CELLS = "cells";
 const META = "meta";
 
+/** The key a cell's text is stored under in the cell map: its row and its column. */
 export function cellKey(rowId: string, columnId: string): string {
     return `${rowId}/${columnId}`;
 }
@@ -138,6 +139,7 @@ export function readGrid(doc: LoroDoc): Grid {
     };
 }
 
+/** Whether the table has no columns and no rows — a document nobody has drawn a grid in yet. */
 export function isEmpty(doc: LoroDoc): boolean {
     return columnList(doc).length === 0 && rowList(doc).length === 0;
 }
@@ -177,6 +179,10 @@ export function initialise(
     doc.commit(origin === undefined ? undefined : { origin });
 }
 
+/**
+ * Inserts an empty column, at the end unless an index is given, rebalances the widths, and commits.
+ * Answers with the new column's id.
+ */
 export function addColumn(doc: LoroDoc, index?: number): string {
     const id = insertColumn(doc, index ?? columnList(doc).length);
     rebalance(doc);
@@ -184,12 +190,14 @@ export function addColumn(doc: LoroDoc, index?: number): string {
     return id;
 }
 
+/** Inserts an empty row, at the end unless an index is given, and commits. Answers with its id. */
 export function addRow(doc: LoroDoc, index?: number): string {
     const id = insertRow(doc, index ?? rowList(doc).length);
     doc.commit();
     return id;
 }
 
+/** Removes a column and every cell in it, and commits. An id that is not there does nothing. */
 export function removeColumn(doc: LoroDoc, columnId: string): void {
     const columns = columnList(doc);
     const index = (columns.toJSON() as ColumnMeta[]).findIndex((column) => column.id === columnId);
@@ -206,6 +214,7 @@ export function removeColumn(doc: LoroDoc, columnId: string): void {
     doc.commit();
 }
 
+/** Removes a row and every cell in it, and commits. An id that is not there does nothing. */
 export function removeRow(doc: LoroDoc, rowId: string): void {
     const rows = rowList(doc);
     const index = (rows.toJSON() as RowMeta[]).findIndex((row) => row.id === rowId);
@@ -219,6 +228,7 @@ export function removeRow(doc: LoroDoc, rowId: string): void {
     doc.commit();
 }
 
+/** Moves a row from one index to another, and commits when it moved. */
 export function moveRow(doc: LoroDoc, from: number, to: number): void {
     if (from !== to) {
         rowList(doc).move(from, to);
@@ -226,6 +236,7 @@ export function moveRow(doc: LoroDoc, from: number, to: number): void {
     }
 }
 
+/** Moves a column from one index to another, and commits when it moved. */
 export function moveColumn(doc: LoroDoc, from: number, to: number): void {
     if (from !== to) {
         columnList(doc).move(from, to);
@@ -233,6 +244,7 @@ export function moveColumn(doc: LoroDoc, from: number, to: number): void {
     }
 }
 
+/** Sets how a column's cells are aligned, and commits. An id that is not there does nothing. */
 export function setAlign(doc: LoroDoc, columnId: string, align: CellAlign): void {
     const columns = columnList(doc);
     const index = (columns.toJSON() as ColumnMeta[]).findIndex((column) => column.id === columnId);
@@ -243,6 +255,7 @@ export function setAlign(doc: LoroDoc, columnId: string, align: CellAlign): void
     }
 }
 
+/** Says whether the first row is a header, and commits. */
 export function setHeaderRow(doc: LoroDoc, headerRow: boolean): void {
     doc.getMap(META).set("headerRow", headerRow);
     doc.commit();
@@ -462,6 +475,10 @@ export function clearGrid(doc: LoroDoc): void {
     doc.commit();
 }
 
+/**
+ * Writes a grid of plain strings into the document as new columns and rows, one block of text per
+ * non-empty cell — what an import and the service's `fill` start from.
+ */
 export function fillFromCells(doc: LoroDoc, cells: string[][], options: { headerRow?: boolean } = {}): void {
     const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0);
     const columnIds = Array.from({ length: width }, (_, index) => insertColumn(doc, index));
@@ -495,6 +512,7 @@ export function cellText(blocks: CellBlock[] | undefined): string {
         .trim();
 }
 
+/** The table as tab-separated text, a line per row: what `toText` and a plain-text copy give. */
 export function gridToText(grid: Grid): string {
     return grid.rows
         .map((row) => grid.columns.map((column) => cellText(grid.cells[cellKey(row.id, column.id)])).join("\t"))

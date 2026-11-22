@@ -152,6 +152,10 @@ export interface LookupDeps {
 
 const defaultUserAgent = "Note/0.1 (literature plugin; +https://github.com/)";
 
+/**
+ * A BibTeX entry for what was typed — a DOI, an arXiv id, a URL, or BibTeX itself — and where it
+ * came from.
+ */
 export async function lookup(input: string, deps: LookupDeps): Promise<LookupResult> {
     const identifier = identify(input);
     switch (identifier.kind) {

@@ -22,6 +22,10 @@ const BEAT_MS = 60_000;
 /** Servers are looked for again now and then, so an account added in this session is included. */
 const LOOK_AGAIN_MS = 10 * 60_000;
 
+/**
+ * Tells the service, for as long as this window lives, whether somebody is at it — so the account's
+ * status says so. Returns what stops it.
+ */
 export function startPresence(ctx: PluginContext): () => void {
     // One id per window, for as long as the window lives: the service keeps the last word from each.
     const client = crypto.randomUUID();

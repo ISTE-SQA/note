@@ -39,6 +39,7 @@ function config(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
 
+/** A string from a container's config, or the fallback when it is missing or not a string. */
 export function text(container: Container, key: string, fallback = ""): string {
     const value = config(container)[key];
     return typeof value === "string" ? value : fallback;
@@ -49,6 +50,7 @@ function list(container: Container, key: string): string[] {
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
+/** A mirrored mail's config, read defensively into what the reader and the list draw. */
 export function readMessage(container: Container): MessageInfo {
     const raw = config(container);
     return {

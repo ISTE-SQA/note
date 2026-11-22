@@ -135,6 +135,7 @@ function wordsFor(
     return lines.join("\n");
 }
 
+/** What an event sends its guests — the invitation, or with `CANCEL` the cancellation — carrying its iCalendar. */
 export function invitationFor(input: {
     ctx: ContainerContext;
     title: string;

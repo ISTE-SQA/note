@@ -145,6 +145,10 @@ export async function detectEvent(
  */
 let chosenCalendar: string | undefined;
 
+/**
+ * The calendar an invitation goes into: the account's configured one, the one chosen earlier in this
+ * window, or one the person picks now — undefined when they pick none.
+ */
 export async function chooseCalendar(ctx: ContainerContext, account?: Container): Promise<string | undefined> {
     const configured = account ? text(account, "calendarId") : "";
     if (configured) {

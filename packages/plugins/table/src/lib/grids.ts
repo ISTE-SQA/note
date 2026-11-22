@@ -24,6 +24,10 @@ export interface RevealableGrid {
 
 const grids = new WeakMap<ContainerContext, RevealableGrid>();
 
+/**
+ * Makes a view's grid findable from its context, for reveal; the returned function forgets it again
+ * — unless another grid has taken its place since.
+ */
 export function registerGrid(ctx: ContainerContext, grid: RevealableGrid): () => void {
     grids.set(ctx, grid);
     return () => {
@@ -33,6 +37,7 @@ export function registerGrid(ctx: ContainerContext, grid: RevealableGrid): () =>
     };
 }
 
+/** The grid a view has registered, if it has. */
 export function gridFor(ctx: ContainerContext): RevealableGrid | undefined {
     return grids.get(ctx);
 }

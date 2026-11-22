@@ -58,6 +58,10 @@ let looked = false;
 /** Containers waiting for the network to come back, and how to stop waiting. */
 const waiting = new Map<string, () => void>();
 
+/**
+ * Marks a mail read once it has been looked at — at most one request in flight per mail, and none for
+ * one the server refused.
+ */
 export function markRead(ctx: ContainerContext, containerId: string, now: () => number = Date.now): void {
     if (!looked) {
         // The first mail opened in this window also settles what an earlier one left owing.

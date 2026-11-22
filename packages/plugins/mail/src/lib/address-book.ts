@@ -30,6 +30,7 @@ const keepMs = 10 * 60 * 1000;
 
 const books = new Map<string, { at: number; book: Promise<Book> }>();
 
+/** The account's contacts, as its service answers them, kept for a while so each picker does not ask again. */
 export function addressBook(ctx: Pick<ContainerContext, "rpc">, accountId: string): Promise<Book> {
     const held = books.get(accountId);
     if (held && Date.now() - held.at < keepMs) {

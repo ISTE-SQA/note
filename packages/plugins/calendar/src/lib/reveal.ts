@@ -38,6 +38,10 @@ export interface RevealableCalendar {
 
 const calendars = new WeakMap<ContainerContext, RevealableCalendar>();
 
+/**
+ * Makes a view's calendar findable from its context; the returned function forgets it again — unless
+ * another has taken its place since.
+ */
 export function registerCalendar(ctx: ContainerContext, calendar: RevealableCalendar): () => void {
     calendars.set(ctx, calendar);
     return () => {

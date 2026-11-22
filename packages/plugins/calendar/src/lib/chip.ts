@@ -55,6 +55,7 @@ export interface ChipState {
     selected?: boolean;
 }
 
+/** The utility classes an event chip is drawn with, for its place and its state. */
 export function chipClass(state: ChipState = {}): string {
     const out = [BASE];
 

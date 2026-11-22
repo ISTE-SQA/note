@@ -241,6 +241,7 @@ export function entryKey(entry: CalendarEntry): string {
     return entry.occurrence ? `${entry.container.id}#${entry.occurrence}` : entry.container.id;
 }
 
+/** An event container as a calendar entry: its title, or a placeholder, and its fields. */
 export function toEntry(container: Container): CalendarEntry {
     return {
         container,

@@ -126,6 +126,7 @@ export const retryDelays = courierRetryDelays;
 
 export { canonical };
 
+/** The send recorded on a draft, if one is: what was asked, and how far it got. */
 export function readSendingState(container: Container): Sending | undefined {
     const raw = ((container.config as Record<string, unknown> | null) ?? {}).sending;
     return raw && typeof raw === "object" ? (raw as Sending) : undefined;
@@ -145,10 +146,12 @@ export function messageIdFor(draftId: string): string {
     return id;
 }
 
+/** The seal over a send request, which ties it to this draft and this service's key. */
 export function seal(key: string, draftId: string, request: SendRequest): string {
     return sealRequest(key, draftId, request);
 }
 
+/** Whether a recorded send still carries a seal this service made for this draft and that request. */
 export function sealHolds(key: string, draftId: string, sending: Sending): boolean {
     return sealOver(key, draftId, sending.request, sending.seal);
 }
@@ -187,6 +190,10 @@ export function passes(error: unknown): boolean {
     return typeof status === "number" && status >= 500;
 }
 
+/**
+ * Carries each requested send to RocketChat: one attempt at a time per draft, retried while the
+ * failure is one that {@link passes}, and the outcome written back onto the draft.
+ */
 export class DraftCourier {
     private readonly running = new Map<string, Promise<void>>();
     private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();

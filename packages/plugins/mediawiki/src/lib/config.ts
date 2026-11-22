@@ -87,6 +87,7 @@ function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
 
+/** A mirrored page's config, read defensively into what its view and the tree draw. */
 export function readPage(container: Container): PageInfo {
     const config = configOf(container);
     return {
@@ -126,6 +127,7 @@ export interface CategoryInfo {
     categories: string[];
 }
 
+/** A mirrored category's config, read defensively into what its view draws. */
 export function readCategory(container: Container): CategoryInfo {
     const config = configOf(container);
     return {
@@ -211,6 +213,7 @@ export function articleUrl(base: string, title: string): string {
     return `${base.replace(/\/+$/, "")}/index.php/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 }
 
+/** The address of a page on the site's own wiki, when the site has an address. */
 export function wikiUrl(site: Container | undefined, title: string): string | undefined {
     const url = site ? configOf(site).url : undefined;
     return typeof url === "string" && url ? articleUrl(url, title) : undefined;

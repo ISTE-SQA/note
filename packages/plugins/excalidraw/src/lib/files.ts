@@ -151,6 +151,7 @@ export function encodeDataUrl(bytes: ArrayBuffer, mimeType: string): DataURL {
     return `data:${mimeType};base64,${btoa(binary)}` as DataURL;
 }
 
+/** The file extension for a picture's type, or an empty string for a type this does not name. */
 export function extensionFor(mimeType: string): string {
     const known: Record<string, string> = {
         "image/png": ".png",

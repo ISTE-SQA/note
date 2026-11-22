@@ -80,6 +80,7 @@ export function entryLabel(entryType: string): string {
     return entryLabels[entryType.toLowerCase()] ?? "";
 }
 
+/** A source's config read into its fields, accepting the bibliographic fields flat as well as nested. */
 export function readSource(config: unknown, title = ""): SourceFields {
     const raw = (config ?? {}) as Record<string, unknown>;
     const fields: Record<string, string> = {};
@@ -121,6 +122,7 @@ export function readSource(config: unknown, title = ""): SourceFields {
     };
 }
 
+/** What a source's fields are written into its config as. */
 export function sourceConfig(source: SourceFields): Record<string, unknown> {
     return {
         entryType: source.entryType,
@@ -231,6 +233,7 @@ export function parseSources(bibtex: string): { title: string; source: SourceFie
     return parseBibtex(bibtex).map(fromBibtex);
 }
 
+/** One source as a BibTeX entry, with the container's title and a suggested key when it has none. */
 export function toBibtex(source: SourceFields, title: string): string {
     const fields = { ...source.fields };
     if (title) {

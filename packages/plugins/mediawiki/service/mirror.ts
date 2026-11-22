@@ -287,6 +287,10 @@ export interface FetchReport {
     cancelled: boolean;
 }
 
+/**
+ * Mirrors MediaWiki sites into containers: the page listing, the text of pages that have been read,
+ * categories and files, one queue of writes per site.
+ */
 export class WikiMirror {
     /** One pass per site at a time; see the mail mirror, where the overlapping-pass bug was found. */
     private readonly running = new Map<string, Promise<void>>();

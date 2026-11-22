@@ -97,6 +97,10 @@ function onFrame(frame: Record<string, unknown>, h: Handshake): void {
     }
 }
 
+/**
+ * One gesture's socket: signed in, subscribed to the account's app-interaction and message streams,
+ * and holding what arrives on them until it is asked for or closed.
+ */
 export class SurfaceListener {
     private readonly socket: DdpSocket;
     private readonly events: SurfaceEvent[] = [];

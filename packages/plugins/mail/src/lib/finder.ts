@@ -76,6 +76,7 @@ export interface MailBodyFinder {
  */
 const bodies = new Map<string, Set<MailBodyFinder>>();
 
+/** Adds a drawn mail body to those that can be searched; the returned function takes it away again. */
 export function registerBody(finder: MailBodyFinder): () => void {
     const set = bodies.get(finder.messageId) ?? new Set<MailBodyFinder>();
     set.add(finder);
@@ -102,6 +103,7 @@ export interface PlaceInMail {
     to: number;
 }
 
+/** Whether a locator names a place in a mail body: the message, the part and the range. */
 export function isPlaceInMail(locator: unknown): locator is PlaceInMail {
     const place = locator as PlaceInMail | undefined;
     return (

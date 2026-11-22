@@ -51,6 +51,7 @@ function alignOf(cell: string): CellAlign | undefined {
     return right ? "right" : left ? "left" : undefined;
 }
 
+/** A markdown pipe table — a header, a delimiter row and body rows — or undefined when the text is not one. */
 export function pipeTable(source: string): PipeTable | undefined {
     const lines = source.split("\n").filter((line) => line.trim().length > 0);
     if (lines.length < 2 || !lines.every((line) => line.includes("|"))) {

@@ -15,6 +15,7 @@ import type { Container } from "@note/protocol";
  */
 const loaders = new WeakMap<HitRowContext, (id: string) => Promise<Container | undefined>>();
 
+/** One batching loader per hit-row context, so a page of rows asks for its containers in one request. */
 export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Container | undefined> {
     let load = loaders.get(ctx);
     if (!load) {

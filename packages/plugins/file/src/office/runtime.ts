@@ -51,6 +51,10 @@ export interface Shown {
 
 const MiB = 1024 * 1024;
 
+/**
+ * Runs a viewer inside the office sandbox: draws the scrollbars, listens on the port the frame was
+ * given, and opens what it is asked to show with `open`. Does nothing outside the sandbox.
+ */
 export function serve(open: (viewing: Viewing) => Promise<Shown>): void {
     const port = (globalThis as { noteSandbox?: { port?: MessagePort } }).noteSandbox?.port;
     if (!port) {

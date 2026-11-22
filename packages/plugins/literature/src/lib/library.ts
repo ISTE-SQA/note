@@ -25,6 +25,7 @@ export interface LibraryRow {
 
 export type SortKey = "author" | "year" | "title" | "added";
 
+/** What a library row draws for a source: its title, authors, year and venue, read from its fields. */
 export function describeRow(container: Container): LibraryRow {
     const source = readSource(container.config, container.title);
     const fields = source.fields;

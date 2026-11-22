@@ -46,6 +46,7 @@ function positive(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+/** A file container's config, read defensively; undefined when it names no blob. */
 export function readFileConfig(container: Container): FileConfig | undefined {
     const config = container.config as Partial<FileConfig> | null | undefined;
     if (!config || typeof config.blobId !== "string" || config.blobId.length === 0) {
@@ -78,6 +79,7 @@ export function extensionOf(filename: string): string | undefined {
     return match ? match[1]!.toLowerCase() : undefined;
 }
 
+/** Whether a content type is a picture. */
 export function isImage(contentType: string): boolean {
     return contentType.startsWith("image/");
 }

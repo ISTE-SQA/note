@@ -108,6 +108,7 @@ export function readDraft(container: Container): DraftFields {
     };
 }
 
+/** What a draft's fields are written into its config as. */
 export function draftConfig(fields: DraftFields): Record<string, unknown> {
     return {
         mode: fields.mode,

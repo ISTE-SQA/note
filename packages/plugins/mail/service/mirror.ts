@@ -526,6 +526,10 @@ interface MendingWalk {
     links: Map<string, Container[]>;
 }
 
+/**
+ * Mirrors mail accounts into containers, one pass per account at a time: folders, conversations,
+ * messages and their flags, the drafts mailbox, and the one-off repairs an older mirror left owing.
+ */
 export class MailMirror {
     /**
      * The pass currently running for each account, so two never run at once.

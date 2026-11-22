@@ -45,6 +45,10 @@ const readers = new WeakMap<ContainerContext, PdfFinder>();
 /** Whoever asked for a reader this context does not have yet — see {@link whenReader}. */
 const waiting = new WeakMap<ContainerContext, Set<(finder: PdfFinder) => void>>();
 
+/**
+ * Makes a view's PDF reader findable from its context, and hands it to anybody already waiting for
+ * it; the returned function forgets it again.
+ */
 export function registerReader(ctx: ContainerContext, finder: PdfFinder): () => void {
     readers.set(ctx, finder);
     const callers = waiting.get(ctx);

@@ -37,6 +37,10 @@ export interface HeapStats {
     limit: number;
 }
 
+/**
+ * Warns when the service's heap gets close to its limit, checked on an interval; `check` runs one now
+ * and `stop` ends it.
+ */
 export function watchHeap(
     logger: Pick<Logger, "warn">,
     options: { everyMs?: number; stats?: () => HeapStats; now?: () => number } = {}

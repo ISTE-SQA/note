@@ -25,6 +25,7 @@ export interface CellRange {
     to: number;
 }
 
+/** Whether a locator names a range of text in one cell. */
 export function isCellRange(locator: unknown): locator is CellRange {
     const range = locator as CellRange | undefined;
     return (

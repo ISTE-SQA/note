@@ -41,6 +41,10 @@ export interface DraftIndexDeps {
     logger: Logger;
 }
 
+/**
+ * Keeps each account's Drafts folder complete: a link there to every draft written elsewhere in the
+ * account, kept by the change stream, with a one-time {@link backfill} for what the stream missed.
+ */
 export class DraftIndex {
     constructor(private readonly deps: DraftIndexDeps) {}
 

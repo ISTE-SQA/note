@@ -117,20 +117,24 @@ export const BLOCKS_LIMIT = 32_000;
 /** No more than this many blocks, elements in a block, or options in a menu are kept. */
 const MANY = 50;
 
+/** The value as a plain object, or undefined for anything else — an array included. */
 export function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === "object" && !Array.isArray(value)
         ? (value as Record<string, unknown>)
         : undefined;
 }
 
+/** The value when it is a string, an empty string otherwise. */
 export function str(value: unknown): string {
     return typeof value === "string" ? value : "";
 }
 
+/** The value when it is an array, capped at {@link MANY} entries; an empty array otherwise. */
 export function list(value: unknown): unknown[] {
     return Array.isArray(value) ? value.slice(0, MANY) : [];
 }
 
+/** A text object of the app's (`{ type, text }`), or undefined when it carries no text. */
 export function readText(value: unknown): UiText | undefined {
     const raw = record(value);
     if (!raw) {
@@ -143,6 +147,7 @@ export function readText(value: unknown): UiText | undefined {
     return { type: raw.type === "mrkdwn" ? "mrkdwn" : "plain_text", text };
 }
 
+/** A menu's options, keeping only those with both a label and a value. */
 export function readOptions(value: unknown): UiOption[] {
     return list(value).flatMap((entry) => {
         const raw = record(entry);
@@ -169,6 +174,7 @@ function readTarget(raw: Record<string, unknown>, block: { appId: string; blockI
     };
 }
 
+/** One interactive element of a block, read defensively; undefined for a kind this does not draw. */
 export function readElement(value: unknown, block: { appId: string; blockId: string }): UiElement | undefined {
     const raw = record(value);
     if (!raw) {
@@ -225,6 +231,7 @@ export function wordsIn(raw: Record<string, unknown>): string {
     return said.join(" — ");
 }
 
+/** One block of an app's message or view, read defensively; undefined for a kind this does not draw. */
 export function readBlock(value: unknown): UiBlock | undefined {
     const raw = record(value);
     if (!raw) {

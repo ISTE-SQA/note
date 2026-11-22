@@ -85,6 +85,7 @@ export interface MailCourierDeps {
     now?: () => number;
 }
 
+/** The send recorded on a draft, if one is: what was asked, and how far it got. */
 export function readMailSending(container: Container): MailSending | undefined {
     const raw = ((container.config as Record<string, unknown> | null) ?? {}).sending;
     return raw && typeof raw === "object" ? (raw as MailSending) : undefined;
@@ -152,6 +153,10 @@ export function verdictOn(error: unknown): Verdict {
 /** A dial that did not reach anybody. */
 const unreachable = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EHOSTDOWN|ENETDOWN)$/;
 
+/**
+ * Carries each requested send to the mail server: one attempt at a time per draft, retried or
+ * refused by {@link verdictOn}, stoppable, and the outcome written back onto the draft.
+ */
 export class MailCourier {
     private readonly running = new Map<string, Promise<void>>();
     private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();

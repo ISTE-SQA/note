@@ -14,6 +14,7 @@ const TYPED = /(?:^|[\s([{"'*_~])(:[^\s:]*)$/;
 /** How many the menu lists. Past this, another letter is quicker than scrolling. */
 const SHOWN = 20;
 
+/** Completion of the server's custom emoji after a `:` and enough of a name, outside code. */
 export function customEmojiCompletions(list: () => readonly CustomEmoji[]): CompletionSource {
     return (context: CompletionContext): CompletionResult | null => {
         const emoji = list();

@@ -128,6 +128,7 @@ export function matchesThread(row: ThreadRow, needle: string): boolean {
     );
 }
 
+/** Whether a discussion's title or topic contains the filter, case-insensitively; everything matches none. */
 export function matchesDiscussion(row: DiscussionRow, needle: string): boolean {
     if (!needle) {
         return true;

@@ -42,6 +42,10 @@ export interface AttachResult {
  */
 const safety = "safe";
 
+/**
+ * Downloads a PDF and files it under a source, reusing the file already there for the same name or
+ * address.
+ */
 export async function attachPdf(
     containerId: string,
     url: string,

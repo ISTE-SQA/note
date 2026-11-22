@@ -301,6 +301,7 @@ export function adaptColour(colour: Rgba, role: ColourRole, surface: Oklab = NEU
     );
 }
 
+/** A colour as CSS: `rgb(…)` when opaque, `rgba(…)` with the alpha to three places otherwise. */
 export function formatColour({ r, g, b, a }: Rgba): string {
     return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }

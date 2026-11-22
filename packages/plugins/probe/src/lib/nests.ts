@@ -23,6 +23,10 @@ export interface NestNavigator {
 
 const navigators = new WeakMap<ContainerContext, NestNavigator>();
 
+/**
+ * Makes a view's navigator findable from its context; the returned function forgets it again
+ * — unless another has taken its place since.
+ */
 export function registerNest(ctx: ContainerContext, navigator: NestNavigator): () => void {
     navigators.set(ctx, navigator);
     return () => {
@@ -32,6 +36,7 @@ export function registerNest(ctx: ContainerContext, navigator: NestNavigator): (
     };
 }
 
+/** The navigator a view has registered, if it has. */
 export function nestFor(ctx: ContainerContext): NestNavigator | undefined {
     return navigators.get(ctx);
 }

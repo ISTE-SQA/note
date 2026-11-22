@@ -20,6 +20,10 @@ export interface RevealableCanvas {
 
 const canvases = new WeakMap<ContainerContext, RevealableCanvas>();
 
+/**
+ * Makes a view's canvas findable from its context; the returned function forgets it again
+ * — unless another has taken its place since.
+ */
 export function registerCanvas(ctx: ContainerContext, canvas: RevealableCanvas): () => void {
     canvases.set(ctx, canvas);
     return () => {
@@ -29,6 +33,7 @@ export function registerCanvas(ctx: ContainerContext, canvas: RevealableCanvas):
     };
 }
 
+/** The canvas a view has registered, if it has. */
 export function canvasFor(ctx: ContainerContext): RevealableCanvas | undefined {
     return canvases.get(ctx);
 }

@@ -240,6 +240,10 @@ export function toMessage(parsed: ParsedMail, uid: number, path: string, seen: b
     };
 }
 
+/**
+ * A mail account over IMAP (imapflow): listing, fetching, searching and the flag and move writes the
+ * mirror makes — over one connection, opened when first needed (again if it drops) and closed by `close`.
+ */
 export class ImapMailProvider implements MailProvider {
     private client: ImapFlow | undefined;
 

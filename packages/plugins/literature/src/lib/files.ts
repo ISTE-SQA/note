@@ -19,6 +19,10 @@ export interface UploadOutcome {
     unsupported: boolean;
 }
 
+/**
+ * Uploads dropped files through the file plugin's `file.create`, saying how many went, which failed,
+ * and whether the capability is there at all.
+ */
 export async function uploadInto(ctx: ContainerContext, files: readonly File[]): Promise<UploadOutcome> {
     if (files.length === 0) {
         return { added: 0, failed: [], unsupported: false };

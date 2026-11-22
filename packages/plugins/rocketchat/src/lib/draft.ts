@@ -61,6 +61,7 @@ export interface DraftSending {
     sent?: string;
 }
 
+/** The send recorded on a draft — queued, sending or failed — or undefined when there is none. */
 export function readSending(container: Container): DraftSending | undefined {
     const raw = ((container.config as Record<string, unknown> | null) ?? {}).sending as
         | Record<string, unknown>
@@ -83,11 +84,13 @@ export function readSending(container: Container): DraftSending | undefined {
     };
 }
 
+/** A draft's own fields: the thread it answers in, empty for the room itself. */
 export function readDraft(container: Container): DraftFields {
     const raw = (container.config as Record<string, unknown> | null) ?? {};
     return { threadId: typeof raw.threadId === "string" ? raw.threadId : "" };
 }
 
+/** What a draft's config is written as: its fields, the `draft` marker, and the send when there is one. */
 export function draftConfig(fields: DraftFields, sending?: DraftSending): Record<string, unknown> {
     return {
         threadId: fields.threadId,

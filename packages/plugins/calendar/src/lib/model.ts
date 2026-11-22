@@ -129,6 +129,7 @@ export type Priority = "" | "low" | "medium" | "high";
 /** The three that can be chosen, lowest first — the order a picker lists them and a filter ranks them. */
 export const priorities: Exclude<Priority, "">[] = ["low", "medium", "high"];
 
+/** A priority, case-insensitively; an empty string for anything that is not one. */
 export function readPriority(value: unknown): Priority {
     const lower = typeof value === "string" ? value.trim().toLowerCase() : "";
     return (priorities as string[]).includes(lower) ? (lower as Priority) : "";
@@ -140,6 +141,7 @@ export type Partstat = "NEEDS-ACTION" | "ACCEPTED" | "DECLINED" | "TENTATIVE";
 /** The four, for a caller validating something that arrived from outside. */
 export const partstats: Partstat[] = ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE"];
 
+/** An attendee's answer, case-insensitively; an empty string for anything that is not one. */
 export function readPartstat(value: unknown): Partstat | "" {
     const upper = typeof value === "string" ? value.toUpperCase() : "";
     return (partstats as string[]).includes(upper) ? (upper as Partstat) : "";
@@ -461,24 +463,28 @@ export function fromDayAndTime(day: string, time: string): Date {
 
 // --- day arithmetic ---------------------------------------------------------------------------
 
+/** Local midnight at the start of the date's day, as a new date. */
 export function startOfDay(date: Date): Date {
     const copy = new Date(date);
     copy.setHours(0, 0, 0, 0);
     return copy;
 }
 
+/** The date that many local days later (or earlier), as a new date. */
 export function addDays(date: Date, days: number): Date {
     const copy = new Date(date);
     copy.setDate(copy.getDate() + days);
     return copy;
 }
 
+/** The first of the month that many months later (or earlier), at local midnight. */
 export function addMonths(date: Date, months: number): Date {
     const copy = new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
     copy.setMonth(copy.getMonth() + months);
     return copy;
 }
 
+/** Whether two dates fall on the same local day. */
 export function sameDay(a: Date, b: Date): boolean {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }

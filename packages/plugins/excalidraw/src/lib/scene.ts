@@ -280,6 +280,7 @@ export function readFiles(doc: LoroDoc): Record<string, StoredFile> {
     return doc.getMap(FILES).toJSON() as Record<string, StoredFile>;
 }
 
+/** Stores a picture's record under its file id. */
 export function writeFile(doc: LoroDoc, fileId: string, file: StoredFile): void {
     doc.getMap(FILES).set(fileId, { ...file });
 }
@@ -315,6 +316,7 @@ export function readBackground(doc: LoroDoc): string | undefined {
     return typeof value === "string" ? value : undefined;
 }
 
+/** Sets the canvas colour, writing only when it changed. */
 export function writeBackground(doc: LoroDoc, colour: string): void {
     if (readBackground(doc) !== colour) {
         doc.getMap(SCENE).set("background", colour);

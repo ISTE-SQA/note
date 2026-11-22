@@ -19,6 +19,10 @@ export interface RevealableGraph {
 
 const graphs = new WeakMap<ContainerContext, RevealableGraph>();
 
+/**
+ * Makes a view's graph findable from its context, for reveal; the returned function forgets it again
+ * — unless another graph has taken its place since.
+ */
 export function registerGraph(ctx: ContainerContext, graph: RevealableGraph): () => void {
     graphs.set(ctx, graph);
     return () => {
@@ -28,6 +32,7 @@ export function registerGraph(ctx: ContainerContext, graph: RevealableGraph): ()
     };
 }
 
+/** The graph a view has registered, if it has. */
 export function graphFor(ctx: ContainerContext): RevealableGraph | undefined {
     return graphs.get(ctx);
 }

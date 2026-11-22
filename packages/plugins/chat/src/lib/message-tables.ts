@@ -30,6 +30,10 @@ import { encodeEmbed, findMarkdownTables, tableCells } from "@note/editor-model"
 /** A bound on one pass, so a bug that fails to replace a table cannot spin. */
 const maxTables = 20;
 
+/**
+ * Turns the markdown tables in a settled message's document into table containers, a bounded number
+ * per message. Failures are logged and swallowed.
+ */
 export async function importMessageTables(documentId: string): Promise<void> {
     try {
         // The lease is the platform's: `ctx.document` ties it to this plugin's activation and gives

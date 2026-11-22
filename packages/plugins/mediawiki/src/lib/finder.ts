@@ -44,6 +44,10 @@ export interface PageFinder {
 
 const finders = new WeakMap<ContainerContext, PageFinder>();
 
+/**
+ * Makes a view's drawn page searchable from its context; the returned function forgets it again
+ * — unless another has taken its place since.
+ */
 export function registerFinder(ctx: ContainerContext, finder: PageFinder): () => void {
     finders.set(ctx, finder);
     return () => {
@@ -64,6 +68,7 @@ export interface PlaceInPage {
     to: number;
 }
 
+/** Whether a locator names a range of text in a drawn page. */
 export function isPlaceInPage(locator: unknown): locator is PlaceInPage {
     const place = locator as PlaceInPage | undefined;
     return typeof place?.at === "number" && typeof place?.to === "number";

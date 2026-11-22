@@ -84,6 +84,7 @@ export function registerNavigator(ctx: ContainerContext, navigator: MailNavigato
     };
 }
 
+/** The navigator a view has registered, if it has. */
 export function navigatorFor(ctx: ContainerContext): MailNavigator | undefined {
     return navigators.get(ctx);
 }
@@ -135,6 +136,7 @@ export interface RevealOptions {
  */
 const threads = new Map<string, Set<ThreadNavigator>>();
 
+/** Adds a conversation's navigator to those open on it; the returned function takes it away again. */
 export function registerThread(containerId: string, navigator: ThreadNavigator): () => void {
     const set = threads.get(containerId) ?? new Set<ThreadNavigator>();
     set.add(navigator);

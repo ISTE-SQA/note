@@ -59,6 +59,10 @@ export interface ImportResult {
     failed: number;
 }
 
+/**
+ * What importing a calendar file would do against the events already held: which to create or update,
+ * how many are unchanged, and how many are not appointments at all.
+ */
 export function planImport(parsed: readonly ParsedEvent[], existing: readonly ExistingEvent[]): ImportPlan {
     let skipped = 0;
     // The last component for each identity wins, which is what a file edited by appending means.

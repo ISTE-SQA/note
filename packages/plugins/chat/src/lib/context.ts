@@ -14,6 +14,7 @@ import type { PluginContext } from "@note/plugin-api";
  */
 let context: PluginContext | undefined;
 
+/** Holds the plugin's context for everything here; called once, on activation. */
 export function bindChat(ctx: PluginContext): void {
     context = ctx;
 }
@@ -23,6 +24,7 @@ export function bound(): boolean {
     return context !== undefined;
 }
 
+/** The plugin's context. Throws when the plugin has not been activated yet. */
 export function platform(): PluginContext {
     if (!context) {
         throw new Error("the chat plugin was used before it was activated");
@@ -36,6 +38,7 @@ export const logger = {
     debug: (message: string, error?: unknown) => platform().log.debug(message, { error: describeError(error) })
 };
 
+/** An error as one line for a toast: its message, or the value itself. */
 export function describeError(error: unknown): string {
     return error instanceof Error ? error.message : String(error ?? "");
 }

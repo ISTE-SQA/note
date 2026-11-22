@@ -24,6 +24,7 @@ export interface SourceRange {
     to: number;
 }
 
+/** Whether a locator names a range of the document's source. */
 export function isSourceRange(locator: unknown): locator is SourceRange {
     const range = locator as SourceRange | undefined;
     return typeof range?.from === "number" && typeof range?.to === "number";

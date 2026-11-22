@@ -17,6 +17,7 @@ import type { ChatCommand } from "./commands";
  */
 const TYPED = /^\/([\w.-]*)$/;
 
+/** Completion of the server's slash commands at the start of a composer. */
 export function chatCommandCompletions(list: () => readonly ChatCommand[]): CompletionSource {
     return (context: CompletionContext): CompletionResult | null => {
         const commands = list();

@@ -618,6 +618,10 @@ export interface KnownForm {
     fields: KnownField[];
 }
 
+/**
+ * A form as the server container remembers it (`forms`), read defensively; undefined when it has no
+ * fields this can fill.
+ */
 export function readKnownForm(raw: unknown): KnownForm | undefined {
     const form = record(raw);
     const fields = list(form?.fields).flatMap((entry): KnownField[] => {

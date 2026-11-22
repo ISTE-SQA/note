@@ -87,6 +87,10 @@ function fingerprintOf(settings: ChatAccountSettings): string {
  */
 const ACTIVE_FOR_MS = 150_000;
 
+/**
+ * One realtime socket per mirrored account, its frames turned into the mirror's calls — a message
+ * written at once, everything else about a room coalesced — and the account's presence set from it.
+ */
 export class ChatRealtime {
     private readonly live = new Map<string, Live>();
     /** Coalescing windows, one per room, with whatever the events inside them have said. */

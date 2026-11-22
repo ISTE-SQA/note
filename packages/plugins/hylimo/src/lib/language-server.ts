@@ -91,6 +91,7 @@ export interface MessagePort {
     terminate(): void;
 }
 
+/** The Hylimo language servers in workers, and the LSP client every open diagram's editor talks to. */
 export class HylimoLanguageServer {
     /** The LSP half: completion, diagnostics and formatting for every open diagram's editor. */
     readonly client: LSPClient;

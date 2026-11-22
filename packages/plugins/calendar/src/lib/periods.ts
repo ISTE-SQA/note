@@ -25,6 +25,7 @@ export interface Period {
     month?: number;
 }
 
+/** What a year or month folder's config is written as. */
 export function periodConfig(period: Period): Record<string, unknown> {
     return period.month === undefined
         ? { period: "year", year: period.year }

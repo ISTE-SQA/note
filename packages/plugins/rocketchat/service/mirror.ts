@@ -614,6 +614,10 @@ interface ServerQueue {
     drained: (() => void)[];
 }
 
+/**
+ * Mirrors RocketChat accounts into containers: sections, rooms, the messages of rooms that have been
+ * opened, people, faces and custom emoji.
+ */
 export class ChatMirror {
     /**
      * Which rooms a pass has read, and what their last message was when it did.

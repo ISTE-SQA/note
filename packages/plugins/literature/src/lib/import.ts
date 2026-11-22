@@ -120,6 +120,7 @@ export async function createFromBibtex(input: FromBibtexInput, ctx: ContainerCon
 /** The types a `.bib` is announced as. Most systems announce it as nothing, so the name decides too. */
 const bibtexTypes = ["text/x-bibtex", "application/x-bibtex"];
 
+/** Whether a dropped file is a bibliography, by its extension or its type. */
 export function isBibtexFile(file: Pick<File, "name" | "type">): boolean {
     return file.name.toLowerCase().endsWith(".bib") || bibtexTypes.includes(file.type.toLowerCase());
 }

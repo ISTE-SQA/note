@@ -60,6 +60,7 @@ async function walkPeople(containers: ContainerApi, folderId: string): Promise<M
  */
 const known = new Map<string, Map<string, Person>>();
 
+/** The people last read of a folder, to draw with while it is read again. */
 export function knownPeople(folderId: string): Map<string, Person> | undefined {
     return known.get(folderId);
 }
@@ -95,10 +96,12 @@ export interface ServerParts {
 
 const parts = new Map<string, ServerParts>();
 
+/** The parts of a server last read for this kind of conversation, if they have been. */
 export function knownParts(serverId: string, everySection: boolean): ServerParts | undefined {
     return parts.get(`${serverId}:${everySection}`);
 }
 
+/** Keeps what was just read of a server, for {@link knownParts}. */
 export function rememberParts(serverId: string, everySection: boolean, value: ServerParts): void {
     parts.set(`${serverId}:${everySection}`, value);
 }
@@ -122,6 +125,10 @@ export interface Pickable {
     name: string;
 }
 
+/**
+ * The people that match `filter`, at most `cap` of them plus everybody already chosen, and how many
+ * matched in all — see {@link PICK_CAP}.
+ */
 export function matchPeople<T extends Pickable>(
     people: readonly T[],
     filter: string,

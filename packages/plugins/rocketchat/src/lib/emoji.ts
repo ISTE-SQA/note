@@ -291,6 +291,10 @@ const known = new Map<string, boolean>();
 let tofu: string | undefined;
 let brush: CanvasRenderingContext2D | null | undefined;
 
+/**
+ * Whether this browser draws the character as an emoji rather than as a missing-glyph box, remembered
+ * per character.
+ */
 export function canDrawEmoji(char: string): boolean {
     const remembered = known.get(char);
     if (remembered !== undefined) {

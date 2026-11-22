@@ -35,6 +35,7 @@ export interface Reminders {
     stop(): void;
 }
 
+/** Starts the reminder poll (see above), once every `intervalMs`, and answers with what runs or stops it. */
 export function startReminders(options: {
     client: PluginServiceClient;
     logger: Logger;

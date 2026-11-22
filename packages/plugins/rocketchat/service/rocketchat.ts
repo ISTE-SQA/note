@@ -426,6 +426,10 @@ function mediaTypes(value: unknown): string[] {
         : [];
 }
 
+/**
+ * One RocketChat account over its REST API: rooms, history, people, search and the sends, under a
+ * session shared by every source for the same account.
+ */
 export class RocketChatSource implements ChatSource {
     /**
      * Where a failure that is not worth failing over goes — one room in a search refusing, so far.

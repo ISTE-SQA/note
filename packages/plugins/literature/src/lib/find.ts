@@ -24,6 +24,7 @@ export interface SourceLocator {
     sourceId: string;
 }
 
+/** Whether a locator names a source of the library. */
 export function isSourceLocator(locator: unknown): locator is SourceLocator {
     return typeof (locator as SourceLocator | undefined)?.sourceId === "string";
 }

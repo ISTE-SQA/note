@@ -38,6 +38,7 @@ export function useFormHost(): symbol | undefined {
     return inject(hostKey, undefined);
 }
 
+/** Asks for a draft's form to be opened in a room — by the view behind `host`, or any view of the room. */
 export function askForm(roomId: string, draftId: string, host?: symbol): void {
     askedForm.value = { roomId, draftId, at: Date.now(), ...(host ? { host } : {}) };
 }

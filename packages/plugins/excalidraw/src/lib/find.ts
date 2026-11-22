@@ -19,6 +19,7 @@ export interface ElementLocator {
     elementId: string;
 }
 
+/** Whether a locator names an element of the drawing. */
 export function isElementLocator(locator: unknown): locator is ElementLocator {
     return typeof (locator as ElementLocator | undefined)?.elementId === "string";
 }

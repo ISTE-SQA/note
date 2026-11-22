@@ -49,6 +49,10 @@ export interface ChatNavigator {
 
 const navigators = new WeakMap<ContainerContext, ChatNavigator>();
 
+/**
+ * Makes a view's navigator findable from its context; the returned function forgets it again
+ * — unless another has taken its place since.
+ */
 export function registerNavigator(ctx: ContainerContext, navigator: ChatNavigator): () => void {
     navigators.set(ctx, navigator);
     return () => {
@@ -58,6 +62,7 @@ export function registerNavigator(ctx: ContainerContext, navigator: ChatNavigato
     };
 }
 
+/** The navigator a view has registered, if it has. */
 export function navigatorFor(ctx: ContainerContext): ChatNavigator | undefined {
     return navigators.get(ctx);
 }

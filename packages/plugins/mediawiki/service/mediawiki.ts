@@ -274,6 +274,7 @@ function pagesOf(response: ApiResponse): ApiPage[] {
     return Array.isArray(pages) ? pages : Object.values(pages);
 }
 
+/** One MediaWiki site over its action API, signed in with the site's credentials when it has them. */
 export class MediaWikiSource implements WikiSource {
     /** Session cookies. Only ever set by a method that has a session — `botPassword` and `password`. */
     private cookies = "";

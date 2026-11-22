@@ -52,6 +52,10 @@ export interface FontSheet {
     dispose(): void;
 }
 
+/**
+ * A stylesheet adopted by the document for the diagrams' fonts, declaring each slot's faces when they
+ * change.
+ */
 export function documentFonts(): FontSheet {
     const sheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];

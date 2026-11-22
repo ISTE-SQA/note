@@ -133,6 +133,10 @@ export interface NodeExtras {
     problems?: Map<string, string[]>;
 }
 
+/**
+ * The graph's nodes as vue-flow draws them: each with its shape, template, wired ports and, when a
+ * run is shown, how that node fared in it.
+ */
 export function flowNodes(graph: WorkflowGraph, context: NodeContext, extras: NodeExtras = {}): Node[] {
     const wired = wiredByNode(graph);
     return graph.nodes.map((node) => {
@@ -183,6 +187,7 @@ export interface EdgeExtras {
     select?(edgeId: string): void;
 }
 
+/** The graph's wires as vue-flow draws them, drawn by `WorkflowEdgeWire.vue` with their bends. */
 export function flowEdges(graph: WorkflowGraph, extras: EdgeExtras = {}): Edge[] {
     return graph.edges.map((edge: WorkflowEdge) => {
         const control = isControlWire(edge.fromPort, edge.toPort);

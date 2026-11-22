@@ -106,6 +106,7 @@ function count(raw: Record<string, unknown>, key: string): number {
     return typeof raw[key] === "number" ? raw[key] : 0;
 }
 
+/** A mirrored message's config, read defensively into what a conversation draws. */
 export function readMessage(container: Container): MessageInfo {
     const raw = config(container);
     const reactions = Array.isArray(raw.reactions) ? (raw.reactions as Reaction[]) : [];
@@ -129,6 +130,7 @@ export function readMessage(container: Container): MessageInfo {
     };
 }
 
+/** A mirrored room's config, read defensively into what the rail and the header draw. */
 export function readRoom(container: Container): RoomInfo {
     const raw = config(container);
     return {
@@ -336,6 +338,7 @@ export function listLabel(iso: string): string {
     });
 }
 
+/** A time for today, and the day's label for any other day. */
 export function whenLabel(iso: string): string {
     const day = dayLabel(iso);
     return day === "Today" ? timeLabel(iso) : day;
@@ -394,6 +397,10 @@ export interface EditPolicy {
     minutes: number;
 }
 
+/**
+ * What the server allows for editing a message — whether at all, and for how many minutes (0: no
+ * limit). Allowed, without a limit, when the server has said nothing.
+ */
 export function readEditPolicy(server: Container | undefined): EditPolicy {
     const raw = server ? config(server).editing : undefined;
     if (!raw || typeof raw !== "object") {
@@ -431,6 +438,7 @@ const DEFAULT_UPLOAD_ALLOW = ["image/*", "application/pdf"];
 /** RocketChat's own default. An SVG is a document that can carry script, and it says so by refusing. */
 const DEFAULT_UPLOAD_DENY = ["image/svg+xml"];
 
+/** What the server lets this composer upload, narrowed to what a room can show. */
 export function readUploadPolicy(server: Container | undefined): UploadPolicy {
     const raw = server ? config(server).uploads : undefined;
     const value = (raw && typeof raw === "object" ? raw : undefined) as { allow?: unknown; deny?: unknown } | undefined;

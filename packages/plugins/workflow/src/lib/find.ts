@@ -21,6 +21,7 @@ export interface NodeLocator {
     nodeId: string;
 }
 
+/** Whether a locator names a step of the graph. */
 export function isNodeLocator(locator: unknown): locator is NodeLocator {
     return typeof (locator as NodeLocator | undefined)?.nodeId === "string";
 }

@@ -33,6 +33,10 @@ const editors = new WeakMap<ContainerContext, RevealableEditor>();
  */
 const pending = new WeakMap<ContainerContext, { from: number; to: number }>();
 
+/**
+ * Makes a view's editor findable from its context, and applies a selection that was waiting for it;
+ * the returned function forgets it again.
+ */
 export function registerEditor(ctx: ContainerContext, editor: RevealableEditor): () => void {
     editors.set(ctx, editor);
     const waiting = pending.get(ctx);

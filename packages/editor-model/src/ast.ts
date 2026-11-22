@@ -296,6 +296,7 @@ function linkHref(node: SyntaxNode, source: string): string {
     return decodeEntities(inner.replace(/\\(?=[!-/:-@[-`{-~])/g, ""));
 }
 
+/** The inline a syntax node stands for; null for an embed that does not parse. */
 function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
     const span: Span = { from: node.from, to: node.to };
     switch (node.name) {
@@ -305,62 +306,15 @@ function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
             return { kind: "strong", ...span, children: collectInlines(node, source, node.from, node.to) };
         case "Strikethrough":
             return { kind: "strike", ...span, children: collectInlines(node, source, node.from, node.to) };
-        case "InlineCode": {
-            const open = node.firstChild;
-            const close = node.lastChild;
-            const from = open ? open.to : node.from;
-            const to = close && close !== open ? close.from : node.to;
-            return { kind: "code", ...span, value: source.slice(from, to) };
-        }
-        case "Link": {
-            const content = bracketContent(node, source);
-            const title = linkTitle(node, source);
-            return {
-                kind: "link",
-                ...span,
-                // An unsafe scheme leaves the label but takes the destination away: every renderer
-                // treats an empty `href` as "text that was written as a link", which is what a reader
-                // needs to see. Dropping the whole node would silently delete words from a document.
-                href: safeUrl(linkHref(node, source)) ?? "",
-                ...(title === undefined ? {} : { title }),
-                children: collectInlines(node, source, content.from, content.to)
-            };
-        }
+        case "InlineCode":
+            return inlineCode(node, source, span);
+        case "Link":
+            return inlineLink(node, source, span);
         case "Autolink":
-        case "URL": {
-            const href = decodeEntities(source.slice(node.from, node.to).replace(/^<|>$/g, ""));
-            // `<alice@note.test>` is CommonMark's email autolink, and its destination is `mailto:`.
-            // Taken verbatim it was a relative URL, which a mail client resolves to nothing — every
-            // address in a quoted mail header went out as a link that went nowhere.
-            const safe = safeUrl(EMAIL.test(href) ? `mailto:${href}` : href);
-            if (!safe) {
-                return { kind: "text", ...span, value: href };
-            }
-            return {
-                kind: "link",
-                ...span,
-                href: safe,
-                children: [{ kind: "text", from: node.from, to: node.to, value: href }]
-            };
-        }
-        case "Image": {
-            const content = bracketContent(node, source);
-            const title = linkTitle(node, source);
-            const alt = decodeEntities(source.slice(content.from, content.to));
-            const src = safeUrl(linkHref(node, source));
-            // An image is nothing but its source, so an unsafe one degrades to the alt text rather
-            // than to an element pointing at a URL no renderer is allowed to fetch.
-            if (!src) {
-                return { kind: "text", ...span, value: alt };
-            }
-            return {
-                kind: "image",
-                ...span,
-                src,
-                alt,
-                ...(title === undefined ? {} : { title })
-            };
-        }
+        case "URL":
+            return inlineAutolink(node, source, span);
+        case "Image":
+            return inlineImage(node, source, span);
         case "Embed": {
             const ref = embedRefFromNode(node, source);
             return ref ? { kind: "embed", ...span, ref } : null;
@@ -387,6 +341,69 @@ function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
             // Inline html and anything a future extension adds: keep the characters, lose nothing.
             return { kind: "text", ...span, value: source.slice(node.from, node.to) };
     }
+}
+
+/** Inline code: the text between the backtick runs. */
+function inlineCode(node: SyntaxNode, source: string, span: Span): Inline {
+    const open = node.firstChild;
+    const close = node.lastChild;
+    const from = open ? open.to : node.from;
+    const to = close && close !== open ? close.from : node.to;
+    return { kind: "code", ...span, value: source.slice(from, to) };
+}
+
+/** A `[label](href "title")` link, with an unsafe destination taken away. */
+function inlineLink(node: SyntaxNode, source: string, span: Span): Inline {
+    const content = bracketContent(node, source);
+    const title = linkTitle(node, source);
+    return {
+        kind: "link",
+        ...span,
+        // An unsafe scheme leaves the label but takes the destination away: every renderer
+        // treats an empty `href` as "text that was written as a link", which is what a reader
+        // needs to see. Dropping the whole node would silently delete words from a document.
+        href: safeUrl(linkHref(node, source)) ?? "",
+        ...(title === undefined ? {} : { title }),
+        children: collectInlines(node, source, content.from, content.to)
+    };
+}
+
+/** An autolink or a bare URL: a link to itself, or plain text when it is not safe to follow. */
+function inlineAutolink(node: SyntaxNode, source: string, span: Span): Inline {
+    const href = decodeEntities(source.slice(node.from, node.to).replace(/^<|>$/g, ""));
+    // `<alice@note.test>` is CommonMark's email autolink, and its destination is `mailto:`.
+    // Taken verbatim it was a relative URL, which a mail client resolves to nothing — every
+    // address in a quoted mail header went out as a link that went nowhere.
+    const safe = safeUrl(EMAIL.test(href) ? `mailto:${href}` : href);
+    if (!safe) {
+        return { kind: "text", ...span, value: href };
+    }
+    return {
+        kind: "link",
+        ...span,
+        href: safe,
+        children: [{ kind: "text", from: node.from, to: node.to, value: href }]
+    };
+}
+
+/** An image, or its alt text when its source is not safe to fetch. */
+function inlineImage(node: SyntaxNode, source: string, span: Span): Inline {
+    const content = bracketContent(node, source);
+    const title = linkTitle(node, source);
+    const alt = decodeEntities(source.slice(content.from, content.to));
+    const src = safeUrl(linkHref(node, source));
+    // An image is nothing but its source, so an unsafe one degrades to the alt text rather
+    // than to an element pointing at a URL no renderer is allowed to fetch.
+    if (!src) {
+        return { kind: "text", ...span, value: alt };
+    }
+    return {
+        kind: "image",
+        ...span,
+        src,
+        alt,
+        ...(title === undefined ? {} : { title })
+    };
 }
 
 function headingLevel(name: string): 1 | 2 | 3 | 4 | 5 | 6 | null {

@@ -2279,20 +2279,8 @@ export class LocalOrigin {
         const body = method === "DELETE" ? Buffer.alloc(0) : await collect(request);
         // Not asked with an invented token, as in `deferIfSend`.
         const server = tryServer ? this.options.session.serverUrl() : undefined;
-        if (server) {
-            let forwarded: Response | undefined;
-            try {
-                forwarded = await this.forwardJson(request, url, body, server, method);
-            } catch {
-                // No server. Answered below, from what this machine has.
-            }
-            if (forwarded) {
-                if (forwarded.status === 404 && single) {
-                    this.forgetGone(single[1]!);
-                }
-                await pipeJson(forwarded, response);
-                return true;
-            }
+        if (server && (await this.structureFromServer(request, url, response, { body, server, method, single }))) {
+            return true;
         }
 
         let parsed: Record<string, unknown> = {};
@@ -2316,6 +2304,33 @@ export class LocalOrigin {
         }
         await this.removeOffline(containers, containerId, response);
         return true;
+    }
+
+    /**
+     * A structural change put to the server, whose answer is the window's; a 404 for a container
+     * this copy holds lets go of it. False when there was no server to put it to.
+     */
+    private async structureFromServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ask: { body: Buffer; server: string; method: string; single: RegExpExecArray | null }
+    ): Promise<boolean> {
+        const { body, server, method, single } = ask;
+        let forwarded: Response | undefined;
+        try {
+            forwarded = await this.forwardJson(request, url, body, server, method);
+        } catch {
+            // No server. Answered below, from what this machine has.
+        }
+        if (forwarded) {
+            if (forwarded.status === 404 && single) {
+                this.forgetGone(single[1]!);
+            }
+            await pipeJson(forwarded, response);
+            return true;
+        }
+        return false;
     }
 
     /** A container made with no server, out of the create request's body. False when it is not one. */

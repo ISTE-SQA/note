@@ -1,5 +1,5 @@
 import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
-import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import type { CapabilityHandle, ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import { chooseFiles } from "@note/ui/lib/choose-files";
 import {
@@ -91,47 +91,57 @@ export function tableCommand(ctx: ContainerContext, options: ContainerCommandOpt
     }
 }
 
+/** What tells "Embed a container" from "Reference a container"; the label is the picker's title too. */
+interface PickContainerSpec {
+    id: string;
+    label: string;
+    keywords: string[];
+    mode: EmbedMode;
+}
+
+/** A slash command that puts a container into the text as `spec.mode`, picked or searched for. */
+function pickContainerCommand(ctx: ContainerContext, into: string, spec: PickContainerSpec): SlashCommand {
+    const { mode } = spec;
+    return {
+        id: spec.id,
+        label: spec.label,
+        detail: "type to search",
+        keywords: spec.keywords,
+        /**
+         * Bare `/embed` still opens the picker — sometimes you know the container by where it is
+         * rather than by its name, and the picker is a tree. Typing after it searches instead,
+         * inline in the same menu, which is the common case (see {@link SlashCommand.search}).
+         */
+        async apply(view, from, to) {
+            // Cleared first: the picker is a modal, and leaving `/embed` on screen behind it
+            // looks like the command failed.
+            view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+            const containerId = await ctx.ui.pickContainer({ title: spec.label });
+            if (containerId) {
+                await insertRef(ctx, into, view, from, from, containerId, mode);
+            }
+        },
+        search: (query) => findContainers(ctx, into, query, mode),
+        insert: (view, from, to, containerId) => insertRef(ctx, into, view, from, to, containerId, mode)
+    };
+}
+
 /** "Embed a container" and "Reference a container", for any editor with a context behind it. */
 export function containerCommands(ctx: ContainerContext, options: ContainerCommandOptions = {}): SlashCommand[] {
     const into = options.containerId ?? ctx.containerId;
     return [
-        {
+        pickContainerCommand(ctx, into, {
             id: "embed",
             label: "Embed a container",
-            detail: "type to search",
             keywords: ["insert", "container", "table", "document"],
-            /**
-             * Bare `/embed` still opens the picker — sometimes you know the container by where it is
-             * rather than by its name, and the picker is a tree. Typing after it searches instead,
-             * inline in the same menu, which is the common case (see {@link SlashCommand.search}).
-             */
-            async apply(view, from, to) {
-                // Cleared first: the picker is a modal, and leaving `/embed` on screen behind it
-                // looks like the command failed.
-                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
-                const containerId = await ctx.ui.pickContainer({ title: "Embed a container" });
-                if (containerId) {
-                    await insertRef(ctx, into, view, from, from, containerId, "embed");
-                }
-            },
-            search: (query) => findContainers(ctx, into, query, "embed"),
-            insert: (view, from, to, containerId) => insertRef(ctx, into, view, from, to, containerId, "embed")
-        },
-        {
+            mode: "embed"
+        }),
+        pickContainerCommand(ctx, into, {
             id: "reference",
             label: "Reference a container",
-            detail: "type to search",
             keywords: ["link", "mention", "badge", "@"],
-            async apply(view, from, to) {
-                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
-                const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
-                if (containerId) {
-                    await insertRef(ctx, into, view, from, from, containerId, "link");
-                }
-            },
-            search: (query) => findContainers(ctx, into, query, "link"),
-            insert: (view, from, to, containerId) => insertRef(ctx, into, view, from, to, containerId, "link")
-        },
+            mode: "link"
+        }),
         {
             id: "upload",
             label: "Upload a file",
@@ -731,6 +741,95 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
 }
 
 /**
+ * Whether this drag is one we would take, and therefore one the pointer should offer.
+ *
+ * It also draws the promise. An **embed** is a block, so the promise is a rule between two blocks
+ * (ADR 0012); a **reference** is a word, so the promise stays CodeMirror's caret and this takes the
+ * rule away — which is what makes shift visibly change the answer while the pointer is still
+ * moving, exactly as it already changes the badge.
+ */
+function offerDrop(ctx: ContainerContext, event: DragEvent, view?: EditorView): boolean {
+    if (carriesFiles(event)) {
+        if (!writable(ctx, view)) {
+            return false;
+        }
+        event.preventDefault();
+        event.dataTransfer!.dropEffect = "copy";
+        if (view) {
+            showBlockDropLine(view, insertionLineAt(view, event));
+        }
+        return true;
+    }
+    if (!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
+        return false;
+    }
+    event.preventDefault();
+    // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
+    // different badge for each effect, and both are in the sidebar's `effectAllowed`.
+    event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    if (view) {
+        showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
+    }
+    return true;
+}
+
+/** Puts the dropped container where the pointer was. Answers whether the drop was taken. */
+function acceptDrop(
+    ctx: ContainerContext,
+    into: string,
+    options: ContainerDropOptions,
+    event: DragEvent,
+    view: EditorView
+): boolean {
+    // Read here, at the top of the handler, and used after the await below: `dataTransfer` is
+    // unreadable the moment this returns.
+    const files = carriesFiles(event) ? [...(event.dataTransfer?.files ?? [])] : [];
+    if (files.length > 0) {
+        if (!writable(ctx, view)) {
+            return false;
+        }
+        event.preventDefault();
+        const line = blockDropLineOf(view) ?? insertionLineAt(view, event);
+        showBlockDropLine(view, null);
+        takeFiles(ctx, into, view, line == null ? view.state.doc.length : insertionPosFor(view.state, line), files);
+        return true;
+    }
+    const drag = draggedContainer(event);
+    const containerId = drag?.containerId;
+    if (!drag || !containerId || options.reject?.(drag)) {
+        return false;
+    }
+    event.preventDefault();
+
+    // Read now, used after the await below: the pointer is gone by the time the platform has
+    // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
+    // `dropPointAt` rather than the precise `posAtCoords`, which answers `null` for a point on a
+    // line with no text under it and sent a shift-held reference to wherever the *cursor* was.
+    const at = dropPointAt(view, event);
+    const requested: EmbedMode = event.shiftKey ? "link" : "embed";
+    // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
+    // said it would, and not one line off because the pointer moved between the last `dragover`
+    // and the release.
+    const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
+    showBlockDropLine(view, null);
+
+    // **Inserted first, and only then announced.** The source is told to let go of the block by
+    // an event on `document` (ADR 0012), and it obeys synchronously — while this insert is still
+    // waiting on the platform to say whether the container may be embedded here. Announcing first
+    // meant the source deleted its line, the page it was on re-rendered, and a table on that page
+    // rebuilt its cells: the very view this was about to write into was destroyed, so the
+    // dispatch went nowhere. The card left the page and never arrived in the cell.
+    //
+    // Measured on 2026-08-27 as `e2e/documents.spec.ts` → "drops a card from the page into a cell
+    // of the table below it": the cell stayed empty and the page lost the card. Nothing announces
+    // until the block is somewhere.
+    void placeEmbed(ctx, into, view, at, containerId, requested, insertLine).then(() => {
+        announceBlockTaken(drag, view.contentDOM);
+    });
+    return true;
+}
+
+/**
  * Dropping a container into the text.
  *
  * The insertion point is the drop point, not the cursor: dragging something to a particular line and
@@ -768,89 +867,8 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
     watchLocalDrags();
-
-    /**
-     * Whether this drag is one we would take, and therefore one the pointer should offer.
-     *
-     * It also draws the promise. An **embed** is a block, so the promise is a rule between two blocks
-     * (ADR 0012); a **reference** is a word, so the promise stays CodeMirror's caret and this takes the
-     * rule away — which is what makes shift visibly change the answer while the pointer is still
-     * moving, exactly as it already changes the badge.
-     */
-    const offered = (event: DragEvent, view?: EditorView): boolean => {
-        if (carriesFiles(event)) {
-            if (!writable(ctx, view)) {
-                return false;
-            }
-            event.preventDefault();
-            event.dataTransfer!.dropEffect = "copy";
-            if (view) {
-                showBlockDropLine(view, insertionLineAt(view, event));
-            }
-            return true;
-        }
-        if (!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
-            return false;
-        }
-        event.preventDefault();
-        // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
-        // different badge for each effect, and both are in the sidebar's `effectAllowed`.
-        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
-        if (view) {
-            showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
-        }
-        return true;
-    };
-
-    /** Puts the dropped container where the pointer was. Answers whether the drop was taken. */
-    const accept = (event: DragEvent, view: EditorView): boolean => {
-        // Read here, at the top of the handler, and used after the await below: `dataTransfer` is
-        // unreadable the moment this returns.
-        const files = carriesFiles(event) ? [...(event.dataTransfer?.files ?? [])] : [];
-        if (files.length > 0) {
-            if (!writable(ctx, view)) {
-                return false;
-            }
-            event.preventDefault();
-            const line = blockDropLineOf(view) ?? insertionLineAt(view, event);
-            showBlockDropLine(view, null);
-            takeFiles(ctx, into, view, line == null ? view.state.doc.length : insertionPosFor(view.state, line), files);
-            return true;
-        }
-        const drag = draggedContainer(event);
-        const containerId = drag?.containerId;
-        if (!drag || !containerId || options.reject?.(drag)) {
-            return false;
-        }
-        event.preventDefault();
-
-        // Read now, used after the await below: the pointer is gone by the time the platform has
-        // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
-        // `dropPointAt` rather than the precise `posAtCoords`, which answers `null` for a point on a
-        // line with no text under it and sent a shift-held reference to wherever the *cursor* was.
-        const at = dropPointAt(view, event);
-        const requested: EmbedMode = event.shiftKey ? "link" : "embed";
-        // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
-        // said it would, and not one line off because the pointer moved between the last `dragover`
-        // and the release.
-        const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
-        showBlockDropLine(view, null);
-
-        // **Inserted first, and only then announced.** The source is told to let go of the block by
-        // an event on `document` (ADR 0012), and it obeys synchronously — while this insert is still
-        // waiting on the platform to say whether the container may be embedded here. Announcing first
-        // meant the source deleted its line, the page it was on re-rendered, and a table on that page
-        // rebuilt its cells: the very view this was about to write into was destroyed, so the
-        // dispatch went nowhere. The card left the page and never arrived in the cell.
-        //
-        // Measured on 2026-08-27 as `e2e/documents.spec.ts` → "drops a card from the page into a cell
-        // of the table below it": the cell stayed empty and the page lost the card. Nothing announces
-        // until the block is somewhere.
-        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine).then(() => {
-            announceBlockTaken(drag, view.contentDOM);
-        });
-        return true;
-    };
+    const offered = (event: DragEvent, view?: EditorView): boolean => offerDrop(ctx, event, view);
+    const accept = (event: DragEvent, view: EditorView): boolean => acceptDrop(ctx, into, options, event, view);
 
     return [
         blockDropLine(),
@@ -1155,6 +1173,49 @@ function drawnInCard(view: EditorView, containerId: string): boolean {
     return card !== null && find(card.shadowRoot ?? card);
 }
 
+/**
+ * Makes the file container for one pasted or dropped file under `into`, answering its id — or
+ * `undefined`, logged and toasted, when the provider failed or answered no id.
+ */
+async function createPastedFile(
+    ctx: ContainerContext,
+    capability: CapabilityHandle,
+    into: string,
+    file: File,
+    name: string
+): Promise<string | undefined> {
+    let created: string | undefined;
+    try {
+        const result = (await capability.invoke({
+            containerId: into,
+            parentId: into,
+            name,
+            type: file.type,
+            bytes: file
+        })) as { containerId?: string } | undefined;
+        created = result?.containerId;
+    } catch (error) {
+        ctx.log.warn(`could not paste ${name}`, { error: String(error) });
+        ctx.ui.toast(`Could not paste ${name}`, { kind: "error", description: String(error) });
+    }
+    return created;
+}
+
+/**
+ * Holds the card for `created` at the size of the stand-in picture `shown`, when there is one and
+ * the file is a picture or a video; does nothing otherwise.
+ */
+function primeFromStandIn(created: string, shown: HTMLElement | null, file: File): void {
+    const standIn = shown?.parentElement;
+    if (standIn && shown && /^(image|video)\//.test(file.type)) {
+        primeEmbed(created, {
+            block: standIn.getBoundingClientRect().height,
+            card: shown.getBoundingClientRect().height,
+            shape: { chrome: "none", size: "natural", keepsAspect: true }
+        });
+    }
+}
+
 async function uploadFiles(
     ctx: ContainerContext,
     into: string,
@@ -1173,21 +1234,7 @@ async function uploadFiles(
             return;
         }
         for (const [index, file] of files.entries()) {
-            const name = pastedName(file, index);
-            let created: string | undefined;
-            try {
-                const result = (await capability.invoke({
-                    containerId: into,
-                    parentId: into,
-                    name,
-                    type: file.type,
-                    bytes: file
-                })) as { containerId?: string } | undefined;
-                created = result?.containerId;
-            } catch (error) {
-                ctx.log.warn(`could not paste ${name}`, { error: String(error) });
-                ctx.ui.toast(`Could not paste ${name}`, { kind: "error", description: String(error) });
-            }
+            const created = await createPastedFile(ctx, capability, into, file, pastedName(file, index));
             // The editor may have closed while the bytes were on their way: the file is stored and in
             // the tree, and there is simply no longer a text for it to appear in.
             const pos = view.dom.isConnected ? view.state.field(pendingPastes, false)?.get(id) : undefined;
@@ -1198,13 +1245,8 @@ async function uploadFiles(
             // open while the file's own view mounts, and the shape a picture takes said before the
             // shell has looked it up — so the swap is the caption going away and nothing else.
             const shown = view.dom.querySelector<HTMLElement>(`[data-note-upload="${id}"] .cm-note-uploading-picture`);
-            const standIn = shown?.parentElement;
-            if (standIn && shown && index === 0 && /^(image|video)\//.test(file.type)) {
-                primeEmbed(created, {
-                    block: standIn.getBoundingClientRect().height,
-                    card: shown.getBoundingClientRect().height,
-                    shape: { chrome: "none", size: "natural", keepsAspect: true }
-                });
+            if (index === 0) {
+                primeFromStandIn(created, shown, file);
             }
             // The stand-in goes **before** the embed is written, in the same task, so nothing is painted
             // between the two. Left in place, it sat on the line the embed was written onto and was then

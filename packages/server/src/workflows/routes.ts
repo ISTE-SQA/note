@@ -34,13 +34,15 @@ const idParam = z.object({ id: idSchema });
  * to happen.
  */
 export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void> {
-    registerCatalogueAndHistoryRoutes(app);
-    registerRunRoutes(app);
+    registerCatalogueRoute(app);
+    registerRunHistoryRoute(app);
+    registerRunRoute(app);
+    registerStartRunRoute(app);
     registerTriggerRoute(app);
 }
 
-/** What the picker may offer, and a workflow's run history page by page. */
-function registerCatalogueAndHistoryRoutes(app: FastifyInstance): void {
+/** `GET /api/workflows/:id/catalogue`: what the picker may offer. */
+function registerCatalogueRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
@@ -72,6 +74,11 @@ function registerCatalogueAndHistoryRoutes(app: FastifyInstance): void {
             return { templates, models, containerTypes };
         }
     );
+}
+
+/** `GET /api/workflows/:id/runs`: a workflow's run history, page by page. */
+function registerRunHistoryRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * Run history, newest first (ADR 0037: "runs store inputs, per-node outcomes, operation calls and
@@ -121,8 +128,8 @@ function registerCatalogueAndHistoryRoutes(app: FastifyInstance): void {
     );
 }
 
-/** One run of a workflow, and starting one by hand. */
-function registerRunRoutes(app: FastifyInstance): void {
+/** `GET /api/workflows/:id/runs/:runId`: one run of a workflow. */
+function registerRunRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
@@ -150,6 +157,11 @@ function registerRunRoutes(app: FastifyInstance): void {
             return toRun(row, nodes.get(row.id) ?? []);
         }
     );
+}
+
+/** `POST /api/workflows/:id/runs`: starting a run by hand. */
+function registerStartRunRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     /**
      * Run it now.

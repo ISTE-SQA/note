@@ -59,7 +59,9 @@ type RenderServiceGuard = (request: FastifyRequest) => Promise<void>;
 function renderServiceGuard(app: FastifyInstance): RenderServiceGuard {
     const secret = app.config.RENDER_SERVICE_TOKEN;
     const allowedAddresses = app.config.RENDER_SERVICE_ALLOWED_IPS;
-    return async (request: FastifyRequest) => {
+    // Named, because the route catalogue's test tells this guard apart from every other by its name:
+    // it is a local function rather than a decoration, so there is no instance property to compare.
+    const requireRenderService = async (request: FastifyRequest): Promise<void> => {
         // Where the call came from, before what it presents. These routes live on the same listener
         // as the rest of the API, and the one below hands back a token scoped to somebody's
         // container — so an operator who can say which network the renderer runs in should be able
@@ -82,6 +84,7 @@ function renderServiceGuard(app: FastifyInstance): RenderServiceGuard {
             throw forbidden("Invalid render service token");
         }
     };
+    return requireRenderService;
 }
 
 /**

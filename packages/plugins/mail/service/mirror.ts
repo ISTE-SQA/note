@@ -504,6 +504,28 @@ function conversationsFor(index: AccountIndex, folder: Container): Map<string, C
     return own;
 }
 
+/** Whether a stored mail is plain text decoded under an older {@link BODY_DECODED}, in a known conversation. */
+function owesRedecode(message: Container, conversations: ReadonlySet<string>): boolean {
+    return Boolean(
+        message.parentId &&
+        conversations.has(message.parentId) &&
+        !message.deletedAt &&
+        !textAt(message, "htmlBlobId") &&
+        (numberAt(message, "bodyDecoded") ?? 0) < BODY_DECODED
+    );
+}
+
+/** What {@link MailMirror.mendAccount}'s walk of the folders found. */
+interface MendingWalk {
+    /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
+    scopes: Map<string, Map<string, Container>>;
+    broken: { thread: Container; folder: Container; scope: string }[];
+    /** Every conversation of the account, for the dates below — the walk passes them anyway. */
+    conversations: Container[];
+    /** Links by what they point at: a message that moves takes its folder's rows with it. */
+    links: Map<string, Container[]>;
+}
+
 export class MailMirror {
     /**
      * The pass currently running for each account, so two never run at once.
@@ -685,13 +707,7 @@ export class MailMirror {
         const { conversations } = await index();
         const owed: Container[] = [];
         for await (const message of this.deps.client.iterateByType("mail-message", { limit: 500 })) {
-            if (
-                message.parentId &&
-                conversations.has(message.parentId) &&
-                !message.deletedAt &&
-                !textAt(message, "htmlBlobId") &&
-                (numberAt(message, "bodyDecoded") ?? 0) < BODY_DECODED
-            ) {
+            if (owesRedecode(message, conversations)) {
                 owed.push(message);
             }
         }
@@ -722,22 +738,7 @@ export class MailMirror {
             }
             const byUid = new Map(fetched.map((message) => [message.uid, message]));
             for (const message of group) {
-                const upstream = byUid.get(numberAt(message, "uid") ?? 0);
-                const same = upstream && upstream.messageId === textAt(message, "messageId") && !upstream.html;
-                const preview = same ? previewOf(upstream.markdown) : undefined;
-                if (same) {
-                    await this.deps.client.writeContent(message.id, upstream.markdown, "replace");
-                }
-                // Read again: the flag pass above may have written this message a moment ago, and
-                // `config` is replaced whole.
-                const current = await this.deps.client.getContainer(message.id);
-                const moved = preview !== undefined && preview !== textAt(current, "preview");
-                await this.deps.client.updateContainer(current.id, {
-                    config: { ...configOf(current), ...(moved ? { preview } : {}), bodyDecoded: BODY_DECODED }
-                });
-                if (moved && current.parentId) {
-                    threads.add(current.parentId);
-                }
+                await this.redecode(message, byUid, threads);
             }
         }
         // A conversation's row carries its latest message's preview.
@@ -750,6 +751,29 @@ export class MailMirror {
             await this.deps.client.updateContainer(latest.id, {
                 config: { ...configOf(latest), bodiesMended: MENDED_BODIES }
             });
+        }
+    }
+
+    /**
+     * One plain-text mail of {@link mendBodies}: its text rewritten from the server's copy when that
+     * is still the same mail, its preview kept current, and the message marked decoded either way.
+     */
+    private async redecode(message: Container, byUid: Map<number, MailMessage>, threads: Set<string>): Promise<void> {
+        const upstream = byUid.get(numberAt(message, "uid") ?? 0);
+        const same = upstream && upstream.messageId === textAt(message, "messageId") && !upstream.html;
+        const preview = same ? previewOf(upstream.markdown) : undefined;
+        if (same) {
+            await this.deps.client.writeContent(message.id, upstream.markdown, "replace");
+        }
+        // Read again: the flag pass above may have written this message a moment ago, and
+        // `config` is replaced whole.
+        const current = await this.deps.client.getContainer(message.id);
+        const moved = preview !== undefined && preview !== textAt(current, "preview");
+        await this.deps.client.updateContainer(current.id, {
+            config: { ...configOf(current), ...(moved ? { preview } : {}), bodyDecoded: BODY_DECODED }
+        });
+        if (moved && current.parentId) {
+            threads.add(current.parentId);
         }
     }
 
@@ -1893,6 +1917,43 @@ export class MailMirror {
             return;
         }
 
+        const { scopes, broken, conversations, links } = await this.walkForMending(folders);
+
+        if (keysOwed) {
+            await this.mendKeys(account, broken, scopes, links);
+        }
+
+        /*
+         * The conversations first, and the links only once they are done — a link takes its dates
+         * from what it points at, and one pass spending both budgets is a pass spending the minute's
+         * six hundred writes on repairs while mail is arriving.
+         */
+        const threaded = threadsOwed ? await this.mendThreadDates(conversations) : false;
+        const dated = datesOwed && (threaded || !threadsOwed) ? await this.mendLinkDates(links) : false;
+        // Last, and only once the dates are settled, for the same reason the links wait for the
+        // conversations: one repair's budget per pass.
+        const settled = (!threadsOwed || threaded) && (!datesOwed || dated);
+        const filed = filedOwed && settled ? await this.mendFiled(conversations, folders, links) : false;
+        const current = await this.deps.client.getContainer(account.id);
+        await this.deps.client.updateContainer(current.id, {
+            config: {
+                ...configOf(current),
+                ...(keysOwed ? { threadKeysMended: MENDED_KEYS } : {}),
+                ...(threaded ? { threadDatesMended: MENDED_THREAD_DATES } : {}),
+                // Only when the whole of it was walked: a pass that stopped at its bound leaves the
+                // mark where it was, and the next one carries on with what is left.
+                ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {}),
+                ...(filed ? { mailFiledMended: MENDED_FILED } : {})
+            }
+        });
+    }
+
+    /**
+     * One walk of the account's folders for {@link mendAccount}: its conversations by key per scope,
+     * those filed under a key nothing can match, all of them for the date repairs, and the links by
+     * what they point at.
+     */
+    private async walkForMending(folders: Container[]): Promise<MendingWalk> {
         /** Conversations by key, in the scope they may be joined across — Trash and Junk keep theirs. */
         const scopes = new Map<string, Map<string, Container>>();
         const broken: { thread: Container; folder: Container; scope: string }[] = [];
@@ -1924,54 +1985,40 @@ export class MailMirror {
                 }
             }
         }
+        return { scopes, broken, conversations, links };
+    }
 
-        if (keysOwed && broken.length > 0) {
+    /**
+     * Puts each conversation filed under a mangled key back under the key it should have had: joined
+     * to the conversation already there, or re-keyed where it stands ({@link MENDED_KEYS}).
+     */
+    private async mendKeys(
+        account: Container,
+        broken: MendingWalk["broken"],
+        scopes: MendingWalk["scopes"],
+        links: MendingWalk["links"]
+    ): Promise<void> {
+        if (broken.length > 0) {
             this.deps.logger.info(`${account.title}: ${broken.length} conversation(s) under a key nothing can match`);
         }
-        if (keysOwed) {
-            for (const { thread, folder, scope } of broken) {
-                const key = messageIdsIn(textAt(thread, "threadKey"))[0];
-                if (!key) {
-                    continue;
-                }
-                const known = scopes.get(scope) ?? new Map<string, Container>();
-                const target = known.get(key);
-                if (!target || target.id === thread.id) {
-                    // Nothing here to join it to: re-keyed where it stands, so that the answer to it
-                    // — and the older half of it, if the import is still walking backwards — lands
-                    // in it.
-                    known.set(key, await this.rekey(thread, key));
-                    continue;
-                }
-                await this.joinConversation(thread, target, folder, key, links).catch((error: unknown) => {
-                    this.deps.logger.warn(`could not join ${thread.title} to the conversation it belongs to`, error);
-                });
+        for (const { thread, folder, scope } of broken) {
+            const key = messageIdsIn(textAt(thread, "threadKey"))[0];
+            if (!key) {
+                continue;
             }
+            const known = scopes.get(scope) ?? new Map<string, Container>();
+            const target = known.get(key);
+            if (!target || target.id === thread.id) {
+                // Nothing here to join it to: re-keyed where it stands, so that the answer to it
+                // — and the older half of it, if the import is still walking backwards — lands
+                // in it.
+                known.set(key, await this.rekey(thread, key));
+                continue;
+            }
+            await this.joinConversation(thread, target, folder, key, links).catch((error: unknown) => {
+                this.deps.logger.warn(`could not join ${thread.title} to the conversation it belongs to`, error);
+            });
         }
-
-        /*
-         * The conversations first, and the links only once they are done — a link takes its dates
-         * from what it points at, and one pass spending both budgets is a pass spending the minute's
-         * six hundred writes on repairs while mail is arriving.
-         */
-        const threaded = threadsOwed ? await this.mendThreadDates(conversations) : false;
-        const dated = datesOwed && (threaded || !threadsOwed) ? await this.mendLinkDates(links) : false;
-        // Last, and only once the dates are settled, for the same reason the links wait for the
-        // conversations: one repair's budget per pass.
-        const settled = (!threadsOwed || threaded) && (!datesOwed || dated);
-        const filed = filedOwed && settled ? await this.mendFiled(conversations, folders, links) : false;
-        const current = await this.deps.client.getContainer(account.id);
-        await this.deps.client.updateContainer(current.id, {
-            config: {
-                ...configOf(current),
-                ...(keysOwed ? { threadKeysMended: MENDED_KEYS } : {}),
-                ...(threaded ? { threadDatesMended: MENDED_THREAD_DATES } : {}),
-                // Only when the whole of it was walked: a pass that stopped at its bound leaves the
-                // mark where it was, and the next one carries on with what is left.
-                ...(dated ? { linkDatesMended: MENDED_LINK_DATES } : {}),
-                ...(filed ? { mailFiledMended: MENDED_FILED } : {})
-            }
-        });
     }
 
     /**

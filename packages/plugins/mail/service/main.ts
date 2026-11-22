@@ -430,6 +430,53 @@ async function submitMail(
 /** The HTML a request carries in the draft's config at most; more is stored as a file under the draft. */
 const HTML_IN_REQUEST = 32 * 1024;
 
+/** Refuses the send when any of these files is one the person pressing Send may not attach. */
+async function checkAttachments(ids: string[], envelope: PluginRpcEnvelope): Promise<void> {
+    for (const id of ids) {
+        const holder = await service.client.getContainer(id).catch(() => undefined);
+        if (holder && !(await mayAttach(holder, envelope))) {
+            logger.warn(`refused attachment ${id}: not ${envelope.userId}'s to send from ${envelope.containerId}`);
+            throw new RefusedAttachment("That attachment is not yours to send.");
+        }
+    }
+}
+
+/**
+ * The body's HTML as the courier will hold it: in the request when it is small, as a file stored
+ * under the draft when it is large or already one — a stored one checked now to be this draft's.
+ */
+async function outboundHtml(
+    payload: SendPayload,
+    draft: Container,
+    envelope: PluginRpcEnvelope
+): Promise<{ html: string | undefined; htmlBlobId: string | undefined }> {
+    let html = typeof payload.html === "string" ? payload.html : undefined;
+    let htmlBlobId = typeof payload.htmlBlobId === "string" && payload.htmlBlobId ? payload.htmlBlobId : undefined;
+    if (htmlBlobId) {
+        // Read now, so a body that is not this draft's ends here rather than in a retry.
+        await storedHtml(htmlBlobId, draft.id, envelope);
+    } else if (html !== undefined && html.length > HTML_IN_REQUEST) {
+        // Kept out of the config, which every window holding the draft is sent on every change.
+        const stored = await service.client.uploadBlob(draft.id, new TextEncoder().encode(html), {
+            contentType: "text/html",
+            role: "outbound"
+        });
+        htmlBlobId = stored.id;
+        html = undefined;
+    }
+    return { html, htmlBlobId };
+}
+
+/** The headers that thread a reply into its conversation, when the request carries them. */
+function threadingOf(payload: SendPayload): { inReplyTo?: string; references?: string[] } {
+    return {
+        ...(typeof payload.inReplyTo === "string" && payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
+        ...(Array.isArray(payload.references)
+            ? { references: payload.references.filter((entry) => typeof entry === "string") }
+            : {})
+    };
+}
+
 /**
  * **A person asked for this mail to be sent; from here it is this service's** (`courier.ts`).
  *
@@ -467,27 +514,8 @@ async function acceptMail(
     const attachmentIds = (payload.attachmentIds ?? [])
         .filter((id) => typeof id === "string")
         .slice(0, MAX_ATTACHMENTS);
-    for (const id of [...attachmentIds, ...inline.map((part) => part.id).slice(0, MAX_INLINE_PARTS)]) {
-        const holder = await service.client.getContainer(id).catch(() => undefined);
-        if (holder && !(await mayAttach(holder, envelope))) {
-            logger.warn(`refused attachment ${id}: not ${envelope.userId}'s to send from ${envelope.containerId}`);
-            throw new RefusedAttachment("That attachment is not yours to send.");
-        }
-    }
-    let html = typeof payload.html === "string" ? payload.html : undefined;
-    let htmlBlobId = typeof payload.htmlBlobId === "string" && payload.htmlBlobId ? payload.htmlBlobId : undefined;
-    if (htmlBlobId) {
-        // Read now, so a body that is not this draft's ends here rather than in a retry.
-        await storedHtml(htmlBlobId, draft.id, envelope);
-    } else if (html !== undefined && html.length > HTML_IN_REQUEST) {
-        // Kept out of the config, which every window holding the draft is sent on every change.
-        const stored = await service.client.uploadBlob(draft.id, new TextEncoder().encode(html), {
-            contentType: "text/html",
-            role: "outbound"
-        });
-        htmlBlobId = stored.id;
-        html = undefined;
-    }
+    await checkAttachments([...attachmentIds, ...inline.map((part) => part.id).slice(0, MAX_INLINE_PARTS)], envelope);
+    const { html, htmlBlobId } = await outboundHtml(payload, draft, envelope);
     const settings = (account.config as Record<string, unknown> | null) ?? {};
     const from =
         typeof settings.address === "string" && settings.address ? settings.address : String(settings.username ?? "");
@@ -501,10 +529,7 @@ async function acceptMail(
         ...(htmlBlobId ? { htmlBlobId } : {}),
         attachmentIds,
         inline,
-        ...(typeof payload.inReplyTo === "string" && payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
-        ...(Array.isArray(payload.references)
-            ? { references: payload.references.filter((entry) => typeof entry === "string") }
-            : {}),
+        ...threadingOf(payload),
         ...(senderName(payload.fromName) ? { fromName: senderName(payload.fromName) } : {}),
         requestedBy: envelope.userId ?? "",
         messageId: mintMessageId(from)

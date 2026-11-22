@@ -16,24 +16,34 @@ export function formatDay(date: Date): string {
     return `${date.getFullYear()}-${month}-${day}`;
 }
 
+/** Local midnight at the start of `date`'s day, as a new `Date`. */
 export function startOfDay(date: Date): Date {
     const copy = new Date(date);
     copy.setHours(0, 0, 0, 0);
     return copy;
 }
 
+/**
+ * `date` moved by whole local calendar days (negative goes back), keeping its time of day — across a DST
+ * change too, unlike adding multiples of 24 hours.
+ */
 export function addDays(date: Date, days: number): Date {
     const copy = new Date(date);
     copy.setDate(copy.getDate() + days);
     return copy;
 }
 
+/**
+ * The first of the month `months` away from `date`'s month, at local midnight. The day is dropped on
+ * purpose: 31 January plus one month would otherwise overflow into March.
+ */
 export function addMonths(date: Date, months: number): Date {
     const copy = new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
     copy.setMonth(copy.getMonth() + months);
     return copy;
 }
 
+/** Whether two instants fall on the same local calendar day. */
 export function sameDay(a: Date, b: Date): boolean {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }

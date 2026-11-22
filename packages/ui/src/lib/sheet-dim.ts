@@ -23,6 +23,10 @@ import { swallowNextClick } from "./click-through.js";
 
 const WRAPPER = "[data-reka-popper-content-wrapper]";
 
+/**
+ * Installs the capture listener described above on `root`: on a phone, a tap on the dim closes the sheet
+ * with an Escape and swallows the click that follows. Returns the function that removes it.
+ */
 export function installSheetDim(root: Document = document): () => void {
     const down = (event: PointerEvent): void => {
         if (!root.documentElement.hasAttribute("data-phone")) {

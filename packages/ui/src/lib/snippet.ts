@@ -161,6 +161,10 @@ export function decodeEntities(value: string): string {
     });
 }
 
+/**
+ * Splits a search snippet into plain and marked runs of decoded text, for rendering as text nodes and
+ * elements rather than as markup. `<mark>` is the only tag recognised; nothing else survives the split.
+ */
 export function parseSnippet(snippet: string): SnippetSegment[] {
     const segments: SnippetSegment[] = [];
     let marked = false;

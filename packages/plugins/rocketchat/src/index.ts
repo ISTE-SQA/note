@@ -31,18 +31,18 @@ import "./style.css";
  */
 
 /**
+ * How many messages of a room a text projection reads bodies for. See the room's `toText`: the
+ * listing is complete, this bounds the reading.
+ */
+const transcriptLimit = 300;
+
+/**
  * The chat surfaces take a container dropped into their **middle**, the way a document does
  * (`acceptsEmbeds`): it goes into the message being written here, and only a strip along the border
  * splits the pane. Without it the pane owned its own body, so a document dragged onto a conversation
  * offered to open a tab and nothing else — the composer's frame never appeared, because the drag
  * never reached it.
  */
-/**
- * How many messages of a room a text projection reads bodies for. See the room's `toText`: the
- * listing is complete, this bounds the reading.
- */
-const transcriptLimit = 300;
-
 const server: ContainerTypeImpl = {
     type: "rocketchat-server",
     render(): Component {

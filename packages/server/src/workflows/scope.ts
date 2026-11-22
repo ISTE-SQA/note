@@ -1,4 +1,4 @@
-import type { WorkflowAgentAuthority, WorkflowAgentReach } from "@note/protocol";
+import type { Risk, WorkflowAgentAuthority, WorkflowAgentReach } from "@note/protocol";
 import { containerArgsOf } from "../agent/operations/index.js";
 import type { Operation, OperationContext, OperationDeps, OperationRegistry } from "../agent/operations/index.js";
 
@@ -133,54 +133,17 @@ export function scopeCheck(
     registry: OperationRegistry,
     scope: AgentScope
 ): ScopeCheck {
-    const inside = new Map<string, boolean>();
-
-    async function within(containerId: string, root: string): Promise<boolean> {
-        const key = `${root}:${containerId}`;
-        const known = inside.get(key);
-        if (known !== undefined) {
-            return known;
-        }
-        let answer = false;
-        let current: string | undefined = containerId;
-        // Bounded like `ancestry`: a tree deeper than this is a tree with a cycle in it, and a climb
-        // that cannot end is a refusal that never arrives.
-        for (let depth = 0; depth < 20 && current; depth += 1) {
-            if (current === root) {
-                answer = true;
-                break;
-            }
-            try {
-                const container = await deps.containers.get(ctx.userId, current);
-                current = container.parentId ?? undefined;
-            } catch {
-                // A container the owner cannot read is not one this node may act on either. Refusing
-                // is the same answer the guard would give, arrived at without leaking whether it
-                // exists.
-                break;
-            }
-        }
-        inside.set(key, answer);
-        return answer;
-    }
+    const walk: ContainerWalk = { deps, ctx, inside: new Map<string, boolean>() };
 
     return async (operation, args) => {
-        if (operation.risk === "never" || operation.risk === "confirm") {
-            return `${operation.name} is not something an agent step may do.`;
-        }
-        if (scope.authority === "read" && operation.risk !== "read") {
-            return `This step may only read. ${operation.name} changes things.`;
+        const declared = declaredClassRefusal(operation, scope);
+        if (declared !== undefined) {
+            return declared;
         }
 
-        const classified = await registry.riskOf(operation, ctx, args);
-        if (classified === "confirm" || classified === "never") {
-            return (
-                `${operation.name} would need a person to approve it, and nobody is watching a workflow. ` +
-                `Do something that does not need approval, or leave it to the owner.`
-            );
-        }
-        if (scope.authority === "read" && classified !== "read") {
-            return `This step may only read. That call would change something.`;
+        const classified = classifiedRefusal(operation, await registry.riskOf(operation, ctx, args), scope);
+        if (classified !== undefined) {
+            return classified;
         }
 
         if (scope.reach !== "container") {
@@ -222,10 +185,73 @@ export function scopeCheck(
                     `something under it. This step may not act outside it.`
                 );
             }
-            if (!(await within(value, root))) {
+            if (!(await within(walk, value, root))) {
                 return `That container is outside the one this step may work in.`;
             }
         }
         return undefined;
     };
+}
+
+/** What {@link within} climbs with: the owner's view of the tree, and what it has already answered. */
+interface ContainerWalk {
+    deps: OperationDeps;
+    ctx: OperationContext;
+    /** `root:containerId` → whether the container is the root or under it. */
+    inside: Map<string, boolean>;
+}
+
+/** The refusal for an operation whose declared class the node does not have; `undefined` when it has it. */
+function declaredClassRefusal(operation: Operation, scope: AgentScope): ScopeRefusal | undefined {
+    if (operation.risk === "never" || operation.risk === "confirm") {
+        return `${operation.name} is not something an agent step may do.`;
+    }
+    if (scope.authority === "read" && operation.risk !== "read") {
+        return `This step may only read. ${operation.name} changes things.`;
+    }
+    return undefined;
+}
+
+/** The refusal for a call whose class, given its arguments (`riskOf`), the node does not have. */
+function classifiedRefusal(operation: Operation, classified: Risk, scope: AgentScope): ScopeRefusal | undefined {
+    if (classified === "confirm" || classified === "never") {
+        return (
+            `${operation.name} would need a person to approve it, and nobody is watching a workflow. ` +
+            `Do something that does not need approval, or leave it to the owner.`
+        );
+    }
+    if (scope.authority === "read" && classified !== "read") {
+        return `This step may only read. That call would change something.`;
+    }
+    return undefined;
+}
+
+/** Whether `containerId` is `root` or under it, as the owner can see the tree; cached per walk. */
+async function within(walk: ContainerWalk, containerId: string, root: string): Promise<boolean> {
+    const key = `${root}:${containerId}`;
+    const known = walk.inside.get(key);
+    if (known !== undefined) {
+        return known;
+    }
+    let answer = false;
+    let current: string | undefined = containerId;
+    // Bounded like `ancestry`: a tree deeper than this is a tree with a cycle in it, and a climb
+    // that cannot end is a refusal that never arrives.
+    for (let depth = 0; depth < 20 && current; depth += 1) {
+        if (current === root) {
+            answer = true;
+            break;
+        }
+        try {
+            const container = await walk.deps.containers.get(walk.ctx.userId, current);
+            current = container.parentId ?? undefined;
+        } catch {
+            // A container the owner cannot read is not one this node may act on either. Refusing
+            // is the same answer the guard would give, arrived at without leaking whether it
+            // exists.
+            break;
+        }
+    }
+    walk.inside.set(key, answer);
+    return answer;
 }

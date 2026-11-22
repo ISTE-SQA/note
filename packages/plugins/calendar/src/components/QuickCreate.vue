@@ -12,7 +12,6 @@ import { anchorRect, cardSide, drawnBox, untitled, type Anchor } from "../lib/in
 import {
     endsAt,
     formatDay,
-    formatTime,
     formatWhen,
     fromDayAndTime,
     inviteeKey,
@@ -20,6 +19,7 @@ import {
     type EventFields,
     type Invitee
 } from "../lib/model";
+import { gatherInputs, spreadInputs, type DayAndTimeInputs } from "../lib/inputs";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -66,38 +66,18 @@ const startTime = ref("");
 const endDay = ref("");
 const endTime = ref("");
 
-function spread(value: EventFields): void {
-    const begins = startsAt(value);
-    const ends = value.allDay ? new Date(endsAt(value).getTime() - 86_400_000) : endsAt(value);
-    startDay.value = formatDay(begins);
-    startTime.value = formatTime(begins);
-    endDay.value = formatDay(ends);
-    endTime.value = formatTime(ends);
-}
+const inputs: DayAndTimeInputs = { startDay, startTime, endDay, endTime };
 
-spread(fields.value);
+spreadInputs(inputs, fields.value);
 
 /** Re-reads the inputs into the stored shape — the same rules the full editor applies. */
 function gather(): void {
-    if (fields.value.allDay) {
-        fields.value.start = startDay.value;
-        fields.value.end = endDay.value < startDay.value ? startDay.value : endDay.value;
-        return;
-    }
-    const begins = fromDayAndTime(startDay.value, startTime.value || "09:00");
-    let ends = fromDayAndTime(endDay.value || startDay.value, endTime.value || startTime.value || "10:00");
-    if (ends.getTime() <= begins.getTime()) {
-        ends = new Date(begins.getTime() + 60 * 60 * 1000);
-        endDay.value = formatDay(ends);
-        endTime.value = formatTime(ends);
-    }
-    fields.value.start = begins.toISOString();
-    fields.value.end = ends.toISOString();
+    gatherInputs(inputs, fields.value);
 }
 
 /**
  * Turning the clock on and off has to keep the day, which is the one thing the user chose by
- * pointing at it. `spread` then rewrites the inputs, so the times a timed event comes back with are
+ * pointing at it. `spreadInputs` then rewrites the inputs, so the times a timed event comes back with are
  * the ones it had rather than midnight.
  */
 function toggleAllDay(value: boolean): void {
@@ -110,7 +90,7 @@ function toggleAllDay(value: boolean): void {
         const end = new Date(start.getTime() + 60 * 60 * 1000);
         fields.value = { ...fields.value, allDay: false, start: start.toISOString(), end: end.toISOString() };
     }
-    spread(fields.value);
+    spreadInputs(inputs, fields.value);
 }
 
 const summary = computed(() => formatWhen(fields.value, props.locale));

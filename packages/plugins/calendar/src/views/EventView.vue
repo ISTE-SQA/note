@@ -25,12 +25,8 @@ import { insideEventCard, OPEN_FROM_CARD } from "../lib/interaction";
 import { refile } from "../lib/periods";
 import { isOverride, movedFrom } from "../lib/series";
 import {
-    endsAt,
     eventConfig,
-    formatDay,
-    formatTime,
     formatWhen,
-    fromDayAndTime,
     inviteeKey,
     isCancelled,
     readEvent,
@@ -39,6 +35,7 @@ import {
     type Invitee,
     type Partstat
 } from "../lib/model";
+import { gatherInputs, spreadInputs, type DayAndTimeInputs } from "../lib/inputs";
 import { appendProse, createProse, type ContainerContext } from "@note/plugin-api";
 import { ProseField } from "@note/editor-document/prose";
 import { computed, onMounted, ref, watch } from "vue";
@@ -72,16 +69,9 @@ const startTime = ref("");
 const endDay = ref("");
 const endTime = ref("");
 
-function spread(value: EventFields): void {
-    const begins = startsAt(value);
-    const ends = value.allDay ? new Date(endsAt(value).getTime() - 86_400_000) : endsAt(value);
-    startDay.value = formatDay(begins);
-    startTime.value = formatTime(begins);
-    endDay.value = formatDay(ends);
-    endTime.value = formatTime(ends);
-}
+const inputs: DayAndTimeInputs = { startDay, startTime, endDay, endTime };
 
-spread(fields.value);
+spreadInputs(inputs, fields.value);
 
 /**
  * Saved as it is typed. A change from elsewhere — a rename in the tree, the mirror, another browser —
@@ -114,7 +104,7 @@ watch(
         }
         title.value = container.title;
         fields.value = readEvent(container.config);
-        spread(fields.value);
+        spreadInputs(inputs, fields.value);
     },
     { deep: true }
 );
@@ -186,20 +176,7 @@ function rememberNotes(id: string | null): void {
 
 /** Re-reads the four inputs into the stored shape. All-day events keep dates and drop the clock. */
 function gather(): void {
-    if (fields.value.allDay) {
-        fields.value.start = startDay.value;
-        fields.value.end = endDay.value < startDay.value ? startDay.value : endDay.value;
-    } else {
-        const begins = fromDayAndTime(startDay.value, startTime.value || "09:00");
-        let ends = fromDayAndTime(endDay.value || startDay.value, endTime.value || startTime.value || "10:00");
-        if (ends.getTime() <= begins.getTime()) {
-            ends = new Date(begins.getTime() + 60 * 60 * 1000);
-            endDay.value = formatDay(ends);
-            endTime.value = formatTime(ends);
-        }
-        fields.value.start = begins.toISOString();
-        fields.value.end = ends.toISOString();
-    }
+    gatherInputs(inputs, fields.value);
     touch();
 }
 

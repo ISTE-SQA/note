@@ -1,9 +1,10 @@
-import { LoroDoc, VersionVector, type ImportStatus } from "loro-crdt";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
-import { uuidv7 } from "uuidv7";
-import type { Database, Queryable, Transaction } from "../db/index.js";
+import { VersionVector, type ImportStatus, type LoroDoc } from "loro-crdt";
+import { and, asc, eq, gt } from "drizzle-orm";
+import type { Database } from "../db/index.js";
 import { crdtSnapshots, crdtUpdates } from "../db/schema.js";
 import type { Logger } from "../logger.js";
+import { compactIntoSnapshot, readLogPosition, readLogPositions, readUpdateLog, uncovered } from "./log.js";
+import { blankEntry, key, type Entry } from "./replica.js";
 
 export type DocKind = "content" | "tree";
 
@@ -44,35 +45,6 @@ const idleEvictionMs = 5 * 60_000;
  */
 const settleQuietMs = 400;
 
-interface Entry {
-    doc: LoroDoc;
-    containerId: string;
-    kind: DocKind;
-    /** Highest `crdt_update.seq` this in-memory document has seen. */
-    throughSeq: bigint;
-    updatesSinceSnapshot: number;
-    firstUnsnapshottedAt: number | undefined;
-    lastAccess: number;
-    /** Serialises loads and applications for one document; Loro documents are not reentrant. */
-    lock: Promise<unknown>;
-    /**
-     * Settles when the document holds what the database held — at once for a document this process
-     * made. Every caller of {@link CrdtService.entry} waits on it, including one that finds the entry
-     * already registered: `exportFrom` and `version` take no lock, so without it the second of two
-     * concurrent subscribers was handed the blank document and an empty version vector.
-     */
-    loaded: Promise<void>;
-    /** Pending settle notification, reset by every update in the burst. */
-    settleTimer: ReturnType<typeof setTimeout> | undefined;
-    /** Serialises settle listeners for one document, so two never derive from it at once. */
-    settling: Promise<unknown>;
-    /**
-     * One caller-owned value derived from this document, kept across the server's own mutations and
-     * dropped the moment anything imports into it. See {@link CrdtService.view}.
-     */
-    view: unknown;
-}
-
 /** A document that has gone quiet after a burst of updates. */
 interface SettledDocument {
     containerId: string;
@@ -109,64 +81,6 @@ export interface AppliedUpdate {
     seq: bigint;
     /** The bytes to broadcast. Identical to the input; kept explicit so callers do not re-encode. */
     payload: Uint8Array;
-}
-
-const key = (containerId: string, kind: DocKind): string => `${containerId}:${kind}`;
-
-/** True when `doc` already holds every op `encoded` names, so importing what it describes adds nothing. */
-function covers(doc: LoroDoc, encoded: Uint8Array): boolean {
-    try {
-        const comparison = doc.oplogVersion().compare(VersionVector.decode(encoded));
-        return comparison !== undefined && comparison >= 0;
-    } catch {
-        return false;
-    }
-}
-
-/**
- * Imports what the replica was missing, synchronously. Answers the ops that were new to it — which
- * its subscribers were never relayed either — or undefined when the import added nothing.
- */
-function foldIntoReplica(entry: Entry, missing: Uint8Array[]): Uint8Array | undefined {
-    let repaired: Uint8Array | undefined;
-    if (missing.length > 0) {
-        const before = entry.doc.oplogVersion();
-        entry.doc.importBatch(missing);
-        if (entry.doc.oplogVersion().compare(before) !== 0) {
-            // The replica was behind the log: what it just took in never reached its
-            // subscribers either, and nothing else will send it now that the replica has it.
-            entry.view = undefined;
-            repaired = entry.doc.export({ mode: "update", from: before });
-        }
-    }
-    return repaired;
-}
-
-/** One row of a document's update log. */
-interface LogRow {
-    seq: bigint;
-    payload: Uint8Array;
-}
-
-/** Every update row a document's log still holds, oldest first. */
-async function readUpdateLog(q: Queryable, containerId: string, kind: DocKind): Promise<LogRow[]> {
-    return q
-        .select({ seq: crdtUpdates.seq, payload: crdtUpdates.payload })
-        .from(crdtUpdates)
-        .where(and(eq(crdtUpdates.containerId, containerId), eq(crdtUpdates.docKind, kind)))
-        .orderBy(asc(crdtUpdates.seq));
-}
-
-/** What a replica would have to import to hold these snapshots and rows: the snapshots it does not cover, then every row. */
-function uncovered(
-    doc: LoroDoc,
-    snapshots: readonly { payload: Uint8Array; version: Uint8Array }[],
-    rows: readonly LogRow[]
-): Uint8Array[] {
-    return [
-        ...snapshots.filter((snapshot) => !covers(doc, snapshot.version)).map((s) => s.payload),
-        ...rows.map((row) => row.payload)
-    ];
 }
 
 /** The server's CRDT peer: loads, applies, persists and exports Loro documents, and says when one settles. */
@@ -339,7 +253,7 @@ export class CrdtService {
         if (this.entries.has(key(containerId, kind))) {
             return this.applyUpdate(containerId, kind, payload, peer);
         }
-        const entry = this.blank(containerId, kind);
+        const entry = blankEntry(containerId, kind);
         this.entries.set(key(containerId, kind), entry);
         return this.withLock(entry, () => this.append(entry, payload, peer));
     }
@@ -677,24 +591,6 @@ export class CrdtService {
         }
     }
 
-    /** An empty document's entry, not yet registered. */
-    private blank(containerId: string, kind: DocKind): Entry {
-        return {
-            doc: new LoroDoc(),
-            containerId,
-            kind,
-            throughSeq: 0n,
-            updatesSinceSnapshot: 0,
-            firstUnsnapshottedAt: undefined,
-            lastAccess: Date.now(),
-            lock: Promise.resolve(),
-            loaded: Promise.resolve(),
-            settleTimer: undefined,
-            settling: Promise.resolve(),
-            view: undefined
-        };
-    }
-
     private async entry(containerId: string, kind: DocKind): Promise<Entry> {
         const existing = this.entries.get(key(containerId, kind));
         if (existing) {
@@ -703,7 +599,7 @@ export class CrdtService {
             return existing;
         }
 
-        const entry = this.blank(containerId, kind);
+        const entry = blankEntry(containerId, kind);
         // Registered before loading so two concurrent callers share one load rather than racing — and
         // they share it by waiting on `loaded`, not by being handed the entry while it is still blank.
         this.entries.set(key(containerId, kind), entry);
@@ -832,19 +728,7 @@ export class CrdtService {
      * opinion, and a process whose opinion is stale is exactly the case that needs asking.
      */
     async logPosition(containerId: string, kind: DocKind = "content"): Promise<string> {
-        // The snapshot's watermark as well as the log's head, because compaction *deletes* the
-        // updates a snapshot subsumes: `max(seq)` alone falls back to 0 the moment a document is
-        // snapshotted, and a version that goes backwards is worse than no version at all — it lets a
-        // cache keyed on it hand back what that key meant the first time round.
-        const [row] = await this.db.execute<{ version: string }>(sql`
-            select greatest(
-                coalesce((select max(seq) from ${crdtUpdates}
-                          where container_id = ${containerId}::uuid and doc_kind = ${kind}::crdt_doc_kind), 0),
-                coalesce((select max(through_seq) from ${crdtSnapshots}
-                          where container_id = ${containerId}::uuid and doc_kind = ${kind}::crdt_doc_kind), 0)
-            )::text as version
-        `);
-        return row?.version ?? "0";
+        return readLogPosition(this.db, containerId, kind);
     }
 
     /**
@@ -859,22 +743,7 @@ export class CrdtService {
      * so a caller does not have to tell "nothing yet" apart from "not asked".
      */
     async logPositions(containerIds: readonly string[], kind: DocKind = "content"): Promise<Map<string, string>> {
-        const asked = [...new Set(containerIds)];
-        if (asked.length === 0) {
-            return new Map();
-        }
-        const rows = await this.db.execute<{ container_id: string; version: string }>(sql`
-            select
-                asked.id::text as container_id,
-                greatest(
-                    coalesce((select max(seq) from ${crdtUpdates}
-                              where container_id = asked.id and doc_kind = ${kind}::crdt_doc_kind), 0),
-                    coalesce((select max(through_seq) from ${crdtSnapshots}
-                              where container_id = asked.id and doc_kind = ${kind}::crdt_doc_kind), 0)
-                )::text as version
-            from unnest(${sql.param(asked)}::uuid[]) as asked(id)
-        `);
-        return new Map(rows.map((row) => [row.container_id, row.version]));
+        return readLogPositions(this.db, containerIds, kind);
     }
 
     /** Restarts the quiet period. The last update of a burst is the one whose timer survives. */
@@ -937,7 +806,7 @@ export class CrdtService {
      * at once would otherwise each delete the other's snapshot without having read it.
      */
     private async writeSnapshot(entry: Entry): Promise<void> {
-        const written = await this.db.transaction((tx) => this.compact(tx, entry));
+        const written = await this.db.transaction((tx) => compactIntoSnapshot(tx, entry));
 
         if (written.repaired) {
             this.repaired(entry, written.repaired, false);
@@ -951,58 +820,6 @@ export class CrdtService {
             { containerId: entry.containerId, kind: entry.kind, throughSeq: written.throughSeq },
             "wrote CRDT snapshot"
         );
-    }
-
-    /**
-     * {@link writeSnapshot}'s transaction: under the document's advisory lock, folds every update row
-     * and older snapshot into the replica, writes the snapshot, and deletes exactly what it folded.
-     */
-    private async compact(
-        tx: Transaction,
-        entry: Entry
-    ): Promise<{ throughSeq: bigint; repaired: Uint8Array | undefined }> {
-        await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`crdt-snapshot:${entry.containerId}:${entry.kind}`}))`
-        );
-        const snapshots = await tx
-            .select({ id: crdtSnapshots.id, payload: crdtSnapshots.payload, version: crdtSnapshots.version })
-            .from(crdtSnapshots)
-            .where(and(eq(crdtSnapshots.containerId, entry.containerId), eq(crdtSnapshots.docKind, entry.kind)));
-        const rows = await readUpdateLog(tx, entry.containerId, entry.kind);
-
-        // Synchronous from here to the export, so nothing imports into the replica in between.
-        const repaired = foldIntoReplica(entry, uncovered(entry.doc, snapshots, rows));
-        const last = rows.at(-1)?.seq;
-        const throughSeq = last !== undefined && last > entry.throughSeq ? last : entry.throughSeq;
-        const payload = entry.doc.export({ mode: "snapshot" });
-        const version = entry.doc.oplogVersion().encode();
-
-        const id = uuidv7();
-        await tx.insert(crdtSnapshots).values({
-            id,
-            containerId: entry.containerId,
-            docKind: entry.kind,
-            payload,
-            version,
-            throughSeq
-        });
-        if (rows.length > 0) {
-            await tx.delete(crdtUpdates).where(
-                inArray(
-                    crdtUpdates.seq,
-                    rows.map((row) => row.seq)
-                )
-            );
-        }
-        if (snapshots.length > 0) {
-            await tx.delete(crdtSnapshots).where(
-                inArray(
-                    crdtSnapshots.id,
-                    snapshots.map((snapshot) => snapshot.id)
-                )
-            );
-        }
-        return { throughSeq, repaired };
     }
 
     /**

@@ -272,10 +272,7 @@ export class AuthService {
         currentPassword: string,
         newPassword: string
     ): Promise<void> {
-        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
-        if (!user) {
-            throw unauthorized("Account no longer exists");
-        }
+        const user = await this.existingUser(userId);
         if (!user.passwordHash) {
             throw badRequest("This account has no password to change");
         }
@@ -324,10 +321,7 @@ export class AuthService {
 
     /** Confirms the secret by verifying one code from it, and turns the factor on. */
     async confirmTotp(userId: string, code: string): Promise<User> {
-        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
-        if (!user) {
-            throw unauthorized("Account no longer exists");
-        }
+        const user = await this.existingUser(userId);
         if (user.totpEnabled) {
             throw conflict("This account already has an authenticator app");
         }
@@ -456,10 +450,7 @@ export class AuthService {
      * asked for: see the note at the top of `passkeys.ts`.
      */
     async loginWithPasskey(userId: string, meta: SessionMeta): Promise<IssuedSession> {
-        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
-        if (!user) {
-            throw unauthorized("Account no longer exists");
-        }
+        const user = await this.existingUser(userId);
         if (user.disabledAt) {
             throw forbidden("This account is disabled");
         }
@@ -708,10 +699,7 @@ export class AuthService {
      * does not exist; the window is the signal the server already has.
      */
     async reauthenticate(userId: string, password: string | undefined, familyId?: string): Promise<void> {
-        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
-        if (!user) {
-            throw unauthorized("Account no longer exists");
-        }
+        const user = await this.existingUser(userId);
         if (!user.passwordHash) {
             await this.requireFreshSignIn(userId, familyId);
             this.log.info({ userId }, "an account with no password proved itself by having just signed in");
@@ -754,11 +742,17 @@ export class AuthService {
         }
     }
 
-    private async requirePassword(userId: string, password: string): Promise<UserRow> {
+    /** The account's row; throws `unauthorized` when the account no longer exists. */
+    private async existingUser(userId: string): Promise<UserRow> {
         const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
         if (!user) {
             throw unauthorized("Account no longer exists");
         }
+        return user;
+    }
+
+    private async requirePassword(userId: string, password: string): Promise<UserRow> {
+        const user = await this.existingUser(userId);
         if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
             throw unauthorized("That is not your password");
         }

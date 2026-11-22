@@ -101,94 +101,123 @@ export interface SwipeAwayOptions {
     onSwipe(row: HTMLElement): void;
 }
 
+/** One list's swipe: the press being followed, if any, and the listeners that follow it. */
+interface SwipeState {
+    readonly list: Readonly<Ref<HTMLElement | null>>;
+    readonly options: SwipeAwayOptions;
+    /** The document-level listeners of this list's presses; one identity for its whole life. */
+    readonly handlers: PointerHandlers;
+    /** Eats the click a release produces; one identity for this list's whole life. */
+    readonly swallow: (event: Event) => void;
+    row: HTMLElement | null;
+    pointer: number;
+    fromX: number;
+    fromY: number;
+    dx: number;
+    engaged: boolean;
+}
+
+/** A press on the list: starts following it when it is a touch on a swipeable row and none is held. */
+function onPointerDown(state: SwipeState, event: PointerEvent): void {
+    const target = state.row ? null : swipeRowUnder(event, state.list.value);
+    if (!target) {
+        return;
+    }
+    state.row = target;
+    state.pointer = event.pointerId;
+    state.fromX = event.clientX;
+    state.fromY = event.clientY;
+    state.dx = 0;
+    state.engaged = false;
+    followPointer(true, state.handlers);
+}
+
+/** The followed finger moving: decides the gesture, then drags the row once it is a swipe. */
+function onPointerMove(state: SwipeState, event: PointerEvent): void {
+    if (!state.row || event.pointerId !== state.pointer) {
+        return;
+    }
+    state.dx = event.clientX - state.fromX;
+    const dy = event.clientY - state.fromY;
+    if (!state.engaged) {
+        const decision = decide(state.dx, dy);
+        if (decision === "theirs") {
+            // A scroll, or a long press being dragged: not ours.
+            stop(state);
+            return;
+        }
+        if (decision === "undecided") {
+            return;
+        }
+        state.engaged = true;
+        state.row.style.transition = "none";
+    }
+    drag(state.row, state.dx);
+}
+
+/** Ends the press when `event` is its pointer, and says which row it had swiped, if any. */
+function end(state: SwipeState, event: PointerEvent): HTMLElement | null {
+    if (!state.row || event.pointerId !== state.pointer) {
+        return null;
+    }
+    const swiped = state.engaged ? state.row : null;
+    stop(state);
+    return swiped;
+}
+
+/** The followed finger lifted: a swiped row is let go of, and the click the lift makes is eaten. */
+function onPointerUp(state: SwipeState, event: PointerEvent): void {
+    const swiped = end(state, event);
+    if (!swiped) {
+        return;
+    }
+    // The tap that the lifted finger would otherwise also be.
+    swallowNextClick(state.swallow);
+    letGo(swiped, state.dx, state.options);
+}
+
+/** The followed press cancelled by the browser: a swiped row springs back. */
+function onPointerCancel(state: SwipeState, event: PointerEvent): void {
+    const cancelled = end(state, event);
+    if (cancelled) {
+        reset(cancelled, true);
+    }
+}
+
+/** Forgets the press and stops following the pointer. */
+function stop(state: SwipeState): void {
+    state.row = null;
+    state.pointer = -1;
+    state.engaged = false;
+    followPointer(false, state.handlers);
+}
+
 /** Lets the `data-swipe-row` rows under `list` be thrown off sideways; see the module comment. */
 export function useSwipeAway(list: Readonly<Ref<HTMLElement | null>>, options: SwipeAwayOptions): void {
-    let row: HTMLElement | null = null;
-    let pointer = -1;
-    let fromX = 0;
-    let fromY = 0;
-    let dx = 0;
-    let engaged = false;
-    const handlers: PointerHandlers = { move: onPointerMove, up: onPointerUp, cancel: onPointerCancel };
+    const state: SwipeState = {
+        list,
+        options,
+        handlers: {
+            move: (event) => onPointerMove(state, event),
+            up: (event) => onPointerUp(state, event),
+            cancel: (event) => onPointerCancel(state, event)
+        },
+        swallow: (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+        },
+        row: null,
+        pointer: -1,
+        fromX: 0,
+        fromY: 0,
+        dx: 0,
+        engaged: false
+    };
+    const onDown = (event: PointerEvent): void => onPointerDown(state, event);
 
-    function onPointerDown(event: PointerEvent): void {
-        const target = row ? null : swipeRowUnder(event, list.value);
-        if (!target) {
-            return;
-        }
-        row = target;
-        pointer = event.pointerId;
-        fromX = event.clientX;
-        fromY = event.clientY;
-        dx = 0;
-        engaged = false;
-        followPointer(true, handlers);
-    }
-
-    function onPointerMove(event: PointerEvent): void {
-        if (!row || event.pointerId !== pointer) {
-            return;
-        }
-        dx = event.clientX - fromX;
-        const dy = event.clientY - fromY;
-        if (!engaged) {
-            const decision = decide(dx, dy);
-            if (decision === "theirs") {
-                // A scroll, or a long press being dragged: not ours.
-                stop();
-                return;
-            }
-            if (decision === "undecided") {
-                return;
-            }
-            engaged = true;
-            row.style.transition = "none";
-        }
-        drag(row, dx);
-    }
-
-    /** Ends the press when `event` is its pointer, and says which row it had swiped, if any. */
-    function end(event: PointerEvent): HTMLElement | null {
-        if (!row || event.pointerId !== pointer) {
-            return null;
-        }
-        const swiped = engaged ? row : null;
-        stop();
-        return swiped;
-    }
-
-    function onPointerUp(event: PointerEvent): void {
-        const swiped = end(event);
-        if (!swiped) {
-            return;
-        }
-        // The tap that the lifted finger would otherwise also be.
-        swallowNextClick(swallow);
-        letGo(swiped, dx, options);
-    }
-
-    function onPointerCancel(event: PointerEvent): void {
-        const cancelled = end(event);
-        if (cancelled) {
-            reset(cancelled, true);
-        }
-    }
-
-    function swallow(event: Event): void {
-        event.stopPropagation();
-        event.preventDefault();
-    }
-
-    function stop(): void {
-        row = null;
-        pointer = -1;
-        engaged = false;
-        followPointer(false, handlers);
-    }
-
-    onMounted(() => list.value?.addEventListener("pointerdown", onPointerDown));
+    onMounted(() => list.value?.addEventListener("pointerdown", onDown));
     onBeforeUnmount(() => {
-        list.value?.removeEventListener("pointerdown", onPointerDown);
-        stop();
+        list.value?.removeEventListener("pointerdown", onDown);
+        stop(state);
     });
 }

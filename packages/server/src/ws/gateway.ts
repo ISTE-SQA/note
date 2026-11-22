@@ -1,6 +1,6 @@
-import { clientMessageSchema, wsCloseCodes, type ServerMessage } from "@note/protocol";
-import type { FastifyInstance } from "fastify";
-import type { WebSocket } from "ws";
+import { clientMessageSchema, wsCloseCodes, type ClientMessage, type ServerMessage } from "@note/protocol";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { RawData, WebSocket } from "ws";
 import type { AuthPrincipal, ServicePrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import type { AgentHub } from "./agent.js";
@@ -181,6 +181,49 @@ function refuseIfScoped(connection: Connection, replyTo?: string): boolean {
     return true;
 }
 
+/** What the gateway hands frames to. One object, so the per-frame handlers below take two arguments. */
+interface GatewayDeps {
+    app: FastifyInstance;
+    registry: ConnectionRegistry;
+    sync: SyncHub;
+    agent: AgentHub;
+    containers: ContainerPush;
+    blobs: BlobPush;
+}
+
+/**
+ * One socket's state, shared by the handlers for its frames.
+ *
+ * `connection` and `service` are set at most once each, by the hello that authenticates the socket,
+ * and never both. Everything else is fixed when the socket opens.
+ */
+interface SocketSession {
+    readonly socket: WebSocket;
+    readonly log: FastifyBaseLogger;
+    connection?: Connection;
+    service?: ServiceConnection;
+    requests?: SocketRequests;
+    /*
+     * The hello being verified, for a frame that arrived behind it.
+     *
+     * A client sends its first container reads in the same flight as its hello (ADR 0138), so the
+     * tree's listing is not a round trip behind the welcome. Verifying the hello takes a token check
+     * and a database read, and frames are handled as they arrive, so without this a read sent a
+     * moment after the hello would find no connection and close the socket. It waits instead, and
+     * is refused exactly as before if the hello failed.
+     */
+    handshake?: Promise<void>;
+    /** Closes a socket that has not said hello in time; cleared by the hello that does. */
+    handshakeTimer?: ReturnType<typeof setTimeout>;
+    /** Queues work on the socket's ordered sync chain (see {@link openSession}). */
+    inOrder(work: () => Promise<void> | void): void;
+    sendRaw(message: unknown): void;
+    sendBinary(frame: Uint8Array, options?: { compress?: boolean }): void;
+    /** An error frame, then the close. */
+    fail(code: number, reason: string): void;
+}
+
+/** Mounts `/api/ws`: every socket gets a session, a handshake deadline and a heartbeat. */
 export async function registerWebSocketGateway(
     app: FastifyInstance,
     registry: ConnectionRegistry,
@@ -189,382 +232,426 @@ export async function registerWebSocketGateway(
     containers: ContainerPush,
     blobs: BlobPush
 ): Promise<void> {
+    const deps: GatewayDeps = { app, registry, sync, agent, containers, blobs };
     app.get("/api/ws", { websocket: true }, (socket, request) => {
-        const log = request.log.child({ scope: "ws" });
-        let connection: Connection | undefined;
-        let service: ServiceConnection | undefined;
-        let requests: SocketRequests | undefined;
-        /*
-         * The hello being verified, for a frame that arrived behind it.
-         *
-         * A client sends its first container reads in the same flight as its hello (ADR 0138), so the
-         * tree's listing is not a round trip behind the welcome. Verifying the hello takes a token check
-         * and a database read, and frames are handled as they arrive, so without this a read sent a
-         * moment after the hello would find no connection and close the socket. It waits instead, and
-         * is refused exactly as before if the hello failed.
-         */
-        let handshake: Promise<void> | undefined;
+        const session = openSession(socket, request.log.child({ scope: "ws" }));
 
-        /**
-         * The sync channel, **in the order the client sent it**.
-         *
-         * Every frame used to start a task of its own, and two consecutive frames then raced each
-         * other through the database: an `update` waits on two round trips before it applies, a
-         * `subscribe` on one before it exports, so a client that flushed an edit and re-subscribed in
-         * the same breath was answered with a snapshot from before its own edit — which nothing
-         * delivered afterwards, since the fan-out of an update skips the connection it came from. The
-         * shell does exactly that whenever a container is remounted over an open lease, and the edit
-         * it lost was a card dropped into a table cell: gone from the page it left, and never in the
-         * cell (`e2e/documents.spec.ts`, measured 2026-09-02 at about one drop in eight).
-         *
-         * One chain per socket rather than per document: `reauth` changes what every later frame is
-         * allowed to do, and the `unsubscribe` and `subscribe` that follow a flush are about the same
-         * document anyway. Ping and the agent channel stay outside it — a heartbeat should not queue
-         * behind an export, and a turn runs for seconds.
-         */
-        let ordered: Promise<void> = Promise.resolve();
-        const inOrder = (work: () => Promise<void> | void): void => {
+        session.handshakeTimer = setTimeout(() => {
+            if (!session.connection && !session.service) {
+                session.log.debug("closing socket: no hello frame");
+                session.fail(wsCloseCodes.handshakeFailed, "Handshake timeout");
+            }
+        }, handshakeTimeoutMs);
+
+        const heartbeat = setInterval(() => beat(session), heartbeatIntervalMs);
+
+        socket.on("message", (raw, isBinary) => onFrame(deps, session, raw, isBinary));
+
+        socket.on("close", () => {
+            clearTimeout(session.handshakeTimer);
+            clearInterval(heartbeat);
+            const { connection, service } = session;
+            if (connection) {
+                session.requests?.forget();
+                sync.detach(connection);
+                registry.remove(connection);
+                agent.detach();
+                session.log.debug({ userId: connection.principal.userId }, "socket closed");
+            }
+            if (service) {
+                registry.removeService(service);
+                session.log.debug({ pluginId: service.service.pluginId }, "service socket closed");
+            }
+        });
+
+        socket.on("error", (error) => {
+            session.log.debug({ err: error }, "socket error");
+        });
+    });
+}
+
+/** A new socket's session: nobody authenticated yet, an empty ordered chain, and its send paths. */
+function openSession(socket: WebSocket, log: FastifyBaseLogger): SocketSession {
+    /**
+     * The sync channel, **in the order the client sent it**.
+     *
+     * Every frame used to start a task of its own, and two consecutive frames then raced each
+     * other through the database: an `update` waits on two round trips before it applies, a
+     * `subscribe` on one before it exports, so a client that flushed an edit and re-subscribed in
+     * the same breath was answered with a snapshot from before its own edit — which nothing
+     * delivered afterwards, since the fan-out of an update skips the connection it came from. The
+     * shell does exactly that whenever a container is remounted over an open lease, and the edit
+     * it lost was a card dropped into a table cell: gone from the page it left, and never in the
+     * cell (`e2e/documents.spec.ts`, measured 2026-09-02 at about one drop in eight).
+     *
+     * One chain per socket rather than per document: `reauth` changes what every later frame is
+     * allowed to do, and the `unsubscribe` and `subscribe` that follow a flush are about the same
+     * document anyway. Ping and the agent channel stay outside it — a heartbeat should not queue
+     * behind an export, and a turn runs for seconds.
+     */
+    let ordered: Promise<void> = Promise.resolve();
+    const session: SocketSession = {
+        socket,
+        log,
+        inOrder(work) {
             ordered = ordered.then(work).catch((error: unknown) => {
                 log.error({ err: error }, "a sync frame failed");
             });
-        };
-
+        },
         /*
          * Every frame this socket is sent passes the buffer ceiling first. The pushes check it between
          * frames as well, but live frames are not paced at all, and a peer that has stopped reading
          * must not be able to make this process hold everybody's typing for it indefinitely.
          */
-        const sendRaw = (message: unknown) => {
-            if (socket.readyState === socket.OPEN && !overfull(socket, log, connection?.principal.userId)) {
+        sendRaw(message) {
+            if (socket.readyState === socket.OPEN && !overfull(socket, log, session.connection?.principal.userId)) {
                 socket.send(JSON.stringify(message));
             }
-        };
-        const sendBinary = (frame: Uint8Array, options: { compress?: boolean } = {}) => {
-            if (socket.readyState === socket.OPEN && !overfull(socket, log, connection?.principal.userId)) {
+        },
+        sendBinary(frame, options = {}) {
+            if (socket.readyState === socket.OPEN && !overfull(socket, log, session.connection?.principal.userId)) {
                 socket.send(frame, { binary: true, ...(options.compress === false && { compress: false }) });
             }
-        };
-
-        const fail = (code: number, reason: string) => {
-            sendRaw({ channel: "system", type: "error", code: String(code), message: reason });
+        },
+        fail(code, reason) {
+            session.sendRaw({ channel: "system", type: "error", code: String(code), message: reason });
             socket.close(code, reason);
-        };
+        }
+    };
+    return session;
+}
 
-        const handshakeTimer = setTimeout(() => {
-            if (!connection && !service) {
-                log.debug("closing socket: no hello frame");
-                fail(wsCloseCodes.handshakeFailed, "Handshake timeout");
-            }
-        }, handshakeTimeoutMs);
+/** One heartbeat: the token's expiry, the buffer ceiling, then the pong the last beat asked for. */
+function beat(session: SocketSession): void {
+    const { connection, socket, log } = session;
+    // The credential's own lifetime, enforced on the one connection that outlives the request
+    // it was authenticated by. The client refreshes well before this and says so with a
+    // `reauth` frame; a client that does not is a client whose token has lapsed, and an
+    // account disabled ten minutes ago must not still be reading over a socket it opened
+    // yesterday. This is the bound — `ConnectionRegistry.closeUser` is the immediate case.
+    const expiresAt = connection?.principal.expiresAt ?? 0;
+    if (connection && expiresAt > 0 && Date.now() >= expiresAt) {
+        log.debug({ userId: connection.principal.userId }, "closing socket: access token expired");
+        connection.close(wsCloseCodes.unauthorized, "Access token expired");
+        return;
+    }
+    if (overfull(socket, log, connection?.principal.userId)) {
+        return;
+    }
+    // Alive means a pong carrying a nonce this server sent since the last beat — the
+    // heartbeat's own or a push's. An unsolicited pong proves nothing and counts for nothing
+    // (security review 2026-09-17, M4); see `Pings` in `pacing.ts`.
+    if (!pingsOf(socket).beat()) {
+        log.debug({ userId: connection?.principal.userId }, "closing socket: heartbeat missed");
+        socket.terminate();
+    }
+}
 
-        const heartbeat = setInterval(() => {
-            // The credential's own lifetime, enforced on the one connection that outlives the request
-            // it was authenticated by. The client refreshes well before this and says so with a
-            // `reauth` frame; a client that does not is a client whose token has lapsed, and an
-            // account disabled ten minutes ago must not still be reading over a socket it opened
-            // yesterday. This is the bound — `ConnectionRegistry.closeUser` is the immediate case.
-            const expiresAt = connection?.principal.expiresAt ?? 0;
-            if (connection && expiresAt > 0 && Date.now() >= expiresAt) {
-                log.debug({ userId: connection.principal.userId }, "closing socket: access token expired");
-                connection.close(wsCloseCodes.unauthorized, "Access token expired");
-                return;
-            }
-            if (overfull(socket, log, connection?.principal.userId)) {
-                return;
-            }
-            // Alive means a pong carrying a nonce this server sent since the last beat — the
-            // heartbeat's own or a push's. An unsolicited pong proves nothing and counts for nothing
-            // (security review 2026-09-17, M4); see `Pings` in `pacing.ts`.
-            if (!pingsOf(socket).beat()) {
-                log.debug({ userId: connection?.principal.userId }, "closing socket: heartbeat missed");
-                socket.terminate();
-            }
-        }, heartbeatIntervalMs);
+/**
+ * One frame off the socket. Binary is a CRDT update on the ordered chain; JSON is parsed, checked
+ * against the protocol and handled in a task of its own.
+ */
+function onFrame(deps: GatewayDeps, session: SocketSession, raw: RawData, isBinary: boolean): void {
+    if (isBinary) {
+        const connection = session.connection;
+        if (!connection) {
+            // Includes service sockets: a service does not hold CRDT documents, it uses the
+            // REST API. Accepting binary from one would be a second, unguarded write path.
+            session.fail(wsCloseCodes.handshakeFailed, "Hello expected first");
+            return;
+        }
+        const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw as Buffer);
+        const owner = connection;
+        session.inOrder(() => deps.sync.update(owner, bytes));
+        return;
+    }
 
-        socket.on("message", (raw, isBinary) => {
-            if (isBinary) {
-                if (!connection) {
-                    // Includes service sockets: a service does not hold CRDT documents, it uses the
-                    // REST API. Accepting binary from one would be a second, unguarded write path.
-                    fail(wsCloseCodes.handshakeFailed, "Hello expected first");
-                    return;
-                }
-                const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw as Buffer);
-                const owner = connection;
-                inOrder(() => sync.update(owner, bytes));
-                return;
-            }
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw.toString());
+    } catch {
+        session.fail(wsCloseCodes.handshakeFailed, "Malformed frame");
+        return;
+    }
 
-            let parsed: unknown;
-            try {
-                parsed = JSON.parse(raw.toString());
-            } catch {
-                fail(wsCloseCodes.handshakeFailed, "Malformed frame");
-                return;
-            }
+    const result = clientMessageSchema.safeParse(parsed);
+    if (!result.success) {
+        session.sendRaw({ channel: "system", type: "error", code: "bad_frame", message: "Unrecognised message" });
+        return;
+    }
+    void handleMessage(deps, session, result.data);
+}
 
-            const result = clientMessageSchema.safeParse(parsed);
-            if (!result.success) {
-                sendRaw({ channel: "system", type: "error", code: "bad_frame", message: "Unrecognised message" });
-                return;
-            }
-            const message = result.data;
+/** A parsed frame: a hello of either kind, a service's ping, or — once authenticated — a user's frame. */
+async function handleMessage(deps: GatewayDeps, session: SocketSession, message: ClientMessage): Promise<void> {
+    if (message.type === "serviceHello") {
+        await acceptService(deps, session, message);
+        return;
+    }
 
-            void (async () => {
-                if (message.type === "serviceHello") {
-                    if (connection || service) {
-                        sendRaw({
-                            channel: "system",
-                            type: "error",
-                            code: "already_connected",
-                            message: "Hello already received"
-                        });
-                        return;
-                    }
-                    const principal = await app.pluginRegistry.authenticateService(message.serviceToken);
-                    if (!principal) {
-                        fail(wsCloseCodes.unauthorized, "Invalid service token");
-                        return;
-                    }
+    if (message.type === "hello") {
+        await acceptHello(deps, session, message);
+        return;
+    }
 
-                    clearTimeout(handshakeTimer);
-                    service = {
-                        socket,
-                        clientId: message.clientId,
-                        service: principal,
-                        sendRaw,
-                        close: (code, reason) => socket.close(code, reason)
-                    };
-                    registry.addService(service);
-                    log.debug({ pluginId: principal.pluginId, clientId: message.clientId }, "service socket attached");
-                    sendRaw({
-                        channel: "system",
-                        type: "serviceWelcome",
-                        pluginId: principal.pluginId,
-                        containerTypes: principal.containerTypes,
-                        serverTime: new Date().toISOString()
-                    });
-                    return;
-                }
-
-                if (message.type === "hello") {
-                    // Frames sent right behind the hello wait for it, not refused — see `handshake`.
-                    let settle: () => void = () => {};
-                    handshake = new Promise<void>((resolve) => (settle = resolve));
-                    try {
-                        if (connection || service) {
-                            sendRaw({
-                                channel: "system",
-                                type: "error",
-                                code: "already_connected",
-                                message: "Hello already received"
-                            });
-                            return;
-                        }
-                        let principal: AuthPrincipal;
-                        try {
-                            principal = await verifyAccessToken(app.config, message.accessToken);
-                        } catch {
-                            fail(wsCloseCodes.unauthorized, "Invalid access token");
-                            return;
-                        }
-                        const user = await app.authService.findUser(principal.userId);
-                        if (!user) {
-                            fail(wsCloseCodes.unauthorized, "Account is no longer active");
-                            return;
-                        }
-                        if (registry.forUser(principal.userId).length >= socketsPerAccount) {
-                            log.warn(
-                                { userId: principal.userId },
-                                "socket refused: the account is at its connection cap"
-                            );
-                            fail(wsCloseCodes.tooManyConnections, "Too many open connections for this account");
-                            return;
-                        }
-
-                        clearTimeout(handshakeTimer);
-                        connection = {
-                            socket,
-                            clientId: message.clientId,
-                            displayName: user.displayName,
-                            principal,
-                            subscriptions: new Set(),
-                            send: sendRaw,
-                            sendRaw,
-                            sendBinary,
-                            close: (code, reason) => socket.close(code, reason)
-                        };
-                        registry.add(connection);
-                        requests = new SocketRequests(app, connection, () => connection!.principal, log);
-                        log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
-                        connection.send({
-                            channel: "system",
-                            type: "welcome",
-                            userId: principal.userId,
-                            serverTime: new Date().toISOString(),
-                            // The service worker keys its plugin-asset cache on this.
-                            pluginRegistryVersion: await app.pluginRegistry.registryVersion(),
-                            // Said rather than left to be discovered: `refuseIfScoped` turns a copy
-                            // request from this connection into an error frame, and a shell that reads
-                            // from a copy (ADR 0135) should know not to ask rather than be told no.
-                            ...(principal.scope && { scope: principal.scope.containerId })
-                        });
-                        return;
-                    } finally {
-                        settle();
-                    }
-                }
-
-                if (service) {
-                    // A service is not a user: subscribing, presence and reauth are all user
-                    // concerns, and none of them has a meaning for a principal with no ACL.
-                    if (message.type === "ping") {
-                        service.sendRaw({ channel: "system", type: "pong" });
-                        return;
-                    }
-                    sendRaw({
-                        channel: "system",
-                        type: "error",
-                        code: "forbidden",
-                        message: "A service connection accepts only ping"
-                    });
-                    return;
-                }
-
-                if (!connection && handshake) {
-                    await handshake;
-                }
-                if (!connection) {
-                    fail(wsCloseCodes.handshakeFailed, "Hello expected first");
-                    return;
-                }
-                const owner = connection;
-
-                switch (message.type) {
-                    case "reauth":
-                        inOrder(async () => {
-                            // A refreshed token for the same account, and nothing else. The registry
-                            // files a connection under the user it said hello as, so letting the
-                            // principal become a different person leaves the socket in the wrong
-                            // bucket — receiving the first account's notifications while
-                            // authenticated as the second — and leaks the entry when it closes.
-                            // Switching account is a new connection.
-                            let refreshed: AuthPrincipal;
-                            try {
-                                refreshed = await verifyAccessToken(app.config, message.accessToken);
-                            } catch {
-                                fail(wsCloseCodes.unauthorized, "Invalid access token");
-                                return;
-                            }
-                            if (refreshed.userId !== owner.principal.userId) {
-                                fail(wsCloseCodes.unauthorized, "This socket belongs to another account");
-                                return;
-                            }
-                            // Every subscription was authorised against the credential being
-                            // replaced, and a render token narrows what this session may address.
-                            // Re-subscribing is one frame; keeping a subscription the new credential
-                            // never asked for is not.
-                            if (refreshed.scope?.containerId !== owner.principal.scope?.containerId) {
-                                sync.detach(owner);
-                            }
-                            owner.principal = refreshed;
-                        });
-                        return;
-                    case "ping":
-                        connection.send({ channel: "system", type: "pong" });
-                        return;
-                    case "request":
-                        // A scoped session is narrowed per operation (`requests.ts`), as HTTP narrows
-                        // it per route: it may read its own container and nothing else.
-                        /*
-                         * **Outside the ordered chain**, for the same reason the agent channel is:
-                         * one write must not hold the heartbeat, a subscribe, or the next write
-                         * behind it. Two writes from one client race here exactly as two `fetch`
-                         * calls race — the caller awaits its promise, and that has always been what
-                         * orders one write after another.
-                         */
-                        void requests?.run(message);
-                        return;
-                    case "cancel":
-                        requests?.cancel(message.id);
-                        return;
-                    case "subscribe":
-                        inOrder(() => sync.subscribe(owner, message));
-                        return;
-                    case "unsubscribe":
-                        inOrder(() => sync.unsubscribe(owner, message));
-                        return;
-                    case "containersSince":
-                        if (refuseIfScoped(owner)) {
-                            return;
-                        }
-                        /*
-                         * **Outside the ordered chain, on purpose.**
-                         *
-                         * A first copy is minutes of work. Put in the chain it would hold every
-                         * later frame on this socket behind it — the heartbeat, a subscribe, the
-                         * edit somebody is making while their machine copies — which is the exact
-                         * stutter the push's backpressure exists to avoid, reintroduced one layer
-                         * up. Nothing it does depends on frame order: every batch is an upsert
-                         * keyed by id.
-                         */
-                        void containers.catchUp(owner, message.since, message.blobs === true);
-                        return;
-                    case "blobFetch":
-                        if (refuseIfScoped(owner)) {
-                            return;
-                        }
-                        /*
-                         * Outside the ordered chain, for the same reason the catch-up is: a file is
-                         * megabytes and a socket carries a person's typing. Nothing it does depends
-                         * on the order of other frames — a blob is written down by whoever asked for
-                         * it, once its last piece arrives.
-                         */
-                        void blobs.serve(owner, message);
-                        return;
-                    case "awareness":
-                        inOrder(() => sync.presence(owner, message));
-                        return;
-                    case "agentSend":
-                        // Runs for seconds. That is safe here because the agent channel is handled in
-                        // a task of its own (the IIFE above), outside the sync chain, so a turn in
-                        // progress does not stop the socket from reading the abort that ends it.
-                        await agent.send(connection, message);
-                        return;
-                    case "agentAbort":
-                        await agent.abort(connection, message.chatId);
-                        return;
-                    case "agentApprove":
-                        await agent.approve(connection, message);
-                        break;
-                    case "agentFinalize":
-                        await agent.finalize(connection, message.chatId);
-                        return;
-                    case "agentSteer":
-                        await agent.steer(connection, message);
-                        return;
-                }
-            })();
+    if (session.service) {
+        // A service is not a user: subscribing, presence and reauth are all user
+        // concerns, and none of them has a meaning for a principal with no ACL.
+        if (message.type === "ping") {
+            session.service.sendRaw({ channel: "system", type: "pong" });
+            return;
+        }
+        session.sendRaw({
+            channel: "system",
+            type: "error",
+            code: "forbidden",
+            message: "A service connection accepts only ping"
         });
+        return;
+    }
 
-        socket.on("close", () => {
-            clearTimeout(handshakeTimer);
-            clearInterval(heartbeat);
-            if (connection) {
-                requests?.forget();
-                sync.detach(connection);
-                registry.remove(connection);
-                agent.detach();
-                log.debug({ userId: connection.principal.userId }, "socket closed");
-            }
-            if (service) {
-                registry.removeService(service);
-                log.debug({ pluginId: service.service.pluginId }, "service socket closed");
-            }
-        });
+    if (!session.connection && session.handshake) {
+        await session.handshake;
+    }
+    if (!session.connection) {
+        session.fail(wsCloseCodes.handshakeFailed, "Hello expected first");
+        return;
+    }
+    await userFrame(deps, session, session.connection, message);
+}
 
-        socket.on("error", (error) => {
-            log.debug({ err: error }, "socket error");
-        });
+/** The error frame for a second hello on a socket that already has one. */
+function alreadyConnected(session: SocketSession): void {
+    session.sendRaw({
+        channel: "system",
+        type: "error",
+        code: "already_connected",
+        message: "Hello already received"
     });
+}
+
+/** `serviceHello`: a plugin service's token, checked, and the socket filed as that service's. */
+async function acceptService(
+    deps: GatewayDeps,
+    session: SocketSession,
+    message: Extract<ClientMessage, { type: "serviceHello" }>
+): Promise<void> {
+    if (session.connection || session.service) {
+        alreadyConnected(session);
+        return;
+    }
+    const principal = await deps.app.pluginRegistry.authenticateService(message.serviceToken);
+    if (!principal) {
+        session.fail(wsCloseCodes.unauthorized, "Invalid service token");
+        return;
+    }
+
+    clearTimeout(session.handshakeTimer);
+    const socket = session.socket;
+    session.service = {
+        socket,
+        clientId: message.clientId,
+        service: principal,
+        sendRaw: session.sendRaw,
+        close: (code, reason) => socket.close(code, reason)
+    };
+    deps.registry.addService(session.service);
+    session.log.debug({ pluginId: principal.pluginId, clientId: message.clientId }, "service socket attached");
+    session.sendRaw({
+        channel: "system",
+        type: "serviceWelcome",
+        pluginId: principal.pluginId,
+        containerTypes: principal.containerTypes,
+        serverTime: new Date().toISOString()
+    });
+}
+
+/**
+ * `hello`: an access token, checked against the account and its connection cap, and the socket
+ * filed as that person's. Frames sent right behind the hello wait for it, not refused — see
+ * {@link SocketSession.handshake}.
+ */
+async function acceptHello(
+    deps: GatewayDeps,
+    session: SocketSession,
+    message: Extract<ClientMessage, { type: "hello" }>
+): Promise<void> {
+    let settle: () => void = () => {};
+    session.handshake = new Promise<void>((resolve) => (settle = resolve));
+    try {
+        if (session.connection || session.service) {
+            alreadyConnected(session);
+            return;
+        }
+        let principal: AuthPrincipal;
+        try {
+            principal = await verifyAccessToken(deps.app.config, message.accessToken);
+        } catch {
+            session.fail(wsCloseCodes.unauthorized, "Invalid access token");
+            return;
+        }
+        const user = await deps.app.authService.findUser(principal.userId);
+        if (!user) {
+            session.fail(wsCloseCodes.unauthorized, "Account is no longer active");
+            return;
+        }
+        if (deps.registry.forUser(principal.userId).length >= socketsPerAccount) {
+            session.log.warn({ userId: principal.userId }, "socket refused: the account is at its connection cap");
+            session.fail(wsCloseCodes.tooManyConnections, "Too many open connections for this account");
+            return;
+        }
+
+        clearTimeout(session.handshakeTimer);
+        const socket = session.socket;
+        const connection: Connection = {
+            socket,
+            clientId: message.clientId,
+            displayName: user.displayName,
+            principal,
+            subscriptions: new Set(),
+            send: session.sendRaw,
+            sendRaw: session.sendRaw,
+            sendBinary: session.sendBinary,
+            close: (code, reason) => socket.close(code, reason)
+        };
+        session.connection = connection;
+        deps.registry.add(connection);
+        session.requests = new SocketRequests(deps.app, connection, () => session.connection!.principal, session.log);
+        session.log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+        connection.send({
+            channel: "system",
+            type: "welcome",
+            userId: principal.userId,
+            serverTime: new Date().toISOString(),
+            // The service worker keys its plugin-asset cache on this.
+            pluginRegistryVersion: await deps.app.pluginRegistry.registryVersion(),
+            // Said rather than left to be discovered: `refuseIfScoped` turns a copy
+            // request from this connection into an error frame, and a shell that reads
+            // from a copy (ADR 0135) should know not to ask rather than be told no.
+            ...(principal.scope && { scope: principal.scope.containerId })
+        });
+    } finally {
+        settle();
+    }
+}
+
+/** A frame from an authenticated person, routed by type: ordered, outside the chain, or awaited. */
+async function userFrame(
+    deps: GatewayDeps,
+    session: SocketSession,
+    owner: Connection,
+    message: ClientMessage
+): Promise<void> {
+    switch (message.type) {
+        case "reauth":
+            session.inOrder(() => reauthenticate(deps, session, owner, message.accessToken));
+            return;
+        case "ping":
+            owner.send({ channel: "system", type: "pong" });
+            return;
+        case "request":
+            // A scoped session is narrowed per operation (`requests.ts`), as HTTP narrows
+            // it per route: it may read its own container and nothing else.
+            /*
+             * **Outside the ordered chain**, for the same reason the agent channel is:
+             * one write must not hold the heartbeat, a subscribe, or the next write
+             * behind it. Two writes from one client race here exactly as two `fetch`
+             * calls race — the caller awaits its promise, and that has always been what
+             * orders one write after another.
+             */
+            void session.requests?.run(message);
+            return;
+        case "cancel":
+            session.requests?.cancel(message.id);
+            return;
+        case "subscribe":
+            session.inOrder(() => deps.sync.subscribe(owner, message));
+            return;
+        case "unsubscribe":
+            session.inOrder(() => deps.sync.unsubscribe(owner, message));
+            return;
+        case "containersSince":
+            if (refuseIfScoped(owner)) {
+                return;
+            }
+            /*
+             * **Outside the ordered chain, on purpose.**
+             *
+             * A first copy is minutes of work. Put in the chain it would hold every
+             * later frame on this socket behind it — the heartbeat, a subscribe, the
+             * edit somebody is making while their machine copies — which is the exact
+             * stutter the push's backpressure exists to avoid, reintroduced one layer
+             * up. Nothing it does depends on frame order: every batch is an upsert
+             * keyed by id.
+             */
+            void deps.containers.catchUp(owner, message.since, message.blobs === true);
+            return;
+        case "blobFetch":
+            if (refuseIfScoped(owner)) {
+                return;
+            }
+            /*
+             * Outside the ordered chain, for the same reason the catch-up is: a file is
+             * megabytes and a socket carries a person's typing. Nothing it does depends
+             * on the order of other frames — a blob is written down by whoever asked for
+             * it, once its last piece arrives.
+             */
+            void deps.blobs.serve(owner, message);
+            return;
+        case "awareness":
+            session.inOrder(() => deps.sync.presence(owner, message));
+            return;
+        case "agentSend":
+            // Runs for seconds. That is safe here because the agent channel is handled in
+            // a task of its own (`onFrame`'s task), outside the sync chain, so a turn in
+            // progress does not stop the socket from reading the abort that ends it.
+            await deps.agent.send(owner, message);
+            return;
+        case "agentAbort":
+            await deps.agent.abort(owner, message.chatId);
+            return;
+        case "agentApprove":
+            await deps.agent.approve(owner, message);
+            break;
+        case "agentFinalize":
+            await deps.agent.finalize(owner, message.chatId);
+            return;
+        case "agentSteer":
+            await deps.agent.steer(owner, message);
+            return;
+    }
+}
+
+/** `reauth`: a refreshed access token for the same account, replacing the connection's principal. */
+async function reauthenticate(
+    deps: GatewayDeps,
+    session: SocketSession,
+    owner: Connection,
+    accessToken: string
+): Promise<void> {
+    // A refreshed token for the same account, and nothing else. The registry
+    // files a connection under the user it said hello as, so letting the
+    // principal become a different person leaves the socket in the wrong
+    // bucket — receiving the first account's notifications while
+    // authenticated as the second — and leaks the entry when it closes.
+    // Switching account is a new connection.
+    let refreshed: AuthPrincipal;
+    try {
+        refreshed = await verifyAccessToken(deps.app.config, accessToken);
+    } catch {
+        session.fail(wsCloseCodes.unauthorized, "Invalid access token");
+        return;
+    }
+    if (refreshed.userId !== owner.principal.userId) {
+        session.fail(wsCloseCodes.unauthorized, "This socket belongs to another account");
+        return;
+    }
+    // Every subscription was authorised against the credential being
+    // replaced, and a render token narrows what this session may address.
+    // Re-subscribing is one frame; keeping a subscription the new credential
+    // never asked for is not.
+    if (refreshed.scope?.containerId !== owner.principal.scope?.containerId) {
+        deps.sync.detach(owner);
+    }
+    owner.principal = refreshed;
 }

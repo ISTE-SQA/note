@@ -132,23 +132,7 @@ async function main(): Promise<void> {
         file: join(launch.userData, "logs", "android.log"),
         console: false
     });
-    // `console.*` would write to stdout, which is the protocol. Anything a dependency says goes to
-    // the log instead of corrupting a line the app is parsing.
-    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
-        // eslint-disable-next-line no-console
-        console[level] = (...args: unknown[]) => log.info({ console: level }, args.map(String).join(" "));
-    }
-    process.on("uncaughtException", (error) => log.error({ err: error }, "uncaught"));
-    process.on("unhandledRejection", (error) => log.error({ err: error }, "unhandled rejection"));
-    // **Node's own roots, said explicitly** (2026-10-24). Termux's Node 24.22.1 checks a handshake
-    // against OpenSSL's store only — `$PREFIX/etc/tls/certs`, a Termux path that does not exist in
-    // this app — so APK 1.0.14 refused every server with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, while
-    // 24.18.0 used the bundled list. `getCACertificates("default")` still answered 118 in the failing
-    // run, so it is no evidence either way; only setting the list makes the handshake use it. Before
-    // the first connection: a context already made keeps the list it was made with.
-    setDefaultCACertificates(getCACertificates("bundled"));
-    // HTTP/1.1, as on the desktop (`src/main.ts` says why).
-    setGlobalDispatcher(new Agent({ allowH2: false, connect: verifiedConnector() }));
+    routeProcessOutput(log);
 
     // --- the questions the core puts to the person, answered by the app -------------------------
     const asked = new Map<string, (value: unknown) => void>();
@@ -181,111 +165,14 @@ async function main(): Promise<void> {
         }
     };
 
-    let foreground = false;
-    let headless: HeadlessWindow | undefined;
+    const state: HostState = { foreground: false, passes: 0, headless: undefined };
     /** Set once the origin is up; see `considerHeadless`. */
     // eslint-disable-next-line prefer-const -- assigned further down (oxlint 1.91 misses it)
     let considerHeadlessSoon: (() => void) | undefined;
 
-    const invoke = async (channel: string, payload: unknown): Promise<unknown> => {
-        switch (channel) {
-            case "configure":
-                return configure(payload);
-            case "offline":
-                return offline(payload);
-            case "outbox":
-                return outboxCommand(payload);
-            case "server":
-                return core.serverOnline;
-            case "info":
-                return {
-                    contract: nativeContract,
-                    version: launch.version,
-                    platform: "android",
-                    node: process.versions.node,
-                    server: core.session?.serverUrl() ?? null,
-                    outdated: core.shellSource?.outdated ?? null,
-                    update: { state: "unsupported", reason: "The Android app is updated by installing a new one." }
-                };
-            case "notify": {
-                const input = (payload ?? {}) as Record<string, unknown>;
-                send({
-                    type: "notify",
-                    notification: {
-                        id: typeof input.id === "string" ? input.id : "",
-                        title: typeof input.title === "string" ? input.title : "",
-                        ...(typeof input.body === "string" && { body: input.body }),
-                        ...(typeof input.containerId === "string" && { containerId: input.containerId })
-                    }
-                });
-                return { shown: true };
-            }
-            case "notify-close": {
-                // `null` is every one; otherwise the ids, which are the notifications' own tags.
-                const ids = Array.isArray(payload)
-                    ? payload.filter((id): id is string => typeof id === "string")
-                    : null;
-                send({ type: "notify-close", ids });
-                return null;
-            }
-            case "push":
-                return push.status();
-            // What another app shared into this one (`share.ts`), and the shell saying it is placed.
-            case "shares":
-                return listShares();
-            case "share-done":
-                await finishShare(payload);
-                return null;
-            default:
-                return { ok: false, message: "This app cannot do that." };
-        }
-    };
-
-    const native = async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> => {
-        if (url.pathname === "/__native/events" && request.method === "GET") {
-            response.writeHead(200, {
-                "content-type": "text/event-stream",
-                "cache-control": "no-store",
-                connection: "keep-alive"
-            });
-            response.write(": hello\n\n");
-            listeners.add(response);
-            // A comment every half minute keeps the stream from being reaped by anything in the way.
-            const keepAlive = setInterval(() => response.write(": ping\n\n"), 30_000);
-            request.on("close", () => {
-                clearInterval(keepAlive);
-                listeners.delete(response);
-            });
-            return true;
-        }
-        if (url.pathname.startsWith("/__native/share/") && request.method === "GET") {
-            return serveShare(url.pathname, response);
-        }
-        if (url.pathname === "/__native/invoke" && request.method === "POST") {
-            const chunks: Buffer[] = [];
-            for await (const chunk of request) {
-                chunks.push(chunk as Buffer);
-            }
-            let answer: unknown;
-            try {
-                const { channel, payload } = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as {
-                    channel?: string;
-                    payload?: unknown;
-                };
-                // JSON has no `undefined`: the shim sends a call made with nothing as `null`, and the
-                // core reads `null` as a value to apply ("that is not an offline setting").
-                answer = await invoke(String(channel ?? ""), payload ?? undefined);
-            } catch (error) {
-                log.warn({ err: error }, "a bridge call failed");
-                answer = { ok: false, message: "The app could not answer that." };
-            }
-            response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-            // `undefined` has no JSON; the page's shim reads `null` back as it.
-            response.end(JSON.stringify(answer ?? null));
-            return true;
-        }
-        return false;
-    };
+    const invoke = (channel: string, payload: unknown): Promise<unknown> => invokeCore(channel, payload, launch, push);
+    const native = (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> =>
+        serveNative(request, response, url, { listeners, invoke, log });
 
     const running = await startCore({
         userData: launch.userData,
@@ -324,21 +211,29 @@ async function main(): Promise<void> {
      * Inside a pass the refresh it starts with is also safe from the kill that a swipe is: the job
      * holds the process until the pass is over (host test 5 was a refresh cut off by one).
      */
-    let passes = 0;
     const considerHeadless = (): void => {
-        const wanted = !foreground && passes > 0 && networkAllowed() && core.session?.serverUrl() !== undefined;
-        if (wanted && !headless) {
-            headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
-            headless.start();
-        } else if (!wanted && headless) {
-            headless.stop();
-            headless = undefined;
+        const wanted =
+            !state.foreground && state.passes > 0 && networkAllowed() && core.session?.serverUrl() !== undefined;
+        if (wanted && !state.headless) {
+            state.headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
+            state.headless.start();
+        } else if (!wanted && state.headless) {
+            state.headless.stop();
+            state.headless = undefined;
         }
     };
     considerHeadlessSoon = considerHeadless;
-    setAway(!foreground);
+    setAway(!state.foreground);
     considerHeadless();
 
+    const context: CommandContext = { state, log, push, asked, broadcast, considerHeadless };
+    await readCommands(lines, context);
+    await shutdown(log);
+}
+
+/** The app's commands, one per line, until it says `stop` or its pipe closes. */
+async function readCommands(lines: AsyncIterator<string>, context: CommandContext): Promise<void> {
+    const { log } = context;
     for (;;) {
         const next = await lines.next();
         if (next.done) {
@@ -352,64 +247,244 @@ async function main(): Promise<void> {
             log.warn({ line: next.value.slice(0, 80) }, "not a command");
             continue;
         }
-        switch (command.type) {
-            case "metered":
-                setMetered(command.value);
-                considerHeadless();
-                break;
-            case "push-token":
-                push.token = command.token;
-                void push.register();
-                break;
-            case "foreground":
-                foreground = command.value;
-                setAway(!foreground);
-                considerHeadless();
-                if (foreground) {
-                    nudge();
-                }
-                break;
-            case "resume":
-                nudge();
-                break;
-            case "pass":
-                passes += 1;
-                considerHeadless();
-                headless?.wake();
-                nudge();
-                void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs))
-                    .then(
-                        (result) => send({ type: "pass-done", id: command.id, ...result }),
-                        (error: unknown) => {
-                            log.warn({ err: error }, "the background pass failed");
-                            send({ type: "pass-done", id: command.id, outcome: "failed" });
-                        }
-                    )
-                    .finally(() => {
-                        passes -= 1;
-                        considerHeadless();
-                    });
-                break;
-            case "notification-activated":
-                // The container rides along so the shell can open it without first fetching the
-                // list to find a row it may not hold (`Notifier.EXTRA_CONTAINER`).
-                broadcast("note:notification-activated", command.id, command.containerId ?? null);
-                break;
-            case "share":
-                if (receiveShare(command.share)) {
-                    broadcast("note:share");
-                }
-                break;
-            case "answer":
-                asked.get(command.id)?.(command.value);
-                asked.delete(command.id);
-                break;
-            case "stop":
-                await shutdown(log);
-                return;
+        if (runCommand(command, context)) {
+            return;
         }
     }
-    await shutdown(log);
+}
+
+/** What the command loop and the headless window decide by: whether the app is on screen, and passes. */
+interface HostState {
+    foreground: boolean;
+    /** Background passes running now. */
+    passes: number;
+    headless: HeadlessWindow | undefined;
+}
+
+/** Everything one command from the app may act on. */
+interface CommandContext {
+    state: HostState;
+    log: ReturnType<typeof createLogger>;
+    push: PushRegistration;
+    asked: Map<string, (value: unknown) => void>;
+    broadcast: (channel: string, ...args: unknown[]) => void;
+    considerHeadless: () => void;
+}
+
+/**
+ * Keeps stdout for the protocol: `console.*` and anything uncaught go to the log, and the TLS roots
+ * and HTTP dispatcher are set before the first connection.
+ */
+function routeProcessOutput(log: ReturnType<typeof createLogger>): void {
+    // `console.*` would write to stdout, which is the protocol. Anything a dependency says goes to
+    // the log instead of corrupting a line the app is parsing.
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+        // eslint-disable-next-line no-console
+        console[level] = (...args: unknown[]) => log.info({ console: level }, args.map(String).join(" "));
+    }
+    process.on("uncaughtException", (error) => log.error({ err: error }, "uncaught"));
+    process.on("unhandledRejection", (error) => log.error({ err: error }, "unhandled rejection"));
+    // **Node's own roots, said explicitly** (2026-10-24). Termux's Node 24.22.1 checks a handshake
+    // against OpenSSL's store only — `$PREFIX/etc/tls/certs`, a Termux path that does not exist in
+    // this app — so APK 1.0.14 refused every server with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, while
+    // 24.18.0 used the bundled list. `getCACertificates("default")` still answered 118 in the failing
+    // run, so it is no evidence either way; only setting the list makes the handshake use it. Before
+    // the first connection: a context already made keeps the list it was made with.
+    setDefaultCACertificates(getCACertificates("bundled"));
+    // HTTP/1.1, as on the desktop (`src/main.ts` says why).
+    setGlobalDispatcher(new Agent({ allowH2: false, connect: verifiedConnector() }));
+}
+
+/** One bridge call from the window, answered by the core. The Android half of `ipcMain.handle`. */
+async function invokeCore(channel: string, payload: unknown, launch: Launch, push: PushRegistration): Promise<unknown> {
+    switch (channel) {
+        case "configure":
+            return configure(payload);
+        case "offline":
+            return offline(payload);
+        case "outbox":
+            return outboxCommand(payload);
+        case "server":
+            return core.serverOnline;
+        case "info":
+            return {
+                contract: nativeContract,
+                version: launch.version,
+                platform: "android",
+                node: process.versions.node,
+                server: core.session?.serverUrl() ?? null,
+                outdated: core.shellSource?.outdated ?? null,
+                update: { state: "unsupported", reason: "The Android app is updated by installing a new one." }
+            };
+        case "notify":
+            notify(payload);
+            return { shown: true };
+        case "notify-close": {
+            // `null` is every one; otherwise the ids, which are the notifications' own tags.
+            const ids = Array.isArray(payload) ? payload.filter((id): id is string => typeof id === "string") : null;
+            send({ type: "notify-close", ids });
+            return null;
+        }
+        case "push":
+            return push.status();
+        // What another app shared into this one (`share.ts`), and the shell saying it is placed.
+        case "shares":
+            return listShares();
+        case "share-done":
+            await finishShare(payload);
+            return null;
+        default:
+            return { ok: false, message: "This app cannot do that." };
+    }
+}
+
+/** A notification for the app to draw, from the window's `notify` call. */
+function notify(payload: unknown): void {
+    const input = (payload ?? {}) as Record<string, unknown>;
+    send({
+        type: "notify",
+        notification: {
+            id: typeof input.id === "string" ? input.id : "",
+            title: typeof input.title === "string" ? input.title : "",
+            ...(typeof input.body === "string" && { body: input.body }),
+            ...(typeof input.containerId === "string" && { containerId: input.containerId })
+        }
+    });
+}
+
+/** The window's `/__native/*` requests: the event stream, a shared file, and the bridge. */
+async function serveNative(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL,
+    bridge: {
+        listeners: Set<ServerResponse>;
+        invoke: (channel: string, payload: unknown) => Promise<unknown>;
+        log: ReturnType<typeof createLogger>;
+    }
+): Promise<boolean> {
+    if (url.pathname === "/__native/events" && request.method === "GET") {
+        openEventStream(request, response, bridge.listeners);
+        return true;
+    }
+    if (url.pathname.startsWith("/__native/share/") && request.method === "GET") {
+        return serveShare(url.pathname, response);
+    }
+    if (url.pathname === "/__native/invoke" && request.method === "POST") {
+        await answerInvoke(request, response, bridge);
+        return true;
+    }
+    return false;
+}
+
+/** A server-sent event stream, which is what `ipcRenderer.on` is on this platform. */
+function openEventStream(request: IncomingMessage, response: ServerResponse, listeners: Set<ServerResponse>): void {
+    response.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store",
+        connection: "keep-alive"
+    });
+    response.write(": hello\n\n");
+    listeners.add(response);
+    // A comment every half minute keeps the stream from being reaped by anything in the way.
+    const keepAlive = setInterval(() => response.write(": ping\n\n"), 30_000);
+    request.on("close", () => {
+        clearInterval(keepAlive);
+        listeners.delete(response);
+    });
+}
+
+/** One `/__native/invoke` call, read whole and answered as JSON; a failure is an answer too. */
+async function answerInvoke(
+    request: IncomingMessage,
+    response: ServerResponse,
+    bridge: {
+        invoke: (channel: string, payload: unknown) => Promise<unknown>;
+        log: ReturnType<typeof createLogger>;
+    }
+): Promise<void> {
+    const { invoke, log } = bridge;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+        chunks.push(chunk as Buffer);
+    }
+    let answer: unknown;
+    try {
+        const { channel, payload } = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as {
+            channel?: string;
+            payload?: unknown;
+        };
+        // JSON has no `undefined`: the shim sends a call made with nothing as `null`, and the
+        // core reads `null` as a value to apply ("that is not an offline setting").
+        answer = await invoke(String(channel ?? ""), payload ?? undefined);
+    } catch (error) {
+        log.warn({ err: error }, "a bridge call failed");
+        answer = { ok: false, message: "The app could not answer that." };
+    }
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    // `undefined` has no JSON; the page's shim reads `null` back as it.
+    response.end(JSON.stringify(answer ?? null));
+}
+
+/** One command from the app. True for `stop`, which the caller answers by shutting down. */
+function runCommand(command: Command, context: CommandContext): boolean {
+    const { state, log, push, asked, broadcast, considerHeadless } = context;
+    switch (command.type) {
+        case "metered":
+            setMetered(command.value);
+            considerHeadless();
+            break;
+        case "push-token":
+            push.token = command.token;
+            void push.register();
+            break;
+        case "foreground":
+            state.foreground = command.value;
+            setAway(!state.foreground);
+            considerHeadless();
+            if (state.foreground) {
+                nudge();
+            }
+            break;
+        case "resume":
+            nudge();
+            break;
+        case "pass":
+            state.passes += 1;
+            considerHeadless();
+            state.headless?.wake();
+            nudge();
+            void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs))
+                .then(
+                    (result) => send({ type: "pass-done", id: command.id, ...result }),
+                    (error: unknown) => {
+                        log.warn({ err: error }, "the background pass failed");
+                        send({ type: "pass-done", id: command.id, outcome: "failed" });
+                    }
+                )
+                .finally(() => {
+                    state.passes -= 1;
+                    considerHeadless();
+                });
+            break;
+        case "notification-activated":
+            // The container rides along so the shell can open it without first fetching the
+            // list to find a row it may not hold (`Notifier.EXTRA_CONTAINER`).
+            broadcast("note:notification-activated", command.id, command.containerId ?? null);
+            break;
+        case "share":
+            if (receiveShare(command.share)) {
+                broadcast("note:share");
+            }
+            break;
+        case "answer":
+            asked.get(command.id)?.(command.value);
+            asked.delete(command.id);
+            break;
+        case "stop":
+            return true;
+    }
+    return false;
 }
 
 async function shutdown(log: ReturnType<typeof createLogger>): Promise<void> {

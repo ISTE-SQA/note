@@ -1,4 +1,4 @@
-import { blockDrag } from "./block-drag.js";
+import { blockDrag, type DraggableBlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
 import type { ContainerContext } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
@@ -23,6 +23,72 @@ export interface BlockSourceOptions {
      * still there and still reorder the text — which in a reply is the whole of what they are for.
      */
     sections?: boolean;
+}
+
+/** What one {@link blockSource} keeps between its steps. */
+interface BlockSourceState {
+    ctx: ContainerContext;
+    /** The container the text belongs to. */
+    documentId: string;
+    /** `path.join(".") → container id` of every section row under the document. */
+    outline: Map<string, string>;
+    /** Counts refreshes, so only the latest one to finish replaces the outline. */
+    generation: number;
+}
+
+/** Walks this document's section descendants into `path.join(".") → container id`. */
+async function refreshOutline(source: BlockSourceState): Promise<void> {
+    const { ctx, documentId, outline } = source;
+    const mine = ++source.generation;
+    const next = new Map<string, string>();
+    const walk = async (parentId: string, path: number[], depth: number): Promise<void> => {
+        // Six levels is every heading markdown has. The bound is against a tree that disagrees
+        // with the parser, not against a document somebody wrote.
+        if (depth > 6) {
+            return;
+        }
+        const page = await ctx.containers.children(parentId, { limit: 500 });
+        const sections = page.items.filter((item) => item.type === SECTION_TYPE);
+        for (const [index, section] of sections.entries()) {
+            const here = [...path, index];
+            next.set(here.join("."), section.id);
+            await walk(section.id, here, depth + 1);
+        }
+    };
+    try {
+        await walk(documentId, [], 0);
+    } catch {
+        // A listing that fails leaves the previous outline in place: a stale grip that drags the
+        // wrong section is worse than one that only reorders, and this retries on the next change.
+        return;
+    }
+    if (mine === source.generation) {
+        outline.clear();
+        for (const [key, id] of next) {
+            outline.set(key, id);
+        }
+    }
+}
+
+/** `dragstart` on a block: writes the container it stands for into the drag, when there is one. */
+function beginBlockDrag(source: BlockSourceState, event: DragEvent, block: DraggableBlock): void {
+    const { documentId, outline } = source;
+    const containerId = block.containerId ?? (block.path ? outline.get(block.path.join(".")) : undefined);
+    const drag: ContainerDrag = {
+        origin: "block",
+        containerId: containerId ?? null,
+        // The id names *this gesture*, so the editor letting the block go can recognise
+        // its own drag long after `dragend` — see `dragId` in the protocol, and
+        // `blockMoveSource` in `containers.ts`, which is the half that reads it.
+        block: { documentId, from: block.from, to: block.to, dragId: crypto.randomUUID() }
+    };
+    if (event.dataTransfer) {
+        // `all` for the same reason every other source says it: the *target* picks the
+        // effect — move, copy for an embed, link for a reference — and one outside
+        // `effectAllowed` is refused silently, with no event and no error.
+        event.dataTransfer.effectAllowed = "all";
+        event.dataTransfer.setData(CONTAINER_DRAG_TYPE, encodeContainerDrag(drag));
+    }
 }
 
 /**
@@ -50,42 +116,13 @@ export interface BlockSourceOptions {
  * appears rather than one round trip later.
  */
 export function blockSource(ctx: ContainerContext, options: BlockSourceOptions = {}): Extension {
-    const documentId = options.containerId ?? ctx.containerId;
-    const outline = new Map<string, string>();
-    let generation = 0;
-
-    /** Walks this document's section descendants into `path.join(".") → container id`. */
-    const refresh = async (): Promise<void> => {
-        const mine = ++generation;
-        const next = new Map<string, string>();
-        const walk = async (parentId: string, path: number[], depth: number): Promise<void> => {
-            // Six levels is every heading markdown has. The bound is against a tree that disagrees
-            // with the parser, not against a document somebody wrote.
-            if (depth > 6) {
-                return;
-            }
-            const page = await ctx.containers.children(parentId, { limit: 500 });
-            const sections = page.items.filter((item) => item.type === SECTION_TYPE);
-            for (const [index, section] of sections.entries()) {
-                const here = [...path, index];
-                next.set(here.join("."), section.id);
-                await walk(section.id, here, depth + 1);
-            }
-        };
-        try {
-            await walk(documentId, [], 0);
-        } catch {
-            // A listing that fails leaves the previous outline in place: a stale grip that drags the
-            // wrong section is worse than one that only reorders, and this retries on the next change.
-            return;
-        }
-        if (mine === generation) {
-            outline.clear();
-            for (const [key, id] of next) {
-                outline.set(key, id);
-            }
-        }
+    const source: BlockSourceState = {
+        ctx,
+        documentId: options.containerId ?? ctx.containerId,
+        outline: new Map<string, string>(),
+        generation: 0
     };
+    const refresh = (): Promise<void> => refreshOutline(source);
 
     let stop: (() => void) | undefined;
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -114,22 +151,7 @@ export function blockSource(ctx: ContainerContext, options: BlockSourceOptions =
         blockRuleOnCards(),
         blockDrag({
             begin(event, block) {
-                const containerId = block.containerId ?? (block.path ? outline.get(block.path.join(".")) : undefined);
-                const drag: ContainerDrag = {
-                    origin: "block",
-                    containerId: containerId ?? null,
-                    // The id names *this gesture*, so the editor letting the block go can recognise
-                    // its own drag long after `dragend` — see `dragId` in the protocol, and
-                    // `blockMoveSource` in `containers.ts`, which is the half that reads it.
-                    block: { documentId, from: block.from, to: block.to, dragId: crypto.randomUUID() }
-                };
-                if (event.dataTransfer) {
-                    // `all` for the same reason every other source says it: the *target* picks the
-                    // effect — move, copy for an embed, link for a reference — and one outside
-                    // `effectAllowed` is refused silently, with no event and no error.
-                    event.dataTransfer.effectAllowed = "all";
-                    event.dataTransfer.setData(CONTAINER_DRAG_TYPE, encodeContainerDrag(drag));
-                }
+                beginBlockDrag(source, event, block);
             }
         })
     ];

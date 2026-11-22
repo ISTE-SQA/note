@@ -201,6 +201,28 @@ export function insideEventCard(element: Element | null | undefined): boolean {
     return false;
 }
 
+/**
+ * Whether a press on a day cell starts drawing a span of whole days. Not without `canEdit` or for a
+ * button other than the main one; a touch hands its tap to `onTap` ({@link watchTap}) and draws
+ * nothing. Otherwise `true`, with the pointer released from the cell it went down on.
+ */
+export function startsDaySpan(event: PointerEvent, canEdit: boolean, onTap: (up: PointerEvent) => void): boolean {
+    if (!canEdit || event.button !== 0) {
+        return false;
+    }
+    if (event.pointerType === "touch") {
+        watchTap(event, onTap);
+        return false;
+    }
+    // A pen drag would otherwise be captured by the cell it started in, and no other cell would ever
+    // hear about the pointer crossing it.
+    const target = event.target as Element;
+    if (target.hasPointerCapture?.(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+    }
+    return true;
+}
+
 /** How far a finger may travel and still have tapped, in CSS pixels. */
 const TAP_SLOP = 10;
 

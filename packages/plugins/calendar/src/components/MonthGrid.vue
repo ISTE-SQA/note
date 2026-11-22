@@ -6,8 +6,8 @@ import { chipClass, chipTimeClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import {
     anchorOf,
+    startsDaySpan,
     untitled,
-    watchTap,
     type Anchor,
     type Draft,
     type MenuRequest,
@@ -148,21 +148,12 @@ function hiddenOn(segments: WeekSegment<Bar>[], index: number): number {
 const drag = ref<{ from: Date; to: Date } | null>(null);
 
 function beginDrag(day: Date, event: PointerEvent): void {
-    if (!props.canEdit || event.button !== 0) {
-        return;
+    // A finger scrolls the month; only a tap makes an event, on the day it landed on.
+    const tap = (up: PointerEvent): void =>
+        emit("draft", { title: "", fields: draftFields(day, day), at: anchorOf(up) });
+    if (startsDaySpan(event, props.canEdit, tap)) {
+        drag.value = { from: day, to: day };
     }
-    if (event.pointerType === "touch") {
-        // A finger scrolls the month; only a tap makes an event, on the day it landed on.
-        watchTap(event, (up) => emit("draft", { title: "", fields: draftFields(day, day), at: anchorOf(up) }));
-        return;
-    }
-    // A pen drag would otherwise be captured by the cell it started in, and no other cell would ever
-    // hear about the pointer crossing it.
-    const target = event.target as Element;
-    if (target.hasPointerCapture?.(event.pointerId)) {
-        target.releasePointerCapture(event.pointerId);
-    }
-    drag.value = { from: day, to: day };
 }
 
 function extendDrag(day: Date): void {

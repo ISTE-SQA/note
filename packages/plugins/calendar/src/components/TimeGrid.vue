@@ -4,6 +4,7 @@ import { chipClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import {
     anchorOf,
+    startsDaySpan,
     untitled,
     watchTap,
     type Anchor,
@@ -226,18 +227,11 @@ onBeforeUnmount(() => {
 const bandDrag = ref<{ from: Date; to: Date } | null>(null);
 
 function beginBandDrag(day: Date, event: PointerEvent): void {
-    if (!props.canEdit || event.button !== 0) {
-        return;
+    const tap = (up: PointerEvent): void =>
+        emit("draft", { title: "", fields: allDayRange(day, day), at: anchorOf(up) });
+    if (startsDaySpan(event, props.canEdit, tap)) {
+        bandDrag.value = { from: day, to: day };
     }
-    if (event.pointerType === "touch") {
-        watchTap(event, (up) => emit("draft", { title: "", fields: allDayRange(day, day), at: anchorOf(up) }));
-        return;
-    }
-    const target = event.target as Element;
-    if (target.hasPointerCapture?.(event.pointerId)) {
-        target.releasePointerCapture(event.pointerId);
-    }
-    bandDrag.value = { from: day, to: day };
 }
 
 function extendBandDrag(day: Date): void {

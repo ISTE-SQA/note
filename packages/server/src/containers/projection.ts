@@ -969,7 +969,7 @@ export class DocumentProjection {
         pairedCode: ReadonlyMap<number, LevelRow>,
         slotKeys: SlotKeys
     ): Promise<void> {
-        const { tx, document, parentId, level, changed } = write;
+        const { tx, level } = write;
         for (const [slot, { block, index }] of mineCode.entries()) {
             const match = pairedCode.get(slot);
             const title = codeBlockTitle(block);
@@ -980,11 +980,7 @@ export class DocumentProjection {
                 level.children[slotKeys.atOfCode.get(slot)!] = match.id;
                 const current = match.config as { index?: number; hash?: string } | null;
                 if (match.title !== title || current?.index !== config.index || current?.hash !== config.hash) {
-                    await tx
-                        .update(containers)
-                        .set({ title, config, sortKey: key, updatedAt: new Date() })
-                        .where(eq(containers.id, match.id));
-                    changed.push({ containerId: match.id, parentId, change: "updated" });
+                    await this.rewriteDerivedRow(write, match.id, title, config, key);
                 } else if (match.sortKey !== key) {
                     await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
                 }
@@ -993,21 +989,9 @@ export class DocumentProjection {
 
             const id = uuidv7();
             level.children[slotKeys.atOfCode.get(slot)!] = id;
-            await tx.insert(containers).values({
-                id,
-                type: codeType,
-                pluginId: "note.core",
-                parentId,
-                rootId: document.rootId,
-                sortKey: key,
-                title,
-                icon: "code",
-                // The document's owner, for the reason a section takes it: the block is part of
-                // somebody's page and the ACL that governs it is the page's.
-                ownerId: document.ownerId,
-                config
-            });
-            changed.push({ containerId: id, parentId, change: "created" });
+            // The document's owner, for the reason a section takes it: the block is part of
+            // somebody's page and the ACL that governs it is the page's.
+            await this.insertDerivedRow(write, { id, type: codeType, icon: "code", title, config }, key);
         }
     }
 
@@ -1063,7 +1047,11 @@ export class DocumentProjection {
             const id = match?.id ?? uuidv7();
             level.children[slotKeys.atOfSection.get(index)!] = id;
             if (!match) {
-                await this.insertSectionRow(write, id, section.title, config, key);
+                await this.insertDerivedRow(
+                    write,
+                    { id, type: sectionType, icon: "heading", title: section.title, config },
+                    key
+                );
             }
 
             await this.reconcileSectionLevel(
@@ -1090,46 +1078,55 @@ export class DocumentProjection {
         config: { path: number[] },
         key: string
     ): Promise<void> {
-        const { tx, parentId, changed } = write;
         const current = match.config as { path?: number[] } | null;
         if (match.title !== title || current?.path?.join() !== config.path.join()) {
-            await tx
-                .update(containers)
-                .set({ title, config, sortKey: key, updatedAt: new Date() })
-                .where(eq(containers.id, match.id));
-            changed.push({ containerId: match.id, parentId, change: "updated" });
+            await this.rewriteDerivedRow(write, match.id, title, config, key);
         } else {
             // Order alone can still have moved, and it is not worth an event: nothing about
             // the row a reader sees has changed except where it sits, which the next read of
             // the level gets right anyway.
-            await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
+            await write.tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
         }
     }
 
-    /** Inserts the row of a section no existing row was paired with, and announces it. */
-    private async insertSectionRow(
+    /** Rewrites a section or code-block row's title, config and key, and announces the update. */
+    private async rewriteDerivedRow(
         write: LevelWrite,
         id: string,
         title: string,
-        config: { path: number[] },
+        config: Record<string, unknown>,
+        key: string
+    ): Promise<void> {
+        const { tx, parentId, changed } = write;
+        await tx
+            .update(containers)
+            .set({ title, config, sortKey: key, updatedAt: new Date() })
+            .where(eq(containers.id, id));
+        changed.push({ containerId: id, parentId, change: "updated" });
+    }
+
+    /** Inserts a section or code-block row under this level, owned by the document's owner, and announces it. */
+    private async insertDerivedRow(
+        write: LevelWrite,
+        row: { id: string; type: string; icon: string; title: string; config: Record<string, unknown> },
         key: string
     ): Promise<void> {
         const { tx, document, parentId, changed } = write;
         await tx.insert(containers).values({
-            id,
-            type: sectionType,
+            id: row.id,
+            type: row.type,
             pluginId: "note.core",
             parentId,
             rootId: document.rootId,
             sortKey: key,
-            title,
-            icon: "heading",
+            title: row.title,
+            icon: row.icon,
             // The document's owner, not a system account: a section is part of somebody's
             // page, and the ACL that governs it is the one it inherits from that page.
             ownerId: document.ownerId,
-            config
+            config: row.config
         });
-        changed.push({ containerId: id, parentId, change: "created" });
+        changed.push({ containerId: row.id, parentId, change: "created" });
     }
 
     /**

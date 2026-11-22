@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Glyph } from "@note/ui/glyph";
+import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { ContainerList, ListSearch, usePagedChildren } from "@note/ui/container-list";
 import WikiBody from "../components/WikiBody.vue";
@@ -191,9 +191,6 @@ props.ctx.onDispose(() => {
 onMounted(() => {
     void loadSite();
 });
-
-/** The refresh icon's spin — the same three utilities the page view uses, for the same button. */
-const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-none";
 </script>
 
 <template>
@@ -227,7 +224,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 </p>
             </div>
             <Button
-                :class="[BUSY, 'size-8 shrink-0 text-muted-foreground']"
+                :class="[SPIN_WHEN_BUSY, 'size-8 shrink-0 text-muted-foreground']"
                 variant="ghost"
                 size="icon"
                 type="button"

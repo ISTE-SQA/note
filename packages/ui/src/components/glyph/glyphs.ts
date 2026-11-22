@@ -15,3 +15,14 @@ export const glyphs = {
 
 /** One of {@link glyphs}. */
 export type GlyphName = keyof typeof glyphs;
+
+/**
+ * Classes for a button whose glyph spins while it carries `data-busy` — a "check now" that is
+ * checking — and holds still under reduced motion.
+ *
+ * Here rather than in each plugin because mail and the wiki had it twice over: first as the same six
+ * lines of stylesheet under different names, then as the same three utilities. Beside the glyphs,
+ * under `components/`, because that is what the shared sheet compiles; a class string anywhere else
+ * in this package would reach no stylesheet at all.
+ */
+export const SPIN_WHEN_BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-none";

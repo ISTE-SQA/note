@@ -40,6 +40,7 @@ export {
     type WebSocketLike
 } from "./events.js";
 export { WarnOnce, silentLogger, type Logger } from "./logger.js";
+export { consoleLogger } from "./console-logger.js";
 export {
     assertAllowedHost,
     assertPublicUrl,

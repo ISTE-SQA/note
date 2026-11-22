@@ -1,4 +1,4 @@
-import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
+import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 import { readSource, writeSource } from "../src/lib/source.js";
 
@@ -24,15 +24,7 @@ import { readSource, writeSource } from "../src/lib/source.js";
  * It mirrors nothing, watches nothing and holds no connection.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[hylimo] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[hylimo] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[hylimo] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[hylimo] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("hylimo");
 
 const service = serveTextProjection({
     pluginId: "dev.note.hylimo",

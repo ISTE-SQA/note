@@ -2,7 +2,7 @@ import { readSource, sourceToText, toBibtex } from "../src/lib/model.js";
 import { attachPdf } from "./attach.js";
 import { lookup, searchByTitle, type LookupDeps } from "./sources.js";
 import { TEXT_BIBTEX, containerExportRequestSchema, exportAction, type PluginRpcEnvelope } from "@note/protocol";
-import { PluginServiceClient, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
+import { consoleLogger, PluginServiceClient, serveRpc, toTextAction } from "@note/plugin-sdk-server";
 
 /**
  * The literature plugin's backend service (D9, §7.10).
@@ -22,15 +22,7 @@ import { PluginServiceClient, serveRpc, toTextAction, type Logger } from "@note/
  * *with* on the way back.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[literature] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[literature] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[literature] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[literature] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("literature");
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
 const token = process.env.LITERATURE_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";

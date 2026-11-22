@@ -1,4 +1,4 @@
-import { serveTextProjection, type Logger, type TextProjectionService } from "@note/plugin-sdk-server";
+import { consoleLogger, serveTextProjection, type TextProjectionService } from "@note/plugin-sdk-server";
 import { TEXT_CALENDAR, containerExportRequestSchema, exportAction } from "@note/protocol";
 import type { Container } from "@note/protocol";
 import { eventAsIcs, notesUnder, type ExportReader } from "../src/lib/export.js";
@@ -20,15 +20,7 @@ import { startReminders } from "./reminders.js";
  * calendar that disagrees with itself about what "the 20th to the 22nd" means.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[calendar] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[calendar] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[calendar] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[calendar] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("calendar");
 
 /**
  * Whose locale to format dates in.

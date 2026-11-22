@@ -1,6 +1,7 @@
 import { WikiMirror, type FetchReport } from "./mirror.js";
 import {
     BulkJobs,
+    consoleLogger,
     definePluginService,
     JobAlreadyRunning,
     mirrorAction,
@@ -8,8 +9,7 @@ import {
     readSearchInput,
     searchAction,
     serveRpc,
-    toTextAction,
-    type Logger
+    toTextAction
 } from "@note/plugin-sdk-server";
 import { MediaWikiSource } from "./mediawiki.js";
 import { readSettings } from "./source.js";
@@ -28,15 +28,7 @@ import type { PluginRpcEnvelope } from "@note/protocol";
  * writes a container, which is a write *here*; nothing in this file can change a word on the wiki.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[wiki] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[wiki] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[wiki] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[wiki] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("wiki");
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
 /** Per-service rather than shared; see the same line in the mail service for why. */

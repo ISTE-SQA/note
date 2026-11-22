@@ -1,4 +1,4 @@
-import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
+import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 
 /**
@@ -16,15 +16,7 @@ import { LoroDoc } from "loro-crdt";
  * and z-order is the fractional `index` string that every element since 0.17 carries.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[drawing] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[drawing] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[drawing] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[drawing] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("drawing");
 
 interface StoredElement {
     index?: string;

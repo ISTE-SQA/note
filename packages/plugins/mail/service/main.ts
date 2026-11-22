@@ -1,5 +1,6 @@
 import {
     BulkJobs,
+    consoleLogger,
     definePluginService,
     escapeSnippet,
     mirrorAction,
@@ -8,8 +9,7 @@ import {
     safePublicFetch,
     searchAction,
     serveRpc,
-    toTextAction,
-    type Logger
+    toTextAction
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { MailCourier, readMailSending, type MailSending } from "./courier.js";
@@ -30,15 +30,7 @@ import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
  * here for one to open.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[mail] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[mail] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[mail] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[mail] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("mail");
 
 // Throws for `MAIL_TLS_INSECURE=true` in production, so a deployment with the development switch left
 // on never starts rather than starting and sending passwords unprotected on its first poll.

@@ -1,4 +1,4 @@
-import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
+import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 import { clearGrid, fillFromCells } from "../src/lib/model.js";
 
@@ -16,15 +16,7 @@ import { clearGrid, fillFromCells } from "../src/lib/model.js";
  * assistant has no browser.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[table] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[table] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[table] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[table] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("table");
 
 /** What a cell holds: blocks, of which only text exists so far (see `src/model.ts`). */
 interface CellBlock {

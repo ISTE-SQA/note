@@ -1,5 +1,6 @@
 import {
     BulkJobs,
+    consoleLogger,
     definePluginService,
     mirrorAction,
     readMirrorInput,
@@ -7,8 +8,7 @@ import {
     searchAction,
     serveRpc,
     snippetAround,
-    toTextAction,
-    type Logger
+    toTextAction
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, saysSomething, titleOf, type ImportProgress } from "./mirror.js";
@@ -28,15 +28,7 @@ import { formHandlers } from "./forms.js";
  * the loop around it.
  */
 
-const level = process.env.LOG_LEVEL ?? "info";
-const quiet = level === "silent";
-
-const logger: Logger = {
-    debug: (message, meta) => !quiet && level === "debug" && console.log(`[chat] ${message}`, meta ?? ""),
-    info: (message, meta) => !quiet && console.log(`[chat] ${message}`, meta ?? ""),
-    warn: (message, meta) => !quiet && console.warn(`[chat] ${message}`, meta ?? ""),
-    error: (message, meta) => !quiet && console.error(`[chat] ${message}`, meta ?? "")
-};
+const logger = consoleLogger("chat");
 
 // The one record a heap that fills leaves of what filled it (`heap-watch.ts`).
 watchHeap(logger);

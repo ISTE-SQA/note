@@ -155,13 +155,9 @@ export function placeholderLine(text: string): Extension {
     ];
 }
 
-/**
- * The extensions that make a view a Note editor, without collaboration: the caller adds a CRDT binding
- * through `options.extra` and turns `nativeHistory` off when it does. See the module comment.
- */
-export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
-    const nativeHistory = options.nativeHistory ?? true;
-    const extensions: Extension[] = [
+/** What every Note editor has, read-only or not, in the order it takes precedence. */
+function baseExtensions(options: EditorSetupOptions): Extension[] {
+    return [
         trackFocus(),
         drawSelection(),
         selectionTheme,
@@ -193,6 +189,15 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         closeBrackets(),
         keymap.of([...defaultKeymap, indentWithTab])
     ];
+}
+
+/**
+ * The extensions that make a view a Note editor, without collaboration: the caller adds a CRDT binding
+ * through `options.extra` and turns `nativeHistory` off when it does. See the module comment.
+ */
+export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
+    const nativeHistory = options.nativeHistory ?? true;
+    const extensions = baseExtensions(options);
 
     if (options.outbound) {
         extensions.push(outboundConfig.of(options.outbound));

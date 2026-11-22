@@ -1,5 +1,11 @@
 import { worthAttempting } from "@note/compression";
-import { encodeBinaryFrame, type Blob, type SyncBlobFetch, type SyncBlobs } from "@note/protocol";
+import {
+    encodeBinaryFrame,
+    type BinaryHeaderInput,
+    type Blob,
+    type SyncBlobFetch,
+    type SyncBlobs
+} from "@note/protocol";
 import type { BlobService } from "../blobs/service.js";
 import type { Logger } from "../logger.js";
 import type { Connection } from "./gateway.js";
@@ -87,6 +93,22 @@ const largestPushedBytes = 64 * 1024 * 1024;
  * frame is a list of ids.
  */
 const queuedFramesPerConnection = 8;
+
+/** A file `openContent` answered with bytes — never a 304 here, since nothing asks conditionally. */
+type OpenedBlob = Extract<Awaited<ReturnType<BlobService["openContent"]>>, { status: 200 | 206 }>;
+
+/** The header of one `blob` frame of an opened file; `last` only on the final piece. */
+function blobHeader(opened: OpenedBlob, blobId: string, containerId: string, last: boolean): BinaryHeaderInput {
+    return {
+        channel: "sync",
+        type: "blob",
+        blobId,
+        containerId,
+        contentType: opened.contentType,
+        last,
+        ...(opened.encoding && { encoding: opened.encoding })
+    };
+}
 
 /** Serves `blobFetch` frames: files over the socket, queued per connection (ADR 0103). */
 export class BlobPush {
@@ -253,7 +275,20 @@ export class BlobPush {
             connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
             return true;
         }
+        return this.pushInFrames(connection, opened, blobId, containerId, quiet);
+    }
 
+    /**
+     * Streams an opened file as frame-sized `blob` frames, each acknowledged, and destroys its body.
+     * Returns false when the peer has stopped reading; a file that could not be read is `blobMissing`.
+     */
+    private async pushInFrames(
+        connection: Connection,
+        opened: OpenedBlob,
+        blobId: string,
+        containerId: string,
+        quiet: Quiet
+    ): Promise<boolean> {
         /*
          * Read into frame-sized pieces rather than forwarded chunk for chunk. What the store hands
          * back is sized by however the object arrived — often 64 KiB, sometimes one buffer for the
@@ -271,21 +306,9 @@ export class BlobPush {
 
         /** One frame, and then the peer's leave to send another. False means it has stopped reading. */
         const send = async (payload: Buffer, last: boolean): Promise<boolean> => {
-            connection.sendBinary(
-                encodeBinaryFrame(
-                    {
-                        channel: "sync",
-                        type: "blob",
-                        blobId,
-                        containerId,
-                        contentType: opened.contentType,
-                        last,
-                        ...(opened.encoding && { encoding: opened.encoding })
-                    },
-                    payload
-                ),
-                { compress }
-            );
+            connection.sendBinary(encodeBinaryFrame(blobHeader(opened, blobId, containerId, last), payload), {
+                compress
+            });
             return acknowledged(connection, quiet, this.log, "blobs");
         };
 

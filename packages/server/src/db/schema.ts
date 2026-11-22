@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- drizzle-kit reads the schema from this one file (drizzle.config.ts), and it is declarations only: one table each, nothing to separate but the list. */
 import type { UserSettings } from "@note/protocol";
 import { searchVectorSql } from "@note/search-sql";
 import { sql } from "drizzle-orm";

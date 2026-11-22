@@ -64,6 +64,19 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   module constant. A route registrar is one `register…` per route group, called
   in order; a factory of closures shares an explicit state object with module-level steps. Every
   exported function, class and const-function has a doc comment saying its contract, not its signature.
+- **A file is at most 600 lines**, blanks and comments not counted (`max-lines`, an error outside
+  tests since 2026-11-22; oxlint counts a `.vue` file's `<script>` only). A file that outgrows it is
+  split by responsibility into modules beside it — `mirror.ts` and `mirror/rooms.ts`, the original
+  staying the entry point — never into `part1`/`helpers`. A class keeps its public members and hands
+  concerns to collaborators or to module functions over an explicit state object. `db/schema.ts` is
+  exempt (drizzle-kit reads one file); `emoji-data.ts` is generated.
+- **No import cycles** (`import/no-cycle`). Type-only imports back into a parent module are fine — they
+  are erased — but a value import that closes a loop is not: invert it (the client's embed mounter is
+  handed to `state/plugins` by `main.ts`) or move the shared piece into a module both import.
+- A module re-exports what moved out of it only when it is the public face many importers use
+  (`@/lib/api`, `@/state/containers`, `@/state/layout`, `@/state/plugins`, desktop `core.ts`, a package
+  entry) — tests mock those paths, and their side-effect listeners load through them. Otherwise
+  importers name the module the symbol lives in.
 - `import type` is enforced (`consistent-type-imports`).
 - TypeScript: `strict`, `NodeNext` modules, project references. Every package builds with `tsc -b`.
 - Server files use `.js` extensions in relative imports (NodeNext ESM). The client uses the `@/` alias.

@@ -1,6 +1,6 @@
 {
     "$schema": "./node_modules/oxlint/configuration_schema.json",
-    "plugins": ["typescript", "oxc", "vue"],
+    "plugins": ["typescript", "oxc", "vue", "import"],
     "categories": {
         "correctness": "error"
     },
@@ -47,7 +47,17 @@
                 "skipBlankLines": true,
                 "skipComments": true
             }
-        ]
+        ],
+        "import/no-cycle": "error",
+        "max-lines": [
+            "error",
+            {
+                "max": 600,
+                "skipBlankLines": true,
+                "skipComments": true
+            }
+        ],
+        "import/default": "off"
     },
     "overrides": [
         {
@@ -68,7 +78,14 @@
             "files": ["**/test/**", "**/*.test.ts", "e2e/**", "e2e-desktop/**", "e2e-offline/**"],
             "rules": {
                 "typescript/no-explicit-any": "off",
-                "max-lines-per-function": "off"
+                "max-lines-per-function": "off",
+                "max-lines": "off"
+            }
+        },
+        {
+            "files": ["packages/editor-model/src/emoji-data.ts"],
+            "rules": {
+                "max-lines": "off"
             }
         }
     ]

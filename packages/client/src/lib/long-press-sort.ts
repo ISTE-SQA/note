@@ -398,6 +398,86 @@ function moveLifted(lifted: Lifted, event: PointerEvent, grid: boolean, horizont
     moveAlong(lifted, event, horizontal, dropOn);
 }
 
+/** One list's sorting: its options, the gesture in progress, and the listeners that follow it. */
+interface SortState extends SortGesture {
+    readonly container: Ref<HTMLElement | null | undefined>;
+    readonly options: LongPressSortOptions;
+    readonly sorting: Ref<boolean>;
+    readonly delay: number;
+    readonly horizontal: boolean;
+    readonly grid: boolean;
+    readonly listeners: GestureListeners;
+}
+
+/** A press on the container: a sortable item under it starts the wait to lift. */
+function onPointerDown(state: SortState, event: PointerEvent): void {
+    if (state.lifted || (event.pointerType === "mouse" && event.button !== 0)) {
+        return;
+    }
+    const item = sortItemFrom(event, state.container.value);
+    if (!item) {
+        return;
+    }
+    cancelPress(state, state.listeners);
+    state.pending = pressAt(
+        item,
+        event,
+        window.setTimeout(() => lift(state), state.delay)
+    );
+    state.listeners.listenPointer();
+}
+
+/** The press held long enough: lifts its item, or forgets the press when the item has gone. */
+function lift(state: SortState): void {
+    const outcome = liftPress(state, state.container.value, state.horizontal);
+    if (outcome === "gone") {
+        cancelPress(state, state.listeners);
+        return;
+    }
+    if (outcome === "lifted" && state.lifted) {
+        state.sorting.value = true;
+        styleLifted(state.lifted);
+        state.listeners.listenLifted();
+        navigator.vibrate?.(8);
+    }
+}
+
+/** A move: before the lift it can only stray and cancel the press; after, it carries the item. */
+function onPointerMove(state: SortState, event: PointerEvent): void {
+    const { pending, lifted } = state;
+    if (pending && event.pointerId === pending.pointerId) {
+        if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > SLOP) {
+            cancelPress(state, state.listeners);
+        }
+        return;
+    }
+    if (!lifted) {
+        return;
+    }
+    moveLifted(lifted, event, state.grid, state.horizontal, Boolean(state.options.onDropOn));
+}
+
+/** A release: forgets a press that never lifted, or puts the item down and tells the list. */
+function onPointerUp(state: SortState): void {
+    if (state.pending) {
+        cancelPress(state, state.listeners);
+        return;
+    }
+    const { lifted } = state;
+    if (!lifted) {
+        return;
+    }
+    dropLifted(state, state.sorting, state.listeners);
+    swallowNextClick();
+    commitDrop(lifted, state.options);
+}
+
+/** Ends whatever the gesture was doing, committing nothing. */
+function abandonGesture(state: SortState): void {
+    cancelPress(state, state.listeners);
+    dropLifted(state, state.sorting, state.listeners);
+}
+
 /**
  * Makes the `data-sort-group` items under `container` reorderable by long press; see
  * {@link LongPressSortOptions}. `sorting` is true while an item is lifted.
@@ -407,85 +487,29 @@ export function useLongPressSort(
     options: LongPressSortOptions
 ): { sorting: Ref<boolean> } {
     const sorting = ref(false);
-    const delay = options.delay ?? 380;
-    const horizontal = options.axis === "x";
-    const grid = options.axis === "grid";
-
-    const gesture: SortGesture = { pending: undefined, lifted: undefined };
-    const listeners = createGestureListeners({ move: onPointerMove, up: onPointerUp, cancel: onPointerCancel });
-
-    function onPointerDown(event: PointerEvent): void {
-        if (gesture.lifted || (event.pointerType === "mouse" && event.button !== 0)) {
-            return;
-        }
-        const item = sortItemFrom(event, container.value);
-        if (!item) {
-            return;
-        }
-        cancelPending();
-        gesture.pending = pressAt(item, event, window.setTimeout(lift, delay));
-        listeners.listenPointer();
-    }
-
-    function lift(): void {
-        const outcome = liftPress(gesture, container.value, horizontal);
-        if (outcome === "gone") {
-            cancelPending();
-            return;
-        }
-        if (outcome === "lifted" && gesture.lifted) {
-            sorting.value = true;
-            styleLifted(gesture.lifted);
-            listeners.listenLifted();
-            navigator.vibrate?.(8);
-        }
-    }
-
-    function onPointerMove(event: PointerEvent): void {
-        const { pending, lifted } = gesture;
-        if (pending && event.pointerId === pending.pointerId) {
-            if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > SLOP) {
-                cancelPending();
-            }
-            return;
-        }
-        if (!lifted) {
-            return;
-        }
-        moveLifted(lifted, event, grid, horizontal, Boolean(options.onDropOn));
-    }
-
-    function onPointerUp(): void {
-        if (gesture.pending) {
-            cancelPending();
-            return;
-        }
-        const { lifted } = gesture;
-        if (!lifted) {
-            return;
-        }
-        drop();
-        swallowNextClick();
-        commitDrop(lifted, options);
-    }
-
-    function onPointerCancel(): void {
-        cancelPending();
-        drop();
-    }
-
-    function drop(): void {
-        dropLifted(gesture, sorting, listeners);
-    }
-
-    function cancelPending(): void {
-        cancelPress(gesture, listeners);
-    }
-
-    bindContainer(container, onPointerDown, () => {
-        cancelPending();
-        drop();
+    // The handlers only run on a press, by which time `state` exists.
+    const listeners = createGestureListeners({
+        move: (event) => onPointerMove(state, event),
+        up: () => onPointerUp(state),
+        cancel: () => abandonGesture(state)
     });
+    const state: SortState = {
+        container,
+        options,
+        sorting,
+        delay: options.delay ?? 380,
+        horizontal: options.axis === "x",
+        grid: options.axis === "grid",
+        pending: undefined,
+        lifted: undefined,
+        listeners
+    };
+
+    bindContainer(
+        container,
+        (event) => onPointerDown(state, event),
+        () => abandonGesture(state)
+    );
 
     return { sorting };
 }

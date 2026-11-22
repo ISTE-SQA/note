@@ -177,6 +177,20 @@ function absorbBatch(
     return { kept: remaining, unplaceable };
 }
 
+/** Asks `loadMore` for page after page until the cursor runs out, or stops moving. */
+async function loadRemaining(state: PagingState, loadMore: () => Promise<void>): Promise<void> {
+    const { cursor } = state;
+    while (cursor.value !== undefined && !state.disposed) {
+        const before = cursor.value;
+        await loadMore();
+        if (cursor.value === before) {
+            // The page failed, or another load replaced this one. Either way, asking for the same
+            // page for ever is the one option that helps nobody.
+            return;
+        }
+    }
+}
+
 /** The loads a listing makes: a fresh run of pages, one more page, the rest, and a reload. */
 interface PageLoader {
     load(pages: number): Promise<void>;
@@ -264,16 +278,8 @@ function createPageLoader(
         }
     }
 
-    async function loadRest(): Promise<void> {
-        while (cursor.value !== undefined && !state.disposed) {
-            const before = cursor.value;
-            await loadMore();
-            if (cursor.value === before) {
-                // The page failed, or another load replaced this one. Either way, asking for the same
-                // page for ever is the one option that helps nobody.
-                return;
-            }
-        }
+    function loadRest(): Promise<void> {
+        return loadRemaining(state, loadMore);
     }
 
     async function reload(): Promise<void> {

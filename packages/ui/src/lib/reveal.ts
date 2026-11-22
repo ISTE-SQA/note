@@ -179,6 +179,130 @@ function nextFrame(): Promise<void> {
 const FRAME_WAIT = 100;
 
 /**
+ * Takes `viewport` over for a new settling loop, retiring whichever loop held it before.
+ *
+ * The returned token is the loop's own: it reads `retired` once a newer call has claimed the scroller.
+ */
+function claimScroller(viewport: HTMLElement): { retired: boolean } {
+    // Whoever was holding this scroller is done; this call is the reader's newer instruction.
+    const previous = settling.get(viewport);
+    if (previous) {
+        previous.retired = true;
+    }
+    const mine = { retired: false };
+    settling.set(viewport, mine);
+    return mine;
+}
+
+/** The gestures that mean the reader has taken a scroller over. */
+const gestures = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/**
+ * Listens on a scroller, and on the same-origin frames inside it, for the reader having an opinion.
+ *
+ * `takenOver` turns true at the first gesture heard; `stop` removes every listener it added.
+ */
+class GestureWatch {
+    takenOver = false;
+    private readonly listening: EventTarget[] = [];
+    private readonly heard = new WeakSet<Document>();
+    private readonly surrender = (): void => {
+        this.takenOver = true;
+    };
+    private readonly viewport: HTMLElement;
+
+    constructor(viewport: HTMLElement) {
+        this.viewport = viewport;
+        // `passive`, because none of these is being prevented — this only listens for the reader having
+        // an opinion. On the viewport rather than the window: a scroll somewhere else in the shell is not
+        // this reader disagreeing with this scroller.
+        //
+        // The scroll area's root rather than the bare viewport where there is one, because its scrollbar
+        // is the viewport's *sibling*: a drag on the thumb never reached a listener on the viewport.
+        this.listen(viewport.closest("[data-slot=scroll-area]") ?? viewport);
+    }
+
+    private listen(target: EventTarget): void {
+        for (const gesture of gestures) {
+            target.addEventListener(gesture, this.surrender, { passive: true });
+        }
+        this.listening.push(target);
+    }
+
+    /**
+     * **A frame in the scroller swallows the gesture.** A mail's original is drawn in a frame of its
+     * own (`MailHtmlView.vue`), sized to its content so it never scrolls — a wheel over it chains out
+     * and scrolls this viewport, but the `wheel` and `touchstart` were dispatched in the *frame's*
+     * document and never reached the listeners above. The loop took the reader's scroll for the layout
+     * moving and put the target back, every frame, for as long as it kept watching: "for a few seconds
+     * after opening a thread the scroll just jitters and jumps back". So every same-origin frame inside
+     * is listened to as well, re-checked each pass because frames mount and replace their documents
+     * while the thread draws. A cross-origin frame cannot be listened to and is simply skipped.
+     */
+    listenToFrames(): void {
+        for (const frame of this.viewport.querySelectorAll("iframe")) {
+            let inner: Document | null = null;
+            try {
+                inner = frame.contentDocument;
+            } catch {
+                inner = null;
+            }
+            if (inner && !this.heard.has(inner)) {
+                this.heard.add(inner);
+                this.listen(inner);
+            }
+        }
+    }
+
+    stop(): void {
+        for (const target of this.listening) {
+            for (const gesture of gestures) {
+                target.removeEventListener(gesture, this.surrender);
+            }
+        }
+    }
+}
+
+/** What the settling loop remembers between frames about the target and the scroller it is in. */
+interface Settle {
+    /** How long, in milliseconds, nothing has moved. */
+    still: number;
+    /** The target's top after the last correction; `NaN` before the first. */
+    previous: number;
+    /** The scroller's content height at the last frame; `-1` before the first. */
+    content: number;
+}
+
+/**
+ * Records where `element` ended up after this frame's correction and returns how long, in
+ * milliseconds, it and `viewport`'s content have held still — zero when anything moved.
+ */
+function holdStill(settle: Settle, viewport: HTMLElement, element: RevealBox, moved: boolean): number {
+    // Measured after the correction, so this is where the target has actually ended up.
+    // It drifts when something above it changes height — a picture, an embed, a page of
+    // history — and holding still is the only usable definition of "everything that was
+    // going to load has loaded".
+    const top = element.getBoundingClientRect().top;
+    /**
+     * The scroller's own height counts as movement, even when the target has not moved.
+     *
+     * Time alone is not enough to tell "arrived" from "between two embeds". On a slow
+     * link they mount seconds apart, so a loop watching only the target sees a lull,
+     * calls it stillness and stops — and the next one to mount then shoves the target
+     * hundreds of pixels down with nothing left watching. A content box that is still
+     * changing size means the page is still arriving, wherever in it that is happening.
+     */
+    const height = viewport.scrollHeight;
+    const grew = settle.content >= 0 && height !== settle.content;
+    settle.content = height;
+    const top_ = top;
+    const drifted = moved || grew || Number.isNaN(settle.previous) || Math.abs(top_ - settle.previous) >= 1;
+    settle.previous = top_;
+    settle.still = drifted ? 0 : settle.still + 16;
+    return settle.still;
+}
+
+/**
  * Scrolls to whatever `find` returns, and keeps it there while the page settles around it.
  *
  * `find` is a function rather than an element because the element is not stable: widening a transcript
@@ -203,99 +327,25 @@ export async function revealIn(
 ): Promise<boolean> {
     const { align = "center", within = 10_000, quiet = 400, atLeast = 1500 } = options;
 
-    // Whoever was holding this scroller is done; this call is the reader's newer instruction.
-    const previous = settling.get(viewport);
-    if (previous) {
-        previous.retired = true;
-    }
-    const mine = { retired: false };
-    settling.set(viewport, mine);
-
-    let takenOver = false;
-    const surrender = (): void => {
-        takenOver = true;
-    };
-    // `passive`, because none of these is being prevented — this only listens for the reader having
-    // an opinion. On the viewport rather than the window: a scroll somewhere else in the shell is not
-    // this reader disagreeing with this scroller.
-    //
-    // The scroll area's root rather than the bare viewport where there is one, because its scrollbar
-    // is the viewport's *sibling*: a drag on the thumb never reached a listener on the viewport.
-    const gestures = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-    const listening: EventTarget[] = [];
-    const listen = (target: EventTarget): void => {
-        for (const gesture of gestures) {
-            target.addEventListener(gesture, surrender, { passive: true });
-        }
-        listening.push(target);
-    };
-    listen(viewport.closest("[data-slot=scroll-area]") ?? viewport);
-
-    /**
-     * **A frame in the scroller swallows the gesture.** A mail's original is drawn in a frame of its
-     * own (`MailHtmlView.vue`), sized to its content so it never scrolls — a wheel over it chains out
-     * and scrolls this viewport, but the `wheel` and `touchstart` were dispatched in the *frame's*
-     * document and never reached the listeners above. The loop took the reader's scroll for the layout
-     * moving and put the target back, every frame, for as long as it kept watching: "for a few seconds
-     * after opening a thread the scroll just jitters and jumps back". So every same-origin frame inside
-     * is listened to as well, re-checked each pass because frames mount and replace their documents
-     * while the thread draws. A cross-origin frame cannot be listened to and is simply skipped.
-     */
-    const heard = new WeakSet<Document>();
-    const listenToFrames = (): void => {
-        for (const frame of viewport.querySelectorAll("iframe")) {
-            let inner: Document | null = null;
-            try {
-                inner = frame.contentDocument;
-            } catch {
-                inner = null;
-            }
-            if (inner && !heard.has(inner)) {
-                heard.add(inner);
-                listen(inner);
-            }
-        }
-    };
+    const mine = claimScroller(viewport);
+    const watch = new GestureWatch(viewport);
 
     try {
         const started = Date.now();
         const deadline = started + within;
         let found = false;
-        let still = 0;
-        let previous = Number.NaN;
-        let content = -1;
+        const settle: Settle = { still: 0, previous: Number.NaN, content: -1 };
 
-        while (Date.now() < deadline && !takenOver && !mine.retired) {
-            listenToFrames();
+        while (Date.now() < deadline && !watch.takenOver && !mine.retired) {
+            watch.listenToFrames();
             const element = find();
             // Re-checked after `find`, not only at the top of the loop: the reader's gesture — or a
             // click on the next result — can land at any point, and one more correction after that is
             // exactly the yank this is meant to avoid.
-            if (element && !takenOver && !mine.retired) {
+            if (element && !watch.takenOver && !mine.retired) {
                 found = true;
                 const moved = centreIn(viewport, element, align);
-                // Measured after the correction, so this is where the target has actually ended up.
-                // It drifts when something above it changes height — a picture, an embed, a page of
-                // history — and holding still is the only usable definition of "everything that was
-                // going to load has loaded".
-                const top = element.getBoundingClientRect().top;
-                /**
-                 * The scroller's own height counts as movement, even when the target has not moved.
-                 *
-                 * Time alone is not enough to tell "arrived" from "between two embeds". On a slow
-                 * link they mount seconds apart, so a loop watching only the target sees a lull,
-                 * calls it stillness and stops — and the next one to mount then shoves the target
-                 * hundreds of pixels down with nothing left watching. A content box that is still
-                 * changing size means the page is still arriving, wherever in it that is happening.
-                 */
-                const height = viewport.scrollHeight;
-                const grew = content >= 0 && height !== content;
-                content = height;
-                const top_ = top;
-                const drifted = moved || grew || Number.isNaN(previous) || Math.abs(top_ - previous) >= 1;
-                previous = top_;
-                still = drifted ? 0 : still + 16;
-                if (still >= quiet && Date.now() - started >= atLeast) {
+                if (holdStill(settle, viewport, element, moved) >= quiet && Date.now() - started >= atLeast) {
                     return true;
                 }
             }
@@ -305,11 +355,7 @@ export async function revealIn(
         // scrolled on from there. Only never finding it is a failure.
         return found;
     } finally {
-        for (const target of listening) {
-            for (const gesture of gestures) {
-                target.removeEventListener(gesture, surrender);
-            }
-        }
+        watch.stop();
         if (settling.get(viewport) === mine) {
             settling.delete(viewport);
         }

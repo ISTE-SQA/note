@@ -269,38 +269,73 @@ function findTagEnd(html: string, from: number): number {
     return -1;
 }
 
+/** Appends `text`, entities decoded, as a text node of `parent`; empty text adds nothing. */
+function appendText(parent: HtmlElement, text: string): void {
+    if (text.length > 0) {
+        parent.children.push({ type: "text", text: decodeEntities(text) });
+    }
+}
+
+/** Pops open elements while the innermost is one of `tags`, never the root at the bottom of `stack`. */
+function closeWhile(stack: HtmlElement[], tags: readonly string[]): void {
+    while (stack.length > 1 && tags.includes(stack[stack.length - 1]!.tag)) {
+        stack.pop();
+    }
+}
+
+/** Closes the innermost open `tag` and everything inside it; an end tag with nothing open to close is ignored. */
+function closeOpen(stack: HtmlElement[], tag: string): void {
+    const open = stack.findLastIndex((element) => element.tag === tag);
+    if (open > 0) {
+        stack.length = open;
+    }
+}
+
+/**
+ * Where parsing resumes after the comment, doctype or processing instruction that starts at `lt` —
+ * the end of the input when it is unterminated — or `undefined` when none starts there.
+ */
+function afterDeclaration(html: string, lt: number): number | undefined {
+    if (html.startsWith("<!--", lt)) {
+        const end = html.indexOf("-->", lt);
+        return end < 0 ? html.length : end + 3;
+    }
+    if (html.startsWith("<!", lt) || html.startsWith("<?", lt)) {
+        const end = html.indexOf(">", lt);
+        return end < 0 ? html.length : end + 1;
+    }
+    return undefined;
+}
+
+/**
+ * Where parsing resumes after a dropped element whose start tag ends just before `index`: past its
+ * end tag (or at the end of the input when it has none), and at `index` itself for a void tag.
+ */
+function afterDropped(html: string, tag: string, index: number): number {
+    const close = html.toLowerCase().indexOf(`</${tag}`, index);
+    if (VOID_TAGS.has(tag)) {
+        return index;
+    }
+    return close < 0 ? html.length : findTagEnd(html, close) + 1 || html.length;
+}
+
 function parseHtml(html: string): HtmlNode[] {
     const root: HtmlElement = { type: "element", tag: "#root", attrs: {}, children: [] };
     const stack: HtmlElement[] = [root];
     const top = (): HtmlElement => stack[stack.length - 1]!;
-    const addText = (text: string): void => {
-        if (text.length > 0) {
-            top().children.push({ type: "text", text: decodeEntities(text) });
-        }
-    };
-    const closeWhile = (tags: readonly string[]): void => {
-        while (stack.length > 1 && tags.includes(top().tag)) {
-            stack.pop();
-        }
-    };
 
     let index = 0;
     while (index < html.length) {
         const lt = html.indexOf("<", index);
         if (lt < 0) {
-            addText(html.slice(index));
+            appendText(top(), html.slice(index));
             break;
         }
-        addText(html.slice(index, lt));
+        appendText(top(), html.slice(index, lt));
 
-        if (html.startsWith("<!--", lt)) {
-            const end = html.indexOf("-->", lt);
-            index = end < 0 ? html.length : end + 3;
-            continue;
-        }
-        if (html.startsWith("<!", lt) || html.startsWith("<?", lt)) {
-            const end = html.indexOf(">", lt);
-            index = end < 0 ? html.length : end + 1;
+        const declarationEnd = afterDeclaration(html, lt);
+        if (declarationEnd !== undefined) {
+            index = declarationEnd;
             continue;
         }
 
@@ -308,7 +343,7 @@ function parseHtml(html: string): HtmlNode[] {
         const end = name ? findTagEnd(html, lt + 1) : -1;
         if (!name || end < 0) {
             // A stray `<` is text. This is the branch that makes malformed input harmless.
-            addText("<");
+            appendText(top(), "<");
             index = lt + 1;
             continue;
         }
@@ -318,22 +353,16 @@ function parseHtml(html: string): HtmlNode[] {
         index = end + 1;
 
         if (closing) {
-            const open = stack.findLastIndex((element) => element.tag === tag);
-            if (open > 0) {
-                stack.length = open;
-            }
+            closeOpen(stack, tag);
             continue;
         }
 
         if (DROPPED_TAGS.has(tag)) {
-            const close = html.toLowerCase().indexOf(`</${tag}`, index);
-            if (!VOID_TAGS.has(tag)) {
-                index = close < 0 ? html.length : findTagEnd(html, close) + 1 || html.length;
-            }
+            index = afterDropped(html, tag, index);
             continue;
         }
 
-        closeWhile(IMPLICIT_CLOSE[tag] ?? (BLOCK_TAGS.has(tag) ? ["p"] : []));
+        closeWhile(stack, IMPLICIT_CLOSE[tag] ?? (BLOCK_TAGS.has(tag) ? ["p"] : []));
 
         const element: HtmlElement = {
             type: "element",
@@ -411,6 +440,37 @@ function titleSuffix(title: string | undefined): string {
     return title === undefined || title === "" ? "" : ` "${title.replace(/"/g, '\\"')}"`;
 }
 
+/** `node`'s content between two `marker`s, trimmed; nothing at all when the content is empty. */
+function delimitedInline(node: HtmlElement, marker: string): string {
+    const content = renderInline(node.children).trim();
+    return content === "" ? "" : `${marker}${content}${marker}`;
+}
+
+/** A `code` element as a code span, fenced longer than any backtick run inside it; nothing when empty. */
+function inlineCode(node: HtmlElement): string {
+    const content = collapse(node.children.map(rawText).join(""));
+    // A span containing a backtick needs a longer fence than the thing it contains.
+    const fence = "`".repeat(longestBacktickRun(content) + 1);
+    const pad = content.startsWith("`") || content.endsWith("`") ? " " : "";
+    return content === "" ? "" : `${fence}${pad}${content}${pad}${fence}`;
+}
+
+/** An `a` element as a markdown link, or as its bare content when it has no `href`. */
+function inlineLink(node: HtmlElement): string {
+    const href = attributeOf(node, "href") ?? "";
+    const content = renderInline(node.children).trim();
+    return href === "" ? content : `[${content}](${linkDestination(href)}${titleSuffix(attributeOf(node, "title"))})`;
+}
+
+/** An `img` element as a markdown image with its width, or as its alt text when it has no `src`. */
+function inlineImage(node: HtmlElement): string {
+    const src = attributeOf(node, "src") ?? "";
+    const alt = attributeOf(node, "alt") ?? "";
+    return src === ""
+        ? alt
+        : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})${encodeWidth(widthOf(node))}`;
+}
+
 function renderInline(nodes: readonly HtmlNode[]): string {
     let markdown = "";
     for (const node of nodes) {
@@ -423,53 +483,29 @@ function renderInline(nodes: readonly HtmlNode[]): string {
             markdown += embed;
             continue;
         }
-        const inner = (): string => renderInline(node.children);
         switch (node.tag) {
             case "strong":
-            case "b": {
-                const content = inner().trim();
-                markdown += content === "" ? "" : `**${content}**`;
+            case "b":
+                markdown += delimitedInline(node, "**");
                 break;
-            }
             case "em":
-            case "i": {
-                const content = inner().trim();
-                markdown += content === "" ? "" : `*${content}*`;
+            case "i":
+                markdown += delimitedInline(node, "*");
                 break;
-            }
             case "s":
             case "del":
-            case "strike": {
-                const content = inner().trim();
-                markdown += content === "" ? "" : `~~${content}~~`;
+            case "strike":
+                markdown += delimitedInline(node, "~~");
                 break;
-            }
-            case "code": {
-                const content = collapse(node.children.map(rawText).join(""));
-                // A span containing a backtick needs a longer fence than the thing it contains.
-                const fence = "`".repeat(longestBacktickRun(content) + 1);
-                const pad = content.startsWith("`") || content.endsWith("`") ? " " : "";
-                markdown += content === "" ? "" : `${fence}${pad}${content}${pad}${fence}`;
+            case "code":
+                markdown += inlineCode(node);
                 break;
-            }
-            case "a": {
-                const href = attributeOf(node, "href") ?? "";
-                const content = inner().trim();
-                markdown +=
-                    href === ""
-                        ? content
-                        : `[${content}](${linkDestination(href)}${titleSuffix(attributeOf(node, "title"))})`;
+            case "a":
+                markdown += inlineLink(node);
                 break;
-            }
-            case "img": {
-                const src = attributeOf(node, "src") ?? "";
-                const alt = attributeOf(node, "alt") ?? "";
-                markdown +=
-                    src === ""
-                        ? alt
-                        : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})${encodeWidth(widthOf(node))}`;
+            case "img":
+                markdown += inlineImage(node);
                 break;
-            }
             // A newline is a line break in this dialect (`ast.ts`), so the backslash form is not needed —
             // and it is not harmless: a chat server or a plain-text mail part shows it as a backslash.
             case "br":
@@ -478,7 +514,7 @@ function renderInline(nodes: readonly HtmlNode[]): string {
             case "input":
                 break;
             default:
-                markdown += inner();
+                markdown += renderInline(node.children);
         }
     }
     return markdown;

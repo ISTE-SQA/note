@@ -38,6 +38,7 @@ export const keyboardEmoji = Facet.define<
 
 const ORDER: readonly KeyboardTool[] = ["format", "emoji", "mention", "embed", "table", "attach", "time"];
 
+/** Whether the shell is laid out for a phone. */
 function phoneShell(): boolean {
     return typeof document !== "undefined" && document.documentElement.hasAttribute("data-phone");
 }
@@ -49,6 +50,7 @@ function spaced(view: EditorView, text: string): string {
     return /[\p{L}\p{N}]/u.test(before) ? ` ${text}` : text;
 }
 
+/** Replaces the selection with `text` and puts the caret after it. */
 function insertAtCaret(view: EditorView, text: string): void {
     const { from, to } = view.state.selection.main;
     view.dispatch({
@@ -59,16 +61,14 @@ function insertAtCaret(view: EditorView, text: string): void {
     });
 }
 
-function targetFor(view: EditorView, commands: readonly SlashCommand[], listeners: Set<() => void>): KeyboardTarget {
-    const command = (id: string): SlashCommand | undefined => commands.find((candidate) => candidate.id === id);
-    const live = (): boolean => view.dom.isConnected;
-    const atCaret = (id: string): void => {
-        const found = command(id);
-        if (found && live()) {
-            const head = view.state.selection.main.head;
-            found.apply(view, head, head);
-        }
-    };
+/** Looks a slash command up by id. */
+type CommandLookup = (id: string) => SlashCommand | undefined;
+
+/** Runs an edit only while the editor is still on the page. */
+type Edit = (run: () => void) => void;
+
+/** The toolbar's tools this editor can honour, in the toolbar's order. */
+function offeredTools(view: EditorView, command: CommandLookup): KeyboardTool[] {
     const offered: Record<KeyboardTool, boolean> = {
         format: true,
         emoji: true,
@@ -78,14 +78,17 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
         attach: command("upload") !== undefined,
         time: command("time") !== undefined
     };
-    const tools = ORDER.filter((tool) => offered[tool]);
-    const edit = (run: () => void): void => {
-        if (live()) {
-            run();
-        }
-    };
+    return ORDER.filter((tool) => offered[tool]);
+}
+
+/** The target's focus, keyboard and state half: what the toolbar reads and how it listens. */
+function targetSurface(
+    view: EditorView,
+    listeners: Set<() => void>,
+    live: () => boolean,
+    edit: Edit
+): Pick<KeyboardTarget, "element" | "focused" | "focus" | "blur" | "quiet" | "formats" | "subscribe"> {
     return {
-        tools,
         element: view.dom,
         focused: () => live() && view.hasFocus,
         focus: () => edit(() => view.focus()),
@@ -104,14 +107,41 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
         subscribe(listener) {
             listeners.add(listener);
             return () => listeners.delete(listener);
-        },
+        }
+    };
+}
+
+/** The target's formatting buttons. */
+function targetFormatting(
+    view: EditorView,
+    edit: Edit
+): Pick<KeyboardTarget, "inline" | "link" | "block" | "codeBlock" | "divider" | "indent" | "outdent"> {
+    return {
         inline: (format) => edit(() => applyFormat(view, format)),
         link: () => edit(() => link(view)),
         block: (block) => edit(() => view.dispatch(toggleLineBlock(view.state, block))),
         codeBlock: () => edit(() => view.dispatch(insertCodeBlock(view.state))),
         divider: () => edit(() => view.dispatch(insertDivider(view.state))),
         indent: () => edit(() => indentMore(view)),
-        outdent: () => edit(() => indentLess(view)),
+        outdent: () => edit(() => indentLess(view))
+    };
+}
+
+/** The target's insertions: emoji, mentions, tables, attachments, timestamps and embeds. */
+function targetInsertions(
+    view: EditorView,
+    command: CommandLookup,
+    live: () => boolean,
+    edit: Edit
+): Pick<KeyboardTarget, "emoji" | "pictureEmoji" | "people" | "mention" | "table" | "attach" | "timestamp" | "embed"> {
+    const atCaret = (id: string): void => {
+        const found = command(id);
+        if (found && live()) {
+            const head = view.state.selection.main.head;
+            found.apply(view, head, head);
+        }
+    };
+    return {
         emoji: (name) => edit(() => insertAtCaret(view, spaced(view, `:${name}:`))),
         pictureEmoji: (query) => view.state.facet(keyboardEmoji)?.(query) ?? [],
         people: (query) => {
@@ -140,6 +170,23 @@ function targetFor(view: EditorView, commands: readonly SlashCommand[], listener
                 const { from, to } = view.state.selection.main;
                 void command(mode === "embed" ? "embed" : "reference")?.insert?.(view, from, to, containerId);
             })
+    };
+}
+
+/** What this editor offers the phone's keyboard toolbar. */
+function targetFor(view: EditorView, commands: readonly SlashCommand[], listeners: Set<() => void>): KeyboardTarget {
+    const command: CommandLookup = (id) => commands.find((candidate) => candidate.id === id);
+    const live = (): boolean => view.dom.isConnected;
+    const edit: Edit = (run) => {
+        if (live()) {
+            run();
+        }
+    };
+    return {
+        tools: offeredTools(view, command),
+        ...targetSurface(view, listeners, live, edit),
+        ...targetFormatting(view, edit),
+        ...targetInsertions(view, command, live, edit)
     };
 }
 

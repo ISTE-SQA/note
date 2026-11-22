@@ -2193,6 +2193,26 @@ export class LocalOrigin {
     }
 
     /**
+     * A body already read, forwarded to `server` as `method` (POST unless given) and its answer piped
+     * back. False when the server could not be reached, so the caller answers from what this machine has.
+     */
+    private async pipedFromServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ask: { body: Buffer; server: string; method?: string }
+    ): Promise<boolean> {
+        try {
+            const forwarded = await this.forwardJson(request, url, ask.body, ask.server, ask.method);
+            await pipeJson(forwarded, response);
+            return true;
+        } catch {
+            // Answered by the caller, from what this machine has.
+        }
+        return false;
+    }
+
+    /**
      * Takes a plugin call that cannot be made now and puts it in the outbox, if it is one of the
      * few that may wait.
      *
@@ -2238,14 +2258,9 @@ export class LocalOrigin {
         const named = uploads?.namedIn(body.toString("utf8")) ?? [];
         const ahead = named.length === 0 || (tryServer && (await uploads!.deliver(named)));
         const server = tryServer && ahead ? this.options.session.serverUrl() : undefined;
-        if (server) {
-            try {
-                const forwarded = await this.forwardJson(request, url, body, server);
-                await pipeJson(forwarded, response);
-                return true;
-            } catch {
-                // Fell through to the outbox below.
-            }
+        // Fell through to the outbox below when it could not be made.
+        if (server && (await this.pipedFromServer(request, url, response, { body, server }))) {
+            return true;
         }
 
         if (!outbox.deferrable(match[1]!, action)) {
@@ -2514,7 +2529,7 @@ export class LocalOrigin {
         // must always be the one that decides, and must never end up with a patch in a queue instead.
         // Not asked with an invented token, as in `deferIfSend`.
         const server = tryServer ? this.options.session.serverUrl() : undefined;
-        if (server && (await this.layoutFromServer(request, url, response, { body, server }))) {
+        if (server && (await this.pipedFromServer(request, url, response, { body, server, method: "PATCH" }))) {
             return true;
         }
 
@@ -2593,26 +2608,6 @@ export class LocalOrigin {
         });
         this.options.log.debug({ path: url.pathname }, "patched a saved workspace in the copy and queued it");
         this.answerJson(response, 200, group);
-    }
-
-    /**
-     * The workspace patch forwarded to a server and its answer piped back. False when the server
-     * could not be reached, so the caller answers from what this machine has.
-     */
-    private async layoutFromServer(
-        request: IncomingMessage,
-        url: URL,
-        response: ServerResponse,
-        ask: { body: Buffer; server: string }
-    ): Promise<boolean> {
-        try {
-            const forwarded = await this.forwardJson(request, url, ask.body, ask.server, "PATCH");
-            await pipeJson(forwarded, response);
-            return true;
-        } catch {
-            // Answered below, from what this machine has.
-        }
-        return false;
     }
 
     /**

@@ -12,7 +12,7 @@ import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
 import ForwardDialog from "../components/ForwardDialog.vue";
 import PersonCard from "../components/PersonCard.vue";
 import CommandForm from "../components/CommandForm.vue";
-import { askedForm, isFor, provideFormHost } from "../lib/forms";
+import { useFormRequests } from "../lib/forms";
 import { readCommands } from "../lib/commands";
 import RoomMark from "../components/RoomMark.vue";
 import ThreadList from "../components/ThreadList.vue";
@@ -141,6 +141,19 @@ interface Entry {
     run: boolean;
     /** The divider above this message, on the first message of each day. */
     day: string;
+}
+
+/**
+ * Rows in order as the template's entries: each marked as continuing the one above it (`run`), and
+ * carrying the day's divider where a new day begins.
+ */
+function asEntries(rows: Stored[]): Entry[] {
+    return rows.map((entry, index) => ({
+        container: entry.container,
+        info: entry.info,
+        run: continues(rows[index - 1]?.info, entry.info),
+        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
+    }));
 }
 
 /** How close to an end counts as "at" it, in pixels. A page arrives before the reader lands. */
@@ -633,15 +646,7 @@ const hasNewer = computed(() => !atNewest.value);
  * would carry a name and a date until the rows above arrived, and then lose them.
  */
 const transcript = computed<Entry[]>(() => {
-    const rows = channel.value;
-    return rows
-        .map((entry, index) => ({
-            container: entry.container,
-            info: entry.info,
-            run: continues(rows[index - 1]?.info, entry.info),
-            day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
-        }))
-        .slice(drawnStart.value);
+    return asEntries(channel.value).slice(drawnStart.value);
 });
 
 /** The transcript as drawn: its messages, then what was sent from here and is not a message yet. */
@@ -892,17 +897,12 @@ const threadReplies = computed<Entry[]>(() => {
     const rows = messages.value.filter(
         (entry) => entry.info.threadId === parentId && !becoming.value.has(entry.info.messageId)
     );
-    return rows.map((entry, index) => ({
-        container: entry.container,
-        info: entry.info,
-        run: continues(rows[index - 1]?.info, entry.info),
-        // Broken by day, exactly as the transcript is. A thread used to carry one hardcoded "Replies"
-        // rule instead, which told the reader something they could already see — the replies are the
-        // messages below the one that started them — while withholding the thing a thread needs to say
-        // more than the channel does: *when*. A thread is often answered days after it was opened, and
-        // the first reply's day is the one that is genuinely surprising.
-        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
-    }));
+    // Broken by day, exactly as the transcript is. A thread used to carry one hardcoded "Replies"
+    // rule instead, which told the reader something they could already see — the replies are the
+    // messages below the one that started them — while withholding the thing a thread needs to say
+    // more than the channel does: *when*. A thread is often answered days after it was opened, and
+    // the first reply's day is the one that is genuinely surprising.
+    return asEntries(rows);
 });
 
 /** The thread as drawn, with what was sent into it from here — see {@link drawn}. */
@@ -1114,15 +1114,7 @@ const commands = computed(() => readCommands((server.value?.config as Record<str
  * The app form showing over this room, if any (ADR 0231). Asked for by the composer and by a button in
  * a message (`forms.ts`); held by a draft, so closing it here loses nothing.
  */
-const formDraftId = ref("");
-const formOpen = ref(false);
-const formHost = provideFormHost();
-watch(askedForm, (asked) => {
-    if (isFor(asked, formHost, roomId.value)) {
-        formDraftId.value = asked.draftId;
-        formOpen.value = true;
-    }
-});
+const { draftId: formDraftId, open: formOpen } = useFormRequests(roomId);
 
 /**
  * Quoting: the message goes into the box below as an **embed of itself**.

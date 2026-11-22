@@ -3,7 +3,7 @@ import Composer from "../components/Composer.vue";
 import CommandForm from "../components/CommandForm.vue";
 import { readCommands, type ChatCommand } from "../lib/commands";
 import { readDraft } from "../lib/draft";
-import { askedForm, isFor, provideFormHost } from "../lib/forms";
+import { useFormRequests } from "../lib/forms";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, ref, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
@@ -50,15 +50,7 @@ watch(
     { immediate: true }
 );
 
-const formDraftId = ref("");
-const formOpen = ref(false);
-const formHost = provideFormHost();
-watch(askedForm, (asked) => {
-    if (isFor(asked, formHost, roomId.value)) {
-        formDraftId.value = asked.draftId;
-        formOpen.value = true;
-    }
-});
+const { draftId: formDraftId, open: formOpen } = useFormRequests(roomId);
 
 /**
  * A container dropped **anywhere on the pane**, exactly as it is over a room (`Conversation`).

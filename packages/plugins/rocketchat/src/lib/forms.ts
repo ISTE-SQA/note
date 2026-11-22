@@ -1,4 +1,4 @@
-import { inject, provide, shallowRef, type InjectionKey } from "vue";
+import { inject, provide, ref, shallowRef, watch, type InjectionKey, type Ref } from "vue";
 
 /**
  * Which app form a window has been asked to show (ADR 0231).
@@ -46,4 +46,22 @@ export function askForm(roomId: string, draftId: string, host?: symbol): void {
 /** Whether a request is this view's to draw: its own, or one with no view behind it for its room. */
 export function isFor(request: FormRequest | undefined, host: symbol, roomId: string): request is FormRequest {
     return !!request && request.roomId === roomId && (request.host === undefined || request.host === host);
+}
+
+/**
+ * Called during setup by a view that draws forms for a room: provides its host key
+ * ({@link provideFormHost}) and, whenever a form is asked of it ({@link isFor}), names the draft that
+ * holds it (`draftId`) and opens the dialog (`open`).
+ */
+export function useFormRequests(roomId: { readonly value: string }): { draftId: Ref<string>; open: Ref<boolean> } {
+    const draftId = ref("");
+    const open = ref(false);
+    const host = provideFormHost();
+    watch(askedForm, (asked) => {
+        if (isFor(asked, host, roomId.value)) {
+            draftId.value = asked.draftId;
+            open.value = true;
+        }
+    });
+    return { draftId, open };
 }

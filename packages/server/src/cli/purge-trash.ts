@@ -1,5 +1,5 @@
 import { isNotNull, sql } from "drizzle-orm";
-import { loadConfig } from "../config.js";
+import { loadConfig, type Config } from "../config.js";
 import { BlobService } from "../blobs/service.js";
 import { BlobStorage } from "../blobs/storage.js";
 import { AclService } from "../containers/acl.js";
@@ -8,10 +8,10 @@ import { SecretStore } from "../containers/secrets.js";
 import { ContainerService } from "../containers/service.js";
 import { TreeService } from "../containers/tree.js";
 import { CrdtService } from "../crdt/service.js";
-import { createDatabase } from "../db/index.js";
+import { createDatabase, type Database } from "../db/index.js";
 import { containers } from "../db/schema.js";
 import { BullJobs } from "../jobs/queue.js";
-import type { Logger } from "../logger.js";
+import { consoleLogger as logger } from "./console-logger.js";
 
 /**
  * Empties the trash of everything past its retention, **now**, with somebody watching.
@@ -38,29 +38,6 @@ import type { Logger } from "../logger.js";
  */
 
 /**
- * A console, in the shape the services want.
- *
- * The services take a pino logger and this is a CLI, so what is wanted is the same methods writing to
- * the terminal. `child()` answers itself, because a logger that hands out children is how a service
- * names its own lines and none of that matters here.
- */
-const logger = {
-    level: "info",
-    silent: () => undefined,
-    trace: () => undefined,
-    debug: () => undefined,
-    info: (...args: unknown[]) => console.log(...args.map(readable)),
-    warn: (...args: unknown[]) => console.warn(...args.map(readable)),
-    error: (...args: unknown[]) => console.error(...args.map(readable)),
-    fatal: (...args: unknown[]) => console.error(...args.map(readable)),
-    child: () => logger
-} as unknown as Logger;
-
-function readable(value: unknown): unknown {
-    return typeof value === "object" && value !== null ? JSON.stringify(value) : value;
-}
-
-/**
  * How many trashed **regions** are due — the same predicate `TrashService.collect` sweeps by, so the
  * number printed here is the number that will actually be purged.
  *
@@ -79,6 +56,7 @@ function due_regions(cutoff: Date) {
     `;
 }
 
+/** Prints what is due and, with `--yes`, purges it. */
 async function main(): Promise<void> {
     const go = process.argv.includes("--yes");
     const config = loadConfig();
@@ -87,16 +65,7 @@ async function main(): Promise<void> {
 
     try {
         const cutoff = new Date(Date.now() - config.TRASH_RETENTION_DAYS * 86_400_000);
-
-        const [trashed] = await db
-            .select({ n: sql<number>`count(*)::int` })
-            .from(containers)
-            .where(isNotNull(containers.deletedAt));
-        const [due] = await db.execute<{ n: number }>(due_regions(cutoff));
-
-        const regions = due?.n ?? 0;
-        console.log(`trashed containers in this instance: ${trashed?.n ?? 0}`);
-        console.log(`due now (older than ${config.TRASH_RETENTION_DAYS} days): ${regions} regions`);
+        const regions = await reportDue(db, cutoff, config.TRASH_RETENTION_DAYS);
 
         if (!go) {
             console.log("\nnothing was changed. Re-run with --yes to purge.");
@@ -105,31 +74,63 @@ async function main(): Promise<void> {
         if (regions === 0) {
             return;
         }
+        await purgeDue(db, purgeService(db, config, jobs), cutoff, regions);
+    } finally {
+        await jobs.close();
+        await close();
+    }
+}
 
-        // The container graph, plus the two things a purge needs beyond it: the tree service, whose
-        // documents have to forget what is being deleted, and the blob dereference, without which
-        // every attachment's refcount is left where it was and its bytes are billed forever.
-        const crdt = new CrdtService(db, logger);
-        const containerTypes = new ContainerTypeRegistry(db, logger);
-        const acl = new AclService(db, containerTypes, logger);
-        const storage = new BlobStorage(config, logger);
-        const blobs = new BlobService(db, storage, acl, jobs, config, logger);
-        const containerService = new ContainerService(db, acl, containerTypes, logger, new SecretStore(db, config));
-        const tree = new TreeService({
-            db,
-            crdt,
-            types: containerTypes,
-            log: logger,
-            // Nothing is listening: this process holds no sockets. The detach is written into the
-            // document and persisted; a peer sees it on its next read.
-            publish: () => undefined
-        });
-        containerService.attachTree(tree);
-        containerService.attachBlobDereference((tx, ids) => blobs.dereferenceContainers(tx, ids));
-        let purged = 0;
-        let done = 0;
-        for (;;) {
-            const batch = await db.execute<{ id: string }>(sql`
+/** Prints how many containers are trashed and how many regions are due, and answers the latter. */
+async function reportDue(db: Database, cutoff: Date, retentionDays: number): Promise<number> {
+    const [trashed] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(containers)
+        .where(isNotNull(containers.deletedAt));
+    const [due] = await db.execute<{ n: number }>(due_regions(cutoff));
+
+    const regions = due?.n ?? 0;
+    console.log(`trashed containers in this instance: ${trashed?.n ?? 0}`);
+    console.log(`due now (older than ${retentionDays} days): ${regions} regions`);
+    return regions;
+}
+
+/** A container service able to purge: the tree detach and the blob dereference attached, publishing nothing. */
+function purgeService(db: Database, config: Config, jobs: BullJobs): ContainerService {
+    // The container graph, plus the two things a purge needs beyond it: the tree service, whose
+    // documents have to forget what is being deleted, and the blob dereference, without which
+    // every attachment's refcount is left where it was and its bytes are billed forever.
+    const crdt = new CrdtService(db, logger);
+    const containerTypes = new ContainerTypeRegistry(db, logger);
+    const acl = new AclService(db, containerTypes, logger);
+    const storage = new BlobStorage(config, logger);
+    const blobs = new BlobService(db, storage, acl, jobs, config, logger);
+    const containerService = new ContainerService(db, acl, containerTypes, logger, new SecretStore(db, config));
+    const tree = new TreeService({
+        db,
+        crdt,
+        types: containerTypes,
+        log: logger,
+        // Nothing is listening: this process holds no sockets. The detach is written into the
+        // document and persisted; a peer sees it on its next read.
+        publish: () => undefined
+    });
+    containerService.attachTree(tree);
+    containerService.attachBlobDereference((tx, ids) => blobs.dereferenceContainers(tx, ids));
+    return containerService;
+}
+
+/** Purges the due regions fifty at a time, oldest first, printing progress against `regions`. */
+async function purgeDue(
+    db: Database,
+    containerService: ContainerService,
+    cutoff: Date,
+    regions: number
+): Promise<void> {
+    let purged = 0;
+    let done = 0;
+    for (;;) {
+        const batch = await db.execute<{ id: string }>(sql`
                 select c.id
                 from ${containers} c
                 left join ${containers} p on p.id = c.parent_id
@@ -139,28 +140,24 @@ async function main(): Promise<void> {
                 order by c.deleted_at asc
                 limit 50
             `);
-            if (batch.length === 0) {
-                break;
-            }
-            for (const entry of batch) {
-                try {
-                    purged += await containerService.purgeSubtree(entry.id);
-                } catch (error) {
-                    console.error(`could not purge ${entry.id}:`, error);
-                    // Taken out of the trash rather than skipped in memory: a row this cannot delete
-                    // would otherwise be selected again forever and the loop would never end. It stays
-                    // in the tree, visible, which is the state somebody can act on.
-                    await db.execute(sql`update ${containers} set deleted_at = null where id = ${entry.id}`);
-                }
-                done += 1;
-            }
-            console.log(`  ${done}/${regions} regions, ${purged} containers`);
+        if (batch.length === 0) {
+            break;
         }
-        console.log(`\npurged ${purged} containers from ${done} trashed regions.`);
-    } finally {
-        await jobs.close();
-        await close();
+        for (const entry of batch) {
+            try {
+                purged += await containerService.purgeSubtree(entry.id);
+            } catch (error) {
+                console.error(`could not purge ${entry.id}:`, error);
+                // Taken out of the trash rather than skipped in memory: a row this cannot delete
+                // would otherwise be selected again forever and the loop would never end. It stays
+                // in the tree, visible, which is the state somebody can act on.
+                await db.execute(sql`update ${containers} set deleted_at = null where id = ${entry.id}`);
+            }
+            done += 1;
+        }
+        console.log(`  ${done}/${regions} regions, ${purged} containers`);
     }
+    console.log(`\npurged ${purged} containers from ${done} trashed regions.`);
 }
 
 main().catch((error: unknown) => {

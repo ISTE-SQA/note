@@ -7,7 +7,7 @@ import { AclService } from "../containers/acl.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { BullJobs } from "../jobs/queue.js";
-import type { Logger } from "../logger.js";
+import { consoleLogger as logger } from "./console-logger.js";
 
 /**
  * Stores this instance's existing files compressed, **now**, with somebody watching (ADR 0005).
@@ -58,24 +58,6 @@ import type { Logger } from "../logger.js";
  * **Nothing here publishes or emits.** It runs outside the server process, so an open browser sees
  * nothing change — which is correct, because from a reader's point of view nothing does.
  */
-
-/** A console in the shape the services want. Same shape as `purge-trash.ts` beside it. */
-const logger = {
-    level: "info",
-    silent: () => undefined,
-    trace: () => undefined,
-    debug: () => undefined,
-    info: (...args: unknown[]) => console.log(...args.map(readable)),
-    warn: (...args: unknown[]) => console.warn(...args.map(readable)),
-    error: (...args: unknown[]) => console.error(...args.map(readable)),
-    fatal: (...args: unknown[]) => console.error(...args.map(readable)),
-    child: () => logger
-} as unknown as Logger;
-
-/** A structured log argument flattened to one line, the way a terminal reads it. */
-function readable(value: unknown): unknown {
-    return typeof value === "object" && value !== null ? JSON.stringify(value) : value;
-}
 
 const mib = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 

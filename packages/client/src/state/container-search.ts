@@ -741,6 +741,34 @@ function buildSection(
     return section;
 }
 
+/** One more page of one section, without disturbing the others. */
+async function loadSectionPage(state: PanelState, section: RunningSection): Promise<void> {
+    const controller = new AbortController();
+    const mine = state.ticket;
+    section.loadingMore.value = true;
+    try {
+        await fill(state, mine, section, controller.signal, true);
+    } finally {
+        if (mine === state.ticket) {
+            section.loadingMore.value = false;
+        }
+    }
+}
+
+/** A fresh run's sections, one per scope the view resolves to, built in order and published in `sections`. */
+function publishSections(state: PanelState): RunningSection[] {
+    const { sections } = state;
+    const built: RunningSection[] = [];
+    sections.value = built;
+    for (const scope of resolveScopes(state.viewKey, state.containerId)) {
+        built.push(buildSection(state, scope, (section) => loadSectionPage(state, section)));
+    }
+    // Assigned again so that the shallow ref publishes the filled array rather than the empty one
+    // `build` counted its index against.
+    sections.value = [...built];
+    return built;
+}
+
 /** What runs a panel's searches: the debounce timer, the request in flight, and the sections' paging. */
 interface PanelRunner {
     /** A fresh run: new scopes, new sections, every one of them asked at once. */
@@ -795,14 +823,7 @@ function createRunner(state: PanelState): PanelRunner {
         const mine = (state.ticket += 1);
         status.value = "loading";
 
-        const built: RunningSection[] = [];
-        sections.value = built;
-        for (const scope of resolveScopes(state.viewKey, state.containerId)) {
-            built.push(buildSection(state, scope, more));
-        }
-        // Assigned again so that the shallow ref publishes the filled array rather than the empty one
-        // `build` counted its index against.
-        sections.value = [...built];
+        const built = publishSections(state);
 
         /**
          * All at once, and the order of the list does not depend on the order they answer in: which
@@ -816,20 +837,6 @@ function createRunner(state: PanelState): PanelRunner {
         status.value = "ready";
         if (inFlight === controller) {
             inFlight = undefined;
-        }
-    }
-
-    /** One more page of one section, without disturbing the others. */
-    async function more(section: RunningSection): Promise<void> {
-        const controller = new AbortController();
-        const mine = state.ticket;
-        section.loadingMore.value = true;
-        try {
-            await fill(state, mine, section, controller.signal, true);
-        } finally {
-            if (mine === state.ticket) {
-                section.loadingMore.value = false;
-            }
         }
     }
 
@@ -872,14 +879,13 @@ function mark(state: PanelState): void {
     }
 }
 
-/** One view's panel: its state, its runner, and the three watchers that drive them. */
-function create(viewKey: string, containerId: string): ContainerSearchPanel {
-    const state = createPanelState(viewKey, containerId);
-    const { term, filters, sections, status, cursor, focusRequest, open, hits } = state;
+type PanelSummary = Pick<ContainerSearchPanel, "hasMore" | "loadingMore" | "source" | "error">;
+
+/** The panel-wide paging, source and error, read from its sections; created in that order. */
+function createPanelSummary(sections: ShallowRef<RunningSection[]>): PanelSummary {
     const hasMore = computed(() => sections.value.some((section) => section.hasMore.value));
     const loadingMore = computed(() => sections.value.some((section) => section.loadingMore.value));
     const source = computed<ContainerSearchSource>(() => sections.value[0]?.source.value ?? "platform");
-    const anySection = (read: (section: RunningSection) => boolean): boolean => sections.value.some(read);
     const error = computed(() => {
         const all = sections.value;
         // One section failing is that section's note; the panel says it has nothing only when nothing
@@ -888,6 +894,46 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             ? all[0]!.error.value
             : undefined;
     });
+    return { hasMore, loadingMore, source, error };
+}
+
+type UpstreamSummary = Pick<
+    ContainerSearchPanel,
+    "upstreamTruncated" | "upstreamFailed" | "upstreamSkipped" | "upstreamForbidden" | "upstreamSource"
+>;
+
+/** The upstream flags as any section reports them, and the first section's upstream name. */
+function createUpstreamSummary(sections: ShallowRef<RunningSection[]>): UpstreamSummary {
+    const anySection = (read: (section: RunningSection) => boolean): boolean => sections.value.some(read);
+    return {
+        upstreamTruncated: computed(() => anySection((section) => section.upstreamTruncated.value)),
+        upstreamFailed: computed(() => anySection((section) => section.upstreamFailed.value)),
+        upstreamSkipped: computed(() => anySection((section) => section.upstreamSkipped.value)),
+        upstreamForbidden: computed(() => anySection((section) => section.upstreamForbidden.value)),
+        upstreamSource: computed(
+            () => sections.value.find((section) => section.upstreamSource.value !== "")?.upstreamSource.value ?? ""
+        )
+    };
+}
+
+/** The panel's `loadMore`: the bottom section's next page, unless a fresh run is loading. */
+function loadMoreAtBottom(state: PanelState): Promise<void> {
+    const { sections, status } = state;
+    if (status.value === "loading") {
+        return Promise.resolve();
+    }
+    // The **last** section, not the first with more: the sentinel is at the bottom of the
+    // list, and filling a section above it would push what the reader is looking at down the
+    // screen. An earlier section asks for its own next page with a button of its own.
+    const last = sections.value[sections.value.length - 1];
+    return last ? last.loadMore() : Promise.resolve();
+}
+
+/** One view's panel: its state, its runner, and the three watchers that drive them. */
+function create(viewKey: string, containerId: string): ContainerSearchPanel {
+    const state = createPanelState(viewKey, containerId);
+    const { term, filters, sections, status, cursor, focusRequest, open, hits } = state;
+    const { hasMore, loadingMore, source, error } = createPanelSummary(sections);
 
     const runner = createRunner(state);
 
@@ -935,27 +981,14 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         hasMore,
         loadingMore,
         source,
-        upstreamTruncated: computed(() => anySection((section) => section.upstreamTruncated.value)),
-        upstreamFailed: computed(() => anySection((section) => section.upstreamFailed.value)),
-        upstreamSkipped: computed(() => anySection((section) => section.upstreamSkipped.value)),
-        upstreamForbidden: computed(() => anySection((section) => section.upstreamForbidden.value)),
-        upstreamSource: computed(
-            () => sections.value.find((section) => section.upstreamSource.value !== "")?.upstreamSource.value ?? ""
-        ),
+        ...createUpstreamSummary(sections),
         cursor,
         focusRequest,
         runNow(): Promise<void> {
             return runner.run();
         },
         loadMore(): Promise<void> {
-            if (status.value === "loading") {
-                return Promise.resolve();
-            }
-            // The **last** section, not the first with more: the sentinel is at the bottom of the
-            // list, and filling a section above it would push what the reader is looking at down the
-            // screen. An earlier section asks for its own next page with a button of its own.
-            const last = sections.value[sections.value.length - 1];
-            return last ? last.loadMore() : Promise.resolve();
+            return loadMoreAtBottom(state);
         },
         dispose(): void {
             stop();

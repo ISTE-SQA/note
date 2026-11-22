@@ -4,13 +4,22 @@ import { logger } from "@/lib/logger";
 import { uiSheet } from "@/lib/ui-stylesheet";
 import { adoptSession } from "@/state/auth";
 import { ensureContainer } from "@/state/containers";
-import { containerTypeFor, createContainerContext, ensurePluginsLoaded, stylesheetsFor } from "@/state/plugins";
+import {
+    containerTypeFor,
+    createContainerContext,
+    ensurePluginsLoaded,
+    stylesheetsFor,
+    type RegisteredContainerType
+} from "@/state/plugins";
+import type { ContainerContext } from "@note/plugin-api";
 import {
     DEFAULT_EXPORT_MIME_TYPE,
     defaultExportOffers,
     isRenderedMimeType,
     renderedMimeTypes,
     type AuthResult,
+    type Container,
+    type ExportOffer,
     type User
 } from "@note/protocol";
 import { createApp, onBeforeUnmount, onMounted, ref, useTemplateRef, type App } from "vue";
@@ -145,38 +154,101 @@ async function whenProjectionReady(point: HTMLElement): Promise<void> {
     throw new Error("the container's exportable view never reported itself ready");
 }
 
-async function run(): Promise<void> {
+/** What the render service's URL asks for: container, render token and format; throws without the first two. */
+function exportRequest(): { containerId: string; token: string; mimeType: string } {
     const containerId = String(route.params.id ?? "");
     const token = typeof route.query.token === "string" ? route.query.token : "";
     const mimeType = typeof route.query.type === "string" ? route.query.type : DEFAULT_EXPORT_MIME_TYPE;
     if (!containerId || !token) {
         throw new Error("this page needs a container and a render token");
     }
+    return { containerId, token, mimeType };
+}
 
-    await adoptRenderToken(token);
-    // The socket is the only way a CRDT document arrives, and nothing else on this route opens one:
-    // the shell view is what normally does it, and the shell is not mounted here.
-    void connection.connect();
-
+/** Loads the plugins and the container, and the plugin that draws its type; throws when none does. */
+async function loadExported(
+    containerId: string
+): Promise<{ container: Container; registration: RegisteredContainerType }> {
     await ensurePluginsLoaded();
     const container = await ensureContainer(containerId);
     const registration = containerTypeFor(container.type);
     if (!registration) {
         throw new Error(`no installed plugin provides the container type "${container.type}"`);
     }
+    return { container, registration };
+}
+
+/** Gives `host` the plugin's own shadow root and the element its projection mounts on. */
+function attachExportRoot(
+    host: HTMLElement,
+    pluginId: string,
+    containerId: string
+): { shadow: ShadowRoot; point: HTMLDivElement } {
+    // Its own shadow root, exactly as a tab would give it (ADR 0004): the plugin's stylesheet has
+    // never been written to survive contact with anything else, and an export is no place to find out.
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.adoptedStyleSheets = [baseSheet, uiSheet, ...stylesheetsFor(pluginId)];
+    const point = document.createElement("div");
+    point.className = "note-plugin-root";
+    point.dataset.noteContainer = containerId;
+    shadow.append(point);
+    return { shadow, point };
+}
+
+/** The offer of `type` for `mimeType`; throws when there is none, or a rendered one the service cannot make. */
+function chosenOffer(type: string, offers: ExportOffer[], mimeType: string): ExportOffer {
+    const offer = offers.find((candidate) => candidate.mimeType === mimeType);
+    if (!offer) {
+        // Asked for something this container does not offer. The check lives here rather than on the
+        // route that queued the job because this is the first place in the system with the type's own
+        // bundle loaded — a server has never run one (§5.2).
+        throw new Error(
+            `"${type}" cannot be exported as ${mimeType}` +
+                (offers.length > 0 ? `; it offers ${offers.map((entry) => entry.mimeType).join(", ")}` : "")
+        );
+    }
+    if (offer.via === "render" && !isRenderedMimeType(mimeType)) {
+        // The type offered a format it said the render service would make, and the render service has
+        // two: a screenshot and a print. Caught here, where the plugin's own name is in hand, rather
+        // than as a refusal from a process that only knows a job id.
+        throw new Error(
+            `"${type}" offers ${mimeType} as a rendered format; the render service only makes ${renderedMimeTypes.join(" and ")}`
+        );
+    }
+    return offer;
+}
+
+/** Puts the type's own bytes for `mimeType` on `window.noteExportBytes`; throws when it cannot make them. */
+async function exportTypeBytes(
+    registration: RegisteredContainerType,
+    ctx: ContainerContext,
+    mimeType: string,
+    mount: () => Promise<ShadowRoot>
+): Promise<void> {
+    if (!registration.impl.toExportBytes) {
+        throw new Error(`the container type "${registration.type}" offers ${mimeType} and cannot produce it`);
+    }
+    // The bytes rather than a photograph of them. Nothing is mounted unless the type asks — so a
+    // 40 MB attachment is not a screenshot of its first page, and an appointment is an appointment.
+    const blob = await registration.impl.toExportBytes(ctx, mimeType, { mount });
+    (window as unknown as { noteExportBytes?: string }).noteExportBytes = await base64Of(blob);
+}
+
+async function run(): Promise<void> {
+    const { containerId, token, mimeType } = exportRequest();
+
+    await adoptRenderToken(token);
+    // The socket is the only way a CRDT document arrives, and nothing else on this route opens one:
+    // the shell view is what normally does it, and the shell is not mounted here.
+    void connection.connect();
+
+    const { container, registration } = await loadExported(containerId);
     const host = hostRef.value;
     if (!host) {
         throw new Error("the export page was torn down before it could mount anything");
     }
 
-    // Its own shadow root, exactly as a tab would give it (ADR 0004): the plugin's stylesheet has
-    // never been written to survive contact with anything else, and an export is no place to find out.
-    const shadow = host.attachShadow({ mode: "open" });
-    shadow.adoptedStyleSheets = [baseSheet, uiSheet, ...stylesheetsFor(registration.pluginId)];
-    const point = document.createElement("div");
-    point.className = "note-plugin-root";
-    point.dataset.noteContainer = containerId;
-    shadow.append(point);
+    const { shadow, point } = attachExportRoot(host, registration.pluginId, containerId);
 
     // `full`, not a fourth mode of its own: the export is the whole container rather than a card
     // inside somebody else's view, and `toExportable` is already the plugin's export-specific hook.
@@ -193,16 +265,7 @@ async function run(): Promise<void> {
     // and a picture, which is the right answer for everything whose export is how it looks, and is why
     // a document and a table declare nothing.
     const offers = (await registration.impl.exportFormats?.(context.ctx)) ?? defaultExportOffers;
-    const offer = offers.find((candidate) => candidate.mimeType === mimeType);
-    if (!offer) {
-        // Asked for something this container does not offer. The check lives here rather than on the
-        // route that queued the job because this is the first place in the system with the type's own
-        // bundle loaded — a server has never run one (§5.2).
-        throw new Error(
-            `"${container.type}" cannot be exported as ${mimeType}` +
-                (offers.length > 0 ? `; it offers ${offers.map((entry) => entry.mimeType).join(", ")}` : "")
-        );
-    }
+    const offer = chosenOffer(container.type, offers, mimeType);
 
     /**
      * Mounts the type's printable projection and waits for it — the same work for both kinds of
@@ -234,23 +297,8 @@ async function run(): Promise<void> {
         return mounted;
     };
 
-    if (offer.via === "render" && !isRenderedMimeType(mimeType)) {
-        // The type offered a format it said the render service would make, and the render service has
-        // two: a screenshot and a print. Caught here, where the plugin's own name is in hand, rather
-        // than as a refusal from a process that only knows a job id.
-        throw new Error(
-            `"${container.type}" offers ${mimeType} as a rendered format; the render service only makes ${renderedMimeTypes.join(" and ")}`
-        );
-    }
-
     if (offer.via === "type") {
-        if (!registration.impl.toExportBytes) {
-            throw new Error(`the container type "${container.type}" offers ${mimeType} and cannot produce it`);
-        }
-        // The bytes rather than a photograph of them. Nothing is mounted unless the type asks — so a
-        // 40 MB attachment is not a screenshot of its first page, and an appointment is an appointment.
-        const blob = await registration.impl.toExportBytes(context.ctx, mimeType, { mount });
-        (window as unknown as { noteExportBytes?: string }).noteExportBytes = await base64Of(blob);
+        await exportTypeBytes(registration, context.ctx, mimeType, mount);
         ready.value = true;
         return;
     }

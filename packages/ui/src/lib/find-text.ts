@@ -97,26 +97,14 @@ const breaks = new Set([
 const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
 
 /**
- * Reads the drawn text of `root`, with the map that turns an offset back into a place.
- *
- * Rebuilt per query rather than cached, and that is deliberate: the alternative is a cache that has to
- * be invalidated by every embed that mounts, every picture that loads and every edit that lands, and a
- * stale map does not fail — it highlights the wrong words. Walking a page costs a fraction of the
- * request the same keystroke makes.
+ * A walker over the text nodes and elements of `root` a reader can see: script, style and template
+ * contents are skipped, and so is anything marked `hidden` or `aria-hidden`.
  */
-export function readTextFlow(root: Element): TextFlow {
-    const nodes: Text[] = [];
-    const owner: number[] = [];
-    const at: number[] = [];
-    let text = "";
-    let pendingBreak = false;
-    /** Whether the last character emitted was a space, so a run of whitespace becomes one. */
-    let spaced = true;
-
+function drawnTextWalker(root: Element): TreeWalker {
     // The root's **own** document, not this one: a mail's original is drawn in a same-origin frame, and
     // a walker built here would refuse a node that lives in there.
     const owning = root.ownerDocument ?? document;
-    const walker = owning.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    return owning.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
         acceptNode(node: Node): number {
             if (node.nodeType === Node.ELEMENT_NODE) {
                 const element = node as Element;
@@ -134,47 +122,78 @@ export function readTextFlow(root: Element): TextFlow {
             return NodeFilter.FILTER_ACCEPT;
         }
     });
+}
+
+/** A {@link TextFlow} while it is being read, with what the walk remembers between nodes. */
+interface FlowBuilder {
+    text: string;
+    nodes: Text[];
+    owner: number[];
+    at: number[];
+    /** A block boundary was passed since the last text, so the next text starts a new line. */
+    pendingBreak: boolean;
+    /** Whether the last character emitted was a space, so a run of whitespace becomes one. */
+    spaced: boolean;
+}
+
+/** Appends one text node to the flow, whitespace collapsed, after a newline if a block boundary is pending. */
+function appendText(flow: FlowBuilder, node: Text): void {
+    const value = node.data;
+    if (value === "") {
+        return;
+    }
+    const index = flow.nodes.push(node) - 1;
+    if (flow.pendingBreak && flow.text !== "") {
+        // A newline rather than a space, so a snippet can tell a wrapped line from a new block —
+        // and so a phrase cannot be matched across one.
+        flow.text += "\n";
+        flow.owner.push(index);
+        flow.at.push(0);
+        flow.spaced = true;
+    }
+    flow.pendingBreak = false;
+    for (let offset = 0; offset < value.length; offset += 1) {
+        const character = value[offset]!;
+        const white = character === " " || character === "\n" || character === "\t" || character === "\r";
+        if (white) {
+            if (flow.spaced) {
+                continue;
+            }
+            flow.text += " ";
+            flow.spaced = true;
+        } else {
+            flow.text += character;
+            flow.spaced = false;
+        }
+        flow.owner.push(index);
+        flow.at.push(offset);
+    }
+}
+
+/**
+ * Reads the drawn text of `root`, with the map that turns an offset back into a place.
+ *
+ * Rebuilt per query rather than cached, and that is deliberate: the alternative is a cache that has to
+ * be invalidated by every embed that mounts, every picture that loads and every edit that lands, and a
+ * stale map does not fail — it highlights the wrong words. Walking a page costs a fraction of the
+ * request the same keystroke makes.
+ */
+export function readTextFlow(root: Element): TextFlow {
+    const flow: FlowBuilder = { text: "", nodes: [], owner: [], at: [], pendingBreak: false, spaced: true };
+    const walker = drawnTextWalker(root);
 
     while (walker.nextNode()) {
         const node = walker.currentNode;
         if (node.nodeType === Node.ELEMENT_NODE) {
             if (breaks.has((node as Element).tagName)) {
-                pendingBreak = true;
+                flow.pendingBreak = true;
             }
             continue;
         }
-        const value = (node as Text).data;
-        if (value === "") {
-            continue;
-        }
-        const index = nodes.push(node as Text) - 1;
-        if (pendingBreak && text !== "") {
-            // A newline rather than a space, so a snippet can tell a wrapped line from a new block —
-            // and so a phrase cannot be matched across one.
-            text += "\n";
-            owner.push(index);
-            at.push(0);
-            spaced = true;
-        }
-        pendingBreak = false;
-        for (let offset = 0; offset < value.length; offset += 1) {
-            const character = value[offset]!;
-            const white = character === " " || character === "\n" || character === "\t" || character === "\r";
-            if (white) {
-                if (spaced) {
-                    continue;
-                }
-                text += " ";
-                spaced = true;
-            } else {
-                text += character;
-                spaced = false;
-            }
-            owner.push(index);
-            at.push(offset);
-        }
+        appendText(flow, node as Text);
     }
 
+    const { text, nodes, owner, at } = flow;
     return { text, nodes, owner: Int32Array.from(owner), at: Int32Array.from(at) };
 }
 

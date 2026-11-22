@@ -5,6 +5,7 @@ import {
     encodeVersion,
     serverWriteOrigin,
     type DocKind,
+    type PermissionLevel,
     type PresenceFrame,
     type PresenceUpdate,
     type SyncSubscribe,
@@ -309,29 +310,7 @@ export class SyncHub {
         }
 
         connection.subscriptions.add(subscription);
-
-        // The initial payload rides a binary frame like every other one, so the client has a single
-        // code path for "apply these bytes".
-        connection.sendBinary(
-            encodeBinaryFrame(
-                {
-                    channel: "sync",
-                    type: "snapshot",
-                    containerId: message.containerId,
-                    kind: message.kind,
-                    version: encodeVersion(version)
-                },
-                payload
-            )
-        );
-        connection.send({
-            channel: "sync",
-            type: "subscribed",
-            containerId: message.containerId,
-            kind: message.kind,
-            permission,
-            version: encodeVersion(version)
-        });
+        sendSubscribed(connection, message, permission, payload, version);
 
         // Who else is here (ADR 0075). After `subscribed`, so a client that keys its peer list by
         // subscription has one to put them in.
@@ -370,32 +349,7 @@ export class SyncHub {
 
         const containerId = frame.header.containerId;
         const kind = frame.header.kind;
-        if (connection.principal.scope) {
-            // A render token is read-only, and the HTTP half of that rule ("nothing but GET") does
-            // not reach here: a binary frame on an open socket is a write that never passes through
-            // the auth plugin. Without this line the one credential in the system that executes
-            // untrusted plugin code would be the one credential that can edit a document with it.
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId,
-                kind,
-                code: "forbidden",
-                message: "This session may only read"
-            });
-            return;
-        }
-        if (!connection.subscriptions.has(docKey(containerId, kind))) {
-            // Writing to something you are not subscribed to is always a client bug, and letting it
-            // through would skip the permission check that subscribe performed.
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId,
-                kind,
-                code: "rejected",
-                message: "Subscribe before sending updates"
-            });
+        if (refuseSocketWrite(connection, containerId, kind)) {
             return;
         }
 
@@ -411,33 +365,20 @@ export class SyncHub {
             // document `edit` on the container would otherwise be a licence to rewrite it — on a
             // *shared* chat, somebody else's questions included. The platform writes this document
             // through `CrdtService.mutate`, which does not come through here.
-            connection.send({
-                channel: "sync",
-                type: "syncError",
+            sendSyncError(
+                connection,
                 containerId,
                 kind,
-                code: "rejected",
-                message: "This container's content is written by the platform"
-            });
+                "rejected",
+                "This container's content is written by the platform"
+            );
             return;
         }
 
         try {
             await this.acl.require(connection.principal.userId, containerId, "edit");
         } catch (error) {
-            if (!(error instanceof AppError)) {
-                // Not a verdict on the person — the database did not answer.
-                this.rejectUpdate(connection, containerId, kind, error);
-                return;
-            }
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId,
-                kind,
-                code: error instanceof AppError && error.code === "not_found" ? "not_found" : "forbidden",
-                message: "You may not edit this container"
-            });
+            this.refuseEdit(connection, containerId, kind, error);
             return;
         }
 
@@ -450,6 +391,22 @@ export class SyncHub {
         }
     }
 
+    /** Answers an update whose `edit` check threw: a verdict is `forbidden`/`not_found`, anything else `rejected`. */
+    private refuseEdit(connection: Connection, containerId: string, kind: DocKind, error: unknown): void {
+        if (!(error instanceof AppError)) {
+            // Not a verdict on the person — the database did not answer.
+            this.rejectUpdate(connection, containerId, kind, error);
+            return;
+        }
+        sendSyncError(
+            connection,
+            containerId,
+            kind,
+            error instanceof AppError && error.code === "not_found" ? "not_found" : "forbidden",
+            "You may not edit this container"
+        );
+    }
+
     /**
      * Tells a client its update was not taken. It always gets an answer: the client advances what it
      * has sent the moment it sends, so an update dropped in silence is one it never offers again, and
@@ -459,14 +416,7 @@ export class SyncHub {
      */
     private rejectUpdate(connection: Connection, containerId: string, kind: DocKind, error: unknown): void {
         this.log.error({ err: error, containerId }, "rejected a CRDT update");
-        connection.send({
-            channel: "sync",
-            type: "syncError",
-            containerId,
-            kind,
-            code: "rejected",
-            message: "This update could not be applied"
-        });
+        sendSyncError(connection, containerId, kind, "rejected", "This update could not be applied");
     }
 
     /**
@@ -832,12 +782,73 @@ function refuseSubscribe(
     code: "forbidden" | "internal",
     text: string
 ): void {
+    sendSyncError(connection, message.containerId, message.kind, code, text);
+}
+
+/**
+ * The refusals a write needs no lookup for: a read-only session, or a document this connection is not
+ * subscribed to. Sends the `syncError` and returns true when one applies.
+ */
+function refuseSocketWrite(connection: Connection, containerId: string, kind: DocKind): boolean {
+    if (connection.principal.scope) {
+        // A render token is read-only, and the HTTP half of that rule ("nothing but GET") does
+        // not reach here: a binary frame on an open socket is a write that never passes through
+        // the auth plugin. Without this line the one credential in the system that executes
+        // untrusted plugin code would be the one credential that can edit a document with it.
+        sendSyncError(connection, containerId, kind, "forbidden", "This session may only read");
+        return true;
+    }
+    if (!connection.subscriptions.has(docKey(containerId, kind))) {
+        // Writing to something you are not subscribed to is always a client bug, and letting it
+        // through would skip the permission check that subscribe performed.
+        sendSyncError(connection, containerId, kind, "rejected", "Subscribe before sending updates");
+        return true;
+    }
+    return false;
+}
+
+/** Answers an accepted subscribe: the snapshot as a binary frame, then `subscribed` with the permission. */
+function sendSubscribed(
+    connection: Connection,
+    message: SyncSubscribe,
+    permission: PermissionLevel,
+    payload: Uint8Array,
+    version: Uint8Array
+): void {
+    // The initial payload rides a binary frame like every other one, so the client has a single
+    // code path for "apply these bytes".
+    connection.sendBinary(
+        encodeBinaryFrame(
+            {
+                channel: "sync",
+                type: "snapshot",
+                containerId: message.containerId,
+                kind: message.kind,
+                version: encodeVersion(version)
+            },
+            payload
+        )
+    );
     connection.send({
         channel: "sync",
-        type: "syncError",
+        type: "subscribed",
         containerId: message.containerId,
         kind: message.kind,
-        code,
-        message: text
+        permission,
+        version: encodeVersion(version)
     });
+}
+
+/** The codes a `syncError` carries (`syncErrorSchema`). */
+type SyncErrorCode = "forbidden" | "not_found" | "rejected" | "internal";
+
+/** Sends one `syncError` about a document to this connection. */
+function sendSyncError(
+    connection: Connection,
+    containerId: string,
+    kind: DocKind,
+    code: SyncErrorCode,
+    text: string
+): void {
+    connection.send({ channel: "sync", type: "syncError", containerId, kind, code, message: text });
 }

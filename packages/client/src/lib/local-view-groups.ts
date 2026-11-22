@@ -41,10 +41,15 @@ export function newLocalGroupId(): string {
     return `local-${crypto.randomUUID()}`;
 }
 
+/** Whether a view group id is one of this browser's (see {@link newLocalGroupId}) rather than the server's. */
 export function isLocalGroupId(id: string): boolean {
     return id.startsWith("local-");
 }
 
+/**
+ * This user's unpinned view groups as stored in this browser, with anything unreadable dropped. Never
+ * throws: denied storage or bad JSON reads as no groups.
+ */
 export function readLocalGroups(userId: string): ViewGroup[] {
     let raw: string | null;
     try {
@@ -65,6 +70,7 @@ export function readLocalGroups(userId: string): ViewGroup[] {
     }
 }
 
+/** Stores this user's unpinned view groups, removing the key when there are none. Failures are swallowed. */
 export function writeLocalGroups(userId: string, groups: readonly ViewGroup[]): void {
     try {
         if (groups.length === 0) {
@@ -117,6 +123,10 @@ export function readLayoutDrafts(userId: string): Map<string, Layout> {
     }
 }
 
+/**
+ * Stores the working layouts of saved workspaces (see {@link readLayoutDrafts}), removing the key when
+ * there are none. Failures are swallowed.
+ */
 export function writeLayoutDrafts(userId: string, drafts: ReadonlyMap<string, Layout>): void {
     try {
         if (drafts.size === 0) {

@@ -38,6 +38,7 @@ interface Bridge {
     quit?: () => void;
 }
 
+/** The desktop app's bridge as the updater and app info see it, or `undefined` in a browser. */
 export const desktopBridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
 
 export const desktopUpdate: Ref<UpdateState | undefined> = ref(undefined);

@@ -76,6 +76,7 @@ export const markedIds = computed<string[]>(() => {
  */
 export const markedCount = computed(() => markedIds.value.length);
 
+/** Whether this container is marked, in any section. See {@link isOneOfSeveral} for the question gestures ask. */
 export function isMarked(id: string): boolean {
     return marks.has(id);
 }
@@ -85,6 +86,7 @@ export function isOneOfSeveral(id: string): boolean {
     return marks.has(id) && markedCount.value > 1;
 }
 
+/** Unmarks everything and forgets the Shift-click anchor. */
 export function clearMarks(): void {
     marks.clear();
     anchor.value = undefined;

@@ -21,6 +21,7 @@ export interface Size {
 export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 8;
 
+/** Clamps a zoom level to [{@link MIN_SCALE}, {@link MAX_SCALE}]. */
 export function clampScale(scale: number): number {
     return Math.min(Math.max(scale, MIN_SCALE), MAX_SCALE);
 }
@@ -109,10 +110,12 @@ export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
 /** How far a pointer may move and still be a click or a tap rather than a drag. */
 export const TAP_SLOP = 6;
 
+/** The distance between two points — the span of a two-finger pinch. */
 export function distance(a: Point, b: Point): number {
     return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+/** The point halfway between two points — the anchor a pinch zooms about. */
 export function midpoint(a: Point, b: Point): Point {
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }

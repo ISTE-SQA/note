@@ -134,6 +134,10 @@ interface Entry {
     presenceSentAt: number;
 }
 
+/**
+ * The window's documents, one shared `LoroDoc` per container, opened by reference count over one
+ * transport. See the module comment for the three rules it follows; {@link documents} is the instance.
+ */
 export class DocumentStore {
     private readonly entries = new Map<string, Entry>();
 

@@ -25,11 +25,13 @@ import { emptyLayout, type Layout, type LayoutNode, type LayoutTab } from "@note
 const session = Math.random().toString(36).slice(2, 8);
 let counter = 0;
 
+/** A fresh pane or split id, unique within this session and across reloads (see `session` above). */
 export function nextNodeId(): string {
     counter += 1;
     return `pane-${session}-${counter}`;
 }
 
+/** A fresh tab id, from the same counter and session prefix as {@link nextNodeId}. */
 export function nextTabId(): string {
     counter += 1;
     return `tab-${session}-${counter}`;
@@ -79,6 +81,7 @@ export interface OpenTabOptions {
 
 // --- reading ----------------------------------------------------------------------------------------
 
+/** The node with no parent — the whole layout's root, a pane or a split. `undefined` only for a broken layout. */
 export function rootOf(layout: Layout): LayoutNode | undefined {
     return layout.nodes.find((node) => node.parentId === null);
 }
@@ -132,11 +135,13 @@ export function topRightLeaf(layout: Layout): LayoutNode | undefined {
     return node;
 }
 
+/** The pane (leaf) with this id, or `undefined` when there is none or the id names a split. */
 export function paneById(layout: Layout, paneId: string): LayoutNode | undefined {
     const node = layout.nodes.find((candidate) => candidate.id === paneId);
     return node?.direction === null ? node : undefined;
 }
 
+/** The tab with this id and the pane that holds it, searched across the whole layout. */
 export function findTab(layout: Layout, tabId: string): { pane: LayoutNode; tab: LayoutTab } | undefined {
     for (const pane of layout.nodes) {
         const tab = pane.tabs.find((candidate) => candidate.id === tabId);
@@ -172,6 +177,7 @@ export function activePane(layout: Layout): LayoutNode | undefined {
     return named ?? leaves(layout)[0];
 }
 
+/** How many tabs the layout holds across all its panes; zero is an empty workspace. */
 export function tabCount(layout: Layout): number {
     return layout.nodes.reduce((total, node) => total + node.tabs.length, 0);
 }
@@ -375,6 +381,10 @@ export function promoteTab(layout: Layout, tabId: string): Layout {
     return finish(draft);
 }
 
+/**
+ * Puts `tabId` in front of `paneId` and focuses that pane. Unchanged (same object) when the pane does not
+ * hold the tab.
+ */
 export function activateTab(layout: Layout, paneId: string, tabId: string): Layout {
     const draft = draftOf(layout);
     const pane = leafIn(draft, paneId);

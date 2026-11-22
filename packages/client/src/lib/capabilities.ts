@@ -51,6 +51,10 @@ export type ContainerContextFactory = (options: {
     containerId: string;
 }) => Promise<{ ctx: ContainerContext; dispose: () => void }>;
 
+/**
+ * Adds a plugin's capabilities for one of its container types to the registry. A plugin already providing a
+ * name is not added again, so declaring it on two of its types still makes it one provider.
+ */
 export function registerCapabilities(pluginId: string, containerType: string, capabilities: Capability[]): void {
     for (const capability of capabilities) {
         const registered = providers.get(capability.name) ?? [];
@@ -65,6 +69,7 @@ export function registerCapabilities(pluginId: string, containerType: string, ca
     }
 }
 
+/** Removes every capability a plugin provides, for when it is unloaded or reloaded. */
 export function unregisterCapabilitiesOf(pluginId: string): void {
     for (const [name, registered] of providers) {
         const left = registered.filter((provider) => provider.pluginId !== pluginId);
@@ -88,6 +93,10 @@ export function capabilityNames(): string[] {
  */
 export type SettleSignal = () => Promise<void>;
 
+/**
+ * The `CapabilityRegistry` one plugin sees: lookups wait for `settled` before answering that nobody
+ * provides a name, and every handle it returns invokes the provider on the caller's behalf.
+ */
 export function createCapabilityRegistry(
     caller: CapabilityCaller,
     openContext: ContainerContextFactory,

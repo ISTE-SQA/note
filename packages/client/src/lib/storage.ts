@@ -30,6 +30,7 @@ export const paletteSlots = 8;
 /** The key of the folded segment in the bar. */
 export const restKey = "rest";
 
+/** A segment's size on the bar: document bytes plus file bytes. */
 export const totalOf = (segment: Pick<StorageSegment, "documentBytes" | "fileBytes">): number =>
     segment.documentBytes + segment.fileBytes;
 

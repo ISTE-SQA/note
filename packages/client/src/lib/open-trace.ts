@@ -253,6 +253,7 @@ export function openTraces(): OpenTrace[] {
     }
 }
 
+/** Forgets every kept open trace, including the one still collecting follow-up marks. */
 export function clearOpenTraces(): void {
     ended = undefined;
     try {

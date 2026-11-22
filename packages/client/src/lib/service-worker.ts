@@ -24,6 +24,10 @@ const messageType = "note:plugin-registry-version";
 /** The most recent version seen, kept so it can be re-sent once a worker is actually controlling us. */
 let latestVersion: number | undefined;
 
+/**
+ * Registers `public/sw.js` where a service worker can and should run — never in the desktop app — and
+ * keeps it told the plugin registry version from the socket. Best-effort throughout; see the module comment.
+ */
 export function registerServiceWorker(): void {
     // Subscribed unconditionally: the socket is the only source of the registry version, and knowing
     // it costs nothing when there is no worker to tell.

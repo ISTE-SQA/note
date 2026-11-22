@@ -284,6 +284,7 @@ export function offlineSupported(): boolean {
 export const offlineState: Ref<OfflineState | undefined> = ref(undefined);
 export const offlineBusy: Ref<boolean> = ref(false);
 
+/** Reads the local copy's state from the desktop app into {@link offlineState}. A no-op in a browser. */
 export async function loadOfflineState(): Promise<void> {
     if (!offlineSupported()) {
         return;
@@ -291,6 +292,10 @@ export async function loadOfflineState(): Promise<void> {
     await apply(undefined);
 }
 
+/**
+ * Changes what the desktop app keeps a copy of. Answers `undefined` on success and otherwise the sentence
+ * to show — it never throws, including when the app does not answer.
+ */
 export async function setOfflinePolicy(policy: OfflinePolicy): Promise<string | undefined> {
     if (!offlineSupported()) {
         return "This is only a setting in the desktop app.";
@@ -365,6 +370,10 @@ async function apply(policy: OfflinePolicy | { meteredSync: boolean } | undefine
 export const outboxItems: Ref<OutboxItem[]> = ref([]);
 export const outboxCount: Ref<{ waiting: number; failed: number }> = ref({ waiting: 0, failed: 0 });
 
+/**
+ * Refreshes {@link outboxItems} and {@link outboxCount} from the desktop app, first applying `command`
+ * (retry, discard, …) when one is given. A no-op where there is no outbox.
+ */
 export async function loadOutbox(command?: { action: string; id?: string }): Promise<void> {
     const outbox = bridge()?.outbox;
     if (!outbox) {
@@ -899,6 +908,7 @@ export interface FailureWords {
     waiting: boolean;
 }
 
+/** The words for an offline failure, or `undefined` for any other error. See {@link FailureWords}. */
 export function describeFailure(error: unknown): FailureWords | undefined {
     // Duck-typed rather than an `instanceof ApiRequestError`: the same shape crosses into plugin
     // code, which has no access to the shell's classes, and nothing here needs the class anyway.

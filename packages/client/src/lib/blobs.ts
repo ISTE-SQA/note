@@ -156,6 +156,10 @@ function key(blobId: string, containerId: string): string {
 /** The one this tab keeps. Exported for the tests, which start each case without it. */
 export const recentUploads = new RecentUploads();
 
+/**
+ * A blob's record for one container. An upload this tab made moments ago answers from
+ * {@link recentUploads}; otherwise it is a background request, so it never queues ahead of the text.
+ */
 export async function getBlob(transport: BlobTransport, blobId: string, containerId: string): Promise<BlobRecord> {
     const recent = recentUploads.get(blobId, containerId);
     if (recent) {
@@ -178,6 +182,10 @@ export async function blobSource(
     return answer.containerId;
 }
 
+/**
+ * Sets a blob's safety flag through `PATCH /api/blobs/:id` and keeps {@link recentUploads} in step with
+ * the answer, so a following {@link getBlob} does not serve the old flag.
+ */
 export async function setBlobSafety(
     transport: BlobTransport,
     blobId: string,

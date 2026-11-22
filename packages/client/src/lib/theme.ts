@@ -16,6 +16,7 @@ new MutationObserver(() => {
     dark.value = document.documentElement.classList.contains("dark");
 }).observe(document.documentElement, { attributeFilter: ["class"] });
 
+/** The theme on screen right now, as observed on `<html>`; what plugins see as `PlatformInfo.theme`. */
 export const theme: ComputedRef<"light" | "dark"> = computed(() => (dark.value ? "dark" : "light"));
 
 // The desktop app draws the window's buttons over the top of the page and cannot know the theme on
@@ -48,6 +49,7 @@ if (colorMode.value === "auto") {
     colorMode.value = systemPrefersDark ? "dark" : "light";
 }
 
+/** Flips the stored preference between light and dark. */
 export function toggleTheme(): void {
     colorMode.value = colorMode.value === "dark" ? "light" : "dark";
 }

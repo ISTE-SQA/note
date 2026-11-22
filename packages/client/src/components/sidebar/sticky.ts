@@ -59,6 +59,7 @@ export interface PinnedRow {
     top: number;
 }
 
+/** Derives each row's parent and last descendant from the flat list's depths in one pass. See {@link StickyShape}. */
 export function stickyShape(rows: readonly { depth: number }[]): StickyShape {
     const count = rows.length;
     const parent = new Int32Array(count).fill(-1);

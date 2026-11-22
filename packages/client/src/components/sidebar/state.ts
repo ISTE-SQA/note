@@ -23,10 +23,12 @@ export type DropPosition = "before" | "after" | "inside";
  */
 export const renameRequestId = ref<string | undefined>(undefined);
 
+/** Asks the row for `id` to open its rename editor as soon as it is mounted. See {@link renameRequestId}. */
 export function requestRename(id: string): void {
     renameRequestId.value = id;
 }
 
+/** Withdraws a rename request, but only if it is still the one for `id` — a newer request is left alone. */
 export function clearRenameRequest(id: string): void {
     if (renameRequestId.value === id) {
         renameRequestId.value = undefined;
@@ -88,6 +90,7 @@ const focused = shallowRef<FocusedRow | undefined>(undefined);
  */
 export const focusedRow: Readonly<ShallowRef<FocusedRow | undefined>> = focused;
 
+/** Registers the row that just took the DOM focus as {@link focusedRow}. See {@link rowBlurred}. */
 export function rowFocused(row: FocusedRow): void {
     focused.value = row;
 }

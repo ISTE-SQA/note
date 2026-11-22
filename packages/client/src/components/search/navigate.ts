@@ -88,6 +88,11 @@ export interface OpenOptions {
     reveal?: RevealTarget;
 }
 
+/**
+ * The shell's one way to open a container by id: checks it can be read (and tells the person when it
+ * cannot), follows links to their target, and otherwise lets an ancestor capture it unless `exact`.
+ * See {@link OpenOptions}.
+ */
 export async function openContainer(containerId: string, options: OpenOptions = {}): Promise<void> {
     /**
      * Three answers arrive here as one, and that is deliberate.

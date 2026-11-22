@@ -40,6 +40,10 @@ export const controlsInset: Ref<ControlsInset> = ref(none);
  */
 export const besideControls: Ref<number> = ref(0);
 
+/**
+ * Records how wide the shell's own buttons beside the window controls are, as {@link besideControls} and
+ * as the `--note-beside-controls` CSS variable the drag strip pads itself by.
+ */
 export function reserveBesideControls(width: number): void {
     besideControls.value = width;
     document.documentElement.style.setProperty("--note-beside-controls", `${width}px`);
@@ -64,6 +68,10 @@ export function runningOnAndroid(): boolean {
     return (globalThis as { note?: NativeBridge }).note?.platform === "android";
 }
 
+/**
+ * Whether the desktop app's bridge is present, read synchronously. The orphaned comment above
+ * {@link runningOnAndroid} ("The same question, answered without waiting…") is this function's.
+ */
 export function runningInDesktop(): boolean {
     return (globalThis as { note?: NativeBridge }).note?.desktop === true;
 }

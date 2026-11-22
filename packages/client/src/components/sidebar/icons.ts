@@ -22,6 +22,7 @@ let pending: Promise<void> | undefined;
 /** Shown for an unknown name, and for every row until the icon set has loaded. */
 export const fallbackIcon: Component = FileIcon;
 
+/** Starts loading the lucide chunk once. Rows re-render when it lands; see {@link iconsReady} to wait for it. */
 export function ensureIcons(): void {
     pending ??= import("@lucide/vue")
         .then((module) => {
@@ -110,6 +111,10 @@ export function iconNames(): string[] {
  */
 const drawn = new Map<string, Component>();
 
+/**
+ * A component that draws a plugin's icon path data on lucide's grid, cached by the path data. See the
+ * comment on `drawn` above for why only paths are accepted.
+ */
 export function drawIcon(paths: readonly string[]): Component {
     const key = paths.join("|");
     const existing = drawn.get(key);
@@ -163,6 +168,10 @@ export function knownIcon(name: string | null | undefined): boolean {
     return lookup(name) !== undefined;
 }
 
+/**
+ * The lucide component for a wire name, or {@link fallbackIcon} for an unknown name or before the set has
+ * loaded. Use {@link knownIcon} to tell those apart.
+ */
 export function resolveIcon(name: string | null | undefined): Component {
     return lookup(name) ?? fallbackIcon;
 }
@@ -214,6 +223,10 @@ export function typeIcon(type: { type: string; icon: string; iconPaths?: string[
     return resolveIcon(override ?? type.icon);
 }
 
+/**
+ * The component for {@link containerIconName}: the type's drawn glyph when nothing more specific was
+ * chosen, otherwise the named lucide icon. Starts the icon set loading.
+ */
 export function containerIcon(container: IconSubject): Component {
     ensureIcons();
     const type = describeType(container.type);

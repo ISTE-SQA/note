@@ -1,13 +1,8 @@
-import {
-    childrenOf,
-    ensureContainer,
-    hasMoreChildren,
-    loadAncestors,
-    loadPathTo,
-    loadRoots,
-    resetContainers,
-    toggleExpanded
-} from "@/state/containers";
+import { loadPathTo, toggleExpanded } from "@/state/containers";
+import { childrenOf } from "@/state/containers/cache";
+import { hasMoreChildren, loadRoots } from "@/state/containers/levels";
+import { ensureContainer, loadAncestors } from "@/state/containers/lookup";
+import { resetContainers } from "@/state/containers/sync";
 import type { Container, ContainerPage } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

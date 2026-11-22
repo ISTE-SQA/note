@@ -1,12 +1,8 @@
-import {
-    childrenOf,
-    findContainers,
-    listChildrenPage,
-    loadRoots,
-    resetContainers,
-    toggleExpanded,
-    topLevel
-} from "@/state/containers";
+import { toggleExpanded } from "@/state/containers";
+import { childrenOf, topLevel } from "@/state/containers/cache";
+import { listChildrenPage, loadRoots } from "@/state/containers/levels";
+import { findContainers } from "@/state/containers/lookup";
+import { resetContainers } from "@/state/containers/sync";
 import { ApiClient, answeringOffline } from "@/lib/api";
 import type { Container, ContainerPage } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

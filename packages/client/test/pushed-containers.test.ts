@@ -1,4 +1,6 @@
-import { adopt, childrenOf, containersById, ensureChildren, hasLoadedChildren } from "@/state/containers";
+import { adopt } from "@/state/containers";
+import { childrenOf, containersById, hasLoadedChildren } from "@/state/containers/cache";
+import { ensureChildren } from "@/state/containers/levels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Container } from "@note/protocol";
 

@@ -1,5 +1,6 @@
 import { flattenTree } from "@/components/sidebar/flatten";
-import { ensureChildren, expanded, hasMoreChildren, loadMoreChildren, loadingChildren } from "@/state/containers";
+import { expanded, loadingChildren } from "@/state/containers/cache";
+import { ensureChildren, hasMoreChildren, loadMoreChildren } from "@/state/containers/levels";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

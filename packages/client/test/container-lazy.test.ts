@@ -1,17 +1,8 @@
-import {
-    childrenOf,
-    containerPresence,
-    containersById,
-    findContainer,
-    findContainers,
-    isExpandable,
-    listChildrenPage,
-    loadRoots,
-    resetContainers,
-    roots,
-    toggleExpanded,
-    topLevel
-} from "@/state/containers";
+import { toggleExpanded } from "@/state/containers";
+import { childrenOf, containersById, isExpandable, roots, topLevel } from "@/state/containers/cache";
+import { listChildrenPage, loadRoots } from "@/state/containers/levels";
+import { containerPresence, findContainer, findContainers } from "@/state/containers/lookup";
+import { resetContainers } from "@/state/containers/sync";
 import type { Container, ContainerPage } from "@note/protocol";
 import { effectScope, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

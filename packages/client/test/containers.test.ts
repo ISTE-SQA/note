@@ -1,4 +1,5 @@
-import { expanded, toggleExpanded } from "@/state/containers";
+import { toggleExpanded } from "@/state/containers";
+import { expanded } from "@/state/containers/cache";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**

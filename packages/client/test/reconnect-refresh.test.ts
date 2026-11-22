@@ -1,4 +1,6 @@
-import { adopt, containersById, loadRoots } from "@/state/containers";
+import { adopt } from "@/state/containers";
+import { containersById } from "@/state/containers/cache";
+import { loadRoots } from "@/state/containers/levels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Container } from "@note/protocol";
 

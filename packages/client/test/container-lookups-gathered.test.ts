@@ -1,4 +1,5 @@
-import { containerAvailable, findContainer, resetContainers } from "@/state/containers";
+import { containerAvailable, findContainer } from "@/state/containers/lookup";
+import { resetContainers } from "@/state/containers/sync";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

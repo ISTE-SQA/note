@@ -9,7 +9,8 @@ import {
     publishRows,
     toggleMark
 } from "@/components/sidebar/selection";
-import { containersById, select } from "@/state/containers";
+import { select } from "@/state/containers";
+import { containersById } from "@/state/containers/cache";
 import type { Container } from "@note/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

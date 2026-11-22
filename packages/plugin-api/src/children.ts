@@ -1,5 +1,5 @@
 import type { Container } from "@note/protocol";
-import type { ContainerApi } from "./context.js";
+import type { ContainerApi, ContainerContext } from "./context.js";
 
 /**
  * Every child of a container, in tree order, however many pages that takes.
@@ -75,4 +75,13 @@ export async function maybeContainer(containers: ContainerApi, containerId: stri
 function isRefusal(error: unknown): boolean {
     const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
     return status === 404 || status === 403;
+}
+
+/**
+ * The text of a container that is a place rather than a thing: its own title, then every child's
+ * title, one per line. What a `toText` answers for a folder-like type that holds nothing of its own.
+ */
+export async function titleAndChildren(ctx: ContainerContext): Promise<string> {
+    const children = await everyChild(ctx.containers, ctx.containerId);
+    return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
 }

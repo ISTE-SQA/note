@@ -1,4 +1,4 @@
-import { everyChild } from "@note/plugin-api";
+import { titleAndChildren } from "@note/plugin-api";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
@@ -175,8 +175,7 @@ const shelf: ContainerTypeImpl = {
     type: "probe-shelf",
 
     async toText(ctx): Promise<string> {
-        const children = await everyChild(ctx.containers, ctx.containerId);
-        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+        return titleAndChildren(ctx);
     }
 };
 

@@ -7,7 +7,7 @@ import { normaliseTitle, readCategory, readPage } from "./lib/config";
 import { wikiPrefix, wikiTarget } from "./lib/links";
 import { manifest } from "../manifest.js";
 import { toPlainText } from "@note/editor-model";
-import { everyChild, proseText } from "@note/plugin-api";
+import { everyChild, proseText, titleAndChildren } from "@note/plugin-api";
 import type { ContainerSearchHit, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
@@ -69,8 +69,7 @@ const site: ContainerTypeImpl = {
         return SiteView;
     },
     async toText(ctx): Promise<string> {
-        const children = await everyChild(ctx.containers, ctx.containerId);
-        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+        return titleAndChildren(ctx);
     },
     /**
      * What the *wiki* has, which the index cannot know about (ADR 0062).
@@ -119,8 +118,7 @@ const site: ContainerTypeImpl = {
 const media: ContainerTypeImpl = {
     type: "mediawiki-media",
     async toText(ctx): Promise<string> {
-        const children = await everyChild(ctx.containers, ctx.containerId);
-        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+        return titleAndChildren(ctx);
     }
 };
 
@@ -131,8 +129,7 @@ const media: ContainerTypeImpl = {
 const categories: ContainerTypeImpl = {
     type: "mediawiki-categories",
     async toText(ctx): Promise<string> {
-        const children = await everyChild(ctx.containers, ctx.containerId);
-        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+        return titleAndChildren(ctx);
     }
 };
 

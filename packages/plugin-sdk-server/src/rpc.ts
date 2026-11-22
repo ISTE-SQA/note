@@ -71,6 +71,61 @@ async function readBody(request: IncomingMessage): Promise<string> {
 }
 
 /**
+ * Answers one request: `/health` unauthenticated, `POST /rpc` with the service token, its envelope
+ * dispatched to the handler for its action. Every outcome is answered with a JSON reply.
+ */
+async function answerRpc(
+    request: IncomingMessage,
+    response: ServerResponse,
+    options: RpcServerOptions,
+    logger: Logger
+): Promise<void> {
+    // A liveness probe, unauthenticated on purpose: it discloses nothing and a container
+    // runtime has no credential to offer.
+    if (request.method === "GET" && request.url === "/health") {
+        send(response, 200, { status: "ok" });
+        return;
+    }
+    if (request.method !== "POST" || request.url !== "/rpc") {
+        send(response, 404, { error: "not_found" });
+        return;
+    }
+
+    const header = request.headers.authorization ?? "";
+    const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+    if (!presented || !tokenMatches(presented, options.token)) {
+        logger.warn("rejected an RPC call with a bad or missing token");
+        send(response, 401, { error: "unauthorized" });
+        return;
+    }
+
+    let envelope: PluginRpcEnvelope;
+    try {
+        envelope = JSON.parse(await readBody(request)) as PluginRpcEnvelope;
+    } catch {
+        send(response, 400, { error: "bad_request" });
+        return;
+    }
+
+    const handler = options.handlers[envelope.action];
+    if (!handler) {
+        send(response, 404, { error: "unknown_action", action: envelope.action });
+        return;
+    }
+
+    try {
+        const result = await handler(envelope);
+        send(response, 200, { result });
+    } catch (error) {
+        // The platform turns any non-2xx into "the service refused that action", which is all
+        // the browser needs; the reason belongs in this service's own log, where whoever
+        // operates it will look.
+        logger.error(`RPC action ${envelope.action} failed`, error);
+        send(response, 500, { error: "action_failed" });
+    }
+}
+
+/**
  * The HTTP server a plugin service answers the platform's RPC calls on, with an unauthenticated
  * `/health` beside it.
  */
@@ -78,51 +133,7 @@ export function serveRpc(options: RpcServerOptions): RpcServer {
     const logger = options.logger ?? silentLogger;
 
     const server = createServer((request, response) => {
-        void (async () => {
-            // A liveness probe, unauthenticated on purpose: it discloses nothing and a container
-            // runtime has no credential to offer.
-            if (request.method === "GET" && request.url === "/health") {
-                send(response, 200, { status: "ok" });
-                return;
-            }
-            if (request.method !== "POST" || request.url !== "/rpc") {
-                send(response, 404, { error: "not_found" });
-                return;
-            }
-
-            const header = request.headers.authorization ?? "";
-            const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
-            if (!presented || !tokenMatches(presented, options.token)) {
-                logger.warn("rejected an RPC call with a bad or missing token");
-                send(response, 401, { error: "unauthorized" });
-                return;
-            }
-
-            let envelope: PluginRpcEnvelope;
-            try {
-                envelope = JSON.parse(await readBody(request)) as PluginRpcEnvelope;
-            } catch {
-                send(response, 400, { error: "bad_request" });
-                return;
-            }
-
-            const handler = options.handlers[envelope.action];
-            if (!handler) {
-                send(response, 404, { error: "unknown_action", action: envelope.action });
-                return;
-            }
-
-            try {
-                const result = await handler(envelope);
-                send(response, 200, { result });
-            } catch (error) {
-                // The platform turns any non-2xx into "the service refused that action", which is all
-                // the browser needs; the reason belongs in this service's own log, where whoever
-                // operates it will look.
-                logger.error(`RPC action ${envelope.action} failed`, error);
-                send(response, 500, { error: "action_failed" });
-            }
-        })();
+        void answerRpc(request, response, options, logger);
     });
 
     const listening = new Promise<number>((resolve, reject) => {

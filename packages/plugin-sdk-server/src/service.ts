@@ -36,6 +36,24 @@ export interface PluginService {
 }
 
 /**
+ * Closes the event stream on the first SIGINT or SIGTERM. Returns the service's `stop`, which takes
+ * both listeners off again before closing the stream.
+ */
+function closeOnSignals(events: PluginEventStream, logger: Logger): () => void {
+    const shutdown = (): void => {
+        logger.info("plugin service shutting down");
+        events.close();
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+    return (): void => {
+        process.off("SIGINT", shutdown);
+        process.off("SIGTERM", shutdown);
+        events.close();
+    };
+}
+
+/**
  * A plugin service's two halves to the platform — its API client and its event stream — wired to the
  * handlers the options name.
  */
@@ -67,23 +85,12 @@ export function definePluginService(options: PluginServiceOptions): PluginServic
         });
     }
 
-    let stop = (): void => {
-        events.close();
-    };
-
-    if (options.handleSignals !== false) {
-        const shutdown = (): void => {
-            logger.info("plugin service shutting down");
-            events.close();
-        };
-        process.once("SIGINT", shutdown);
-        process.once("SIGTERM", shutdown);
-        stop = (): void => {
-            process.off("SIGINT", shutdown);
-            process.off("SIGTERM", shutdown);
-            events.close();
-        };
-    }
+    const stop =
+        options.handleSignals !== false
+            ? closeOnSignals(events, logger)
+            : (): void => {
+                  events.close();
+              };
 
     return {
         client,

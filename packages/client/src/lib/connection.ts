@@ -45,6 +45,9 @@ export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | 
 type Listener = (message: ServerMessage) => void;
 type BinaryListener = (frame: BinaryFrame) => void;
 
+/** The `system` frame of one `type`, narrowed for the handler that answers it. */
+type SystemFrame<T extends string> = Extract<ServerMessage, { channel: "system"; type: T }>;
+
 const baseDelayMs = 500;
 const maxDelayMs = 30_000;
 /**
@@ -174,6 +177,7 @@ interface Call {
     timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+/** The one socket a window holds; see the module comment. */
 export class Connection {
     readonly state: Ref<ConnectionState> = ref("idle");
     readonly clientId = crypto.randomUUID();
@@ -583,82 +587,19 @@ export class Connection {
         if (message.channel === "system") {
             switch (message.type) {
                 case "welcome":
-                    clearTimeout(this.connectTimer);
-                    this.connectTimer = undefined;
-                    this.attempt = 0;
-                    this.failures.value = 0;
-                    this.looksOffline.value = false;
-                    clearTimeout(this.offlineTimer);
-                    this.offlineTimer = undefined;
-                    this.ready = true;
-                    this.scope.value = message.scope;
-                    this.state.value = "open";
-                    bootMark("socket");
-                    this.startHeartbeat();
-                    // A token adopted between `hello` and now; see `toldToken`.
-                    if (api.token && api.token !== this.toldToken) {
-                        this.announce(api.token);
-                    }
-                    for (const queued of this.queue.splice(0)) {
-                        this.sendNow(queued);
-                    }
-                    this.dispatchAll();
-                    logger.info("socket ready");
+                    this.welcomed(message);
                     break;
                 case "reauthRequired":
-                    void api
-                        .validToken()
-                        .then((token) => {
-                            if (token) {
-                                this.sendNow({ channel: "system", type: "reauth", accessToken: token });
-                            }
-                        })
-                        .catch((error: unknown) => {
-                            // Nobody answered the refresh; the server closes the socket, and the
-                            // reconnection asks again.
-                            logger.debug("could not refresh the token the socket asked for", error);
-                        });
+                    this.reauthenticate();
                     break;
-                case "responsePart": {
-                    if (this.calls.has(message.replyTo)) {
-                        const held = this.pieces.get(message.replyTo);
-                        if (held) {
-                            held.push(message.text);
-                        } else {
-                            this.pieces.set(message.replyTo, [message.text]);
-                        }
-                    }
+                case "responsePart":
+                    this.holdPart(message);
                     break;
-                }
-                case "response": {
-                    const waiting = this.calls.get(message.replyTo);
-                    if (!waiting) {
-                        break;
-                    }
-                    let body: unknown = message.body;
-                    if (message.text !== undefined) {
-                        const before = this.pieces.get(message.replyTo) ?? [];
-                        try {
-                            body = JSON.parse(before.join("") + message.text);
-                        } catch {
-                            waiting.reject(new SocketUnavailable("the answer arrived damaged", waiting.read));
-                            break;
-                        }
-                    }
-                    waiting.resolve({ status: message.status, body, etag: message.etag });
+                case "response":
+                    this.answer(message);
                     break;
-                }
                 case "error":
-                    /*
-                     * A `replyTo` makes this somebody's answer rather than the connection's news, and
-                     * it means the server ran nothing — a route's own refusal comes back as a
-                     * `response` with its status.
-                     */
-                    if (message.replyTo && this.calls.has(message.replyTo)) {
-                        this.calls.get(message.replyTo)?.reject(new SocketRefusal(message.code, message.message));
-                        break;
-                    }
-                    logger.warn("server error frame", message.code, message.message);
+                    this.refuse(message);
                     break;
                 default:
                     break;
@@ -668,6 +609,92 @@ export class Connection {
         for (const listener of this.listeners) {
             listener(message);
         }
+    }
+
+    /** The server took the `hello`: the socket is open, and everything held for it goes out. */
+    private welcomed(message: SystemFrame<"welcome">): void {
+        clearTimeout(this.connectTimer);
+        this.connectTimer = undefined;
+        this.attempt = 0;
+        this.failures.value = 0;
+        this.looksOffline.value = false;
+        clearTimeout(this.offlineTimer);
+        this.offlineTimer = undefined;
+        this.ready = true;
+        this.scope.value = message.scope;
+        this.state.value = "open";
+        bootMark("socket");
+        this.startHeartbeat();
+        // A token adopted between `hello` and now; see `toldToken`.
+        if (api.token && api.token !== this.toldToken) {
+            this.announce(api.token);
+        }
+        for (const queued of this.queue.splice(0)) {
+            this.sendNow(queued);
+        }
+        this.dispatchAll();
+        logger.info("socket ready");
+    }
+
+    /** The server wants a fresh token on this socket. */
+    private reauthenticate(): void {
+        void api
+            .validToken()
+            .then((token) => {
+                if (token) {
+                    this.sendNow({ channel: "system", type: "reauth", accessToken: token });
+                }
+            })
+            .catch((error: unknown) => {
+                // Nobody answered the refresh; the server closes the socket, and the
+                // reconnection asks again.
+                logger.debug("could not refresh the token the socket asked for", error);
+            });
+    }
+
+    /** One piece of an answer too large for one frame, held until the `response` that ends it. */
+    private holdPart(message: SystemFrame<"responsePart">): void {
+        if (this.calls.has(message.replyTo)) {
+            const held = this.pieces.get(message.replyTo);
+            if (held) {
+                held.push(message.text);
+            } else {
+                this.pieces.set(message.replyTo, [message.text]);
+            }
+        }
+    }
+
+    /** The answer to a call over the socket, reassembled from its pieces when it came in several. */
+    private answer(message: SystemFrame<"response">): void {
+        const waiting = this.calls.get(message.replyTo);
+        if (!waiting) {
+            return;
+        }
+        let body: unknown = message.body;
+        if (message.text !== undefined) {
+            const before = this.pieces.get(message.replyTo) ?? [];
+            try {
+                body = JSON.parse(before.join("") + message.text);
+            } catch {
+                waiting.reject(new SocketUnavailable("the answer arrived damaged", waiting.read));
+                return;
+            }
+        }
+        waiting.resolve({ status: message.status, body, etag: message.etag });
+    }
+
+    /** An error frame: a call's refusal when it names one, the connection's news otherwise. */
+    private refuse(message: SystemFrame<"error">): void {
+        /*
+         * A `replyTo` makes this somebody's answer rather than the connection's news, and
+         * it means the server ran nothing — a route's own refusal comes back as a
+         * `response` with its status.
+         */
+        if (message.replyTo && this.calls.has(message.replyTo)) {
+            this.calls.get(message.replyTo)?.reject(new SocketRefusal(message.code, message.message));
+            return;
+        }
+        logger.warn("server error frame", message.code, message.message);
     }
 
     /**

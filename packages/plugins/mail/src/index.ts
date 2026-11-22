@@ -40,14 +40,6 @@ import "./style.css";
  */
 
 /**
- * The account, a thread and a draft take a container dropped into their **middle**, the way a document
- * does (`acceptsEmbeds`): it goes into the mail being written, and only a strip along the border
- * splits the pane. Without it the pane owned its own body, so a document dragged onto a conversation
- * offered to open a tab and nothing else — the reply's frame never appeared, because the drag never
- * reached it. The parts of these views that are lists rather than mail refuse the drop, and the pane
- * takes it back and opens what was dragged.
- */
-/**
  * Finding the words **in a mail that is on screen**, which four of the five types can do (ADR 0059).
  *
  * Shared because it is the same answer wherever the reading pane is drawn — inside the account, inside
@@ -109,6 +101,14 @@ async function newDraft(
     return draft.id;
 }
 
+/**
+ * The account, a thread and a draft take a container dropped into their **middle**, the way a document
+ * does (`acceptsEmbeds`): it goes into the mail being written, and only a strip along the border
+ * splits the pane. Without it the pane owned its own body, so a document dragged onto a conversation
+ * offered to open a tab and nothing else — the reply's frame never appeared, because the drag never
+ * reached it. The parts of these views that are lists rather than mail refuse the drop, and the pane
+ * takes it back and opens what was dragged.
+ */
 const account: ContainerTypeImpl = {
     type: "mail-account",
     render(): Component {

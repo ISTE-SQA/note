@@ -110,6 +110,93 @@ import { childCounts, toDto } from "./service.js";
 const copySetTtlMs = 5 * 60_000;
 const copySetIdCap = 1_000_000;
 
+/** A candidate document change: the first update past the watermark for one document. */
+interface DocCandidate extends Record<string, unknown> {
+    container_id: string;
+    doc_kind: string;
+    seq: string;
+    settled: boolean;
+}
+
+/** A candidate removal: a container deleted outright past the watermark. */
+interface GoneCandidate extends Record<string, unknown> {
+    container_id: string;
+    rev: string;
+    settled: boolean;
+}
+
+/**
+ * Cuts the three candidate pages at one frontier — the lowest point any truncated side reached, and
+ * short of the first row too young to be sure of — and works out the watermark the answer reaches.
+ */
+function framePage(
+    watermark: number,
+    limit: number,
+    rowCandidates: ChangedRow[],
+    docCandidates: DocCandidate[],
+    goneCandidates: GoneCandidate[]
+): { rows: ChangedRow[]; documents: DocCandidate[]; removed: GoneCandidate[]; scanned: number; complete: boolean } {
+    const rowsTruncated = rowCandidates.length > limit;
+    const docsTruncated = docCandidates.length > limit;
+    const goneTruncated = goneCandidates.length > limit;
+    const rowPage = rowCandidates.slice(0, limit);
+    const docPage = docCandidates.slice(0, limit);
+    const gonePage = goneCandidates.slice(0, limit);
+
+    /*
+     * **The frontier of each side, and the answer stops at the lowest of the three.**
+     *
+     * A side that was not cut short has been read to the end of what exists, so it constrains
+     * nothing; a side that was cut short constrains the answer to the last value it reached. Taking
+     * the minimum is what stops a truncated document page being skipped because the row page
+     * happened to run further.
+     */
+    const rowFrontier = rowsTruncated ? Number(rowPage[rowPage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
+    const docFrontier = docsTruncated ? Number(docPage[docPage.length - 1]!.seq) : Number.POSITIVE_INFINITY;
+    const goneFrontier = goneTruncated ? Number(gonePage[gonePage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
+
+    /*
+     * **And short of anything too young to be sure of**, which is the other frontier.
+     *
+     * The first row on any side that is inside the settle window bounds the whole answer, because
+     * a transaction still in flight could hold a lower number than one that has already committed.
+     * Not "drop the young rows and keep the old" — the point is the *boundary*, and everything past
+     * it belongs to the next answer whether or not it happens to look settled.
+     */
+    const youngest = <T extends { settled: boolean }>(page: T[], revOf: (row: T) => number) => {
+        const first = page.find((row) => !row.settled);
+        return first ? revOf(first) - 1 : Number.POSITIVE_INFINITY;
+    };
+    const settleFrontier = Math.min(
+        youngest(rowPage, (row) => Number(row.rev)),
+        youngest(docPage, (row) => Number(row.seq)),
+        youngest(gonePage, (row) => Number(row.rev))
+    );
+
+    const frontier = Math.min(rowFrontier, docFrontier, goneFrontier, settleFrontier);
+
+    const rows = rowPage.filter((row) => Number(row.rev) <= frontier);
+    const documents = docPage.filter((row) => Number(row.seq) <= frontier);
+    const removed = gonePage.filter((row) => Number(row.rev) <= frontier);
+
+    const scanned = Math.max(
+        watermark,
+        ...rows.map((row) => Number(row.rev)),
+        ...documents.map((row) => Number(row.seq)),
+        ...removed.map((row) => Number(row.rev))
+    );
+    return {
+        rows,
+        documents,
+        removed,
+        scanned,
+        // Truncation only: a page cut short by the settle window is not "incomplete", it is
+        // up to date as of a minute ago, and a reader that looped on it would spin until the
+        // window passed.
+        complete: !rowsTruncated && !docsTruncated && !goneTruncated
+    };
+}
+
 /** The index of the first id strictly greater than `after`, by binary search. */
 function upperBound(sorted: readonly string[], after: string): number {
     let low = 0;
@@ -193,6 +280,7 @@ async function readableIds(tx: Executor, userId: string): Promise<string[]> {
     return live.sort();
 }
 
+/** The change feed and the first-copy pages over it; the comment at the top of this file is the design. */
 export class ChangeFeed {
     private readonly settleInterval: SQL;
     /** How young a revision may be and still be held back from an answer. See {@link now}. */
@@ -225,93 +313,18 @@ export class ChangeFeed {
         this.settleMs = Math.max(0, Math.trunc(settleSeconds)) * 1000;
     }
 
+    /**
+     * The changes past `watermark` this account may see — rows, documents and removals — up to one
+     * frontier, with the watermark a reader should store next.
+     */
     async since(userId: string, watermark: number, limit: number): Promise<Changes> {
-        // One more than asked for, which is how "there is more" is known without a second count.
-        // `deleted_at` comes back as a string rather than a `Date`: a raw template has no column type
-        // for the driver to parse against, which is the same reason the writes in this codebase carry
-        // an explicit `::timestamptz`. Formatted below rather than trusted to have a method.
-        const rowCandidates = await this.db.execute<ChangedRow>(sql`
-            select
-                id, parent_id, deleted_at, rev,
-                type, plugin_id, sort_key, title, icon, color, owner_id, config, link_target_id,
-                created_at, updated_at,
-                updated_at < now() - ${this.settleInterval} as settled
-            from ${containers}
-            where rev > ${watermark}
-            order by rev asc
-            limit ${limit + 1}
-        `);
-
-        const docCandidates = await this.db.execute<{
-            container_id: string;
-            doc_kind: string;
-            seq: string;
-            settled: boolean;
-        }>(sql`
-            select distinct on (container_id, doc_kind)
-                container_id, doc_kind, seq, created_at < now() - ${this.settleInterval} as settled
-            from ${crdtUpdates}
-            where seq > ${watermark}
-            order by container_id, doc_kind, seq asc
-            limit ${limit + 1}
-        `);
-
-        const goneCandidates = await this.db.execute<{ container_id: string; rev: string; settled: boolean }>(sql`
-            select container_id, rev, created_at < now() - ${this.settleInterval} as settled
-            from ${containerRemovals}
-            where rev > ${watermark}
-            order by rev asc
-            limit ${limit + 1}
-        `);
-
-        const rowsTruncated = rowCandidates.length > limit;
-        const docsTruncated = docCandidates.length > limit;
-        const goneTruncated = goneCandidates.length > limit;
-        const rowPage = rowCandidates.slice(0, limit);
-        const docPage = docCandidates.slice(0, limit);
-        const gonePage = goneCandidates.slice(0, limit);
-
-        /*
-         * **The frontier of each side, and the answer stops at the lowest of the three.**
-         *
-         * A side that was not cut short has been read to the end of what exists, so it constrains
-         * nothing; a side that was cut short constrains the answer to the last value it reached. Taking
-         * the minimum is what stops a truncated document page being skipped because the row page
-         * happened to run further.
-         */
-        const rowFrontier = rowsTruncated ? Number(rowPage[rowPage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
-        const docFrontier = docsTruncated ? Number(docPage[docPage.length - 1]!.seq) : Number.POSITIVE_INFINITY;
-        const goneFrontier = goneTruncated ? Number(gonePage[gonePage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
-
-        /*
-         * **And short of anything too young to be sure of**, which is the other frontier.
-         *
-         * The first row on any side that is inside the settle window bounds the whole answer, because
-         * a transaction still in flight could hold a lower number than one that has already committed.
-         * Not "drop the young rows and keep the old" — the point is the *boundary*, and everything past
-         * it belongs to the next answer whether or not it happens to look settled.
-         */
-        const youngest = <T extends { settled: boolean }>(page: T[], revOf: (row: T) => number) => {
-            const first = page.find((row) => !row.settled);
-            return first ? revOf(first) - 1 : Number.POSITIVE_INFINITY;
-        };
-        const settleFrontier = Math.min(
-            youngest(rowPage, (row) => Number(row.rev)),
-            youngest(docPage, (row) => Number(row.seq)),
-            youngest(gonePage, (row) => Number(row.rev))
-        );
-
-        const frontier = Math.min(rowFrontier, docFrontier, goneFrontier, settleFrontier);
-
-        const rows = rowPage.filter((row) => Number(row.rev) <= frontier);
-        const documents = docPage.filter((row) => Number(row.seq) <= frontier);
-        const removed = gonePage.filter((row) => Number(row.rev) <= frontier);
-
-        const scanned = Math.max(
+        const { rowCandidates, docCandidates, goneCandidates } = await this.candidates(watermark, limit);
+        const { rows, documents, removed, scanned, complete } = framePage(
             watermark,
-            ...rows.map((row) => Number(row.rev)),
-            ...documents.map((row) => Number(row.seq)),
-            ...removed.map((row) => Number(row.rev))
+            limit,
+            rowCandidates,
+            docCandidates,
+            goneCandidates
         );
 
         /*
@@ -349,11 +362,49 @@ export class ChangeFeed {
             removed: removed.map((row) => row.container_id),
             watermark: scanned,
             now: await this.now(),
-            // Truncation only: a page cut short by the settle window is not "incomplete", it is
-            // up to date as of a minute ago, and a reader that looped on it would spin until the
-            // window passed.
-            complete: !rowsTruncated && !docsTruncated && !goneTruncated
+            complete
         };
+    }
+
+    /** One page more than asked for of each side of the clock: changed rows, documents, removals. */
+    private async candidates(
+        watermark: number,
+        limit: number
+    ): Promise<{ rowCandidates: ChangedRow[]; docCandidates: DocCandidate[]; goneCandidates: GoneCandidate[] }> {
+        // One more than asked for, which is how "there is more" is known without a second count.
+        // `deleted_at` comes back as a string rather than a `Date`: a raw template has no column type
+        // for the driver to parse against, which is the same reason the writes in this codebase carry
+        // an explicit `::timestamptz`. Formatted below rather than trusted to have a method.
+        const rowCandidates = await this.db.execute<ChangedRow>(sql`
+            select
+                id, parent_id, deleted_at, rev,
+                type, plugin_id, sort_key, title, icon, color, owner_id, config, link_target_id,
+                created_at, updated_at,
+                updated_at < now() - ${this.settleInterval} as settled
+            from ${containers}
+            where rev > ${watermark}
+            order by rev asc
+            limit ${limit + 1}
+        `);
+
+        const docCandidates = await this.db.execute<DocCandidate>(sql`
+            select distinct on (container_id, doc_kind)
+                container_id, doc_kind, seq, created_at < now() - ${this.settleInterval} as settled
+            from ${crdtUpdates}
+            where seq > ${watermark}
+            order by container_id, doc_kind, seq asc
+            limit ${limit + 1}
+        `);
+
+        const goneCandidates = await this.db.execute<GoneCandidate>(sql`
+            select container_id, rev, created_at < now() - ${this.settleInterval} as settled
+            from ${containerRemovals}
+            where rev > ${watermark}
+            order by rev asc
+            limit ${limit + 1}
+        `);
+
+        return { rowCandidates, docCandidates, goneCandidates };
     }
 
     /**

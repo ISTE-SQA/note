@@ -150,6 +150,17 @@ export interface WikiCategoryConfig {
  */
 const maxDescription = 8_000;
 
+/** The entries of a stored record whose values are numbers — the rest were written by something else. */
+function numbersOf(record: Record<string, unknown>): Record<string, number> {
+    const numbers: Record<string, number> = {};
+    for (const [key, value] of Object.entries(record)) {
+        if (typeof value === "number") {
+            numbers[key] = value;
+        }
+    }
+    return numbers;
+}
+
 /** What one page of a bulk fetch is: the container to fill, and the title to ask the wiki for. */
 interface Pending {
     container: Container;
@@ -398,12 +409,7 @@ export class WikiMirror {
             const redirects: Record<string, string> = {
                 ...(recordAt(configOf(site), "redirects") as Record<string, string>)
             };
-            const redirectRevisions: Record<string, number> = {};
-            for (const [pageId, revisionId] of Object.entries(seenRedirects)) {
-                if (typeof revisionId === "number") {
-                    redirectRevisions[pageId] = revisionId;
-                }
-            }
+            const redirectRevisions = numbersOf(seenRedirects);
 
             /** Every page container under this site once the loop below has run, by upstream page id. */
             const mirrored = new Map<number, Container>(existing);
@@ -454,20 +460,7 @@ export class WikiMirror {
             // change it, and made a row here when the listing's window did not reach it: a main page
             // that is rarely edited is exactly the page a recency window leaves out. A failure keeps
             // the one the last pass found — the site still opens, onto what it opened onto before.
-            const knownMainPage = configOf(site).mainPageId;
-            let mainPageId = typeof knownMainPage === "string" ? knownMainPage : undefined;
-            try {
-                const main = await source.mainPage?.();
-                if (main) {
-                    const row = await this.ensureRow(siteId, main, mirrored.get(main.pageId));
-                    mirrored.set(main.pageId, row);
-                    mainPageId = row.id;
-                } else if (source.mainPage) {
-                    mainPageId = undefined;
-                }
-            } catch (error) {
-                this.deps.logger.warn(`${site.title}: could not find the main page`, error);
-            }
+            const mainPageId = await this.resolveMainPage(siteId, site, source, mirrored);
 
             // After the pages, because a category is a folder of links to them and a link cannot be
             // made before the row it points at. Failing here must not lose the listing that already
@@ -503,6 +496,33 @@ export class WikiMirror {
         } finally {
             await source.close();
         }
+    }
+
+    /**
+     * The id of the row for the wiki's main page, made a row now if the listing did not reach it; the
+     * one the last pass found when the wiki cannot be asked.
+     */
+    private async resolveMainPage(
+        siteId: string,
+        site: Container,
+        source: WikiSource,
+        mirrored: Map<number, Container>
+    ): Promise<string | undefined> {
+        const knownMainPage = configOf(site).mainPageId;
+        let mainPageId = typeof knownMainPage === "string" ? knownMainPage : undefined;
+        try {
+            const main = await source.mainPage?.();
+            if (main) {
+                const row = await this.ensureRow(siteId, main, mirrored.get(main.pageId));
+                mirrored.set(main.pageId, row);
+                mainPageId = row.id;
+            } else if (source.mainPage) {
+                mainPageId = undefined;
+            }
+        } catch (error) {
+            this.deps.logger.warn(`${site.title}: could not find the main page`, error);
+        }
+        return mainPageId;
     }
 
     /** The page containers under a site, by upstream page id, and the two drawers if they exist. */

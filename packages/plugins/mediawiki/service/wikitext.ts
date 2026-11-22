@@ -280,48 +280,11 @@ function parseInline(text: string): Inline[] {
         } else if (code !== undefined) {
             out.push({ kind: "code", text: code.slice(6, -7) });
         } else if (internal !== undefined && FILE_NAMESPACE.test(internal.slice(2, -2))) {
-            const parts = internal.slice(2, -2).split("|");
-            const name = parts[0].replace(FILE_NAMESPACE, "").trim().replace(/_/g, " ");
-            const caption = parts
-                .slice(1)
-                .reverse()
-                .find((part) => part.trim() && !FILE_KEYWORD.test(part.trim()));
-            out.push({ kind: "file", name, caption: caption ? parseInline(caption.trim()) : [] });
+            out.push(fileInline(internal));
         } else if (internal !== undefined) {
-            const body = internal.slice(2, -2);
-            const pipe = body.indexOf("|");
-            const targetPart = pipe === -1 ? body : body.slice(0, pipe);
-            const labelPart = pipe === -1 ? "" : body.slice(pipe + 1);
-            const hash = targetPart.indexOf("#");
-            // A leading colon is MediaWiki for "link to this, rather than doing what naming it
-            // usually does": `[[:Category:Internal]]` is a link to the category's page where
-            // `[[Category:Internal]]` files this page under it, and `[[:File:X]]` is a link to the
-            // picture rather than the picture. It is syntax, so it belongs in neither the title that
-            // is looked up nor the words on screen — a category page full of `[[:Category:…]]`
-            // cross-references, which is what category pages are mostly made of, otherwise reads as
-            // ":Category:Software" and points at a page of that name, which no wiki has.
-            const unmarked = (title: string): string => title.replace(/^\s*:/, "").trim();
-            const target = unmarked(hash === -1 ? targetPart : targetPart.slice(0, hash));
-            const section = hash === -1 ? undefined : targetPart.slice(hash + 1).trim();
-            // `[[#Section|label]]` — a link within this page — has no target of its own.
-            const label = labelPart.trim() || unmarked(targetPart.replace(/^#/, ""));
-            const link: InternalLink = { kind: "link", target, label: parseInline(label) };
-            if (section) {
-                link.section = section;
-            }
-            out.push(link);
+            out.push(internalLink(internal));
         } else if (external !== undefined) {
-            const body = external.slice(1, -1);
-            const space = body.search(/\s/);
-            const href = space === -1 ? body : body.slice(0, space);
-            const label =
-                space === -1
-                    ? ""
-                    : body
-                          .slice(space + 1)
-                          .replace(/\s+/g, " ")
-                          .trim();
-            out.push({ kind: "external", href, label: label || href });
+            out.push(externalLink(external));
         } else if (bare !== undefined) {
             out.push({ kind: "external", href: bare, label: bare });
         } else if (quotes !== undefined) {
@@ -360,6 +323,58 @@ function parseInline(text: string): Inline[] {
     }
     pushText(text.slice(cursor));
     return out;
+}
+
+/** `[[File:…]]`, as a picture: its name, and the caption — the last part that is not a keyword. */
+function fileInline(internal: string): Inline {
+    const parts = internal.slice(2, -2).split("|");
+    const name = parts[0].replace(FILE_NAMESPACE, "").trim().replace(/_/g, " ");
+    const caption = parts
+        .slice(1)
+        .reverse()
+        .find((part) => part.trim() && !FILE_KEYWORD.test(part.trim()));
+    return { kind: "file", name, caption: caption ? parseInline(caption.trim()) : [] };
+}
+
+/** `[[target#section|label]]`, as a link to a page of this wiki. */
+function internalLink(internal: string): InternalLink {
+    const body = internal.slice(2, -2);
+    const pipe = body.indexOf("|");
+    const targetPart = pipe === -1 ? body : body.slice(0, pipe);
+    const labelPart = pipe === -1 ? "" : body.slice(pipe + 1);
+    const hash = targetPart.indexOf("#");
+    // A leading colon is MediaWiki for "link to this, rather than doing what naming it
+    // usually does": `[[:Category:Internal]]` is a link to the category's page where
+    // `[[Category:Internal]]` files this page under it, and `[[:File:X]]` is a link to the
+    // picture rather than the picture. It is syntax, so it belongs in neither the title that
+    // is looked up nor the words on screen — a category page full of `[[:Category:…]]`
+    // cross-references, which is what category pages are mostly made of, otherwise reads as
+    // ":Category:Software" and points at a page of that name, which no wiki has.
+    const unmarked = (title: string): string => title.replace(/^\s*:/, "").trim();
+    const target = unmarked(hash === -1 ? targetPart : targetPart.slice(0, hash));
+    const section = hash === -1 ? undefined : targetPart.slice(hash + 1).trim();
+    // `[[#Section|label]]` — a link within this page — has no target of its own.
+    const label = labelPart.trim() || unmarked(targetPart.replace(/^#/, ""));
+    const link: InternalLink = { kind: "link", target, label: parseInline(label) };
+    if (section) {
+        link.section = section;
+    }
+    return link;
+}
+
+/** `[https://… label]`, as a link out of the wiki; the address is the label when none is given. */
+function externalLink(external: string): Inline {
+    const body = external.slice(1, -1);
+    const space = body.search(/\s/);
+    const href = space === -1 ? body : body.slice(0, space);
+    const label =
+        space === -1
+            ? ""
+            : body
+                  .slice(space + 1)
+                  .replace(/\s+/g, " ")
+                  .trim();
+    return { kind: "external", href, label: label || href };
 }
 
 /** `*`, `#` and the nesting depth of a list line, or undefined when the line is not one. */
@@ -456,6 +471,96 @@ function parseTable(lines: string[], start: number): { block: Block; next: numbe
     return { block: { kind: "table", caption, rows }, next: index };
 }
 
+/**
+ * A `<pre>` block from the line that opens it to the one that closes it — or, when it is never closed,
+ * to the end of the page.
+ */
+function parsePre(lines: string[], index: number, trimmed: string): { block: Block; next: number } {
+    const body: string[] = [];
+    let scan = index;
+    const first = trimmed.replace(/^<pre>/, "");
+    if (/<\/pre>/.test(first)) {
+        body.push(first.replace(/<\/pre>.*$/, ""));
+        scan += 1;
+    } else {
+        if (first) {
+            body.push(first);
+        }
+        scan += 1;
+        while (scan < lines.length && !/<\/pre>/.test(lines[scan])) {
+            body.push(lines[scan]);
+            scan += 1;
+        }
+        if (scan < lines.length) {
+            const tail = lines[scan].replace(/<\/pre>.*$/, "");
+            if (tail) {
+                body.push(tail);
+            }
+            scan += 1;
+        }
+    }
+    return { block: { kind: "pre", text: body.join("\n").replace(/^\n+|\n+$/g, "") }, next: scan };
+}
+
+/** The leading-space form of preformatted text: every following line that starts with a space. */
+function parseIndentedPre(lines: string[], index: number): { block: Block; next: number } {
+    const body: string[] = [];
+    let scan = index;
+    while (scan < lines.length && /^ /.test(lines[scan]) && lines[scan].trim().length > 0) {
+        body.push(lines[scan].slice(1));
+        scan += 1;
+    }
+    return { block: { kind: "pre", text: body.join("\n") }, next: scan };
+}
+
+/**
+ * A run of `;` and `:` lines: a definition list, with any `:` line that comes before a term as a quote
+ * of its own, in the order they appear.
+ */
+function parseDefinitions(lines: string[], index: number): { blocks: Block[]; next: number } {
+    const blocks: Block[] = [];
+    const items: DefinitionItem[] = [];
+    let scan = index;
+    while (scan < lines.length && /^[;:]/.test(lines[scan].trim())) {
+        const entry = lines[scan].trim();
+        const body = entry.slice(1).trim();
+        if (entry.startsWith(";")) {
+            // `; term : details` on one line is the compact form of two lines.
+            const split = body.indexOf(":");
+            if (split === -1) {
+                items.push({ term: parseInline(body), details: [] });
+            } else {
+                items.push({
+                    term: parseInline(body.slice(0, split).trim()),
+                    details: [parseInline(body.slice(split + 1).trim())]
+                });
+            }
+        } else if (items.length > 0) {
+            items[items.length - 1].details.push(parseInline(body));
+        } else {
+            // A `:` with no `;` above it is an indented line, which core renders as a quote.
+            blocks.push({ kind: "quote", content: parseInline(body) });
+        }
+        scan += 1;
+    }
+    if (items.length > 0) {
+        blocks.push({ kind: "definitions", items });
+    }
+    return { blocks, next: scan };
+}
+
+/** A block that is the whole of one line — a heading, or a horizontal rule — if this line is one. */
+function singleLineBlock(trimmed: string): Block | undefined {
+    const heading = /^(={1,6})\s*(.*?)\s*\1$/.exec(trimmed);
+    if (heading) {
+        return { kind: "heading", level: heading[1].length, content: parseInline(heading[2]) };
+    }
+    if (/^-{4,}$/.test(trimmed)) {
+        return { kind: "rule" };
+    }
+    return undefined;
+}
+
 /** Wikitext in, AST out. Pure — no DOM, no Vue, no network. */
 export function parseWikitext(raw: string): WikiPageAst {
     const source = stripComments(raw.replace(/\r\n?/g, "\n"));
@@ -494,58 +599,24 @@ export function parseWikitext(raw: string): WikiPageAst {
         // `<pre>` and the leading-space form both mean "this is not markup, keep the spacing".
         if (/^<pre>/.test(trimmed)) {
             flush();
-            const body: string[] = [];
-            let scan = index;
-            const first = trimmed.replace(/^<pre>/, "");
-            if (/<\/pre>/.test(first)) {
-                body.push(first.replace(/<\/pre>.*$/, ""));
-                scan += 1;
-            } else {
-                if (first) {
-                    body.push(first);
-                }
-                scan += 1;
-                while (scan < lines.length && !/<\/pre>/.test(lines[scan])) {
-                    body.push(lines[scan]);
-                    scan += 1;
-                }
-                if (scan < lines.length) {
-                    const tail = lines[scan].replace(/<\/pre>.*$/, "");
-                    if (tail) {
-                        body.push(tail);
-                    }
-                    scan += 1;
-                }
-            }
-            blocks.push({ kind: "pre", text: body.join("\n").replace(/^\n+|\n+$/g, "") });
-            index = scan;
+            const pre = parsePre(lines, index, trimmed);
+            blocks.push(pre.block);
+            index = pre.next;
             continue;
         }
 
         if (/^ \S/.test(line) && !line.startsWith("  ")) {
             flush();
-            const body: string[] = [];
-            let scan = index;
-            while (scan < lines.length && /^ /.test(lines[scan]) && lines[scan].trim().length > 0) {
-                body.push(lines[scan].slice(1));
-                scan += 1;
-            }
-            blocks.push({ kind: "pre", text: body.join("\n") });
-            index = scan;
+            const pre = parseIndentedPre(lines, index);
+            blocks.push(pre.block);
+            index = pre.next;
             continue;
         }
 
-        const heading = /^(={1,6})\s*(.*?)\s*\1$/.exec(trimmed);
-        if (heading) {
+        const single = singleLineBlock(trimmed);
+        if (single) {
             flush();
-            blocks.push({ kind: "heading", level: heading[1].length, content: parseInline(heading[2]) });
-            index += 1;
-            continue;
-        }
-
-        if (/^-{4,}$/.test(trimmed)) {
-            flush();
-            blocks.push({ kind: "rule" });
+            blocks.push(single);
             index += 1;
             continue;
         }
@@ -568,34 +639,9 @@ export function parseWikitext(raw: string): WikiPageAst {
 
         if (/^[;:]/.test(trimmed)) {
             flush();
-            const items: DefinitionItem[] = [];
-            let scan = index;
-            while (scan < lines.length && /^[;:]/.test(lines[scan].trim())) {
-                const entry = lines[scan].trim();
-                const body = entry.slice(1).trim();
-                if (entry.startsWith(";")) {
-                    // `; term : details` on one line is the compact form of two lines.
-                    const split = body.indexOf(":");
-                    if (split === -1) {
-                        items.push({ term: parseInline(body), details: [] });
-                    } else {
-                        items.push({
-                            term: parseInline(body.slice(0, split).trim()),
-                            details: [parseInline(body.slice(split + 1).trim())]
-                        });
-                    }
-                } else if (items.length > 0) {
-                    items[items.length - 1].details.push(parseInline(body));
-                } else {
-                    // A `:` with no `;` above it is an indented line, which core renders as a quote.
-                    blocks.push({ kind: "quote", content: parseInline(body) });
-                }
-                scan += 1;
-            }
-            if (items.length > 0) {
-                blocks.push({ kind: "definitions", items });
-            }
-            index = scan;
+            const definitions = parseDefinitions(lines, index);
+            blocks.push(...definitions.blocks);
+            index = definitions.next;
             continue;
         }
 

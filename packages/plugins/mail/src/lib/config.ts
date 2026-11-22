@@ -68,6 +68,22 @@ export function readMessage(container: Container): MessageInfo {
     };
 }
 
+/** A mail of a conversation as the thread views draw it: the container, its config read, and whether it is open. */
+export interface MessageEntry {
+    container: Container;
+    info: MessageInfo;
+    open: boolean;
+}
+
+/** The mails among a conversation's children, read and closed, oldest first. */
+export function messageEntries(children: readonly Container[]): MessageEntry[] {
+    const rows = children
+        .filter((child) => child.type === "mail-message")
+        .map((container) => ({ container, info: readMessage(container), open: false }));
+    rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
+    return rows;
+}
+
 /**
  * Whether a file of `message` is a picture **in** its body rather than something attached to it: an
  * image the HTML shows by `cid:` — a signature's logo, a newsletter's banner.

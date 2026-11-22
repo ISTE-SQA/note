@@ -3,7 +3,7 @@ import MailDraft from "../components/MailDraft.vue";
 import MailEntry from "../components/MailEntry.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { revealIn } from "@note/ui/lib/reveal";
-import { readMessage, type MessageInfo } from "../lib/config";
+import { messageEntries, type MessageInfo } from "../lib/config";
 import { justStarted, readDraft } from "../lib/draft";
 import { inboxFor } from "../lib/folders";
 import { showFolder } from "../lib/navigators";
@@ -66,10 +66,7 @@ async function loadHistory(): Promise<void> {
         return;
     }
     const children = await everyChild(props.ctx.containers, threadId).catch(() => [] as Container[]);
-    const rows = children
-        .filter((child) => child.type === "mail-message")
-        .map((container) => ({ container, info: readMessage(container), open: false }));
-    rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
+    const rows = messageEntries(children);
     // A reload keeps what the reader opened. Fresh, it is the message answered — or the last one, for a
     // draft that does not say (one the agent made) or whose message has since gone.
     const before = new Set(history.value.filter((entry) => entry.open).map((entry) => entry.container.id));

@@ -6,7 +6,7 @@ import MailDraft from "../components/MailDraft.vue";
 import MailDraftRow from "../components/MailDraftRow.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "../components/MailEntry.vue";
-import { readMessage, type MessageInfo } from "../lib/config";
+import { messageEntries, readMessage, type MessageInfo } from "../lib/config";
 import { previewOf } from "../lib/preview";
 import { justStarted } from "../lib/draft";
 import { markRead } from "../lib/read";
@@ -193,10 +193,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         if (!options.quiet) {
             traceOpen("mail: conversation read", children.length);
         }
-        const rows = children
-            .filter((container) => container.type === "mail-message")
-            .map((container) => ({ container, info: readMessage(container), open: false }));
-        rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
+        const rows = messageEntries(children);
         drafts.value = children.filter((container) => container.type === "mail-draft");
         void readPreviews();
         /** Where the reader starts, on a conversation opened fresh. */

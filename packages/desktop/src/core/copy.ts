@@ -317,6 +317,10 @@ export function closeCopy(): Promise<void> | undefined {
     copy.courier = undefined;
     copy.backfill = undefined;
     copy.pluginAssets = undefined;
+    // Neither runs on a timer of its own — the gateway closed above drove both — but the offline
+    // report reads the file copy's progress, and a closed copy's count is not this account's.
+    copy.blobCopy = undefined;
+    copy.accessSweep = undefined;
     copy.copyAccount = undefined;
     return closing;
 }

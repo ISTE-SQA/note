@@ -89,7 +89,10 @@ describe("the pull budget", () => {
      * bound. These two say the ninth call asks and that a local read is not one of the eight.
      */
     const deps = {
-        containers: { row: async () => ({ id: "c", type: "rocketchat-channel", title: "General" }) },
+        containers: {
+            row: async () => ({ id: "c", type: "rocketchat-channel", title: "General" }),
+            get: async () => ({ id: "c", type: "rocketchat-channel", title: "General" })
+        },
         types: {
             ready: async () =>
                 new Map([
@@ -150,7 +153,10 @@ describe("the pull budget", () => {
      */
     it("does not offer a capability that only a browser implements", async () => {
         const withBrowserOnly = {
-            containers: { row: async () => ({ id: "c", type: "table", title: "Figures" }) },
+            containers: {
+                row: async () => ({ id: "c", type: "table", title: "Figures" }),
+                get: async () => ({ id: "c", type: "table", title: "Figures" })
+            },
             types: {
                 ready: async () =>
                     new Map([
@@ -211,7 +217,10 @@ describe("searching the system behind a mirror", () => {
     const asked: { q: string; limit: number }[] = [];
     const mirrored: unknown[] = [];
     const deps = {
-        containers: { row: async () => ({ title: "Alice (GreenMail)" }) },
+        containers: {
+            row: async () => ({ title: "Alice (GreenMail)" }),
+            get: async () => ({ title: "Alice (GreenMail)" })
+        },
         upstream: {
             search: async (_userId: string, _containerId: string, query: { q: string; limit: number }) => {
                 asked.push(query);

@@ -116,7 +116,7 @@ function searchUpstreamOperation(deps: OperationDeps): Operation {
         args: searchUpstreamArgs,
         classify: (ctx) => budgeted(ctx),
         describe: async (ctx, args) =>
-            `Search the system behind “${await titleOf(deps, args.containerId)}” for “${String(args.q ?? "")}”${budgetNote(ctx)}`,
+            `Search the system behind “${await titleOf(deps, ctx.userId, args.containerId)}” for “${String(args.q ?? "")}”${budgetNote(ctx)}`,
         result: searchUpstreamResult,
         async run(ctx, args) {
             ctx.pulls.spend();
@@ -192,7 +192,7 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
         args: mirrorUpstreamArgs,
         classify: (ctx) => budgeted(ctx),
         describe: async (ctx, args) =>
-            `Copy one result from the system behind “${await titleOf(deps, args.containerId)}” into the tree${budgetNote(ctx)}`,
+            `Copy one result from the system behind “${await titleOf(deps, ctx.userId, args.containerId)}” into the tree${budgetNote(ctx)}`,
         result: {
             type: "object",
             properties: { containerId: { type: "string" } }
@@ -220,9 +220,10 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
 }
 
 /** The mirror's own title, for an approval that names what it is about to reach out to. */
-async function titleOf(deps: OperationDeps, containerId: unknown): Promise<string> {
+async function titleOf(deps: OperationDeps, userId: string, containerId: unknown): Promise<string> {
     const id = typeof containerId === "string" ? containerId : "";
+    // Read as the person, so a container they may not see is unnamed rather than named to them.
     // cosmetic: a generic name in the approval sentence; `run` meets and reports the real failure
-    const row = await deps.containers.row(id).catch(() => undefined);
-    return row?.title ?? "that container";
+    const container = await deps.containers.get(userId, id).catch(() => undefined);
+    return container?.title ?? "that container";
 }

@@ -169,6 +169,16 @@ export function describeHit(hit: SearchHit): string {
     return `- ${hit.title || "(untitled)"} [${hit.type}] id=${hit.containerId}${where ? ` in ${where}` : ""}\n  ${snippet}`;
 }
 
+/**
+ * A container's title for the approval sentence, read **as the person** who approves it: a container
+ * they may not see — or that does not exist — is named by nothing, never by its real title.
+ */
+export async function approvalTitle(deps: OperationDeps, userId: string, containerId: string): Promise<string> {
+    // cosmetic: an unnamed container in the approval sentence; `run` meets and reports the real failure
+    const container = await deps.containers.get(userId, containerId).catch(() => undefined);
+    return container?.title ?? "";
+}
+
 /** A title, for a sentence. Quoted the way the approval dialog and the transcript both want it. */
 export function named(title: string): string {
     return `“${title || "(untitled)"}”`;

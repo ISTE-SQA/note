@@ -1172,6 +1172,25 @@ describe("changing the tree", () => {
         expect(await registry.riskOf(rename, ctx, { containerId: theirs.id, title: "Renamed" })).toBe("confirm");
     });
 
+    it("does not name a container the person may not read in the sentence they approve", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const strangerRoot = await containers.ensureUserRoot(stranger.id);
+        const secret = await containers.create(stranger.id, {
+            type: "directory",
+            parentId: strangerRoot.id,
+            title: "Salary negotiations",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const ctx = asUser(owner.id);
+        // The model may name any id it likes; the sentence is read as the person who approves it.
+        for (const name of ["delete_container", "rename_container", "copy_container"]) {
+            const sentence = await registry.get(name)!.describe!(ctx, { containerId: secret.id, title: "x" });
+            expect(sentence).not.toContain("Salary");
+        }
+    });
+
     it("trashes and restores, and delete always asks", async () => {
         const registry = await buildRegistry(toolDeps());
         const root = await containers.ensureUserRoot(owner.id);

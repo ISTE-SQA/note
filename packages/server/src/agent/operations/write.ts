@@ -2,7 +2,16 @@ import type { Container } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 import { isNotFound } from "../../http/errors.js";
 import { describeFields, describesCreation, filterAgentFields, type AgentFields } from "./fields.js";
-import { asNumber, asRecord, containerIdArgs, containerToEdit, named, requireId, subtreeSize } from "./helpers.js";
+import {
+    approvalTitle,
+    asNumber,
+    asRecord,
+    containerIdArgs,
+    containerToEdit,
+    named,
+    requireId,
+    subtreeSize
+} from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
 /**
@@ -131,8 +140,8 @@ function createContainerOperation(deps: OperationDeps): Operation {
             const parentId = typeof args.parentId === "string" ? args.parentId : "";
             return parentId && (await intoAMirror(deps, parentId)) ? "confirm" : "write";
         },
-        async describe(_ctx, args) {
-            const where = await title(deps, String(args.parentId ?? ""));
+        async describe(ctx, args) {
+            const where = await approvalTitle(deps, ctx.userId, String(args.parentId ?? ""));
             return `Create a ${String(args.type ?? "container")} called ${named(String(args.title ?? ""))} in ${named(where)}`;
         },
         async run(ctx, args) {
@@ -217,8 +226,8 @@ function editContainerOperation(deps: OperationDeps): Operation {
         description: editContainerDescription,
         args: editContainerArgs,
         result: editContainerResult,
-        async describe(_ctx, args) {
-            return `Change ${named(await title(deps, String(args.containerId ?? "")))}`;
+        async describe(ctx, args) {
+            return `Change ${named(await approvalTitle(deps, ctx.userId, String(args.containerId ?? "")))}`;
         },
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
@@ -363,8 +372,8 @@ function renameContainerOperation(deps: OperationDeps): Operation {
         },
         result: { type: "object", properties: { containerId: { type: "string" }, title: { type: "string" } } },
         classify: (ctx, args) => (isOwn(ctx, String(args.containerId ?? "")) ? "write" : "confirm"),
-        async describe(_ctx, args) {
-            const was = await title(deps, String(args.containerId ?? ""));
+        async describe(ctx, args) {
+            const was = await approvalTitle(deps, ctx.userId, String(args.containerId ?? ""));
             return `Rename ${named(was)} to ${named(String(args.title ?? ""))}`;
         },
         async run(ctx, args) {
@@ -410,9 +419,9 @@ function moveContainerOperation(deps: OperationDeps): Operation {
             const parentId = typeof args.parentId === "string" ? args.parentId : "";
             return parentId && (await intoAMirror(deps, parentId)) ? "confirm" : "write";
         },
-        async describe(_ctx, args) {
-            const what = await title(deps, String(args.containerId ?? ""));
-            const where = await title(deps, String(args.parentId ?? ""));
+        async describe(ctx, args) {
+            const what = await approvalTitle(deps, ctx.userId, String(args.containerId ?? ""));
+            const where = await approvalTitle(deps, ctx.userId, String(args.parentId ?? ""));
             return `Move ${named(what)} into ${named(where)}`;
         },
         async run(ctx, args) {
@@ -449,8 +458,8 @@ function copyContainerOperation(deps: OperationDeps): Operation {
             required: ["containerId", "parentId"]
         },
         result: { type: "object", properties: { containerId: { type: "string" }, title: { type: "string" } } },
-        async describe(_ctx, args) {
-            return `Copy ${named(await title(deps, String(args.containerId ?? "")))}`;
+        async describe(ctx, args) {
+            return `Copy ${named(await approvalTitle(deps, ctx.userId, String(args.containerId ?? "")))}`;
         },
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
@@ -486,9 +495,9 @@ function linkContainerOperation(deps: OperationDeps): Operation {
             required: ["containerId", "parentId"]
         },
         result: { type: "object", properties: { containerId: { type: "string" } } },
-        async describe(_ctx, args) {
-            const what = await title(deps, String(args.containerId ?? ""));
-            const where = await title(deps, String(args.parentId ?? ""));
+        async describe(ctx, args) {
+            const what = await approvalTitle(deps, ctx.userId, String(args.containerId ?? ""));
+            const where = await approvalTitle(deps, ctx.userId, String(args.parentId ?? ""));
             return `Put a link to ${named(what)} in ${named(where)}`;
         },
         async run(ctx, args) {
@@ -522,8 +531,8 @@ function restoreContainerOperation(deps: OperationDeps): Operation {
         description: "Bring a container back out of the trash, with everything that went in with it.",
         args: containerIdArgs,
         result: { type: "object", properties: { containerId: { type: "string" }, title: { type: "string" } } },
-        async describe(_ctx, args) {
-            return `Restore ${named(await title(deps, String(args.containerId ?? "")))}`;
+        async describe(ctx, args) {
+            return `Restore ${named(await approvalTitle(deps, ctx.userId, String(args.containerId ?? "")))}`;
         },
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
@@ -564,7 +573,7 @@ function deleteContainerOperation(deps: OperationDeps): Operation {
          */
         async describe(ctx, args) {
             const containerId = String(args.containerId ?? "");
-            const what = await title(deps, containerId);
+            const what = await approvalTitle(deps, ctx.userId, containerId);
             const inside = await subtreeSize(deps, ctx, containerId).catch(() => 0);
             return inside > 0
                 ? `Move ${named(what)} to the trash, with the ${inside} container${inside === 1 ? "" : "s"} under it`
@@ -676,13 +685,6 @@ function noEditableFields(type: string, descriptor: ContainerTypeDescriptor | un
         ? `It has no editable fields at all: its content is ${layout}, a layout only its own editor writes. ` +
               "Put the same information in a document's `content` if it needs to be somewhere writable."
         : `A ${type} has no editable fields at all.`;
-}
-
-/** Titles for the approval sentence. A container the reader cannot see is named by nothing. */
-async function title(deps: OperationDeps, containerId: string): Promise<string> {
-    // cosmetic: an unnamed container in the approval sentence; `run` meets and reports the real failure
-    const row = await deps.containers.row(containerId).catch(() => undefined);
-    return row?.title ?? "";
 }
 
 /**

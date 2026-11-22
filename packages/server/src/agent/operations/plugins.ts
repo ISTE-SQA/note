@@ -1,6 +1,6 @@
 import { escalate, resolveRisk, type PermissionLevel, type Risk } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
-import { asRecord, named, requireId } from "./helpers.js";
+import { approvalTitle, asRecord, named, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
 /**
@@ -178,7 +178,7 @@ function invokeCapabilityOperation(deps: OperationDeps): Operation {
         async describe(ctx, args) {
             const found = await findCapability(deps, args);
             const what = found?.capability.description ?? String(args.capability ?? "a capability");
-            const where = named(await titleOf(deps, String(args.containerId ?? "")));
+            const where = named(await approvalTitle(deps, ctx.userId, String(args.containerId ?? "")));
             const given = argumentsInWords(asRecord(args.args));
             return (
                 `${what} — on ${where}${given ? `. With ${given}` : ""}` +
@@ -242,7 +242,7 @@ function runActionOperation(deps: OperationDeps): Operation {
         async describe(ctx, args) {
             const found = await findAction(deps, args);
             const what = found?.action.description ?? found?.action.name ?? String(args.action ?? "an action");
-            const where = named(await titleOf(deps, String(args.containerId ?? "")));
+            const where = named(await approvalTitle(deps, ctx.userId, String(args.containerId ?? "")));
             const declared = found ? resolveRisk({ name: found.action.id, risk: found.action.risk }) : "confirm";
             return `${what} — on ${where}${budgetNote(ctx, declared)}`;
         },
@@ -359,13 +359,6 @@ async function findAction(deps: OperationDeps, args: Record<string, unknown>) {
     const descriptor = await descriptorOf(deps, typeof args.containerId === "string" ? args.containerId : "");
     const action = descriptor?.actions.find((entry) => entry.id === id);
     return action && descriptor ? { descriptor, action } : undefined;
-}
-
-/** Titles for the approval sentence. A container that does not exist is named by nothing. */
-async function titleOf(deps: OperationDeps, containerId: string): Promise<string> {
-    // cosmetic: an unnamed container in the approval sentence; `run` meets and reports the real failure
-    const row = await deps.containers.row(containerId).catch(() => undefined);
-    return row?.title ?? "";
 }
 
 /**

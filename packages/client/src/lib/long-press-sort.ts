@@ -313,6 +313,76 @@ function bindContainer(
     });
 }
 
+/** The sortable item a press landed on, or nothing when it is not one this list sorts. */
+function sortItemFrom(event: PointerEvent, container: HTMLElement | null | undefined): HTMLElement | undefined {
+    const item = (event.target as Element | null)?.closest<HTMLElement>("[data-sort-group]");
+    if (!item || !container?.contains(item) || (event.target as Element).closest("[data-sort-ignore]")) {
+        return undefined;
+    }
+    return item;
+}
+
+/** Tells the list what a release meant: a drop onto an item, a move, or nothing. */
+function commitDrop(lifted: Lifted, options: LongPressSortOptions): void {
+    const { group, from, to, on } = lifted;
+    if (on !== undefined) {
+        options.onDropOn?.(group, from, on);
+    } else if (to !== from) {
+        options.onMove(group, from, to);
+    }
+}
+
+/** The press waiting to lift, and the item lifted: one gesture at a time per list. */
+interface SortGesture {
+    pending: Pending | undefined;
+    lifted: Lifted | undefined;
+}
+
+/**
+ * Lifts the pending press's item: `"lifted"` with `gesture.lifted` set, `"gone"` when the item has
+ * left its group, `"none"` when there was no press to lift.
+ */
+function liftPress(
+    gesture: SortGesture,
+    container: HTMLElement | null | undefined,
+    horizontal: boolean
+): "lifted" | "gone" | "none" {
+    const { pending } = gesture;
+    if (!pending) {
+        return "none";
+    }
+    const group = pending.item.dataset.sortGroup ?? "";
+    const items = [...(container?.querySelectorAll<HTMLElement>(`[data-sort-group="${CSS.escape(group)}"]`) ?? [])];
+    const from = items.indexOf(pending.item);
+    if (from < 0) {
+        return "gone";
+    }
+    gesture.lifted = measureLift(pending, group, items, from, horizontal);
+    gesture.pending = undefined;
+    return "lifted";
+}
+
+/** Puts the lifted item down without committing anything, and lets go of every listener. */
+function dropLifted(gesture: SortGesture, sorting: Ref<boolean>, listeners: GestureListeners): void {
+    if (gesture.lifted) {
+        clearLifted(gesture.lifted);
+        gesture.lifted = undefined;
+    }
+    sorting.value = false;
+    listeners.release();
+}
+
+/** Forgets a press that has not lifted; the listeners go too unless an item is in the air. */
+function cancelPress(gesture: SortGesture, listeners: GestureListeners): void {
+    if (gesture.pending) {
+        window.clearTimeout(gesture.pending.timer);
+        gesture.pending = undefined;
+    }
+    if (!gesture.lifted) {
+        listeners.release();
+    }
+}
+
 /**
  * Makes the `data-sort-group` items under `container` reorderable by long press; see
  * {@link LongPressSortOptions}. `sorting` is true while an item is lifted.
@@ -326,24 +396,19 @@ export function useLongPressSort(
     const horizontal = options.axis === "x";
     const grid = options.axis === "grid";
 
-    let pending: Pending | undefined;
-    let lifted: Lifted | undefined;
+    const gesture: SortGesture = { pending: undefined, lifted: undefined };
     const listeners = createGestureListeners({ move: onPointerMove, up: onPointerUp, cancel: onPointerCancel });
 
-    function groupItems(group: string): HTMLElement[] {
-        return [...(container.value?.querySelectorAll<HTMLElement>(`[data-sort-group="${CSS.escape(group)}"]`) ?? [])];
-    }
-
     function onPointerDown(event: PointerEvent): void {
-        if (lifted || (event.pointerType === "mouse" && event.button !== 0)) {
+        if (gesture.lifted || (event.pointerType === "mouse" && event.button !== 0)) {
             return;
         }
-        const item = (event.target as Element | null)?.closest<HTMLElement>("[data-sort-group]");
-        if (!item || !container.value?.contains(item) || (event.target as Element).closest("[data-sort-ignore]")) {
+        const item = sortItemFrom(event, container.value);
+        if (!item) {
             return;
         }
         cancelPending();
-        pending = {
+        gesture.pending = {
             item,
             pointerId: event.pointerId,
             x: event.clientX,
@@ -354,25 +419,21 @@ export function useLongPressSort(
     }
 
     function lift(): void {
-        if (!pending) {
-            return;
-        }
-        const group = pending.item.dataset.sortGroup ?? "";
-        const items = groupItems(group);
-        const from = items.indexOf(pending.item);
-        if (from < 0) {
+        const outcome = liftPress(gesture, container.value, horizontal);
+        if (outcome === "gone") {
             cancelPending();
             return;
         }
-        lifted = measureLift(pending, group, items, from, horizontal);
-        pending = undefined;
-        sorting.value = true;
-        styleLifted(lifted);
-        listeners.listenLifted();
-        navigator.vibrate?.(8);
+        if (outcome === "lifted" && gesture.lifted) {
+            sorting.value = true;
+            styleLifted(gesture.lifted);
+            listeners.listenLifted();
+            navigator.vibrate?.(8);
+        }
     }
 
     function onPointerMove(event: PointerEvent): void {
+        const { pending, lifted } = gesture;
         if (pending && event.pointerId === pending.pointerId) {
             if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > SLOP) {
                 cancelPending();
@@ -391,21 +452,17 @@ export function useLongPressSort(
     }
 
     function onPointerUp(): void {
-        if (pending) {
+        if (gesture.pending) {
             cancelPending();
             return;
         }
+        const { lifted } = gesture;
         if (!lifted) {
             return;
         }
-        const { group, from, to, on } = lifted;
         drop();
         swallowNextClick();
-        if (on !== undefined) {
-            options.onDropOn?.(group, from, on);
-        } else if (to !== from) {
-            options.onMove(group, from, to);
-        }
+        commitDrop(lifted, options);
     }
 
     function onPointerCancel(): void {
@@ -414,22 +471,11 @@ export function useLongPressSort(
     }
 
     function drop(): void {
-        if (lifted) {
-            clearLifted(lifted);
-            lifted = undefined;
-        }
-        sorting.value = false;
-        listeners.release();
+        dropLifted(gesture, sorting, listeners);
     }
 
     function cancelPending(): void {
-        if (pending) {
-            window.clearTimeout(pending.timer);
-            pending = undefined;
-        }
-        if (!lifted) {
-            listeners.release();
-        }
+        cancelPress(gesture, listeners);
     }
 
     bindContainer(container, onPointerDown, () => {

@@ -1,4 +1,4 @@
-import { cardAtCaret } from "../src/editor/containers";
+import { cardAtCaret } from "../src/editor/embed-placement";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 

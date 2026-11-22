@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { sharesAPage } from "../src/editor/containers";
+import { sharesAPage } from "../src/editor/block-move";
 import { describe, expect, it } from "vitest";
 
 /**

@@ -1,5 +1,5 @@
 import { CONTENT } from "../src/editor/collab";
-import { appendEmbed } from "../src/editor/containers";
+import { appendEmbed } from "../src/editor/embed-placement";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { LoroDoc } from "loro-crdt";
 import { describe, expect, it, vi } from "vitest";

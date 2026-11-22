@@ -229,6 +229,54 @@ function strict(parts: SearchWords): (bind: (value: unknown) => string) => strin
 }
 
 /**
+ * The statement of one search pass around the fragments {@link LocalSearch} built for it. It binds
+ * nothing: every placeholder in the fragments was bound, in order, before this is assembled.
+ */
+function hitsQuery(parts: {
+    prelude: string;
+    rank: string;
+    snippet: string;
+    matches: string;
+    conditions: readonly string[];
+    ranking: string;
+    pageSize: string;
+    skip: string;
+}): string {
+    const { prelude, rank, snippet, matches, conditions, ranking, pageSize, skip } = parts;
+    return `${prelude}
+             select sd.container_id as container_id,
+                    sd.type as type,
+                    -- The container's own title rather than the indexed copy, so a rename shows up in
+                    -- the list at once even though it only becomes matchable at the next harvest.
+                    c.title as title,
+                    c.icon as icon,
+                    -- The container's dates rather than the indexed copy's, for the reason its title
+                    -- is read live: a row re-sent with a newer date shows it before the next harvest.
+                    coalesce(
+                        c.source_updated_at,
+                        c.source_created_at,
+                        -- The column's default is minus infinity, which a row this machine has only
+                        -- ever seen mentioned still carries. It is not a date and must not win a
+                        -- coalesce; the indexed copy is the better answer for such a row.
+                        nullif(c.updated_at, '-infinity'::timestamptz),
+                        sd.shown_updated_at
+                    ) as updated_at,
+                    coalesce(
+                        c.source_created_at,
+                        nullif(c.created_at, '-infinity'::timestamptz),
+                        sd.shown_created_at
+                    ) as created_at,
+                    ${rank} as rank,
+                    ${snippet} as snippet
+             from search_document sd
+             join container c on c.id = sd.container_id
+             cross join query
+             where ${matches} and ${conditions.join(" and ")}
+             order by ${ranking}
+             limit ${pageSize} offset ${skip}`;
+}
+
+/**
  * Search over the copy's index, by the server's rules (`@note/search-sql`), for when there is no
  * server to ask.
  */
@@ -317,37 +365,7 @@ export class LocalSearch {
         const pageSize = bind(query.limit + 1);
         const skip = bind(query.offset);
         return this.db.query<HitRow>(
-            `${prelude}
-             select sd.container_id as container_id,
-                    sd.type as type,
-                    -- The container's own title rather than the indexed copy, so a rename shows up in
-                    -- the list at once even though it only becomes matchable at the next harvest.
-                    c.title as title,
-                    c.icon as icon,
-                    -- The container's dates rather than the indexed copy's, for the reason its title
-                    -- is read live: a row re-sent with a newer date shows it before the next harvest.
-                    coalesce(
-                        c.source_updated_at,
-                        c.source_created_at,
-                        -- The column's default is minus infinity, which a row this machine has only
-                        -- ever seen mentioned still carries. It is not a date and must not win a
-                        -- coalesce; the indexed copy is the better answer for such a row.
-                        nullif(c.updated_at, '-infinity'::timestamptz),
-                        sd.shown_updated_at
-                    ) as updated_at,
-                    coalesce(
-                        c.source_created_at,
-                        nullif(c.created_at, '-infinity'::timestamptz),
-                        sd.shown_created_at
-                    ) as created_at,
-                    ${rank} as rank,
-                    ${snippet} as snippet
-             from search_document sd
-             join container c on c.id = sd.container_id
-             cross join query
-             where ${matches} and ${conditions.join(" and ")}
-             order by ${ranking}
-             limit ${pageSize} offset ${skip}`,
+            hitsQuery({ prelude, rank, snippet, matches, conditions, ranking, pageSize, skip }),
             params
         );
     }

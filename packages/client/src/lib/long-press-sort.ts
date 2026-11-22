@@ -383,6 +383,21 @@ function cancelPress(gesture: SortGesture, listeners: GestureListeners): void {
     }
 }
 
+/** The press that will lift `item` when `timer` fires, unless the pointer strays or lets go first. */
+function pressAt(item: HTMLElement, event: PointerEvent, timer: number): Pending {
+    return { item, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer };
+}
+
+/** One move of the lifted item, which takes the move from the browser: in a grid, or along the axis. */
+function moveLifted(lifted: Lifted, event: PointerEvent, grid: boolean, horizontal: boolean, dropOn: boolean): void {
+    event.preventDefault();
+    if (grid) {
+        moveInGrid(lifted, event);
+        return;
+    }
+    moveAlong(lifted, event, horizontal, dropOn);
+}
+
 /**
  * Makes the `data-sort-group` items under `container` reorderable by long press; see
  * {@link LongPressSortOptions}. `sorting` is true while an item is lifted.
@@ -408,13 +423,7 @@ export function useLongPressSort(
             return;
         }
         cancelPending();
-        gesture.pending = {
-            item,
-            pointerId: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-            timer: window.setTimeout(lift, delay)
-        };
+        gesture.pending = pressAt(item, event, window.setTimeout(lift, delay));
         listeners.listenPointer();
     }
 
@@ -443,12 +452,7 @@ export function useLongPressSort(
         if (!lifted) {
             return;
         }
-        event.preventDefault();
-        if (grid) {
-            moveInGrid(lifted, event);
-            return;
-        }
-        moveAlong(lifted, event, horizontal, Boolean(options.onDropOn));
+        moveLifted(lifted, event, grid, horizontal, Boolean(options.onDropOn));
     }
 
     function onPointerUp(): void {

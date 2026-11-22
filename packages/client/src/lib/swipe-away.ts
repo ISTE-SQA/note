@@ -55,6 +55,47 @@ function letGo(swiped: HTMLElement, dx: number, options: SwipeAwayOptions): void
     }
 }
 
+/** The swipeable row a touch landed on under `list`, or `null` for any other press. */
+function swipeRowUnder(event: PointerEvent, list: HTMLElement | null): HTMLElement | null {
+    if (event.pointerType !== "touch") {
+        return null;
+    }
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-swipe-row]") : null;
+    return target && list?.contains(target) ? target : null;
+}
+
+/** The row following the finger `dx` sideways, fading as it goes. */
+function drag(row: HTMLElement, dx: number): void {
+    row.style.transform = `translateX(${dx}px)`;
+    row.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / row.offsetWidth));
+}
+
+/** Lets `swallow` eat the click a release is about to produce, and only that one. */
+function swallowNextClick(swallow: (event: Event) => void): void {
+    document.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener("click", swallow, { capture: true }), 0);
+}
+
+/** The document-level listeners that follow one press. */
+interface PointerHandlers {
+    move(event: PointerEvent): void;
+    up(event: PointerEvent): void;
+    cancel(event: PointerEvent): void;
+}
+
+/** Adds (`on`) or removes the press's document-level listeners, in the capture phase. */
+function followPointer(on: boolean, handlers: PointerHandlers): void {
+    if (on) {
+        document.addEventListener("pointermove", handlers.move, true);
+        document.addEventListener("pointerup", handlers.up, true);
+        document.addEventListener("pointercancel", handlers.cancel, true);
+    } else {
+        document.removeEventListener("pointermove", handlers.move, true);
+        document.removeEventListener("pointerup", handlers.up, true);
+        document.removeEventListener("pointercancel", handlers.cancel, true);
+    }
+}
+
 /** What a list of swipeable rows is told. */
 export interface SwipeAwayOptions {
     onSwipe(row: HTMLElement): void;
@@ -68,13 +109,11 @@ export function useSwipeAway(list: Readonly<Ref<HTMLElement | null>>, options: S
     let fromY = 0;
     let dx = 0;
     let engaged = false;
+    const handlers: PointerHandlers = { move: onPointerMove, up: onPointerUp, cancel: onPointerCancel };
 
     function onPointerDown(event: PointerEvent): void {
-        if (event.pointerType !== "touch" || row) {
-            return;
-        }
-        const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-swipe-row]") : null;
-        if (!target || !list.value?.contains(target)) {
+        const target = row ? null : swipeRowUnder(event, list.value);
+        if (!target) {
             return;
         }
         row = target;
@@ -83,9 +122,7 @@ export function useSwipeAway(list: Readonly<Ref<HTMLElement | null>>, options: S
         fromY = event.clientY;
         dx = 0;
         engaged = false;
-        document.addEventListener("pointermove", onPointerMove, true);
-        document.addEventListener("pointerup", onPointerUp, true);
-        document.addEventListener("pointercancel", onPointerCancel, true);
+        followPointer(true, handlers);
     }
 
     function onPointerMove(event: PointerEvent): void {
@@ -107,34 +144,32 @@ export function useSwipeAway(list: Readonly<Ref<HTMLElement | null>>, options: S
             engaged = true;
             row.style.transition = "none";
         }
-        row.style.transform = `translateX(${dx}px)`;
-        row.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / row.offsetWidth));
+        drag(row, dx);
+    }
+
+    /** Ends the press when `event` is its pointer, and says which row it had swiped, if any. */
+    function end(event: PointerEvent): HTMLElement | null {
+        if (!row || event.pointerId !== pointer) {
+            return null;
+        }
+        const swiped = engaged ? row : null;
+        stop();
+        return swiped;
     }
 
     function onPointerUp(event: PointerEvent): void {
-        if (!row || event.pointerId !== pointer) {
-            return;
-        }
-        const swiped = row;
-        const wasEngaged = engaged;
-        stop();
-        if (!wasEngaged) {
+        const swiped = end(event);
+        if (!swiped) {
             return;
         }
         // The tap that the lifted finger would otherwise also be.
-        document.addEventListener("click", swallow, { capture: true, once: true });
-        setTimeout(() => document.removeEventListener("click", swallow, { capture: true }), 0);
+        swallowNextClick(swallow);
         letGo(swiped, dx, options);
     }
 
     function onPointerCancel(event: PointerEvent): void {
-        if (!row || event.pointerId !== pointer) {
-            return;
-        }
-        const cancelled = row;
-        const wasEngaged = engaged;
-        stop();
-        if (wasEngaged) {
+        const cancelled = end(event);
+        if (cancelled) {
             reset(cancelled, true);
         }
     }
@@ -148,9 +183,7 @@ export function useSwipeAway(list: Readonly<Ref<HTMLElement | null>>, options: S
         row = null;
         pointer = -1;
         engaged = false;
-        document.removeEventListener("pointermove", onPointerMove, true);
-        document.removeEventListener("pointerup", onPointerUp, true);
-        document.removeEventListener("pointercancel", onPointerCancel, true);
+        followPointer(false, handlers);
     }
 
     onMounted(() => list.value?.addEventListener("pointerdown", onPointerDown));

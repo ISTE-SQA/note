@@ -704,6 +704,43 @@ async function fill(
     }
 }
 
+/**
+ * One section of a fresh run, its refs created in the order the runner always created them. Its index
+ * is where it will sit in `sections`, which is why the runner pushes each one before building the next;
+ * `more` is the runner's pager, which `loadMore` calls once the section has more and nothing is loading.
+ */
+function buildSection(
+    state: PanelState,
+    scope: ResolvedScope,
+    more: (section: RunningSection) => Promise<void>
+): RunningSection {
+    const { sections, status } = state;
+    const received = shallowRef<ContainerSearchHit[]>([]);
+    const index = sections.value.length;
+    const section: RunningSection = {
+        scope,
+        received,
+        taken: 0,
+        hits: computed(() => state.visible.value[index] ?? []),
+        hasMore: ref(false),
+        loadingMore: ref(false),
+        source: ref<ContainerSearchSource>(scope.answeredHere ? "plugin" : "platform"),
+        error: ref<string | undefined>(undefined),
+        upstreamTruncated: ref(false),
+        upstreamFailed: ref(false),
+        upstreamSkipped: ref(false),
+        upstreamForbidden: ref(false),
+        upstreamSource: ref(""),
+        loadMore(): Promise<void> {
+            if (!section.hasMore.value || section.loadingMore.value || status.value === "loading") {
+                return Promise.resolve();
+            }
+            return more(section);
+        }
+    };
+    return section;
+}
+
 /** What runs a panel's searches: the debounce timer, the request in flight, and the sections' paging. */
 interface PanelRunner {
     /** A fresh run: new scopes, new sections, every one of them asked at once. */
@@ -740,33 +777,6 @@ function createRunner(state: PanelState): PanelRunner {
         }
     }
 
-    function build(scope: ResolvedScope): RunningSection {
-        const received = shallowRef<ContainerSearchHit[]>([]);
-        const index = sections.value.length;
-        const section: RunningSection = {
-            scope,
-            received,
-            taken: 0,
-            hits: computed(() => state.visible.value[index] ?? []),
-            hasMore: ref(false),
-            loadingMore: ref(false),
-            source: ref<ContainerSearchSource>(scope.answeredHere ? "plugin" : "platform"),
-            error: ref<string | undefined>(undefined),
-            upstreamTruncated: ref(false),
-            upstreamFailed: ref(false),
-            upstreamSkipped: ref(false),
-            upstreamForbidden: ref(false),
-            upstreamSource: ref(""),
-            loadMore(): Promise<void> {
-                if (!section.hasMore.value || section.loadingMore.value || status.value === "loading") {
-                    return Promise.resolve();
-                }
-                return more(section);
-            }
-        };
-        return section;
-    }
-
     async function run(): Promise<void> {
         cancelPending();
         abandon();
@@ -788,7 +798,7 @@ function createRunner(state: PanelState): PanelRunner {
         const built: RunningSection[] = [];
         sections.value = built;
         for (const scope of resolveScopes(state.viewKey, state.containerId)) {
-            built.push(build(scope));
+            built.push(buildSection(state, scope, more));
         }
         // Assigned again so that the shallow ref publishes the filled array rather than the empty one
         // `build` counted its index against.

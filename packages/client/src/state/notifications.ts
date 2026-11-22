@@ -224,20 +224,16 @@ function applyRead(core: StoreCore, ids: readonly string[], all: boolean): void 
     );
 }
 
-type Reading = Pick<NotificationStore, "refresh" | "ensureLoaded" | "loadMore">;
-
-/** The store's reads — the first page, its refreshes and the pages below — and the centre-open watcher. */
-function createReading(core: StoreCore): Reading {
-    const { transport, pageSize, enabled, items, unread, centreOpen, loading, cursor } = core;
-    let firstLoad: Promise<void> | undefined;
-
-    /**
-     * **One refresh at a time** (2026-11-21). A reconnect, a missed frame and the centre opening can
-     * each ask in the same moment — the fourth export had fourteen list and approval reads in one
-     * open — and on a phone each holds one of the six connections the window has to the app. A refresh
-     * asked within a second of the one in flight is answered by it; one asked later runs once more
-     * after it, so what is drawn is never much older than the ask.
-     */
+/**
+ * **One refresh at a time** (2026-11-21). A reconnect, a missed frame and the centre opening can
+ * each ask in the same moment — the fourth export had fourteen list and approval reads in one
+ * open — and on a phone each holds one of the six connections the window has to the app. A refresh
+ * asked within a second of the one in flight is answered by it; one asked later runs once more
+ * after it, so what is drawn is never much older than the ask.
+ *
+ * Returns the store's `refresh`, which runs `refreshOnce` under that rule.
+ */
+function coalesceRefreshes(refreshOnce: () => Promise<void>): () => Promise<void> {
     let refreshing: Promise<void> | undefined;
     let refreshStarted = 0;
     let refreshAgain = false;
@@ -257,6 +253,18 @@ function createReading(core: StoreCore): Reading {
         });
         return refreshing;
     }
+
+    return refresh;
+}
+
+type Reading = Pick<NotificationStore, "refresh" | "ensureLoaded" | "loadMore">;
+
+/** The store's reads — the first page, its refreshes and the pages below — and the centre-open watcher. */
+function createReading(core: StoreCore): Reading {
+    const { transport, pageSize, enabled, items, unread, centreOpen, loading, cursor } = core;
+    let firstLoad: Promise<void> | undefined;
+
+    const refresh = coalesceRefreshes(refreshOnce);
 
     async function refreshOnce(): Promise<void> {
         loading.value = true;
@@ -346,11 +354,39 @@ function createReading(core: StoreCore): Reading {
     return { refresh, ensureLoaded, loadMore };
 }
 
+/**
+ * "Clear all" — a delete of everything the person has, not of the rows this tab happens to hold.
+ * The cursor is closed along with the list, because a `hasMore` still pointing at a page that no
+ * longer exists is how an emptied centre asks the sentinel for the next one for ever.
+ */
+async function clearAllRows(core: StoreCore): Promise<void> {
+    const { transport, items, unread, cursor } = core;
+    const previous = items.value;
+    const previousUnread = unread.value;
+    const previousCursor = cursor.value;
+    if (previous.length === 0 && previousCursor === null) {
+        return;
+    }
+    items.value = [];
+    unread.value = 0;
+    cursor.value = null;
+    core.clears += 1;
+    try {
+        const { unreadCount } = await transport.clear();
+        unread.value = unreadCount;
+    } catch (error) {
+        items.value = previous;
+        unread.value = previousUnread;
+        cursor.value = previousCursor;
+        core.report("Could not clear your notifications", error);
+    }
+}
+
 type Mutations = Pick<NotificationStore, "markRead" | "markAllRead" | "dismiss" | "clearAll">;
 
 /** The optimistic writes: each applies locally, then takes the server's count or rolls back. */
 function createMutations(core: StoreCore): Mutations {
-    const { transport, items, unread, cursor } = core;
+    const { transport, items, unread } = core;
 
     async function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
         if (ids.length === 0) {
@@ -415,31 +451,8 @@ function createMutations(core: StoreCore): Mutations {
         }
     }
 
-    /**
-     * "Clear all" — a delete of everything the person has, not of the rows this tab happens to hold.
-     * The cursor is closed along with the list, because a `hasMore` still pointing at a page that no
-     * longer exists is how an emptied centre asks the sentinel for the next one for ever.
-     */
-    async function clearAll(): Promise<void> {
-        const previous = items.value;
-        const previousUnread = unread.value;
-        const previousCursor = cursor.value;
-        if (previous.length === 0 && previousCursor === null) {
-            return;
-        }
-        items.value = [];
-        unread.value = 0;
-        cursor.value = null;
-        core.clears += 1;
-        try {
-            const { unreadCount } = await transport.clear();
-            unread.value = unreadCount;
-        } catch (error) {
-            items.value = previous;
-            unread.value = previousUnread;
-            cursor.value = previousCursor;
-            core.report("Could not clear your notifications", error);
-        }
+    function clearAll(): Promise<void> {
+        return clearAllRows(core);
     }
 
     return { markRead, markAllRead, dismiss, clearAll };

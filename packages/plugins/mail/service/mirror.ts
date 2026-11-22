@@ -357,6 +357,14 @@ function pathOfKey(key: string): string {
     return key.slice(0, key.lastIndexOf(":"));
 }
 
+/** The uids of the mail the index holds from mailbox `path`, in the index's order. */
+function uidsMirroredFrom(messages: Map<string, Container>, path: string): number[] {
+    return [...messages.keys()]
+        .filter((key) => pathOfKey(key) === path)
+        .map((key) => Number(key.slice(path.length + 1)))
+        .filter((uid) => Number.isFinite(uid));
+}
+
 function stringsAt(container: Container, key: string): string[] {
     const value = configOf(container)[key];
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -1353,10 +1361,7 @@ export class MailMirror {
             // Where the import starts: below the oldest mail this folder already holds. Derived from
             // the tree rather than stored, because a folder mirrored before this existed has no
             // cursor and its window is exactly the thing not to fetch again.
-            const mirrored = [...(await index.messages()).keys()]
-                .filter((key) => key.startsWith(`${path}:`))
-                .map((key) => Number(key.slice(path.length + 1)))
-                .filter((uid) => Number.isFinite(uid));
+            const mirrored = uidsMirroredFrom(await index.messages(), path);
             cursor = mirrored.length > 0 ? Math.min(...mirrored) : Number.POSITIVE_INFINITY;
         }
 
@@ -1373,29 +1378,34 @@ export class MailMirror {
             await job.pace();
             const wanted = below.slice(-importPage);
             const messages = await provider.fetchUids(path, wanted);
-            for (const message of messages) {
-                try {
-                    await this.storeMessage(current, message, path, account, index);
-                    stored += 1;
-                } catch (error) {
-                    // Unlike the forward pass there is no mark to hold back: a mail that will not
-                    // store is skipped, and the cursor moves past it, because the alternative is an
-                    // import that stops for ever on one malformed message from 2014.
-                    this.deps.logger.warn(`could not store ${path}:${message.uid}`, error);
-                }
-            }
+            // Unlike the forward pass there is no mark to hold back: a mail that will not
+            // store is skipped, and the cursor moves past it, because the alternative is an
+            // import that stops for ever on one malformed message from 2014.
+            stored += await this.storeEach(current, messages, path, account, index);
             job.progress(messages.length);
             cursor = wanted[0]!;
-            current = await this.deps.client.updateContainer(current.id, {
-                config: {
-                    ...configOf(current),
-                    oldestUid: cursor,
-                    ...(rebuilt ? { uidValidity: listing.uidValidity } : {})
-                }
-            });
+            current = await this.storeCursor(current, cursor, rebuilt ? listing.uidValidity : undefined);
         }
         this.deps.logger.warn(`${path}: stopping after ${MAX_IMPORT_PAGES} pages of history`);
         return { stored, complete: false };
+    }
+
+    /**
+     * An import's cursor written on the folder, with the mailbox's new `uidValidity` beside it when one
+     * is given (a rebuilt mailbox); answers the folder as written.
+     */
+    private async storeCursor(
+        folder: Container,
+        oldestUid: number,
+        uidValidity: number | undefined
+    ): Promise<Container> {
+        return await this.deps.client.updateContainer(folder.id, {
+            config: {
+                ...configOf(folder),
+                oldestUid,
+                ...(uidValidity !== undefined ? { uidValidity } : {})
+            }
+        });
     }
 
     /** The whole account's index, for a caller that has no pass around it. */
@@ -1451,12 +1461,7 @@ export class MailMirror {
             return;
         }
         const known = await index();
-        const have = new Set(
-            [...(await known.messages()).keys()]
-                .filter((key) => pathOfKey(key) === path)
-                .map((key) => Number(key.slice(path.length + 1)))
-                .filter((uid) => Number.isFinite(uid))
-        );
+        const have = new Set(uidsMirroredFrom(await known.messages(), path));
         if (have.size === 0) {
             // Nothing mirrored out of this folder, so there is no window to have skipped anything in.
             await this.markGapsChecked(folder);
@@ -1477,21 +1482,35 @@ export class MailMirror {
         let stored = 0;
         const take = missing.slice(0, REPAIR_PAGES * importPage);
         for (let start = 0; start < take.length; start += importPage) {
-            for (const message of await provider.fetchUids(path, take.slice(start, start + importPage))) {
-                try {
-                    await this.storeMessage(folder, message, path, account, known);
-                    stored += 1;
-                } catch (error) {
-                    // Skipped rather than retried for ever: one malformed mail from 2014 must not be
-                    // what stops the folder ever being marked checked.
-                    this.deps.logger.warn(`could not store ${path}:${message.uid}`, error);
-                }
-            }
+            const messages = await provider.fetchUids(path, take.slice(start, start + importPage));
+            // Skipped rather than retried for ever: one malformed mail from 2014 must not be
+            // what stops the folder ever being marked checked.
+            stored += await this.storeEach(folder, messages, path, account, known);
         }
         this.deps.logger.info(`${path}: filled ${stored} of ${take.length}`);
         if (take.length === missing.length) {
             await this.markGapsChecked(folder);
         }
+    }
+
+    /** Each of `messages` filed in order, one that will not store logged and skipped; answers how many were filed. */
+    private async storeEach(
+        folder: Container,
+        messages: MailMessage[],
+        path: string,
+        account: Container,
+        index: AccountIndex
+    ): Promise<number> {
+        let stored = 0;
+        for (const message of messages) {
+            try {
+                await this.storeMessage(folder, message, path, account, index);
+                stored += 1;
+            } catch (error) {
+                this.deps.logger.warn(`could not store ${path}:${message.uid}`, error);
+            }
+        }
+        return stored;
     }
 
     /** This folder has been looked at, under this reading of the check and at this moment. */

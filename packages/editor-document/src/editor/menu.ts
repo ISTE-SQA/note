@@ -59,6 +59,57 @@ export interface MenuPlacement {
     onClose?: () => void;
 }
 
+/** One item's button: its icon or tick, its label, and a click that closes the menu and runs it. */
+function menuButton(item: MenuItem): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-note-menu-item";
+    button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
+    if (item.checked !== undefined) {
+        button.setAttribute("aria-checked", String(item.checked));
+    }
+    button.disabled = item.disabled === true;
+
+    const icon = document.createElement("span");
+    icon.className = "cm-note-menu-icon";
+    showIcon(icon, item.checked === true ? "check" : item.icon, "");
+    icon.removeAttribute("aria-label");
+    // A tick means "this is the one"; an unticked sibling gets a blank of the same width rather
+    // than its own icon, because a column of different icons is a column nobody can scan for the
+    // tick that is the whole point of the group.
+    if (item.checked === false) {
+        icon.replaceChildren();
+    }
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    button.append(icon, label);
+
+    // The selection has to survive the click that acts on it, so nothing here takes focus.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+        closeMenu();
+        void item.run();
+    });
+    return button;
+}
+
+/**
+ * Moves a mounted menu back inside its parent's `box` — upwards (to end at `above`, a viewport `y`,
+ * when given) if it hangs off the bottom, leftwards if it hangs off the right.
+ */
+function keepInside(menu: HTMLElement, box: DOMRect, above: number | undefined): void {
+    if (menu.offsetTop + menu.offsetHeight > box.height) {
+        // Clear of whatever it was opened from, when the caller named it. `above` is in viewport
+        // coordinates like `x` and `y`, so it is put into the parent's frame the same way.
+        const floor = above === undefined ? menu.offsetTop : above - box.top;
+        menu.style.top = `${Math.max(0, floor - menu.offsetHeight)}px`;
+    }
+    const overflowX = menu.offsetLeft + menu.offsetWidth - box.width;
+    if (overflowX > 0) {
+        menu.style.left = `${Math.max(0, menu.offsetLeft - overflowX - 4)}px`;
+    }
+}
+
 /**
  * Opens a menu inside `parent`, at a point given in **viewport** coordinates — which is what both
  * callers have: one has a mouse event, the other a button's `getBoundingClientRect`.
@@ -90,36 +141,7 @@ export function openMenu(
             menu.appendChild(heading);
         }
 
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "cm-note-menu-item";
-        button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
-        if (item.checked !== undefined) {
-            button.setAttribute("aria-checked", String(item.checked));
-        }
-        button.disabled = item.disabled === true;
-
-        const icon = document.createElement("span");
-        icon.className = "cm-note-menu-icon";
-        showIcon(icon, item.checked === true ? "check" : item.icon, "");
-        icon.removeAttribute("aria-label");
-        // A tick means "this is the one"; an unticked sibling gets a blank of the same width rather
-        // than its own icon, because a column of different icons is a column nobody can scan for the
-        // tick that is the whole point of the group.
-        if (item.checked === false) {
-            icon.replaceChildren();
-        }
-        const label = document.createElement("span");
-        label.textContent = item.label;
-        button.append(icon, label);
-
-        // The selection has to survive the click that acts on it, so nothing here takes focus.
-        button.addEventListener("mousedown", (event) => event.preventDefault());
-        button.addEventListener("click", () => {
-            closeMenu();
-            void item.run();
-        });
-        menu.appendChild(button);
+        menu.appendChild(menuButton(item));
     }
 
     const box = parent.getBoundingClientRect();
@@ -129,16 +151,7 @@ export function openMenu(
 
     // Measured after mounting, then nudged back inside: a menu opened near the bottom of the pane
     // would otherwise hang off it, and the editor is the scrolling element, so it cannot be seen.
-    if (menu.offsetTop + menu.offsetHeight > box.height) {
-        // Clear of whatever it was opened from, when the caller named it. `above` is in viewport
-        // coordinates like `x` and `y`, so it is put into the parent's frame the same way.
-        const floor = placement.above === undefined ? menu.offsetTop : placement.above - box.top;
-        menu.style.top = `${Math.max(0, floor - menu.offsetHeight)}px`;
-    }
-    const overflowX = menu.offsetLeft + menu.offsetWidth - box.width;
-    if (overflowX > 0) {
-        menu.style.left = `${Math.max(0, menu.offsetLeft - overflowX - 4)}px`;
-    }
+    keepInside(menu, box, placement.above);
 
     /**
      * `composedPath`, and the menu did not work without it.

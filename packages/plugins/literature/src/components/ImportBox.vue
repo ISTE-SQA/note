@@ -2,7 +2,7 @@
 import { Glyph } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
-import { parseBibtex } from "../lib/bibtex";
+import { parseBibtex, type BibtexEntry } from "../lib/bibtex";
 import { carriesFiles } from "../lib/files";
 import { importBibtexFiles, isBibtexFile } from "../lib/import";
 import { fromBibtex, type SourceFields } from "../lib/model";
@@ -180,6 +180,56 @@ async function pick(hit: SourceHit): Promise<void> {
     await run();
 }
 
+/**
+ * Stores every entry of `bibtex` as a source under `parentId`, emits `created` and toasts; returns the
+ * first new source's id, which is where the PDF goes. Throws when nothing was stored.
+ */
+async function addToLibrary(bibtex: string, entries: BibtexEntry[], parentId: string): Promise<string> {
+    const capability = await props.ctx.capabilities.get("literature.fromBibtex");
+    const created = (await capability?.invoke({
+        containerId: props.ctx.containerId,
+        bibtex,
+        parentId
+    })) as { ids?: string[] } | undefined;
+    const ids = created?.ids ?? [];
+    if (ids.length === 0) {
+        throw new Error("That could not be stored as a source.");
+    }
+    emit("created", ids);
+    props.ctx.ui.toast(
+        ids.length === 1 ? `Added “${fromBibtex(entries[0]).title || "a source"}”` : `Added ${ids.length} sources`,
+        { kind: "success" }
+    );
+    return ids[0];
+}
+
+/**
+ * Fills the source this box is drawn in with the first entry (`applied`), and creates the rest beside
+ * it; toasts what came of it, naming the lookup the fields came `from` when there was only one entry.
+ */
+async function fillThisSource(bibtex: string, entries: BibtexEntry[], from: string): Promise<void> {
+    const first = fromBibtex(entries[0]);
+    emit("applied", first.source, first.title);
+
+    if (entries.length > 1) {
+        const capability = await props.ctx.capabilities.get("literature.fromBibtex");
+        const created = (await capability?.invoke({
+            containerId: props.ctx.containerId,
+            bibtex,
+            parentId: props.ctx.container.value.parentId,
+            skipFirst: true
+        })) as { ids?: string[] } | undefined;
+        const count = created?.ids?.length ?? 0;
+        if (count > 0) {
+            props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, {
+                kind: "success"
+            });
+        }
+    } else if (from && from !== "bibtex") {
+        props.ctx.ui.toast(`Filled in from the ${label(from)}`, { kind: "success" });
+    }
+}
+
 async function run(): Promise<void> {
     const input = query.value.trim();
     if (!input || busy.value) {
@@ -204,45 +254,9 @@ async function run(): Promise<void> {
         if (props.createIn) {
             // A library: every entry becomes a source here, including the first, because there is no
             // record in front of the user for it to fill.
-            const capability = await props.ctx.capabilities.get("literature.fromBibtex");
-            const created = (await capability?.invoke({
-                containerId: props.ctx.containerId,
-                bibtex,
-                parentId: props.createIn
-            })) as { ids?: string[] } | undefined;
-            const ids = created?.ids ?? [];
-            if (ids.length === 0) {
-                throw new Error("That could not be stored as a source.");
-            }
-            pdfInto = ids[0];
-            emit("created", ids);
-            props.ctx.ui.toast(
-                ids.length === 1
-                    ? `Added “${fromBibtex(entries[0]).title || "a source"}”`
-                    : `Added ${ids.length} sources`,
-                { kind: "success" }
-            );
+            pdfInto = await addToLibrary(bibtex, entries, props.createIn);
         } else {
-            const first = fromBibtex(entries[0]);
-            emit("applied", first.source, first.title);
-
-            if (entries.length > 1) {
-                const capability = await props.ctx.capabilities.get("literature.fromBibtex");
-                const created = (await capability?.invoke({
-                    containerId: props.ctx.containerId,
-                    bibtex,
-                    parentId: props.ctx.container.value.parentId,
-                    skipFirst: true
-                })) as { ids?: string[] } | undefined;
-                const count = created?.ids?.length ?? 0;
-                if (count > 0) {
-                    props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, {
-                        kind: "success"
-                    });
-                }
-            } else if (from && from !== "bibtex") {
-                props.ctx.ui.toast(`Filled in from the ${label(from)}`, { kind: "success" });
-            }
+            await fillThisSource(bibtex, entries, from);
         }
 
         query.value = "";

@@ -308,7 +308,7 @@ export function createSearchController(options: SearchControllerOptions = {}): S
         () =>
             [
                 term.value,
-                filters.types.join(" "),
+                filters.types.join("\u0000"),
                 filters.containerId,
                 filters.from,
                 filters.to,

@@ -18,6 +18,7 @@ import type {
     ContainerSearchHit,
     ContainerTypeImpl,
     NotePlugin,
+    RevealTarget,
     SearchScope
 } from "@note/plugin-api";
 import { writeShared } from "@note/editor-document";
@@ -64,6 +65,31 @@ const findsInDrawnMail = {
         markMail(marks.hits, marks.active);
     }
 } satisfies Pick<ContainerTypeImpl, "search" | "markHits">;
+
+/**
+ * Shows `hit` in the mailbox view mounted for `ctx` — a place in a drawn mail, a mail still on the
+ * server, or a row of the tree — through that view's navigator. `false` when no view is mounted or
+ * it cannot show the hit, and the shell opens it in a tab.
+ */
+async function revealInMailbox(ctx: ContainerContext, hit: RevealTarget): Promise<boolean> {
+    const navigator = navigatorFor(ctx);
+    if (!navigator) {
+        return false;
+    }
+    // A place inside a mail this view has drawn (ADR 0059): scroll to the words rather than
+    // opening the mail that is already open. `false` falls through to the rest of this, which
+    // expands the message and lands on it — the right answer for a mail collapsed since the search.
+    if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
+        return true;
+    }
+    // A hit from the mail server rather than from the index (ADR 0062). It has no container yet,
+    // so showing it means fetching it first.
+    if (isUpstream(hit.locator)) {
+        return revealUpstream(ctx, hit.locator, navigator.reveal);
+    }
+    const target = targetOf(hit);
+    return target ? navigator.reveal(target) : false;
+}
 
 /** One scope, this container, answered here: what a view that *is* one conversation or one mail says. */
 function findsInItself(ctx: ContainerContext): SearchScope[] {
@@ -177,25 +203,7 @@ const account: ContainerTypeImpl = {
      * another one and so not on the rail. The shell then opens the mail in a tab of its own, which is
      * what happened before any of this existed and is still a reasonable answer.
      */
-    async reveal(ctx, hit): Promise<boolean> {
-        const navigator = navigatorFor(ctx);
-        if (!navigator) {
-            return false;
-        }
-        // A place inside a mail this view has drawn (ADR 0059): scroll to the words rather than
-        // opening the mail that is already open. `false` falls through to the rest of this, which
-        // expands the message and lands on it — the right answer for a mail collapsed since the search.
-        if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
-            return true;
-        }
-        // A hit from the mail server rather than from the index (ADR 0062). It has no container yet,
-        // so showing it means fetching it first.
-        if (isUpstream(hit.locator)) {
-            return revealUpstream(ctx, hit.locator, navigator.reveal);
-        }
-        const target = targetOf(hit);
-        return target ? navigator.reveal(target) : false;
-    },
+    reveal: revealInMailbox,
     ...findsInDrawnMail,
     /**
      * And what the mail *server* has, which the index cannot know about (ADR 0062).
@@ -237,20 +245,7 @@ const folder: ContainerTypeImpl = {
      * capture and is worth answering anyway: it is what a panel attached to *this* container calls,
      * and the panel exists whether anything captures or not.
      */
-    async reveal(ctx, hit): Promise<boolean> {
-        const navigator = navigatorFor(ctx);
-        if (!navigator) {
-            return false;
-        }
-        if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
-            return true;
-        }
-        if (isUpstream(hit.locator)) {
-            return revealUpstream(ctx, hit.locator, navigator.reveal);
-        }
-        const target = targetOf(hit);
-        return target ? navigator.reveal(target) : false;
-    },
+    reveal: revealInMailbox,
     ...findsInDrawnMail,
     /** The same, narrowed to this mailbox: the service reads the folder's own `path` (ADR 0062). */
     searchUpstream,

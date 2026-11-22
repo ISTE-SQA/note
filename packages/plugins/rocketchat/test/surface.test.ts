@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { commandIn, draftedCommand, readCommands, readableDescription } from "../src/lib/commands.js";
 import {
-    checkAnswers,
     describeForm,
     findViewAction,
     formFields,
@@ -9,10 +8,10 @@ import {
     matchAnswers,
     missingFields,
     readForm,
-    readKnownForm,
     readView,
     viewState
 } from "../src/lib/surface.js";
+import { checkAnswers, readKnownForm } from "../src/lib/surface/known-form.js";
 import { readAnswer } from "../src/lib/uikit.js";
 import { describe, expect, it } from "vitest";
 

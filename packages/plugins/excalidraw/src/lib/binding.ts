@@ -87,6 +87,11 @@ export interface BindingDeps {
     onDrawing?: (element: StoredElement | undefined) => void;
 }
 
+/**
+ * Binds the editor's scene to the drawing's document: local changes written at most every
+ * {@link WRITE_INTERVAL_MS} and always at a gesture's end, remote ones reconciled in, and the peers'
+ * unfinished strokes shown without ever being written.
+ */
 export function bindScene({ handle, api, files, log, editable, onDrawing }: BindingDeps): SceneBinding {
     const doc = handle.doc;
     /** Element id → the version of it that is in the document. See the note on echoes above. */
@@ -99,6 +104,7 @@ export function bindScene({ handle, api, files, log, editable, onDrawing }: Bind
      * document by then, which is the ordinary way a stroke ends.
      */
     const borrowed = new Map<string, StoredElement>();
+    const parts: SceneParts = { doc, api, stamps, borrowed, files, log };
 
     let pending: { elements: readonly StoredElement[]; appState: AppState; files: BinaryFiles } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -138,6 +144,7 @@ export function bindScene({ handle, api, files, log, editable, onDrawing }: Bind
         }
     }
 
+    /** Writes now if the interval has passed since the last write, or once it has. */
     function schedule(): void {
         if (timer !== undefined || disposed) {
             return;
@@ -186,32 +193,7 @@ export function bindScene({ handle, api, files, log, editable, onDrawing }: Bind
         // `true`: a peer's edit is about to be reconciled against what the document holds, and an
         // in-flight stroke that is not in it would be reconciled away.
         commit(true);
-        const remote = readElements(doc);
-        const local = api.getSceneElementsIncludingDeleted();
-        const reconciled = reconcileElements(
-            local,
-            remote as unknown as readonly RemoteExcalidrawElement[],
-            api.getAppState()
-        );
-
-        stamps.clear();
-        for (const [id, version] of readStamps(doc)) {
-            stamps.set(id, version);
-        }
-
-        const background = readBackground(doc);
-        const appState = background ? { viewBackgroundColor: background } : undefined;
-        api.updateScene({
-            elements: reconciled as readonly OrderedExcalidrawElement[],
-            ...(appState ? { appState } : {}),
-            // Somebody else's edit is not a step in *my* undo history. Without this, undo walks back
-            // through changes the person pressing it never made.
-            captureUpdate: CaptureUpdateAction.NEVER
-        });
-
-        void files.hydrate().catch((error: unknown) => {
-            log.warn("could not load the pictures a peer added", { error: String(error) });
-        });
+        applyRemote(parts);
     });
 
     /**
@@ -238,36 +220,7 @@ export function bindScene({ handle, api, files, log, editable, onDrawing }: Bind
         if (disposed) {
             return;
         }
-        const arriving = new Map<string, StoredElement>();
-        for (const element of elements) {
-            if (!stamps.has(element.id)) {
-                // `locked`, because it is somebody else's hand: a half-drawn stroke that could be
-                // selected and dragged here is one this peer would then own and write.
-                arriving.set(element.id, { ...element, locked: true });
-            }
-        }
-        const dropped = [...borrowed.keys()].filter((id) => !arriving.has(id));
-        if (arriving.size === 0 && dropped.length === 0 && borrowed.size === 0) {
-            return;
-        }
-        borrowed.clear();
-        for (const [id, element] of arriving) {
-            borrowed.set(id, element);
-        }
-
-        const local = api.getSceneElementsIncludingDeleted().filter((element) => !dropped.includes(element.id));
-        const restored = dropped.length > 0 ? readElements(doc) : [];
-        const reconciled = reconcileElements(
-            local,
-            [...restored, ...arriving.values()] as unknown as readonly RemoteExcalidrawElement[],
-            api.getAppState()
-        );
-        api.updateScene({
-            elements: reconciled as readonly OrderedExcalidrawElement[],
-            // Somebody else's stroke is not a step in this person's undo history — and this one is not
-            // even a step in *theirs* yet.
-            captureUpdate: CaptureUpdateAction.NEVER
-        });
+        showBorrowed(parts, elements);
     }
 
     return {
@@ -283,4 +236,83 @@ export function bindScene({ handle, api, files, log, editable, onDrawing }: Bind
             stopRemote();
         }
     };
+}
+
+/** What the scene's write and read halves share once {@link bindScene} has set them up. */
+interface SceneParts {
+    doc: DocumentHandle["doc"];
+    api: ExcalidrawImperativeAPI;
+    /** Element id → the version of it that is in the document. */
+    stamps: Map<string, string>;
+    /** Somebody else's unfinished stroke, by element id — on the canvas, never in the document. */
+    borrowed: Map<string, StoredElement>;
+    files: SceneFiles;
+    log: PluginLogger;
+}
+
+/**
+ * A peer's edit, reconciled into the scene: the document's elements over the editor's, the stamps
+ * re-read, the background taken, and the pictures it added loaded. Not a step in this undo history.
+ */
+function applyRemote({ doc, api, stamps, files, log }: SceneParts): void {
+    const remote = readElements(doc);
+    const local = api.getSceneElementsIncludingDeleted();
+    const reconciled = reconcileElements(
+        local,
+        remote as unknown as readonly RemoteExcalidrawElement[],
+        api.getAppState()
+    );
+
+    stamps.clear();
+    for (const [id, version] of readStamps(doc)) {
+        stamps.set(id, version);
+    }
+
+    const background = readBackground(doc);
+    const appState = background ? { viewBackgroundColor: background } : undefined;
+    api.updateScene({
+        elements: reconciled as readonly OrderedExcalidrawElement[],
+        ...(appState ? { appState } : {}),
+        // Somebody else's edit is not a step in *my* undo history. Without this, undo walks back
+        // through changes the person pressing it never made.
+        captureUpdate: CaptureUpdateAction.NEVER
+    });
+
+    void files.hydrate().catch((error: unknown) => {
+        log.warn("could not load the pictures a peer added", { error: String(error) });
+    });
+}
+
+/** {@link SceneBinding.showPeerDrawings} once the binding is known to be live: see the comment there. */
+function showBorrowed({ doc, api, stamps, borrowed }: SceneParts, elements: readonly StoredElement[]): void {
+    const arriving = new Map<string, StoredElement>();
+    for (const element of elements) {
+        if (!stamps.has(element.id)) {
+            // `locked`, because it is somebody else's hand: a half-drawn stroke that could be
+            // selected and dragged here is one this peer would then own and write.
+            arriving.set(element.id, { ...element, locked: true });
+        }
+    }
+    const dropped = [...borrowed.keys()].filter((id) => !arriving.has(id));
+    if (arriving.size === 0 && dropped.length === 0 && borrowed.size === 0) {
+        return;
+    }
+    borrowed.clear();
+    for (const [id, element] of arriving) {
+        borrowed.set(id, element);
+    }
+
+    const local = api.getSceneElementsIncludingDeleted().filter((element) => !dropped.includes(element.id));
+    const restored = dropped.length > 0 ? readElements(doc) : [];
+    const reconciled = reconcileElements(
+        local,
+        [...restored, ...arriving.values()] as unknown as readonly RemoteExcalidrawElement[],
+        api.getAppState()
+    );
+    api.updateScene({
+        elements: reconciled as readonly OrderedExcalidrawElement[],
+        // Somebody else's stroke is not a step in this person's undo history — and this one is not
+        // even a step in *theirs* yet.
+        captureUpdate: CaptureUpdateAction.NEVER
+    });
 }

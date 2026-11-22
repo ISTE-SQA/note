@@ -58,12 +58,50 @@ export interface DrawingPresence {
     drawing?: StoredElement;
 }
 
+/**
+ * This window's side of a drawing's presence: what it publishes about its own pointer, selection and
+ * unfinished stroke.
+ */
 export interface PresenceBinding {
     pointer(pointer: { x: number; y: number; tool: "pointer" | "laser" }, button: "up" | "down"): void;
     selection(ids: readonly string[]): void;
     /** The element being drawn here, or nothing once the gesture is over. */
     drawing(element: StoredElement | undefined): void;
     destroy(): void;
+}
+
+/** One other window on this drawing, as the platform's presence reports it. */
+type Peer = DocumentHandle["presence"]["peers"]["value"][number];
+
+/** The peers as Excalidraw's collaborators: a cursor, a colour and a selection each. */
+function collaboratorsOf(peers: readonly Peer[]): Map<SocketId, Collaborator> {
+    const collaborators = new Map<SocketId, Collaborator>();
+    for (const peer of peers) {
+        // Another tab of *mine* is another person as far as a canvas is concerned: it has its
+        // own pointer and its own selection, and hiding it would make a cursor that follows
+        // nobody. The name is the same, which is the honest picture of what is happening.
+        const presence = peer.state as DrawingPresence;
+        collaborators.set(peer.clientId as SocketId, {
+            id: peer.clientId,
+            socketId: peer.clientId as SocketId,
+            username: peer.displayName,
+            isCurrentUser: false,
+            color: colourFor(peer.userId || peer.clientId),
+            ...(presence.pointer ? { pointer: presence.pointer } : {}),
+            ...(presence.button ? { button: presence.button } : {}),
+            ...(presence.selected
+                ? { selectedElementIds: Object.fromEntries(presence.selected.map((id) => [id, true])) }
+                : {})
+        });
+    }
+    return collaborators;
+}
+
+/** What the peers are drawing at this moment — the elements they announced, those with an id. */
+function drawingsOf(peers: readonly Peer[]): StoredElement[] {
+    return peers
+        .map((peer) => (peer.state as DrawingPresence).drawing)
+        .filter((element): element is StoredElement => Boolean(element?.id));
 }
 
 /**
@@ -80,6 +118,7 @@ export function bindPresence(
     let sentAt = 0;
     let disposed = false;
 
+    /** Publishes the state collected so far, unless the binding is gone. */
     function send(): void {
         timer = undefined;
         if (disposed) {
@@ -89,6 +128,7 @@ export function bindPresence(
         handle.presence.publish({ ...state });
     }
 
+    /** Publishes now if the interval has passed since the last frame, or once it has. */
     function schedule(): void {
         if (timer !== undefined || disposed) {
             return;
@@ -104,31 +144,8 @@ export function bindPresence(
     const stopPeers = watch(
         handle.presence.peers,
         (peers) => {
-            const collaborators = new Map<SocketId, Collaborator>();
-            for (const peer of peers) {
-                // Another tab of *mine* is another person as far as a canvas is concerned: it has its
-                // own pointer and its own selection, and hiding it would make a cursor that follows
-                // nobody. The name is the same, which is the honest picture of what is happening.
-                const presence = peer.state as DrawingPresence;
-                collaborators.set(peer.clientId as SocketId, {
-                    id: peer.clientId,
-                    socketId: peer.clientId as SocketId,
-                    username: peer.displayName,
-                    isCurrentUser: false,
-                    color: colourFor(peer.userId || peer.clientId),
-                    ...(presence.pointer ? { pointer: presence.pointer } : {}),
-                    ...(presence.button ? { button: presence.button } : {}),
-                    ...(presence.selected
-                        ? { selectedElementIds: Object.fromEntries(presence.selected.map((id) => [id, true])) }
-                        : {})
-                });
-            }
-            api.updateScene({ collaborators });
-            onDrawings?.(
-                peers
-                    .map((peer) => (peer.state as DrawingPresence).drawing)
-                    .filter((element): element is StoredElement => Boolean(element?.id))
-            );
+            api.updateScene({ collaborators: collaboratorsOf(peers) });
+            onDrawings?.(drawingsOf(peers));
         },
         { immediate: true, deep: true }
     );

@@ -388,68 +388,14 @@ export class AgentRuntime {
         const registry = await buildRegistry(this.deps);
         const offered = registry.offered();
         const specs = offered.map(toSpec);
-        // One context for the whole turn, because both things on it are facts about the turn: what
-        // the agent has made so far (so tidying its own output stays ordinary) and what it has spent
-        // (so the ninth fetch asks). A per-call context would reset both and mean neither — and both
-        // are columns, so a turn that parks for an hour still knows them when it comes back.
-        /*
-         * What the conversation has already made, from before this turn (ADR 0035).
-         *
-         * `state.created` is this turn's half and is all there used to be — which meant the set was
-         * empty again at the start of every message, and "the folder you just approved" stopped
-         * being a fact the moment the turn that made it settled. The union is the whole of it.
-         */
-        const owned = await this.deps.approvals.ownedIn(state.chatId);
-        const ctx: OperationContext = {
-            userId: state.userId,
-            own: new Set<string>([...owned, ...state.created]),
-            pulls: new PullBudget(pullBudget)
-        };
-        const recorded = new Set<string>(owned);
-        for (let spent = 0; spent < state.pullsSpent; spent += 1) {
-            ctx.pulls.spend();
-        }
+        const { ctx, recorded } = await this.turnContext(state);
         const mode = await this.deps.chats.mode(state.chatId);
 
         if (state.messages.length === 0) {
-            const [conversation, roots, opened, memory, skills, timeZone] = await Promise.all([
-                this.conversation(state, control, emit),
-                rootsBlock(this.deps.containers, state.userId),
-                contextBlock(this.deps.containers, state.userId, context),
-                this.deps.memory.read(state.userId),
-                allSkills(this.deps.plugins),
-                timeZoneOf(this.deps.db, state.userId)
-            ]);
-            state.messages = buildMessages(
-                conversation.path,
-                // The clock first, because it is true of every turn and of nothing on the screen. The
-                // skills last, after what is true of this person and this screen: the index is a
-                // menu, and a menu reads better under the thing it is a menu for.
-                [
-                    clockBlock(new Date(), timeZone),
-                    roots,
-                    opened.text,
-                    memoryBlock(memory),
-                    skillsBlock(skills, opened.types)
-                ],
-                conversation.summary
-            );
+            await this.openConversation(state, control, emit, context);
         }
 
-        const remember = async (): Promise<void> => {
-            state.created = [...ctx.own];
-            state.pullsSpent = ctx.pulls.spent;
-            // Written before the turn's own row, so a crash between the two leaves a conversation
-            // that knows about a container it made rather than one that has forgotten it.
-            const fresh = state.created.filter((id) => !recorded.has(id));
-            if (fresh.length > 0) {
-                await this.deps.approvals.recordOwned(state.chatId, fresh);
-                for (const id of fresh) {
-                    recorded.add(id);
-                }
-            }
-            await save(state);
-        };
+        const remember = (): Promise<void> => this.remember(state, ctx, recorded, save);
 
         for (; state.round <= maxRounds; state.round += 1) {
             if (control.signal.aborted) {
@@ -472,92 +418,22 @@ export class AgentRuntime {
                 continue;
             }
 
-            // The last round, the one after "answer now", and the one a stopped-but-not-aborted turn
-            // reaches are all the same thing: no tools, and a nudge to finish. So is the one where the
-            // request has grown as far as it may — checked here rather than after the call that would
-            // overflow, because the point is to spend the last round answering and not to discover the
-            // limit by being refused.
-            let finishing = state.round === maxRounds || outgrown(state.messages) || control.finalizing();
-
-            // What the person said while the last round ran, handed over before this one asks the
-            // model anything. Not into a finishing round: that round cannot act on it, and what is
-            // left unread when the turn settles becomes the next turn instead of an instruction
-            // this one had no rounds left to follow.
-            if (!finishing && (await this.steer(state, control, emit))) {
-                await remember();
-                finishing = outgrown(state.messages);
-            }
-            if (finishing) {
-                // As the user, not as the system: a chat template that only allows a system message at
-                // index zero rejects the whole request when one arrives at the end, and this nudge has
-                // to land in the position where the model is about to speak anyway.
-                state.messages.push({ role: "user", content: finishingInstruction });
-            }
+            const finishing = await this.prepareRound(state, control, emit, remember);
 
             const round0 = Date.now();
-            let thinking = "";
-            let text = "";
-            let calls: LlmToolCall[] = [];
-
-            try {
-                for await (const event of this.deps.provider.stream({
-                    model: state.model,
-                    messages: state.messages,
-                    tools: finishing ? [] : specs,
-                    signal: control.signal
-                })) {
-                    if (control.signal.aborted) {
-                        break;
-                    }
-                    switch (event.type) {
-                        case "reasoning":
-                            thinking += event.delta;
-                            emit({ kind: "thinking", delta: event.delta });
-                            break;
-                        case "text":
-                            text += event.delta;
-                            emit({ kind: "delta", text: event.delta });
-                            break;
-                        case "toolStart":
-                            // A row for the call while its arguments are still being written, so the
-                            // rail says what is coming instead of nothing (see `toolStart`). Only
-                            // emitted, never stored: `callTool` emits the real step under the same
-                            // `callId` a moment after the stream ends, and that one replaces it.
-                            emit({
-                                kind: "tool",
-                                step: {
-                                    kind: "tool",
-                                    callId: event.id,
-                                    tool: event.name,
-                                    args: {},
-                                    state: "running",
-                                    summary: "",
-                                    detail: ""
-                                }
-                            });
-                            break;
-                        case "toolCalls":
-                            calls = event.calls;
-                            break;
-                    }
-                }
-            } catch (error) {
-                // Stopping mid-stream aborts the underlying fetch, and an aborted fetch throws. That
-                // is the *expected* end of a stopped turn, not a failure: what was streamed so far is
-                // kept and the turn settles as `aborted` a few lines below.
-                if (!control.signal.aborted) {
-                    throw error;
-                }
-                if (thinking.trim()) {
-                    state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
-                }
+            const { thinking, text, calls, interrupted } = await this.streamRound(
+                state,
+                control,
+                emit,
+                finishing ? [] : specs
+            );
+            if (thinking.trim()) {
+                state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+            }
+            if (interrupted) {
                 state.answer += text;
                 await remember();
                 return { state: "aborted" };
-            }
-
-            if (thinking.trim()) {
-                state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
             }
 
             /*
@@ -607,6 +483,191 @@ export class AgentRuntime {
 
         await remember();
         return { state: "done" };
+    }
+
+    /**
+     * One context for the whole turn, because both things on it are facts about the turn: what
+     * the agent has made so far (so tidying its own output stays ordinary) and what it has spent
+     * (so the ninth fetch asks). A per-call context would reset both and mean neither — and both
+     * are columns, so a turn that parks for an hour still knows them when it comes back.
+     *
+     * `recorded` is what is already written down as owned, so {@link remember} writes only what is new.
+     */
+    private async turnContext(state: TurnState): Promise<{ ctx: OperationContext; recorded: Set<string> }> {
+        /*
+         * What the conversation has already made, from before this turn (ADR 0035).
+         *
+         * `state.created` is this turn's half and is all there used to be — which meant the set was
+         * empty again at the start of every message, and "the folder you just approved" stopped
+         * being a fact the moment the turn that made it settled. The union is the whole of it.
+         */
+        const owned = await this.deps.approvals.ownedIn(state.chatId);
+        const ctx: OperationContext = {
+            userId: state.userId,
+            own: new Set<string>([...owned, ...state.created]),
+            pulls: new PullBudget(pullBudget)
+        };
+        const recorded = new Set<string>(owned);
+        for (let spent = 0; spent < state.pullsSpent; spent += 1) {
+            ctx.pulls.spend();
+        }
+        return { ctx, recorded };
+    }
+
+    /** The first messages of a fresh turn: the system blocks, then the conversation so far. */
+    private async openConversation(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink,
+        context: string[]
+    ): Promise<void> {
+        const [conversation, roots, opened, memory, skills, timeZone] = await Promise.all([
+            this.conversation(state, control, emit),
+            rootsBlock(this.deps.containers, state.userId),
+            contextBlock(this.deps.containers, state.userId, context),
+            this.deps.memory.read(state.userId),
+            allSkills(this.deps.plugins),
+            timeZoneOf(this.deps.db, state.userId)
+        ]);
+        state.messages = buildMessages(
+            conversation.path,
+            // The clock first, because it is true of every turn and of nothing on the screen. The
+            // skills last, after what is true of this person and this screen: the index is a
+            // menu, and a menu reads better under the thing it is a menu for.
+            [
+                clockBlock(new Date(), timeZone),
+                roots,
+                opened.text,
+                memoryBlock(memory),
+                skillsBlock(skills, opened.types)
+            ],
+            conversation.summary
+        );
+    }
+
+    /** Copies the turn's context back onto its state, records what it made, and saves. */
+    private async remember(
+        state: TurnState,
+        ctx: OperationContext,
+        recorded: Set<string>,
+        save: TurnSave
+    ): Promise<void> {
+        state.created = [...ctx.own];
+        state.pullsSpent = ctx.pulls.spent;
+        // Written before the turn's own row, so a crash between the two leaves a conversation
+        // that knows about a container it made rather than one that has forgotten it.
+        const fresh = state.created.filter((id) => !recorded.has(id));
+        if (fresh.length > 0) {
+            await this.deps.approvals.recordOwned(state.chatId, fresh);
+            for (const id of fresh) {
+                recorded.add(id);
+            }
+        }
+        await save(state);
+    }
+
+    /**
+     * Decides whether this round is the finishing one, after handing over any steering, and if it is
+     * puts the nudge to finish into the history. Answers whether it is.
+     */
+    private async prepareRound(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink,
+        remember: () => Promise<void>
+    ): Promise<boolean> {
+        // The last round, the one after "answer now", and the one a stopped-but-not-aborted turn
+        // reaches are all the same thing: no tools, and a nudge to finish. So is the one where the
+        // request has grown as far as it may — checked here rather than after the call that would
+        // overflow, because the point is to spend the last round answering and not to discover the
+        // limit by being refused.
+        let finishing = state.round === maxRounds || outgrown(state.messages) || control.finalizing();
+
+        // What the person said while the last round ran, handed over before this one asks the
+        // model anything. Not into a finishing round: that round cannot act on it, and what is
+        // left unread when the turn settles becomes the next turn instead of an instruction
+        // this one had no rounds left to follow.
+        if (!finishing && (await this.steer(state, control, emit))) {
+            await remember();
+            finishing = outgrown(state.messages);
+        }
+        if (finishing) {
+            // As the user, not as the system: a chat template that only allows a system message at
+            // index zero rejects the whole request when one arrives at the end, and this nudge has
+            // to land in the position where the model is about to speak anyway.
+            state.messages.push({ role: "user", content: finishingInstruction });
+        }
+        return finishing;
+    }
+
+    /**
+     * One model call, streamed to the window as it arrives: what it thought, what it said, and the
+     * tools it asked for.
+     *
+     * `interrupted` is a stream that threw because the turn was stopped — the only throw it swallows.
+     */
+    private async streamRound(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink,
+        tools: LlmToolSpec[]
+    ): Promise<{ thinking: string; text: string; calls: LlmToolCall[]; interrupted: boolean }> {
+        let thinking = "";
+        let text = "";
+        let calls: LlmToolCall[] = [];
+
+        try {
+            for await (const event of this.deps.provider.stream({
+                model: state.model,
+                messages: state.messages,
+                tools,
+                signal: control.signal
+            })) {
+                if (control.signal.aborted) {
+                    break;
+                }
+                switch (event.type) {
+                    case "reasoning":
+                        thinking += event.delta;
+                        emit({ kind: "thinking", delta: event.delta });
+                        break;
+                    case "text":
+                        text += event.delta;
+                        emit({ kind: "delta", text: event.delta });
+                        break;
+                    case "toolStart":
+                        // A row for the call while its arguments are still being written, so the
+                        // rail says what is coming instead of nothing (see `toolStart`). Only
+                        // emitted, never stored: `callTool` emits the real step under the same
+                        // `callId` a moment after the stream ends, and that one replaces it.
+                        emit({
+                            kind: "tool",
+                            step: {
+                                kind: "tool",
+                                callId: event.id,
+                                tool: event.name,
+                                args: {},
+                                state: "running",
+                                summary: "",
+                                detail: ""
+                            }
+                        });
+                        break;
+                    case "toolCalls":
+                        calls = event.calls;
+                        break;
+                }
+            }
+        } catch (error) {
+            // Stopping mid-stream aborts the underlying fetch, and an aborted fetch throws. That
+            // is the *expected* end of a stopped turn, not a failure: what was streamed so far is
+            // kept and the turn settles as `aborted` in the caller.
+            if (!control.signal.aborted) {
+                throw error;
+            }
+            return { thinking, text, calls, interrupted: true };
+        }
+        return { thinking, text, calls, interrupted: false };
     }
 
     /**
@@ -804,18 +865,7 @@ export class AgentRuntime {
         };
         emit({ kind: "tool", step: running });
 
-        const finish = (step: ChatStep): CallOutcome => {
-            // A step for this call may already be there: the `awaiting` one this turn parked on. The
-            // timeline shows one row per call, so the answer replaces the question rather than
-            // arriving under it.
-            const held = steps.findIndex((entry) => entry.kind === "tool" && entry.callId === call.id);
-            if (held >= 0) {
-                steps.splice(held, 1);
-            }
-            steps.push(step);
-            emit({ kind: "tool", step });
-            return { kind: "result", content: step.kind === "tool" ? step.detail : "" };
-        };
+        const finish = (step: ChatStep): CallOutcome => settleStep(steps, call.id, step, emit);
 
         const operation = registry.get(call.name);
         if (!operation) {
@@ -844,13 +894,7 @@ export class AgentRuntime {
                 risk,
                 state: "error",
                 summary: "not permitted",
-                detail:
-                    `${call.name} is not something the assistant may do${
-                        typeof args.capability === "string" || typeof args.action === "string"
-                            ? ` with those arguments`
-                            : ""
-                    }. It reaches outside this system, or a person has to be the one who did it. ` +
-                    "Say what you would have done and let the user do it.",
+                detail: notPermitted(call.name, args),
                 seconds: seconds(started)
             });
         }
@@ -887,53 +931,26 @@ export class AgentRuntime {
             risk === "write" &&
             ((await this.deps.approvals.granted(state.chatId, call.name)) || insideOwn(operation, ctx, args));
         if (asks && !waved) {
-            /*
-             * The answer, if this is the call the turn already stopped on.
-             *
-             * A resumed turn arrives here with the same call and the same arguments; what has changed
-             * is that there is a row with an answer in it. A question that is still pending gives
-             * `undefined` and the turn parks again — which is correct rather than wasteful: the same
-             * request id is reused, so nobody is asked twice.
-             */
-            const answered = state.awaitingApprovalId
-                ? await this.deps.approvals.outcomeOf(state.awaitingApprovalId)
-                : undefined;
-
-            if (!answered) {
-                const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
-                const step: ChatStep = { ...running, risk, state: "awaiting", summary: question };
-                // The step is kept as well as emitted, so a window that joins late — or one that
-                // reloads while the turn is parked — sees what it is waiting on.
-                steps.push(step);
-                emit({ kind: "tool", step });
-                return {
-                    kind: "ask",
-                    question: {
-                        id: state.awaitingApprovalId ?? uuidv7(),
-                        callId: call.id,
-                        tool: call.name,
-                        risk,
-                        question,
-                        args,
-                        // Said in the question, because this is the one answer that reaches past the
-                        // call it is about (ADR 0035).
-                        grantsContents: operation.creates === true
-                    }
-                };
-            }
-
-            if (!answered.approved) {
-                return finish({
-                    ...running,
-                    risk,
-                    state: "error",
-                    summary: "declined",
-                    detail: answered.reason,
-                    seconds: seconds(started)
-                });
+            const stop = await this.askFirst(
+                { call, operation, args, risk, running, started, finish },
+                ctx,
+                state,
+                emit
+            );
+            if (stop) {
+                return stop;
             }
         }
 
+        return this.runOperation({ call, operation, args, risk, running, started, finish }, ctx);
+    }
+
+    /**
+     * Runs a call that has passed the gate. A throw becomes a failed step and a sentence for the
+     * model, never an exception out of the turn.
+     */
+    private async runOperation(attempt: Attempt, ctx: OperationContext): Promise<CallOutcome> {
+        const { call, operation, args, risk, running, started, finish } = attempt;
         try {
             const outcome = await operation.run(ctx, args);
             return finish({
@@ -959,6 +976,66 @@ export class AgentRuntime {
             // its own, where the row that expands is about what happened rather than about blame.
             return { kind: "result", content: `That failed: ${message}` };
         }
+    }
+
+    /**
+     * The question for a call that has to ask, or the answer to it if this is the call the turn parked
+     * on. Answers the outcome that stops the call — a question, or a refusal — and nothing once a
+     * person has said yes.
+     */
+    private async askFirst(
+        attempt: Attempt,
+        ctx: OperationContext,
+        state: TurnState,
+        emit: TurnSink
+    ): Promise<CallOutcome | undefined> {
+        const { call, operation, args, risk, running, started, finish } = attempt;
+        /*
+         * The answer, if this is the call the turn already stopped on.
+         *
+         * A resumed turn arrives here with the same call and the same arguments; what has changed
+         * is that there is a row with an answer in it. A question that is still pending gives
+         * `undefined` and the turn parks again — which is correct rather than wasteful: the same
+         * request id is reused, so nobody is asked twice.
+         */
+        const answered = state.awaitingApprovalId
+            ? await this.deps.approvals.outcomeOf(state.awaitingApprovalId)
+            : undefined;
+
+        if (!answered) {
+            const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
+            const step: ChatStep = { ...running, risk, state: "awaiting", summary: question };
+            // The step is kept as well as emitted, so a window that joins late — or one that
+            // reloads while the turn is parked — sees what it is waiting on.
+            state.steps.push(step);
+            emit({ kind: "tool", step });
+            return {
+                kind: "ask",
+                question: {
+                    id: state.awaitingApprovalId ?? uuidv7(),
+                    callId: call.id,
+                    tool: call.name,
+                    risk,
+                    question,
+                    args,
+                    // Said in the question, because this is the one answer that reaches past the
+                    // call it is about (ADR 0035).
+                    grantsContents: operation.creates === true
+                }
+            };
+        }
+
+        if (!answered.approved) {
+            return finish({
+                ...running,
+                risk,
+                state: "error",
+                summary: "declined",
+                detail: answered.reason,
+                seconds: seconds(started)
+            });
+        }
+        return undefined;
     }
 }
 
@@ -992,6 +1069,44 @@ function insideOwn(operation: Operation, ctx: OperationContext, args: Record<str
         const value = args[name];
         return typeof value === "string" && ctx.own.has(value);
     });
+}
+
+/**
+ * Puts a call's settled step on the rail and answers the model with its detail.
+ *
+ * A step for this call may already be there: the `awaiting` one this turn parked on. The
+ * timeline shows one row per call, so the answer replaces the question rather than
+ * arriving under it.
+ */
+function settleStep(steps: ChatStep[], callId: string, step: ChatStep, emit: TurnSink): CallOutcome {
+    const held = steps.findIndex((entry) => entry.kind === "tool" && entry.callId === callId);
+    if (held >= 0) {
+        steps.splice(held, 1);
+    }
+    steps.push(step);
+    emit({ kind: "tool", step });
+    return { kind: "result", content: step.kind === "tool" ? step.detail : "" };
+}
+
+/** What the model is told about a `never` call: that it may not, and what to do instead. */
+function notPermitted(name: string, args: Record<string, unknown>): string {
+    return (
+        `${name} is not something the assistant may do${
+            typeof args.capability === "string" || typeof args.action === "string" ? ` with those arguments` : ""
+        }. It reaches outside this system, or a person has to be the one who did it. ` +
+        "Say what you would have done and let the user do it."
+    );
+}
+
+/** One tool call while it is being decided: what it is, its class, its running row, and how it settles. */
+interface Attempt {
+    call: LlmToolCall;
+    operation: Operation;
+    args: Record<string, unknown>;
+    risk: Risk;
+    running: Extract<ChatStep, { kind: "tool" }>;
+    started: number;
+    finish: (step: ChatStep) => CallOutcome;
 }
 
 /** What one tool call answers with: a result for the model, or a question for a person. */

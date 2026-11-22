@@ -32,7 +32,7 @@ import {
 import { assertMayConfigure, forgetSecrets, writeSecrets } from "./service/credentials.js";
 import { destroyRows, discardedRegion, purgeRegion, type DoomedRow } from "./service/demolition.js";
 import { asInstant, childCounts, toDto } from "./service/dto.js";
-import { childConditions, matchedWithinReach, sortExpression } from "./service/listing.js";
+import { childConditions, linkReach, matchedWithinReach, sortExpression } from "./service/listing.js";
 import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
 
 /**
@@ -261,8 +261,10 @@ export class ContainerService {
         // erase. A cursor from somewhere else is a malformed cursor, and says so.
         const sort = options.sort ?? "tree";
         const ascending = (options.dir ?? "asc") === "asc";
-        const order = sortExpression(sort);
-        const conditions = await childConditions(this.db, parentId, options, sort, order, ascending);
+        // Only a title ordering reads through links, so only it asks which targets this reader may read.
+        const reach = sort === "title" ? await linkReach(this.db, this.acl, actor, parentId) : undefined;
+        const order = sortExpression(sort, reach);
+        const conditions = await childConditions(this.db, parentId, options, sort, order, ascending, reach);
 
         const rows = await this.db
             .select()

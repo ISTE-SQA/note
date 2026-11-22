@@ -1,5 +1,5 @@
 import type { ChildrenSort } from "@note/protocol";
-import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { Actor } from "../../auth/principal.js";
 import type { Database } from "../../db/index.js";
 import { containers, type ContainerRow } from "../../db/schema.js";
@@ -33,12 +33,42 @@ type ChildrenOptions = Parameters<ContainerService["children"]>[2];
  *
  * `%` and `_` are escaped, because a search box is a text field and somebody typing `100%` means the
  * three characters rather than "anything at all".
+ *
+ * With a {@link LinkReach}, a link reads through only to a target that reader may read, and shows
+ * its own stored title otherwise — which is all they could be shown anyway (see `sortExpression`).
  */
-function displayedTitle(): SQL {
+function displayedTitle(reach?: LinkReach): SQL {
+    const targetTitle = sql`coalesce((select target.title from ${containers} as target where target.id = ${containers.linkTargetId}), '')`;
+    if (reach === undefined) {
+        return sql`(case when ${containers.linkTargetId} is null then ${containers.title} else ${targetTitle} end)`;
+    }
+    if (reach.size === 0) {
+        return sql`${containers.title}`;
+    }
     return sql`(case
         when ${containers.linkTargetId} is null then ${containers.title}
-        else coalesce((select target.title from ${containers} as target where target.id = ${containers.linkTargetId}), '')
+        when ${inArray(containers.linkTargetId, [...reach])} then ${targetTitle}
+        else ${containers.title}
     end)`;
+}
+
+/**
+ * The link targets in one folder that this reader may read — what a title ordering may read
+ * through ({@link sortExpression}). `undefined` for a service, which is not filtered (ADR 0010).
+ */
+export type LinkReach = ReadonlySet<string> | undefined;
+
+/** {@link LinkReach} for `actor` listing the children of `parentId`. */
+export async function linkReach(db: Database, acl: AclService, actor: Actor, parentId: string): Promise<LinkReach> {
+    if (typeof actor !== "string") {
+        return undefined;
+    }
+    const links = await db
+        .select({ target: containers.linkTargetId })
+        .from(containers)
+        .where(and(eq(containers.parentId, parentId), isNotNull(containers.linkTargetId)));
+    const targets = [...new Set(links.map((link) => link.target!))];
+    return targets.length === 0 ? new Set() : acl.filterReadable(actor, targets);
 }
 
 /** The `ilike` pattern for a filter box's text: `%` and `_` are characters somebody typed. */
@@ -55,17 +85,18 @@ function likePattern(query: string): string {
  *
  * **`title` reads through a link, exactly as the filter above does**, because a wiki category is
  * nothing but links and ordering four hundred of them by the empty string they each store is not an
- * ordering. Note what that costs, because it is not nothing and the filter does not pay it: a link
- * whose *target* this reader may not see still takes its place in the order, so its position is a
- * weak statement about a title nobody granted them. `matchedWithinReach` can undo the filter's
- * version of this by dropping the row after the ACL has answered; an ordering has no such move —
- * the row is legitimately in the listing, and only its index leaks. It is worth knowing about the
- * day a sharing UI ships; today no user can hold a link to something they cannot read.
+ * ordering. **But only through a target this reader may read** (`reach`, from {@link linkReach}).
+ * A link whose target they may not see used to take its place in the order by that target's title,
+ * and its position was a statement about a title nobody granted them — one that somebody able to
+ * add siblings to a shared folder could sharpen letter by letter. `matchedWithinReach` undoes the
+ * filter's version of this by dropping the row after the ACL has answered; an ordering has no such
+ * move, because the row is legitimately in the listing and only its index would leak, so the
+ * ordering never reads that title at all: such a link sorts by the title it holds.
  */
-export function sortExpression(sort: ChildrenSort): SQL {
+export function sortExpression(sort: ChildrenSort, reach?: LinkReach): SQL {
     switch (sort) {
         case "title":
-            return displayedTitle();
+            return displayedTitle(reach);
         case "updated":
             return shownUpdatedSql();
         case "created":
@@ -113,7 +144,8 @@ export async function childConditions(
     options: ChildrenOptions,
     sort: ChildrenSort,
     order: SQL,
-    ascending: boolean
+    ascending: boolean,
+    reach?: LinkReach
 ): Promise<SQL[]> {
     const cursor = options.after ? await cursorRow(db, parentId, options.after) : undefined;
     const conditions = [eq(containers.parentId, parentId)];
@@ -124,7 +156,7 @@ export async function childConditions(
         // The cursor's *own* value under this order, so that a page boundary means the same thing
         // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
         // the row is already in hand — only a link's displayed title needs a second lookup.
-        const at = await cursorValue(db, cursor, sort);
+        const at = await cursorValue(db, cursor, sort, reach);
         conditions.push(
             ascending
                 ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
@@ -191,10 +223,10 @@ export async function matchedWithinReach(
  * to it went out as an untyped bind and the connection refused it — `ERR_INVALID_ARG_TYPE`, at
  * the socket, with a query that reads perfectly. The cast is what says which of the two it is.
  */
-async function cursorValue(db: Database, row: ContainerRow, sort: ChildrenSort): Promise<SQL> {
+async function cursorValue(db: Database, row: ContainerRow, sort: ChildrenSort, reach: LinkReach): Promise<SQL> {
     switch (sort) {
         case "title":
-            return sql`${await shownTitle(db, row)}`;
+            return sql`${await shownTitle(db, row, reach)}`;
         case "updated":
             return sql`${shownCursorValue(row, "updated")}::timestamptz`;
         case "created":
@@ -234,9 +266,13 @@ function filterMatches(query: string, conditions: SQL[], order: SQL, ascending: 
     )`;
 }
 
-/** A row's title as a listing shows it: a link's is its target's (§2.3). See {@link displayedTitle}. */
-async function shownTitle(db: Database, row: ContainerRow): Promise<string> {
-    if (row.linkTargetId === null) {
+/**
+ * A row's title as a listing orders it: a link's is its target's (§2.3) when the reader may read the
+ * target, its own otherwise. Has to agree with {@link displayedTitle} exactly, or a page boundary
+ * skips rows.
+ */
+async function shownTitle(db: Database, row: ContainerRow, reach: LinkReach): Promise<string> {
+    if (row.linkTargetId === null || (reach !== undefined && !reach.has(row.linkTargetId))) {
         return row.title;
     }
     const [target] = await db

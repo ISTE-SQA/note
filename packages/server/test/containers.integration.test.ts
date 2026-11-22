@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { AclService } from "../src/containers/acl.js";
 import type { ContainerService } from "../src/containers/service.js";
+import type { Container } from "@note/protocol";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, containers, identities, users } from "../src/db/schema.js";
@@ -593,6 +594,63 @@ describe("the tree", () => {
             page.items.map(async (item) => (await service.get(owner.id, item.linkTo!)).title)
         );
         expect(shown).toEqual(["Aardvark", "Marmot", "Zebra"]);
+    });
+
+    it("orders a link by a target's title only for a reader who may read that target", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const unshared = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Zebra crossing plans",
+            icon: null,
+            config: null
+        });
+        const shelf = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shared shelf",
+            icon: null,
+            config: null
+        });
+        const make = (title: string, linkTo: string | null = null): Promise<Container> =>
+            service.create(owner.id, {
+                type: linkTo ? "link" : "directory",
+                parentId: shelf.id,
+                title,
+                icon: null,
+                config: null,
+                linkTo
+            });
+        const badger = await make("Badger");
+        const kiwi = await make("Kiwi");
+        const marmot = await make("Marmot");
+        const toKiwi = await make("", kiwi.id);
+        const toUnshared = await make("", unshared.id);
+        await acl.replaceGrants(shelf.id, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "view" }]);
+
+        const order = async (reader: string, limit: number): Promise<string[]> => {
+            const ids: string[] = [];
+            let after: string | undefined;
+            do {
+                const page = await service.children(reader, shelf.id, {
+                    limit,
+                    includeDeleted: false,
+                    sort: "title",
+                    after
+                });
+                ids.push(...page.items.map((item) => item.id));
+                after = page.nextCursor ?? undefined;
+            } while (after);
+            return ids;
+        };
+
+        // The owner may read every target, so every link sorts by what it points at.
+        expect(await order(owner.id, 100)).toEqual([badger.id, kiwi.id, toKiwi.id, marmot.id, toUnshared.id]);
+        // The stranger may not read "Zebra crossing plans": that link sorts by the (empty) title it
+        // holds, so its place says nothing about the title. Paged one at a time, the cursor agrees.
+        const strangers = [toUnshared.id, badger.id, kiwi.id, toKiwi.id, marmot.id];
+        expect(await order(stranger.id, 100)).toEqual(strangers);
+        expect(await order(stranger.id, 1)).toEqual(strangers);
     });
 
     it("reports whether a container has children, for the sidebar's expander", async () => {

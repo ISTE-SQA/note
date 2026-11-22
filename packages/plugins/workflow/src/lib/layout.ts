@@ -155,6 +155,56 @@ async function elk(): Promise<Elk> {
     return elkPromise;
 }
 
+/** One node as ELK is given it: its measured size, or the fallback, and its measured ports fixed in place. */
+function elkChild(nodeId: string, box: MeasuredNode | undefined): ElkNode {
+    const width = box?.width && box.width > 0 ? box.width : fallbackWidth;
+    const height = box?.height && box.height > 0 ? box.height : fallbackHeight;
+    const ports = (box?.ports ?? []).map<ElkPort>((port) => ({
+        id: portKey(nodeId, port.side, port.id),
+        // The measured centre, as a zero-sized point: ELK places a port by its top-left and a
+        // handle is a 10px dot, so handing it the dot's box would put every wire five pixels
+        // above where it lands.
+        x: port.x,
+        y: port.y,
+        width: 0,
+        height: 0,
+        properties: { "port.side": port.side === "input" ? "WEST" : "EAST" }
+    }));
+    return {
+        id: nodeId,
+        width,
+        height,
+        ...(ports.length > 0 && { ports }),
+        layoutOptions: {
+            // FIXED_POS only when the ports were actually measured. Declaring it for a node with
+            // no ports makes ELK route every edge to the node's own corner, which is worse than
+            // letting it choose.
+            "elk.portConstraints": ports.length > 0 ? "FIXED_POS" : "FREE"
+        }
+    };
+}
+
+/** The graph's wires as ELK edges, each end on its measured port where there is one, between known nodes. */
+function elkEdges(graph: WorkflowGraph, measured: Map<string, MeasuredNode>): ElkExtendedEdge[] {
+    const known = new Set(graph.nodes.map((node) => node.id));
+    return graph.edges
+        .filter((edge) => known.has(edge.from) && known.has(edge.to) && edge.from !== edge.to)
+        .map((edge) => {
+            // An end resolves to a port only if a port of that id is on the side the wire leaves or
+            // arrives at — an output for the source, an input for the target. A node with the same id
+            // on both sides is ordinary, so "a port called `container`" is not a question with one
+            // answer; falling back to the node when the side has none is what the layout already does
+            // for a node it has no measurements for at all.
+            const source = has(measured.get(edge.from), "output", edge.fromPort)
+                ? portKey(edge.from, "output", edge.fromPort)
+                : edge.from;
+            const target = has(measured.get(edge.to), "input", edge.toPort)
+                ? portKey(edge.to, "input", edge.toPort)
+                : edge.to;
+            return { id: edge.id, sources: [source], targets: [target] };
+        });
+}
+
 /**
  * Lays the graph out, and says where every box and every bend goes.
  *
@@ -172,52 +222,9 @@ export async function elkLayout(
         return { positions, routes };
     }
 
-    const children: ElkNode[] = graph.nodes.map((node) => {
-        const box = measured.get(node.id);
-        const width = box?.width && box.width > 0 ? box.width : fallbackWidth;
-        const height = box?.height && box.height > 0 ? box.height : fallbackHeight;
-        const ports = (box?.ports ?? []).map<ElkPort>((port) => ({
-            id: portKey(node.id, port.side, port.id),
-            // The measured centre, as a zero-sized point: ELK places a port by its top-left and a
-            // handle is a 10px dot, so handing it the dot's box would put every wire five pixels
-            // above where it lands.
-            x: port.x,
-            y: port.y,
-            width: 0,
-            height: 0,
-            properties: { "port.side": port.side === "input" ? "WEST" : "EAST" }
-        }));
-        return {
-            id: node.id,
-            width,
-            height,
-            ...(ports.length > 0 && { ports }),
-            layoutOptions: {
-                // FIXED_POS only when the ports were actually measured. Declaring it for a node with
-                // no ports makes ELK route every edge to the node's own corner, which is worse than
-                // letting it choose.
-                "elk.portConstraints": ports.length > 0 ? "FIXED_POS" : "FREE"
-            }
-        };
-    });
+    const children: ElkNode[] = graph.nodes.map((node) => elkChild(node.id, measured.get(node.id)));
 
-    const known = new Set(graph.nodes.map((node) => node.id));
-    const edges: ElkExtendedEdge[] = graph.edges
-        .filter((edge) => known.has(edge.from) && known.has(edge.to) && edge.from !== edge.to)
-        .map((edge) => {
-            // An end resolves to a port only if a port of that id is on the side the wire leaves or
-            // arrives at — an output for the source, an input for the target. A node with the same id
-            // on both sides is ordinary, so "a port called `container`" is not a question with one
-            // answer; falling back to the node when the side has none is what the layout already does
-            // for a node it has no measurements for at all.
-            const source = has(measured.get(edge.from), "output", edge.fromPort)
-                ? portKey(edge.from, "output", edge.fromPort)
-                : edge.from;
-            const target = has(measured.get(edge.to), "input", edge.toPort)
-                ? portKey(edge.to, "input", edge.toPort)
-                : edge.to;
-            return { id: edge.id, sources: [source], targets: [target] };
-        });
+    const edges = elkEdges(graph, measured);
 
     const laid = await (await elk()).layout({ id: "root", layoutOptions, children, edges });
 

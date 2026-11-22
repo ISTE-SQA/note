@@ -1,10 +1,10 @@
 import type { WorkflowGraph } from "@note/protocol";
 import { and, eq, inArray, isNotNull, isNull, lt, lte, notInArray } from "drizzle-orm";
 import { allTriggers, payloadMatches, type TriggerDefinition } from "./triggers.js";
-import type { WorkflowRunner } from "./runner.js";
+import type { StartOptions, WorkflowRunner } from "./runner.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
-import type { Database } from "../db/index.js";
+import type { Database, Transaction } from "../db/index.js";
 import { containers, workflowTriggerDeliveries, workflowTriggers } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
@@ -100,60 +100,7 @@ export class WorkflowSubscriptions {
             ];
         });
 
-        await this.deps.db.transaction(async (tx) => {
-            // What is already there, read **before** anything is written: a schedule keeps the time
-            // it was already due at unless its configuration changed, and comparing after the upsert
-            // would be comparing a row with itself. Getting that wrong means a graph somebody is
-            // editing pushes its own next run away with every keystroke, and never fires.
-            const existing = new Map(
-                (
-                    await tx
-                        .select({
-                            nodeId: workflowTriggers.nodeId,
-                            triggerId: workflowTriggers.triggerId,
-                            config: workflowTriggers.config,
-                            dueAt: workflowTriggers.dueAt
-                        })
-                        .from(workflowTriggers)
-                        .where(eq(workflowTriggers.workflowId, workflowId))
-                ).map((row) => [row.nodeId, row])
-            );
-
-            // Everything this workflow used to subscribe to and no longer does. `notInArray` with an
-            // empty list is a SQL error, so the "no triggers at all" case deletes the lot instead —
-            // which is the same statement with the filter removed.
-            const keep = rows.map((row) => row.nodeId);
-            await tx
-                .delete(workflowTriggers)
-                .where(
-                    keep.length > 0
-                        ? and(eq(workflowTriggers.workflowId, workflowId), notInArray(workflowTriggers.nodeId, keep))
-                        : eq(workflowTriggers.workflowId, workflowId)
-                );
-
-            for (const row of rows) {
-                const before = existing.get(row.nodeId);
-                const unchanged =
-                    before !== undefined &&
-                    before.triggerId === row.triggerId &&
-                    before.dueAt !== null &&
-                    sameConfig(before.config, row.config);
-                const dueAt = row.triggerId !== "schedule" ? null : unchanged ? before.dueAt : nextDue(row.config, now);
-                await tx
-                    .insert(workflowTriggers)
-                    .values({ ...row, dueAt })
-                    .onConflictDoUpdate({
-                        target: [workflowTriggers.workflowId, workflowTriggers.nodeId],
-                        set: {
-                            triggerId: row.triggerId,
-                            userId: row.userId,
-                            config: row.config,
-                            dueAt,
-                            updatedAt: now
-                        }
-                    });
-            }
-        });
+        await this.deps.db.transaction((tx) => writeSubscriptions(tx, workflowId, rows, now));
 
         return rows.length;
     }
@@ -197,19 +144,7 @@ export class WorkflowSubscriptions {
                 continue;
             }
             try {
-                await this.deps.runner.start({
-                    workflowId: subscription.workflowId,
-                    userId: subscription.userId,
-                    trigger: {
-                        id: request.triggerId,
-                        label: definition?.label ?? request.triggerId,
-                        nodeId: subscription.nodeId,
-                        payload: {
-                            ...request.payload,
-                            ...(request.containerId ? { container: request.containerId } : {})
-                        }
-                    }
-                });
+                await this.deps.runner.start(deliveredStart(subscription, request, definition));
                 started += 1;
             } catch (error) {
                 this.deps.log.error(
@@ -411,21 +346,7 @@ export class WorkflowSubscriptions {
                 continue;
             }
             try {
-                await this.deps.runner.start({
-                    workflowId: subscription.workflowId,
-                    userId: subscription.userId,
-                    trigger: {
-                        id: "schedule",
-                        label: "On a schedule",
-                        nodeId: subscription.nodeId,
-                        payload: {
-                            time: now.toISOString(),
-                            ...(typeof subscription.config.container === "string"
-                                ? { container: subscription.config.container }
-                                : {})
-                        }
-                    }
-                });
+                await this.deps.runner.start(scheduledStart(subscription, now));
                 fired += 1;
             } catch (error) {
                 this.deps.log.error(
@@ -448,6 +369,123 @@ export class WorkflowSubscriptions {
         const definition = (await allTriggers(this.deps.plugins)).find((candidate) => candidate.id === triggerId);
         return definition?.external ? definition : undefined;
     }
+}
+
+/** One `workflow_trigger` row as written: a trigger node of a live, enabled workflow. */
+interface SubscriptionRow {
+    workflowId: string;
+    nodeId: string;
+    triggerId: string;
+    userId: string;
+    config: Record<string, unknown>;
+}
+
+/** One `workflow_trigger` row as read. */
+type Subscription = typeof workflowTriggers.$inferSelect;
+
+/**
+ * Replaces a workflow's `workflow_trigger` rows with `rows`, inside one transaction: the rows it no
+ * longer has deleted, the rest upserted, a schedule keeping its due time unless its trigger or
+ * configuration changed.
+ */
+async function writeSubscriptions(
+    tx: Transaction,
+    workflowId: string,
+    rows: SubscriptionRow[],
+    now: Date
+): Promise<void> {
+    // What is already there, read **before** anything is written: a schedule keeps the time
+    // it was already due at unless its configuration changed, and comparing after the upsert
+    // would be comparing a row with itself. Getting that wrong means a graph somebody is
+    // editing pushes its own next run away with every keystroke, and never fires.
+    const existing = new Map(
+        (
+            await tx
+                .select({
+                    nodeId: workflowTriggers.nodeId,
+                    triggerId: workflowTriggers.triggerId,
+                    config: workflowTriggers.config,
+                    dueAt: workflowTriggers.dueAt
+                })
+                .from(workflowTriggers)
+                .where(eq(workflowTriggers.workflowId, workflowId))
+        ).map((row) => [row.nodeId, row])
+    );
+
+    // Everything this workflow used to subscribe to and no longer does. `notInArray` with an
+    // empty list is a SQL error, so the "no triggers at all" case deletes the lot instead —
+    // which is the same statement with the filter removed.
+    const keep = rows.map((row) => row.nodeId);
+    await tx
+        .delete(workflowTriggers)
+        .where(
+            keep.length > 0
+                ? and(eq(workflowTriggers.workflowId, workflowId), notInArray(workflowTriggers.nodeId, keep))
+                : eq(workflowTriggers.workflowId, workflowId)
+        );
+
+    for (const row of rows) {
+        const before = existing.get(row.nodeId);
+        const unchanged =
+            before !== undefined &&
+            before.triggerId === row.triggerId &&
+            before.dueAt !== null &&
+            sameConfig(before.config, row.config);
+        const dueAt = row.triggerId !== "schedule" ? null : unchanged ? before.dueAt : nextDue(row.config, now);
+        await tx
+            .insert(workflowTriggers)
+            .values({ ...row, dueAt })
+            .onConflictDoUpdate({
+                target: [workflowTriggers.workflowId, workflowTriggers.nodeId],
+                set: {
+                    triggerId: row.triggerId,
+                    userId: row.userId,
+                    config: row.config,
+                    dueAt,
+                    updatedAt: now
+                }
+            });
+    }
+}
+
+/** The run a delivered occurrence starts for one matching subscription. */
+function deliveredStart(
+    subscription: Subscription,
+    request: DeliveryRequest,
+    definition: TriggerDefinition | undefined
+): StartOptions {
+    return {
+        workflowId: subscription.workflowId,
+        userId: subscription.userId,
+        trigger: {
+            id: request.triggerId,
+            label: definition?.label ?? request.triggerId,
+            nodeId: subscription.nodeId,
+            payload: {
+                ...request.payload,
+                ...(request.containerId ? { container: request.containerId } : {})
+            }
+        }
+    };
+}
+
+/** The run a due schedule starts, stamped with the sweep's time. */
+function scheduledStart(subscription: Subscription, now: Date): StartOptions {
+    return {
+        workflowId: subscription.workflowId,
+        userId: subscription.userId,
+        trigger: {
+            id: "schedule",
+            label: "On a schedule",
+            nodeId: subscription.nodeId,
+            payload: {
+                time: now.toISOString(),
+                ...(typeof subscription.config.container === "string"
+                    ? { container: subscription.config.container }
+                    : {})
+            }
+        }
+    };
 }
 
 function configOf(config: Record<string, unknown>): Record<string, unknown> {

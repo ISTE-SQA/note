@@ -134,6 +134,26 @@ interface Entry {
     presenceSentAt: number;
 }
 
+/** The `syncError` frame a document's subscription can be answered with. */
+type SyncErrorFrame = Extract<ServerMessage, { channel: "sync"; type: "syncError" }>;
+
+/** A peer's presence in one document. */
+type PresenceStateFrame = Extract<ServerMessage, { channel: "presence"; type: "state" }>;
+
+/** A document's `ready` promise and the hooks that settle it; a rejection nobody awaits is not reported. */
+function readySettlement(): { settle: Entry["settle"]; ready: Promise<void> } {
+    const settle: Entry["settle"] = { resolve: () => {}, reject: () => {}, done: false };
+    const ready = new Promise<void>((resolve, reject) => {
+        settle.resolve = resolve;
+        settle.reject = reject;
+    });
+    // A plugin is free to ignore `ready` and watch the document instead. Marking the rejection as
+    // handled here keeps that from turning a revoked grant into an unhandled rejection in the
+    // console; a plugin's own `.catch` still sees it.
+    void ready.catch(() => undefined);
+    return { settle, ready };
+}
+
 /**
  * The window's documents, one shared `LoroDoc` per container, opened by reference count over one
  * transport. See the module comment for the three rules it follows; {@link documents} is the instance.
@@ -215,15 +235,7 @@ export class DocumentStore {
         const status = ref<DocumentStatus>("opening");
         const peers = ref<PresencePeer[]>([]);
 
-        const settle: Entry["settle"] = { resolve: () => {}, reject: () => {}, done: false };
-        const ready = new Promise<void>((resolve, reject) => {
-            settle.resolve = resolve;
-            settle.reject = reject;
-        });
-        // A plugin is free to ignore `ready` and watch the document instead. Marking the rejection as
-        // handled here keeps that from turning a revoked grant into an unhandled rejection in the
-        // console; a plugin's own `.catch` still sees it.
-        void ready.catch(() => undefined);
+        const { settle, ready } = readySettlement();
 
         const presence: PresenceHandle = {
             publish: (state) => this.publishPresence(entry, state),
@@ -465,42 +477,51 @@ export class DocumentStore {
                 }
                 return;
             case "syncError":
-                if (message.code === "forbidden" || message.code === "not_found") {
-                    entry.requested = false;
-                    entry.subscribed = false;
-                    this.kill(entry, message.code === "forbidden" ? "forbidden" : "deleted", message.message);
-                    return;
-                }
-                // `rejected` and `internal` are transient — the server could not reach its database — but
-                // they are not repaired by waiting. A flush ships from `sent`, which moved past the
-                // rejected ops the moment they went out, so the next flush does not carry them; and a
-                // failed subscribe is simply never answered. Asking again is the repair: `subscribed`
-                // carries the server's version vector and `reconcile` sends whatever it lacks. Found by
-                // the chaos harness (`db-down`), where the edits a tab made while the server
-                // could not write reached nobody until the tab was reloaded.
-                logger.warn(`sync error on ${message.containerId}: ${message.code}`, message.message);
-                this.retrySubscribe(entry);
+                this.syncFailed(entry, message);
                 return;
-            case "state": {
-                if (message.clientId === this.transport.clientId) {
-                    return;
-                }
-                const peer: PresencePeer = {
-                    clientId: message.clientId,
-                    userId: message.userId,
-                    displayName: message.displayName,
-                    state: message.state
-                };
-                const others = entry.peers.value.filter((existing) => existing.clientId !== peer.clientId);
-                entry.peers.value = [...others, peer];
+            case "state":
+                this.peerState(entry, message);
                 return;
-            }
             case "left":
                 entry.peers.value = entry.peers.value.filter((peer) => peer.clientId !== message.clientId);
                 return;
             default:
                 return;
         }
+    }
+
+    /** A `syncError`: a refusal ends the document, anything else is asked again (see below). */
+    private syncFailed(entry: Entry, message: SyncErrorFrame): void {
+        if (message.code === "forbidden" || message.code === "not_found") {
+            entry.requested = false;
+            entry.subscribed = false;
+            this.kill(entry, message.code === "forbidden" ? "forbidden" : "deleted", message.message);
+            return;
+        }
+        // `rejected` and `internal` are transient — the server could not reach its database — but
+        // they are not repaired by waiting. A flush ships from `sent`, which moved past the
+        // rejected ops the moment they went out, so the next flush does not carry them; and a
+        // failed subscribe is simply never answered. Asking again is the repair: `subscribed`
+        // carries the server's version vector and `reconcile` sends whatever it lacks. Found by
+        // the chaos harness (`db-down`), where the edits a tab made while the server
+        // could not write reached nobody until the tab was reloaded.
+        logger.warn(`sync error on ${message.containerId}: ${message.code}`, message.message);
+        this.retrySubscribe(entry);
+    }
+
+    /** A peer's presence: replaces what the document held for that client; this tab's own echo is ignored. */
+    private peerState(entry: Entry, message: PresenceStateFrame): void {
+        if (message.clientId === this.transport.clientId) {
+            return;
+        }
+        const peer: PresencePeer = {
+            clientId: message.clientId,
+            userId: message.userId,
+            displayName: message.displayName,
+            state: message.state
+        };
+        const others = entry.peers.value.filter((existing) => existing.clientId !== peer.clientId);
+        entry.peers.value = [...others, peer];
     }
 
     private receiveBinary(frame: BinaryFrame): void {

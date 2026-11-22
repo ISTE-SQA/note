@@ -81,6 +81,22 @@ import type { WarmedResponse as WarmedAnswer } from "../origin.js";
  * it, and it is what was reported on 2026-09-01.
  */
 
+/** What {@link Backfill}'s first-copy pager and its consumers share while a first copy runs. */
+interface FirstCopyRun {
+    /** Every container the pager has listed, in order. */
+    readonly ids: string[];
+    /** Chunks listed and not yet taken by a consumer. */
+    readonly queue: WalkedContainer[][];
+    /** Raised whenever the queue or `listing` changes. */
+    readonly wake: Signal;
+    /** Whether more chunks may still come. */
+    listing: boolean;
+    /** Whether the paging reached the route's own end rather than stopping short. */
+    complete: boolean;
+    /** The clock of the first page. */
+    watermark: number | undefined;
+}
+
 /** What a container's row looks like to this walk. It reads three fields and ignores the rest. */
 interface WalkedContainer {
     id: string;
@@ -565,28 +581,7 @@ export class Backfill {
             startedAt: new Date().toISOString()
         });
         void this.pass()
-            .then(() => {
-                if (this.cancelled) {
-                    this.report({
-                        ...this.finished(),
-                        state: "idle",
-                        finishedAt: new Date().toISOString(),
-                        message: this.standDown ?? "Stopped. It carries on from here next time."
-                    });
-                    return;
-                }
-                this.options.store.setMeta(completedAtKey, new Date().toISOString());
-                this.options.store.setMeta(walkKey, String(walkVersion));
-                this.report({ ...this.finished(), state: "done", finishedAt: new Date().toISOString() });
-                this.options.log.info(
-                    {
-                        containers: this.progressState.containers,
-                        requests: this.progressState.requests,
-                        documents: this.progressState.documents
-                    },
-                    "the local copy finished a pass"
-                );
-            })
+            .then(() => this.passReturned())
             .catch((error: unknown) => {
                 this.options.log.warn({ err: error }, "the local copy could not finish its pass");
                 this.report({
@@ -599,6 +594,33 @@ export class Backfill {
             .finally(() => {
                 this.running = false;
             });
+    }
+
+    /**
+     * Reports a pass that returned: idle, with the reason, when it was stopped; otherwise done, with
+     * the walk it completed written down.
+     */
+    private passReturned(): void {
+        if (this.cancelled) {
+            this.report({
+                ...this.finished(),
+                state: "idle",
+                finishedAt: new Date().toISOString(),
+                message: this.standDown ?? "Stopped. It carries on from here next time."
+            });
+            return;
+        }
+        this.options.store.setMeta(completedAtKey, new Date().toISOString());
+        this.options.store.setMeta(walkKey, String(walkVersion));
+        this.report({ ...this.finished(), state: "done", finishedAt: new Date().toISOString() });
+        this.options.log.info(
+            {
+                containers: this.progressState.containers,
+                requests: this.progressState.requests,
+                documents: this.progressState.documents
+            },
+            "the local copy finished a pass"
+        );
     }
 
     /**
@@ -1039,6 +1061,17 @@ export class Backfill {
         });
     }
 
+    /** Names the chunk's first container as the one the pass is on, if the chunk has one. */
+    private reportCurrent(chunk: readonly WalkedContainer[]): void {
+        const first = chunk[0];
+        if (first) {
+            this.report({
+                ...this.progressState,
+                current: { id: first.id, ...(first.title && { title: first.title }) }
+            });
+        }
+    }
+
     /**
      * One consumer of the first copy's queue: takes a chunk, fetches its bodies and counts it, until
      * the queue is empty and `listing` says no more chunks are coming.
@@ -1055,13 +1088,7 @@ export class Backfill {
             }
             // There is room on the queue now, which is what the pager may be waiting for.
             wake.raise();
-            const first = chunk[0];
-            if (first) {
-                this.report({
-                    ...this.progressState,
-                    current: { id: first.id, ...(first.title && { title: first.title }) }
-                });
-            }
+            this.reportCurrent(chunk);
             await this.bodies(chunk);
             this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
         }
@@ -1100,76 +1127,25 @@ export class Backfill {
          * between them is bounded — which is also what stops a hundred thousand rows being held in
          * memory at once, because the pager blocks when the consumers are behind.
          */
-        const ids: string[] = [];
-        const queue: WalkedContainer[][] = [];
-        const wake = new Signal();
-        let listing = true;
-        let complete = false;
-        let watermark: number | undefined;
-
-        const page = async (): Promise<void> => {
-            let after: string | undefined;
-            for (let read = 0; read < maxCopyPages && !this.cancelled; read += 1) {
-                // Back-pressure: the queue is the memory this holds, and the consumers empty it.
-                while (queue.length >= queuedChunks && !this.cancelled) {
-                    await wake.wait();
-                }
-                if (this.cancelled) {
-                    return;
-                }
-                const answer = await this.live<FirstCopy>(
-                    url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
-                );
-                /*
-                 * **Not just "did something come back".**
-                 *
-                 * `live` casts what it parsed; it does not check it. An instance that has never heard
-                 * of this route answers a 404 body, a proxy in the way answers its own page, and
-                 * either one cast to a `FirstCopy` has no `rows` — which threw out of the middle of
-                 * the pass and reported `failed` for a copy that should simply have walked instead.
-                 * The shape is the evidence that this is the route's answer, so it is what is checked.
-                 */
-                if (!answer || !Array.isArray(answer.rows)) {
-                    return;
-                }
-                /*
-                 * **The watermark from the first page, and only the first.**
-                 *
-                 * Every page carries the clock as it stood when that page was read. Keeping the last
-                 * one would claim everything that changed while the copy was running; keeping the
-                 * first means those changes arrive on the next feed instead, which costs a
-                 * re-application of rows that are already upserts. See ADR 0103.
-                 */
-                watermark ??= answer.now;
-                this.rows(answer.rows);
-                for (const row of answer.rows) {
-                    ids.push(row.id);
-                }
-                for (const chunk of inChunks(answer.rows)) {
-                    queue.push(chunk);
-                }
-                this.reportFirstCopyPage(answer);
-                wake.raise();
-                if (typeof answer.nextCursor !== "string") {
-                    // Anything that is not a cursor ends the paging, and only `null` — the shape the
-                    // route documents — is allowed to mean it ended *completely*.
-                    complete = answer.nextCursor === null;
-                    return;
-                }
-                after = answer.nextCursor;
-            }
+        const run: FirstCopyRun = {
+            ids: [],
+            queue: [],
+            wake: new Signal(),
+            listing: true,
+            complete: false,
+            watermark: undefined
         };
 
-        const copy = (): Promise<void> => this.copyQueued(queue, wake, () => listing);
+        const copy = (): Promise<void> => this.copyQueued(run.queue, run.wake, () => run.listing);
 
         /*
          * The pager is awaited alongside the consumers rather than before them, and whatever it does
          * — finish, give up on a server that has never heard of the route, or throw — it must first
          * say that no more chunks are coming or the consumers wait for ever.
          */
-        const paging = page().finally(() => {
-            listing = false;
-            wake.raise();
+        const paging = this.pageFirstCopy(run).finally(() => {
+            run.listing = false;
+            run.wake.raise();
         });
         const consumers = Array.from({ length: bodyConcurrency }, () => copy());
         // `allSettled`, then rethrow: a pager that throws must not leave four consumers running
@@ -1180,7 +1156,7 @@ export class Backfill {
             throw failure.reason;
         }
 
-        if (!complete || this.cancelled) {
+        if (!run.complete || this.cancelled) {
             return false;
         }
 
@@ -1197,13 +1173,75 @@ export class Backfill {
          * completed rather than per page, and not at all if the pass was cancelled — a partial copy
          * making this claim is exactly the lie the rule was written to stop.
          */
-        await this.options.levelsKnown?.(ids);
+        await this.options.levelsKnown?.(run.ids);
 
-        if (watermark !== undefined) {
-            this.options.store.setMeta(watermarkKey, String(watermark));
+        if (run.watermark !== undefined) {
+            this.options.store.setMeta(watermarkKey, String(run.watermark));
         }
-        this.options.log.info({ containers: ids.length, watermark }, "the local copy took everything it can read");
+        this.options.log.info(
+            { containers: run.ids.length, watermark: run.watermark },
+            "the local copy took everything it can read"
+        );
         return true;
+    }
+
+    /**
+     * The first copy's producer: pages `containerFirstCopy` into `run`'s queue in chunks, waiting
+     * while the queue is full, until the route says it has ended, answers something that is not a
+     * page, {@link maxCopyPages} pages have been read or the pass is cancelled. `run.complete` says
+     * whether it ended completely.
+     */
+    private async pageFirstCopy(run: FirstCopyRun): Promise<void> {
+        let after: string | undefined;
+        for (let read = 0; read < maxCopyPages && !this.cancelled; read += 1) {
+            // Back-pressure: the queue is the memory this holds, and the consumers empty it.
+            while (run.queue.length >= queuedChunks && !this.cancelled) {
+                await run.wake.wait();
+            }
+            if (this.cancelled) {
+                return;
+            }
+            const answer = await this.live<FirstCopy>(
+                url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
+            );
+            /*
+             * **Not just "did something come back".**
+             *
+             * `live` casts what it parsed; it does not check it. An instance that has never heard
+             * of this route answers a 404 body, a proxy in the way answers its own page, and
+             * either one cast to a `FirstCopy` has no `rows` — which threw out of the middle of
+             * the pass and reported `failed` for a copy that should simply have walked instead.
+             * The shape is the evidence that this is the route's answer, so it is what is checked.
+             */
+            if (!answer || !Array.isArray(answer.rows)) {
+                return;
+            }
+            /*
+             * **The watermark from the first page, and only the first.**
+             *
+             * Every page carries the clock as it stood when that page was read. Keeping the last
+             * one would claim everything that changed while the copy was running; keeping the
+             * first means those changes arrive on the next feed instead, which costs a
+             * re-application of rows that are already upserts. See ADR 0103.
+             */
+            run.watermark ??= answer.now;
+            this.rows(answer.rows);
+            for (const row of answer.rows) {
+                run.ids.push(row.id);
+            }
+            for (const chunk of inChunks(answer.rows)) {
+                run.queue.push(chunk);
+            }
+            this.reportFirstCopyPage(answer);
+            run.wake.raise();
+            if (typeof answer.nextCursor !== "string") {
+                // Anything that is not a cursor ends the paging, and only `null` — the shape the
+                // route documents — is allowed to mean it ended *completely*.
+                run.complete = answer.nextCursor === null;
+                return;
+            }
+            after = answer.nextCursor;
+        }
     }
 
     /**
@@ -1277,13 +1315,7 @@ export class Backfill {
      * trip around each one, which over a tunnel or a VPN is nearly all of the elapsed time.
      */
     private async visit(chunk: WalkedContainer[]): Promise<WalkedContainer[]> {
-        const first = chunk[0];
-        if (first) {
-            this.report({
-                ...this.progressState,
-                current: { id: first.id, ...(first.title && { title: first.title }) }
-            });
-        }
+        this.reportCurrent(chunk);
         const [children] = await Promise.all([
             this.children(chunk.map((container) => container.id)),
             // The §5 projection, which is also what the offline index reads (ADR 0041). It is the one

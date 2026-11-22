@@ -119,6 +119,40 @@ function columnFraction(): number | undefined {
 }
 
 /**
+ * The tab holding a view of this kind, as `tab()` answers it: the phone's view screen while that is
+ * drawing it, the layout's tab of the kind otherwise, `undefined` when there is neither.
+ */
+function viewTab(kind: string): Ref<PluginViewTab | undefined> {
+    const found = tabOfKind(kind);
+    return computed(() => {
+        if (onScreen(kind)) {
+            return { tabId: screenTabId(kind), containerId: null, visible: true };
+        }
+        const open = found.value;
+        return open ? { tabId: open.tabId, containerId: open.containerId, visible: open.visible } : undefined;
+    });
+}
+
+/**
+ * Opens a blank tab of this kind on the desktop: a column of its own when one is asked for and fits,
+ * a tab in the pane that is there otherwise. Resolves the new tab's id, `undefined` when none opened.
+ */
+function openViewTab(kind: string, placement: "tab" | "column" | undefined): Promise<string | undefined> {
+    const share = placement === "column" ? columnFraction() : undefined;
+    return share === undefined ? openBlankTab(kind) : openBlankTabAside(kind, { share });
+}
+
+/** `setContainer` on the phone: `null` puts the view's screen up, a container opens as a page. */
+function setContainerOnPhone(kind: string, containerId: string | null): void {
+    if (containerId === null) {
+        showView(kind);
+    } else {
+        openInLayout(containerId);
+        showScreen("page");
+    }
+}
+
+/**
  * The API a plugin's views are opened through.
  *
  * **On the phone, a view with no container is a screen, not a tab** (`MobileView`). Asked on
@@ -134,15 +168,7 @@ export function createViewApi(pluginId: string): PluginViewApi {
 
     return {
         tab(viewId: string): Ref<PluginViewTab | undefined> {
-            const kind = kindOf(viewId);
-            const found = tabOfKind(kind);
-            return computed(() => {
-                if (onScreen(kind)) {
-                    return { tabId: screenTabId(kind), containerId: null, visible: true };
-                }
-                const open = found.value;
-                return open ? { tabId: open.tabId, containerId: open.containerId, visible: open.visible } : undefined;
-            });
+            return viewTab(kindOf(viewId));
         },
 
         async open(viewId, options): Promise<PluginViewTab | undefined> {
@@ -165,8 +191,7 @@ export function createViewApi(pluginId: string): PluginViewApi {
                     activateTab(found.paneId, found.tabId);
                 }
             } else {
-                const share = options?.placement === "column" ? columnFraction() : undefined;
-                const tabId = share === undefined ? await openBlankTab(kind) : await openBlankTabAside(kind, { share });
+                const tabId = await openViewTab(kind, options?.placement);
                 if (!tabId) {
                     return undefined;
                 }
@@ -180,12 +205,7 @@ export function createViewApi(pluginId: string): PluginViewApi {
         setContainer(viewId, containerId): void {
             const kind = kindOf(viewId);
             if (compact.value) {
-                if (containerId === null) {
-                    showView(kind);
-                } else {
-                    openInLayout(containerId);
-                    showScreen("page");
-                }
+                setContainerOnPhone(kind, containerId);
                 return;
             }
             const open = this.tab(viewId).value;

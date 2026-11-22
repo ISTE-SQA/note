@@ -229,6 +229,132 @@ export interface Added {
     failed: number;
 }
 
+/** One drop in progress: what it can make things with, and the running account of what it made. */
+interface DropRun {
+    readonly label: string;
+    readonly total: number;
+    readonly progress: string | number;
+    readonly importers: Awaited<ReturnType<typeof importingTypes>>;
+    readonly fileCapability: CapabilityHandle | undefined;
+    readonly made: { id: string; title: string }[];
+    readonly failed: string[];
+    converted: number;
+    done: number;
+    lastMade: string | undefined;
+}
+
+/** Counts one file as handled, and says so on the toast when there is more than one. */
+function tick(run: DropRun): void {
+    run.done += 1;
+    if (run.total > 1) {
+        toast.loading(`Adding ${run.label}… ${run.done} of ${run.total}`, { id: run.progress });
+    }
+}
+
+/** Makes one file in `into`: as the type that imports it if there is one, as a file otherwise. */
+async function addFile(run: DropRun, into: Container, file: File): Promise<string | undefined> {
+    const importer = importerFor(file.name, into.type, run.importers);
+    if (importer) {
+        try {
+            const id = await importAs(into.id, importer.type, file, file.name.slice(0, -importer.extension.length));
+            run.converted += 1;
+            return id;
+        } catch (error) {
+            // Kept as a file below: whatever this type could not read, the bytes are still worth
+            // having, and somebody can open them elsewhere.
+            logger.warn(`could not read ${file.name} as a ${importer.type}; keeping it as a file`, error);
+        }
+    }
+    if (!run.fileCapability) {
+        throw new Error("No installed plugin provides a file container type.");
+    }
+    if (!canContain(into.type, "file")) {
+        throw new Error("A file cannot be put here.");
+    }
+    // `containerId` is the parent, and is the argument the platform routes the call by; the
+    // provider reads `parentId` for the same value because that is what it means to it.
+    const result = (await run.fileCapability.invoke({
+        containerId: into.id,
+        parentId: into.id,
+        name: file.name,
+        type: file.type,
+        bytes: file
+    })) as { containerId?: string } | undefined;
+    return result?.containerId;
+}
+
+/**
+ * Makes `item` in `into`. `top` says `into` is where the drop landed, and what is made there is
+ * what the undo names — anything deeper goes to the trash with the directory it is in.
+ */
+async function addItem(run: DropRun, into: Container, item: Dropped, top: boolean): Promise<void> {
+    if (item.kind === "file") {
+        try {
+            const id = await addFile(run, into, item.file);
+            if (id) {
+                run.lastMade = id;
+                if (top) {
+                    run.made.push({ id, title: item.file.name });
+                }
+            }
+        } catch (error) {
+            run.failed.push(item.file.name);
+            logger.warn(`could not add ${item.file.name}`, error);
+        } finally {
+            tick(run);
+        }
+        return;
+    }
+    // A folder that cannot be a directory here — dropped onto a document, say — is not refused:
+    // what is in it lands where it was dropped, which is the part the person was carrying.
+    let folder: Container | undefined;
+    if (canContain(into.type, "directory")) {
+        try {
+            folder = await api.createContainer({ parentId: into.id, type: "directory", title: item.name });
+            placeWritten(folder);
+            if (top) {
+                run.made.push({ id: folder.id, title: item.name });
+            }
+        } catch (error) {
+            logger.warn(`could not make a directory for ${item.name}; adding what is in it here`, error);
+        }
+    }
+    for (const child of item.children) {
+        await addItem(run, folder ?? into, child, folder ? false : top);
+    }
+}
+
+/** Reports a finished drop: failures, the undo step, the log line, and where the tree looks next. */
+async function finishDrop(run: DropRun, parentId: string, dropped: readonly Dropped[]): Promise<Added> {
+    const { label, total, made, failed } = run;
+    toast.dismiss(run.progress);
+    if (failed.length > 0) {
+        toast.error(failed.length === total ? `Could not add ${label}` : `Could not add ${failed.length} of ${total}`, {
+            description: failed.join(", ")
+        });
+    }
+    if (made.length === 0) {
+        return { made: [], failed: failed.length };
+    }
+
+    await recordAdded(dropped.length === 1 ? `Added “${label}”` : `Added ${label}`, made);
+    if (run.converted > 0) {
+        logger.info(
+            `dropped files: ${run.converted} converted, ${total - run.converted - failed.length} kept as files`
+        );
+    }
+    // A collapsed target is opened, which also fetches its children. An expanded one is refreshed by
+    // the `containerChanged` frame the creation produced — the same path every plugin-created
+    // container arrives on.
+    if (!expanded.has(parentId)) {
+        toggleExpanded(parentId);
+    }
+    if (run.lastMade) {
+        select(run.lastMade);
+    }
+    return { made: made.map((entry) => entry.id), failed: failed.length };
+}
+
 /**
  * Makes containers for everything dropped, into `parentId`, as one step on the undo stack.
  *
@@ -270,119 +396,22 @@ export async function addDropped(parentId: string, dropped: readonly Dropped[]):
         return { made: [], failed: total };
     }
 
-    const made: { id: string; title: string }[] = [];
-    const failed: string[] = [];
-    let converted = 0;
-    let done = 0;
-    let lastMade: string | undefined;
-
-    const tick = (): void => {
-        done += 1;
-        if (total > 1) {
-            toast.loading(`Adding ${label}… ${done} of ${total}`, { id: progress });
-        }
+    const run: DropRun = {
+        label,
+        total,
+        progress,
+        importers,
+        fileCapability,
+        made: [],
+        failed: [],
+        converted: 0,
+        done: 0,
+        lastMade: undefined
     };
-
-    const addFile = async (into: Container, file: File): Promise<string | undefined> => {
-        const importer = importerFor(file.name, into.type, importers);
-        if (importer) {
-            try {
-                const id = await importAs(into.id, importer.type, file, file.name.slice(0, -importer.extension.length));
-                converted += 1;
-                return id;
-            } catch (error) {
-                // Kept as a file below: whatever this type could not read, the bytes are still worth
-                // having, and somebody can open them elsewhere.
-                logger.warn(`could not read ${file.name} as a ${importer.type}; keeping it as a file`, error);
-            }
-        }
-        if (!fileCapability) {
-            throw new Error("No installed plugin provides a file container type.");
-        }
-        if (!canContain(into.type, "file")) {
-            throw new Error("A file cannot be put here.");
-        }
-        // `containerId` is the parent, and is the argument the platform routes the call by; the
-        // provider reads `parentId` for the same value because that is what it means to it.
-        const result = (await fileCapability.invoke({
-            containerId: into.id,
-            parentId: into.id,
-            name: file.name,
-            type: file.type,
-            bytes: file
-        })) as { containerId?: string } | undefined;
-        return result?.containerId;
-    };
-
-    /**
-     * Makes `item` in `into`. `top` says `into` is where the drop landed, and what is made there is
-     * what the undo names — anything deeper goes to the trash with the directory it is in.
-     */
-    const add = async (into: Container, item: Dropped, top: boolean): Promise<void> => {
-        if (item.kind === "file") {
-            try {
-                const id = await addFile(into, item.file);
-                if (id) {
-                    lastMade = id;
-                    if (top) {
-                        made.push({ id, title: item.file.name });
-                    }
-                }
-            } catch (error) {
-                failed.push(item.file.name);
-                logger.warn(`could not add ${item.file.name}`, error);
-            } finally {
-                tick();
-            }
-            return;
-        }
-        // A folder that cannot be a directory here — dropped onto a document, say — is not refused:
-        // what is in it lands where it was dropped, which is the part the person was carrying.
-        let folder: Container | undefined;
-        if (canContain(into.type, "directory")) {
-            try {
-                folder = await api.createContainer({ parentId: into.id, type: "directory", title: item.name });
-                placeWritten(folder);
-                if (top) {
-                    made.push({ id: folder.id, title: item.name });
-                }
-            } catch (error) {
-                logger.warn(`could not make a directory for ${item.name}; adding what is in it here`, error);
-            }
-        }
-        for (const child of item.children) {
-            await add(folder ?? into, child, folder ? false : top);
-        }
-    };
-
     for (const item of dropped) {
-        await add(parent, item, true);
+        await addItem(run, parent, item, true);
     }
-
-    toast.dismiss(progress);
-    if (failed.length > 0) {
-        toast.error(failed.length === total ? `Could not add ${label}` : `Could not add ${failed.length} of ${total}`, {
-            description: failed.join(", ")
-        });
-    }
-    if (made.length === 0) {
-        return { made: [], failed: failed.length };
-    }
-
-    await recordAdded(dropped.length === 1 ? `Added “${label}”` : `Added ${label}`, made);
-    if (converted > 0) {
-        logger.info(`dropped files: ${converted} converted, ${total - converted - failed.length} kept as files`);
-    }
-    // A collapsed target is opened, which also fetches its children. An expanded one is refreshed by
-    // the `containerChanged` frame the creation produced — the same path every plugin-created
-    // container arrives on.
-    if (!expanded.has(parentId)) {
-        toggleExpanded(parentId);
-    }
-    if (lastMade) {
-        select(lastMade);
-    }
-    return { made: made.map((entry) => entry.id), failed: failed.length };
+    return finishDrop(run, parentId, dropped);
 }
 
 /**

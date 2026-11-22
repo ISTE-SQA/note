@@ -265,25 +265,35 @@ async function folderFor(parentId, period, siblingsOf) {
     return created;
 }
 
-async function main() {
-    await signIn();
-    const [root] = await api("/api/containers/roots");
-
+/** The fixture calendar at the top of `root`, made when it is not there yet. */
+async function ensureCalendar(root) {
     const top = await children(root.id);
-    const calendar =
+    return (
         top.find((child) => child.title === CALENDAR && child.type === "calendar") ??
         (await api("/api/containers", {
             method: "POST",
             body: JSON.stringify({ type: "calendar", parentId: root.id, title: CALENDAR })
-        }));
+        }))
+    );
+}
 
+/** The key an entry is known by across runs: its title and the day it starts. */
+function entryKey(title, start) {
+    return `${title}@${String(start).slice(0, 10)}`;
+}
+
+/**
+ * The entries already in the calendar, as `seen` keys, and the ones lying `loose` directly in it
+ * rather than filed under a year and month.
+ */
+async function existingEntries(calendarId) {
     // What is already there, wherever it is: loose in the calendar, or filed under a year and month.
     const seen = new Set();
     const loose = [];
-    const years = await children(calendar.id);
+    const years = await children(calendarId);
     for (const child of years) {
         if (child.type === EVENT) {
-            seen.add(`${child.title}@${String(child.config?.start ?? "").slice(0, 10)}`);
+            seen.add(entryKey(child.title, child.config?.start ?? ""));
             loose.push(child);
             continue;
         }
@@ -294,27 +304,33 @@ async function main() {
             const inside = month.type === PERIOD ? await children(month.id) : [month];
             for (const entry of inside) {
                 if (entry.type === EVENT) {
-                    seen.add(`${entry.title}@${String(entry.config?.start ?? "").slice(0, 10)}`);
+                    seen.add(entryKey(entry.title, entry.config?.start ?? ""));
                 }
             }
         }
     }
+    return { seen, loose };
+}
 
+/** The month folder an entry starting at `begins` belongs in, made (with its year) when missing. */
+async function monthFolderFor(calendarId, begins) {
+    const year = await folderFor(calendarId, { year: begins.getFullYear() }, () => children(calendarId));
+    return folderFor(year.id, { year: begins.getFullYear(), month: begins.getMonth() }, () => children(year.id));
+}
+
+/** Writes every fixture entry not in `seen` into its month folder, in start order. Answers how many. */
+async function addEntries(calendarId, seen) {
     const entries = [...history(), ...near].sort((a, b) =>
         String(a.config.start).localeCompare(String(b.config.start))
     );
 
     let added = 0;
     for (const entry of entries) {
-        const key = `${entry.title}@${String(entry.config.start).slice(0, 10)}`;
+        const key = entryKey(entry.title, entry.config.start);
         if (seen.has(key)) {
             continue;
         }
-        const begins = new Date(entry.config.start);
-        const year = await folderFor(calendar.id, { year: begins.getFullYear() }, () => children(calendar.id));
-        const month = await folderFor(year.id, { year: begins.getFullYear(), month: begins.getMonth() }, () =>
-            children(year.id)
-        );
+        const month = await monthFolderFor(calendarId, new Date(entry.config.start));
         await api("/api/containers", {
             method: "POST",
             body: JSON.stringify({ type: EVENT, parentId: month.id, ...entry })
@@ -322,28 +338,41 @@ async function main() {
         seen.add(key);
         added += 1;
     }
+    return added;
+}
 
-    // Anything left lying directly in the calendar goes into a folder too. An earlier run of this
-    // script wrote entries before the folders existed, and a fixture calendar whose tree opens with
-    // fourteen loose entries above the years demonstrates the opposite of the point. Only this
-    // calendar, which is entirely this script's own doing — the plugin's "File loose entries" action
-    // is the deliberate, confirmed version for a calendar somebody actually keeps.
+/** Moves each loose entry with a readable start into its month folder. Answers how many moved. */
+async function fileLoose(calendarId, loose) {
     let filed = 0;
     for (const child of loose) {
         const begins = new Date(child.config?.start ?? "");
         if (Number.isNaN(begins.getTime())) {
             continue;
         }
-        const year = await folderFor(calendar.id, { year: begins.getFullYear() }, () => children(calendar.id));
-        const month = await folderFor(year.id, { year: begins.getFullYear(), month: begins.getMonth() }, () =>
-            children(year.id)
-        );
+        const month = await monthFolderFor(calendarId, begins);
         await api(`/api/containers/${child.id}/move`, {
             method: "POST",
             body: JSON.stringify({ parentId: month.id })
         });
         filed += 1;
     }
+    return filed;
+}
+
+async function main() {
+    await signIn();
+    const [root] = await api("/api/containers/roots");
+
+    const calendar = await ensureCalendar(root);
+    const { seen, loose } = await existingEntries(calendar.id);
+    const added = await addEntries(calendar.id, seen);
+
+    // Anything left lying directly in the calendar goes into a folder too. An earlier run of this
+    // script wrote entries before the folders existed, and a fixture calendar whose tree opens with
+    // fourteen loose entries above the years demonstrates the opposite of the point. Only this
+    // calendar, which is entirely this script's own doing — the plugin's "File loose entries" action
+    // is the deliberate, confirmed version for a calendar somebody actually keeps.
+    const filed = await fileLoose(calendar.id, loose);
 
     console.log(`${CALENDAR}: ${added} new ${added === 1 ? "entry" : "entries"} across ${folders.size} folders.`);
     if (filed > 0) {

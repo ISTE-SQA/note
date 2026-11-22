@@ -300,8 +300,8 @@ async function seedSketch(homeId) {
     return sketch;
 }
 
-/** A page to embed, and a drawing holding it twice: as a live embed and as a reference. */
-async function seedEmbeds(homeId) {
+/** The page the embeds drawing holds: a short checklist, its text replaced on every run. */
+async function seedChecklist(homeId) {
     const checklist = await ensure("document", "Release checklist", homeId);
     await api(`/api/containers/${checklist.id}/content`, {
         method: "PUT",
@@ -318,6 +318,12 @@ async function seedEmbeds(homeId) {
             ].join("\n")
         })
     });
+    return checklist;
+}
+
+/** A page to embed, and a drawing holding it twice: as a live embed and as a reference. */
+async function seedEmbeds(homeId) {
+    const checklist = await seedChecklist(homeId);
     const embeds = await ensure("excalidraw", "Embeds on a canvas", homeId);
     await editDocument(
         embeds.id,

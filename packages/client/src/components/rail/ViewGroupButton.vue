@@ -11,7 +11,7 @@ import {
 } from "@note/ui/context-menu";
 import { cn } from "@note/ui/lib/utils";
 import { Bookmark, CopyX, FolderMinus, ListX, Settings2, Trash2, X } from "@lucide/vue";
-import { requestConfirmation } from "@/state/confirm";
+import { confirmDeleteWorkspace } from "@/components/rail/delete-workspace";
 import { vTooltip } from "@/state/tooltip";
 import {
     activateViewGroup,
@@ -19,7 +19,6 @@ import {
     closeAllViewGroups,
     closeOtherViewGroups,
     closeViewGroup,
-    deleteViewGroup,
     isEmptyWorkspace,
     openGroups,
     saveWorkspace,
@@ -239,13 +238,7 @@ function closeAll(): void {
 }
 
 async function remove(): Promise<void> {
-    const confirmed = await requestConfirmation(`Delete “${displayName.value}”?`, {
-        description: "The workspace and its layout are removed. The containers in its tabs are untouched.",
-        confirmLabel: "Delete"
-    });
-    if (confirmed) {
-        await deleteViewGroup(props.group.id);
-    }
+    await confirmDeleteWorkspace(props.group.id, displayName.value);
 }
 
 // --- settings ---------------------------------------------------------------------------------

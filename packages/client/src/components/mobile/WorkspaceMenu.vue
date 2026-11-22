@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import WorkspaceSettingsDialog from "@/components/rail/WorkspaceSettingsDialog.vue";
-import { requestConfirmation } from "@/state/confirm";
-import { closeViewGroup, deleteViewGroup, isEmptyWorkspace, saveWorkspace, setViewGroupFolder } from "@/state/layout";
+import { confirmDeleteWorkspace } from "@/components/rail/delete-workspace";
+import { closeViewGroup, isEmptyWorkspace, saveWorkspace, setViewGroupFolder } from "@/state/layout";
 import type { ViewGroup } from "@note/protocol";
 import { Button } from "@note/ui/button";
 import {
@@ -26,13 +26,7 @@ const empty = computed(() => isEmptyWorkspace(props.group));
 const settingsOpen = ref(false);
 
 async function remove(): Promise<void> {
-    const confirmed = await requestConfirmation(`Delete “${displayName.value}”?`, {
-        description: "The workspace and its layout are removed. The containers in its tabs are untouched.",
-        confirmLabel: "Delete"
-    });
-    if (confirmed) {
-        await deleteViewGroup(props.group.id);
-    }
+    await confirmDeleteWorkspace(props.group.id, displayName.value);
 }
 </script>
 

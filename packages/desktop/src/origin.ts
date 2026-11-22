@@ -1696,6 +1696,21 @@ export class LocalOrigin {
         const segment = url.pathname.split("/")[3];
         const id = segment && idSchema.safeParse(segment).success ? segment : undefined;
 
+        const body = await this.readModel(model, route as RouteName, id, url, whole);
+        return body !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, body);
+    }
+
+    /**
+     * What the model says to one container read, or undefined when that is not an answer: a miss, a
+     * query the platform would refuse, or — for a whole answer — less than the server would say.
+     */
+    private async readModel(
+        model: ContainerModel,
+        route: RouteName,
+        id: string | undefined,
+        url: URL,
+        whole: boolean
+    ): Promise<unknown> {
         if (route === "containerRoots") {
             /*
              * The tops of the trees, from rows rather than from the body the last online launch
@@ -1707,60 +1722,47 @@ export class LocalOrigin {
             const roots = await model.roots(owner);
             // A copy without this account's own root is a young one, or somebody else's (ADR 0135).
             if (whole && !roots.some((root) => root.ownerId === owner)) {
-                return false;
+                return undefined;
             }
-            return roots.length > 0 && this.answeredJson(response, route, whole ? "whole" : ahead, roots);
+            return roots.length > 0 ? roots : undefined;
         }
         if (route === "container" && id) {
-            const container = await model.get(id);
-            return container !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, container);
+            return await model.get(id);
         }
         if (route === "containerChildren" && id) {
             const query = childrenQuerySchema.safeParse(Object.fromEntries(url.searchParams));
             if (!query.success) {
-                return false;
+                return undefined;
             }
-            const page = await model.children(id, query.data);
-            return page !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, page);
+            return await model.children(id, query.data);
         }
         if (route === "containerBatch") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
             if (!ids.every((each) => idSchema.safeParse(each).success)) {
-                return false;
+                return undefined;
             }
             const items = await model.many(ids);
             // An id this copy does not hold may be one it has not been sent yet, rather than one this
             // account may not read — only the server can say which.
             if (whole && items.length < new Set(ids).size) {
-                return false;
+                return undefined;
             }
             // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
-            return items.length > 0 && this.answeredJson(response, route, whole ? "whole" : ahead, { items });
+            return items.length > 0 ? { items } : undefined;
         }
         if (route === "containerText" && id) {
-            const text = await model.text(id);
-            return text !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, text);
+            return await model.text(id);
         }
         if (route === "containerBlobs" && id) {
-            const blobs = await model.blobs(id);
-            return blobs !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, blobs);
+            return await model.blobs(id);
         }
         if (route === "blob" && id) {
             // Scoped by the container the shell asked through, exactly as the platform's guard is.
-            const blob = await model.blob(id, url.searchParams.get("containerId") ?? undefined);
-            return blob !== undefined && this.answeredJson(response, route, whole ? "whole" : ahead, blob);
+            return await model.blob(id, url.searchParams.get("containerId") ?? undefined);
         }
-        return false;
+        return undefined;
     }
 
-    /**
-     * Answers, and says so — so a call site can be a single `x !== undefined && this.answered…`.
-     *
-     * The log line is not decoration. Every other way of answering with no server writes one, and
-     * without this the only trace of the model in a debug log was the absence of a 503: an
-     * investigation could see which requests failed and not which of the two halves of the copy had
-     * satisfied the rest.
-     */
     /**
      * Whether a kept `GET /api/blobs/:id/source` answer can still be given: `null`, or a container
      * this copy holds. Anything unreadable is not an answer.
@@ -1782,6 +1784,14 @@ export class LocalOrigin {
         return (await model.get(named)) !== undefined;
     }
 
+    /**
+     * Answers, and says so — so a call site can be a single `x !== undefined && this.answered…`.
+     *
+     * The log line is not decoration. Every other way of answering with no server writes one, and
+     * without this the only trace of the model in a debug log was the absence of a 503: an
+     * investigation could see which requests failed and not which of the two halves of the copy had
+     * satisfied the rest.
+     */
     private answeredJson(
         response: ServerResponse,
         route: RouteName | undefined,
@@ -1995,28 +2005,7 @@ export class LocalOrigin {
         const body = await collect(request);
 
         if (route === "blobContentSet") {
-            const blobId = /^\/api\/blobs\/([^/]+)\/content$/.exec(url.pathname)?.[1];
-            const containerId = url.searchParams.get("containerId");
-            if (
-                !blobId ||
-                !containerId ||
-                !idSchema.safeParse(blobId).success ||
-                !idSchema.safeParse(containerId).success
-            ) {
-                this.answerJson(response, 400, platformError("bad_request", "A file needs a blob and a container."));
-                return true;
-            }
-            const contentType = String(request.headers["content-type"] ?? "application/octet-stream");
-            try {
-                const blob = await uploads.take(blobId, containerId, body, contentType);
-                response.writeHead(200, { "content-type": "application/json" });
-                response.end(JSON.stringify(blob));
-            } catch (error) {
-                if (!(error instanceof UploadRefused)) {
-                    throw error;
-                }
-                this.answerJson(response, 400, platformError("bad_request", error.message));
-            }
+            await this.takeUploadContent(request, url, response, uploads, body);
             return true;
         }
 
@@ -2027,34 +2016,8 @@ export class LocalOrigin {
             parsed = createUploadRequestSchema.safeParse(undefined);
         }
         const server = tryServer ? this.options.session.serverUrl() : undefined;
-        if (server) {
-            try {
-                const forwarded = await this.forwardJson(request, url, body, server);
-                const answer = Buffer.from(await forwarded.arrayBuffer());
-                if (forwarded.ok && parsed.success) {
-                    try {
-                        uploads.ticketed(parsed.data, JSON.parse(answer.toString("utf8")) as UploadTicket);
-                    } catch {
-                        // Not a ticket after all; the window gets whatever it was, as it always did.
-                    }
-                }
-                const out: Record<string, string> = {};
-                forwarded.headers.forEach((value, name) => {
-                    if (
-                        !hopByHop.has(name) &&
-                        !decodedAway.has(name) &&
-                        name !== "set-cookie" &&
-                        name !== "content-length"
-                    ) {
-                        out[name] = value;
-                    }
-                });
-                response.writeHead(forwarded.status, out);
-                response.end(answer);
-                return true;
-            } catch {
-                // No server. The ticket is made here, below.
-            }
+        if (server && (await this.ticketFromServer(request, url, response, uploads, { body, parsed, server }))) {
+            return true;
         }
         if (!parsed.success) {
             // Nothing to queue: the platform would refuse it, so this says so now rather than later.
@@ -2063,6 +2026,80 @@ export class LocalOrigin {
         }
         this.answerJson(response, 201, uploads.ticketHere(parsed.data));
         return true;
+    }
+
+    /** A file's bytes, taken into the copy and the outbox (ADR 0227), or refused as the platform would. */
+    private async takeUploadContent(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        uploads: LocalUploads,
+        body: Buffer
+    ): Promise<void> {
+        const blobId = /^\/api\/blobs\/([^/]+)\/content$/.exec(url.pathname)?.[1];
+        const containerId = url.searchParams.get("containerId");
+        if (
+            !blobId ||
+            !containerId ||
+            !idSchema.safeParse(blobId).success ||
+            !idSchema.safeParse(containerId).success
+        ) {
+            this.answerJson(response, 400, platformError("bad_request", "A file needs a blob and a container."));
+            return;
+        }
+        const contentType = String(request.headers["content-type"] ?? "application/octet-stream");
+        try {
+            const blob = await uploads.take(blobId, containerId, body, contentType);
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(blob));
+        } catch (error) {
+            if (!(error instanceof UploadRefused)) {
+                throw error;
+            }
+            this.answerJson(response, 400, platformError("bad_request", error.message));
+        }
+    }
+
+    /**
+     * An upload request put to the server, whose ticket is remembered beside the window's answer.
+     * False when there is no server to put it to, so that the ticket is made here instead.
+     */
+    private async ticketFromServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        uploads: LocalUploads,
+        ask: { body: Buffer; parsed: ReturnType<typeof createUploadRequestSchema.safeParse>; server: string }
+    ): Promise<boolean> {
+        const { body, parsed, server } = ask;
+        try {
+            const forwarded = await this.forwardJson(request, url, body, server);
+            const answer = Buffer.from(await forwarded.arrayBuffer());
+            if (forwarded.ok && parsed.success) {
+                try {
+                    uploads.ticketed(parsed.data, JSON.parse(answer.toString("utf8")) as UploadTicket);
+                } catch {
+                    // Not a ticket after all; the window gets whatever it was, as it always did.
+                }
+            }
+            const out: Record<string, string> = {};
+            forwarded.headers.forEach((value, name) => {
+                if (
+                    !hopByHop.has(name) &&
+                    !decodedAway.has(name) &&
+                    name !== "set-cookie" &&
+                    name !== "content-length"
+                ) {
+                    out[name] = value;
+                }
+            });
+            response.writeHead(forwarded.status, out);
+            response.end(answer);
+            return true;
+        } catch {
+            // No server. The ticket is made here, below.
+        }
+        return false;
     }
 
     /**
@@ -2263,53 +2300,91 @@ export class LocalOrigin {
         }
 
         if (create) {
-            const parentId = parsed.parentId;
-            const type = parsed.type;
-            if (typeof parentId !== "string" || typeof type !== "string") {
-                return false;
-            }
-            const made = await containers.create({
-                type,
-                parentId,
-                title: typeof parsed.title === "string" ? parsed.title : "",
-                icon: typeof parsed.icon === "string" ? parsed.icon : null,
-                crdt: typeof parsed.crdt === "string" ? decodeBase64(parsed.crdt) : undefined
-            });
-            this.answerJson(response, 200, made);
-            return true;
+            return this.createOffline(containers, parsed, response);
         }
-
         const containerId = single![1]!;
         if (update) {
-            const patch = updateContainerRequestSchema.safeParse(parsed);
-            if (!patch.success) {
-                return false;
-            }
-            const changed = await containers.update(containerId, patch.data);
-            this.answerJson(
-                response,
-                changed ? 200 : 503,
-                changed ?? offlineError("This machine has no copy of that container.", { copyable: true })
-            );
-            return true;
+            return this.updateOffline(containers, containerId, parsed, response);
         }
         if (move) {
-            const parentId = parsed.parentId;
-            if (typeof parentId !== "string") {
-                return false;
-            }
-            const moved = await containers.move(
-                containerId,
-                parentId,
-                typeof parsed.index === "number" ? parsed.index : undefined
-            );
-            this.answerJson(
-                response,
-                moved ? 200 : 503,
-                moved ?? offlineError("That move needs the server.", { copyable: false })
-            );
-            return true;
+            return this.moveOffline(containers, containerId, parsed, response);
         }
+        await this.removeOffline(containers, containerId, response);
+        return true;
+    }
+
+    /** A container made with no server, out of the create request's body. False when it is not one. */
+    private async createOffline(
+        containers: OfflineContainers,
+        parsed: Record<string, unknown>,
+        response: ServerResponse
+    ): Promise<boolean> {
+        const parentId = parsed.parentId;
+        const type = parsed.type;
+        if (typeof parentId !== "string" || typeof type !== "string") {
+            return false;
+        }
+        const made = await containers.create({
+            type,
+            parentId,
+            title: typeof parsed.title === "string" ? parsed.title : "",
+            icon: typeof parsed.icon === "string" ? parsed.icon : null,
+            crdt: typeof parsed.crdt === "string" ? decodeBase64(parsed.crdt) : undefined
+        });
+        this.answerJson(response, 200, made);
+        return true;
+    }
+
+    /** A container's patch applied to the copy with no server. False when the body is not a patch. */
+    private async updateOffline(
+        containers: OfflineContainers,
+        containerId: string,
+        parsed: Record<string, unknown>,
+        response: ServerResponse
+    ): Promise<boolean> {
+        const patch = updateContainerRequestSchema.safeParse(parsed);
+        if (!patch.success) {
+            return false;
+        }
+        const changed = await containers.update(containerId, patch.data);
+        this.answerJson(
+            response,
+            changed ? 200 : 503,
+            changed ?? offlineError("This machine has no copy of that container.", { copyable: true })
+        );
+        return true;
+    }
+
+    /** A container moved in the copy with no server. False when the body names no parent. */
+    private async moveOffline(
+        containers: OfflineContainers,
+        containerId: string,
+        parsed: Record<string, unknown>,
+        response: ServerResponse
+    ): Promise<boolean> {
+        const parentId = parsed.parentId;
+        if (typeof parentId !== "string") {
+            return false;
+        }
+        const moved = await containers.move(
+            containerId,
+            parentId,
+            typeof parsed.index === "number" ? parsed.index : undefined
+        );
+        this.answerJson(
+            response,
+            moved ? 200 : 503,
+            moved ?? offlineError("That move needs the server.", { copyable: false })
+        );
+        return true;
+    }
+
+    /** A container deleted from the copy with no server. */
+    private async removeOffline(
+        containers: OfflineContainers,
+        containerId: string,
+        response: ServerResponse
+    ): Promise<void> {
         // Delete answers 204, as the platform's route does.
         const gone = await containers.remove(containerId);
         if (gone) {
@@ -2322,7 +2397,6 @@ export class LocalOrigin {
                 offlineError("This machine has no copy of that container.", { copyable: true })
             );
         }
-        return true;
     }
 
     /**
@@ -2539,32 +2613,8 @@ export class LocalOrigin {
 
         // Asked by trying, as everywhere else on this path, and never with an invented token.
         const server = tryServer ? this.options.session.serverUrl() : undefined;
-        if (server) {
-            await this.afterUploadsItNames(request, url, url.pathname);
-            try {
-                const forwarded = await this.forwardJson(request, url, body, server, "PATCH");
-                // Something in between answering for the server is the server not being there, as on
-                // the ordinary path (`fromThePlatform`).
-                if (await fromThePlatform(forwarded)) {
-                    const answer = Buffer.from(await forwarded.arrayBuffer());
-                    if (forwarded.ok && blobId && containerId) {
-                        this.keepSafety(url, blobId, containerId, answer);
-                    }
-                    const out: Record<string, string> = {};
-                    forwarded.headers.forEach((value, name) => {
-                        if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
-                            out[name] = value;
-                        }
-                    });
-                    response.writeHead(forwarded.status, out);
-                    response.end(answer);
-                    return true;
-                }
-                await forwarded.body?.cancel();
-                this.failed(url, firstByteMs, new Error(`answered ${forwarded.status} by something else`));
-            } catch {
-                // Answered below, from what this machine has.
-            }
+        if (server && (await this.safetyFromServer(request, url, response, { body, server, blobId, containerId }))) {
+            return true;
         }
 
         /*
@@ -2614,7 +2664,63 @@ export class LocalOrigin {
             return true;
         }
 
-        const { safety } = patch.data;
+        await this.changeSafetyHere(url, response, outbox, { blobId, containerId, row, patch: patch.data });
+        return true;
+    }
+
+    /**
+     * The flag changed through a server that answered, its answer kept in the copy in passing. False
+     * when there was no server after all, or something else answered for it.
+     */
+    private async safetyFromServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ask: { body: Buffer; server: string; blobId: string | undefined; containerId: string | null }
+    ): Promise<boolean> {
+        const { body, server, blobId, containerId } = ask;
+        await this.afterUploadsItNames(request, url, url.pathname);
+        try {
+            const forwarded = await this.forwardJson(request, url, body, server, "PATCH");
+            // Something in between answering for the server is the server not being there, as on
+            // the ordinary path (`fromThePlatform`).
+            if (await fromThePlatform(forwarded)) {
+                const answer = Buffer.from(await forwarded.arrayBuffer());
+                if (forwarded.ok && blobId && containerId) {
+                    this.keepSafety(url, blobId, containerId, answer);
+                }
+                const out: Record<string, string> = {};
+                forwarded.headers.forEach((value, name) => {
+                    if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
+                        out[name] = value;
+                    }
+                });
+                response.writeHead(forwarded.status, out);
+                response.end(answer);
+                return true;
+            }
+            await forwarded.body?.cancel();
+            this.failed(url, firstByteMs, new Error(`answered ${forwarded.status} by something else`));
+        } catch {
+            // Answered below, from what this machine has.
+        }
+        return false;
+    }
+
+    /** The flag changed in the copy's row, answered with that row, and the call queued for the server. */
+    private async changeSafetyHere(
+        url: URL,
+        response: ServerResponse,
+        outbox: NonNullable<OriginOptions["outbox"]>,
+        change: {
+            blobId: string;
+            containerId: string;
+            row: Record<string, unknown>;
+            patch: NonNullable<ReturnType<typeof updateBlobRequestSchema.safeParse>["data"]>;
+        }
+    ): Promise<void> {
+        const { blobId, containerId, row } = change;
+        const { safety } = change.patch;
         const updated = { ...row, safety };
         this.keepSafety(url, blobId, containerId, Buffer.from(JSON.stringify(updated)));
         let title: string | undefined;
@@ -2626,7 +2732,7 @@ export class LocalOrigin {
         outbox.queue.add({
             method: "PATCH",
             path: url.pathname + url.search,
-            payload: patch.data,
+            payload: change.patch,
             label: `Mark ${title ?? "a file"} ${safety}`,
             // The container the flag was changed through, which is also the one the platform's guard
             // asks about when the courier delivers it.
@@ -2634,7 +2740,6 @@ export class LocalOrigin {
         });
         this.options.log.debug({ path: url.pathname }, "changed a file's flag in the copy and queued it");
         this.answerJson(response, 200, updated);
-        return true;
     }
 
     /**
@@ -3040,6 +3145,11 @@ export class LocalOrigin {
         }
     }
 
+    /**
+     * One read for the walk: revalidated against what the store holds, refused past the 64 MB
+     * ceiling before the bytes are in memory, and kept when `keep` says so. `quiet` is called on
+     * every sign of life, because the caller's deadline is on silence.
+     */
     private async readUpstream(
         store: LocalStore,
         path: string,
@@ -3079,12 +3189,7 @@ export class LocalOrigin {
         this.reached();
         // What the server says is left of this caller's budget, so a walk can spend it rather than
         // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.
-        const budget = {
-            limit: Number(upstream.headers.get("x-ratelimit-limit")),
-            remaining: Number(upstream.headers.get("x-ratelimit-remaining")),
-            resetSeconds: Number(upstream.headers.get("x-ratelimit-reset"))
-        };
-        const rate = Object.values(budget).every((value) => Number.isFinite(value)) ? budget : undefined;
+        const rate = rateBudget(upstream.headers);
         if (upstream.status !== 200) {
             return { status: upstream.status, body: Buffer.from(await upstream.arrayBuffer()), ...(rate && { rate }) };
         }
@@ -3512,6 +3617,16 @@ async function streamCollecting(
         return undefined;
     }
     return Buffer.concat(chunks);
+}
+
+/** The `x-ratelimit-*` budget an answer carries, or undefined unless all three are numbers. */
+function rateBudget(headers: Headers): { limit: number; remaining: number; resetSeconds: number } | undefined {
+    const budget = {
+        limit: Number(headers.get("x-ratelimit-limit")),
+        remaining: Number(headers.get("x-ratelimit-remaining")),
+        resetSeconds: Number(headers.get("x-ratelimit-reset"))
+    };
+    return Object.values(budget).every((value) => Number.isFinite(value)) ? budget : undefined;
 }
 
 /** The 503 every `/api/*` request gets before the user has said which server to use. */

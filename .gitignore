@@ -45,3 +45,6 @@ playwright-report
 /packages/android/app/signing.properties
 /packages/android/app/*.jks
 /packages/android/app/*.keystore
+
+# jscpd file reports (npm run dupes -- --reporters html)
+/.jscpd-report/

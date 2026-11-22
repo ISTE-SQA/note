@@ -1,0 +1,22 @@
+{
+    "minTokens": 50,
+    "mode": "weak",
+    "ignoreLiterals": true,
+    "format": ["typescript", "javascript", "vue"],
+    "path": ["packages", "scripts"],
+    "ignore": [
+        "**/node_modules/**",
+        "**/dist/**",
+        "packages/*/lib/**",
+        "packages/plugins/*/lib/**",
+        "packages/ui/src/components/ui/**",
+        "packages/server/drizzle/**",
+        "packages/desktop/out/**",
+        "packages/desktop/shell/**",
+        "**/test/**",
+        "**/*.test.ts",
+        "packages/editor-model/src/emoji-data.ts"
+    ],
+    "reporters": ["console"],
+    "output": ".jscpd-report"
+}

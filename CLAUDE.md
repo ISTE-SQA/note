@@ -161,6 +161,7 @@ npm run dev -- --dry-run     # say what would start, and start nothing
 npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # oxlint — the whole repo in well under a second
 npm run format:check         # oxfmt for the code, prettier for md/yaml/json/css
+npm run dupes                # jscpd: duplicated code, literals ignored; reports, fails nothing
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
@@ -239,6 +240,18 @@ the rules was unsatisfactory.
 - Both tools are **pinned exactly**, not caretted. A formatter that changes its mind in a patch
   release rewrites the repo, and a linter that adds a `correctness` rule fails a commit nobody
   touched.
+
+### Duplicated code is found by jscpd (2026-11-22)
+
+`npm run dupes` runs jscpd 5 with `.jscpd.json`: TypeScript, JavaScript and Vue (scripts as TypeScript,
+templates as HTML), tests, build output and the generated `emoji-data.ts` left out, at least 50 tokens,
+**string and number literals treated as equal** — two copies that differ only in a message or a prefix
+are one clone. `-- --reporters html` writes `.jscpd-report/` (ignored). It is not in `check`; when it
+becomes a gate, `--baseline` / `--fail-on-new-clones` is the form, so today's clones do not block.
+
+One blind spot, measured: `ignoreLiterals` does not reach the text of a **template literal**. The eight
+plugin services' loggers differ only in `` `[calendar] ${message}` `` and are not reported, though the
+same code written with `+` is. A clone hidden that way is still a clone.
 
 ### A schema change is folded into the baseline — until 1.0.0 is deployed
 

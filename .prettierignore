@@ -25,3 +25,6 @@ packages/desktop/shell
 dist
 test-results
 playwright-report
+
+# jscpd file reports
+.jscpd-report

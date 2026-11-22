@@ -121,6 +121,16 @@ interface DdpFrame {
     subs?: string[];
 }
 
+/** One socket message as a frame; undefined when it is not JSON. */
+function parseFrame(data: unknown): DdpFrame | undefined {
+    try {
+        return JSON.parse(String(data)) as DdpFrame;
+    } catch {
+        // Meteor sends nothing but JSON; anything else is a proxy in the way.
+        return undefined;
+    }
+}
+
 function stringAt(value: unknown, key: string): string | undefined {
     if (typeof value !== "object" || value === null) {
         return undefined;
@@ -319,11 +329,8 @@ export class DdpConnection {
 
             socket.addEventListener("message", ((event: { data: unknown }) => {
                 this.armPing();
-                let frame: DdpFrame;
-                try {
-                    frame = JSON.parse(String(event.data)) as DdpFrame;
-                } catch {
-                    // Meteor sends nothing but JSON; anything else is a proxy in the way.
+                const frame = parseFrame(event.data);
+                if (frame === undefined) {
                     return;
                 }
                 try {
@@ -338,11 +345,16 @@ export class DdpConnection {
                 finish(established ? undefined : new Error("the socket closed before it was subscribed"));
             }) as (event: never) => void);
 
-            socket.addEventListener("error", ((event: { message?: string }) => {
-                // `error` is followed by `close` on every implementation, so this only records why.
-                this.options.logger.debug(`realtime socket error: ${event?.message ?? "unknown"}`);
-            }) as (event: never) => void);
+            this.logSocketErrors(socket);
         });
+    }
+
+    /** Logs, at debug, why a socket failed; the `close` that follows is what ends the attempt. */
+    private logSocketErrors(socket: DdpSocket): void {
+        socket.addEventListener("error", ((event: { message?: string }) => {
+            // `error` is followed by `close` on every implementation, so this only records why.
+            this.options.logger.debug(`realtime socket error: ${event?.message ?? "unknown"}`);
+        }) as (event: never) => void);
     }
 
     /** Routes one frame. Returns whether the connection is established after it. */
@@ -372,13 +384,7 @@ export class DdpConnection {
                 return established;
             case "result": {
                 if (frame.id !== this.loginId) {
-                    const method = frame.id ? this.calls.get(frame.id) : undefined;
-                    if (method && frame.id) {
-                        this.calls.delete(frame.id);
-                        if (frame.error) {
-                            this.options.logger.warn(`RocketChat refused ${method}: ${describe(frame.error)}`);
-                        }
-                    }
+                    this.settleCall(frame);
                     return established;
                 }
                 if (frame.error) {
@@ -405,6 +411,17 @@ export class DdpConnection {
                 return established;
             default:
                 return established;
+        }
+    }
+
+    /** The `result` of a method call other than the login: the call is forgotten, and a refusal logged by name. */
+    private settleCall(frame: DdpFrame): void {
+        const method = frame.id ? this.calls.get(frame.id) : undefined;
+        if (method && frame.id) {
+            this.calls.delete(frame.id);
+            if (frame.error) {
+                this.options.logger.warn(`RocketChat refused ${method}: ${describe(frame.error)}`);
+            }
         }
     }
 

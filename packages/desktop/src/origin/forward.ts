@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { URL } from "node:url";
 import { isOfflineToken } from "../session.js";
 import type { LocalStore } from "../store/store.js";
@@ -390,6 +391,29 @@ async function answerUnchanged(
 }
 
 /**
+ * An answer's body, piped to the window and **awaited to its last byte**. It used to be
+ * `await stream.pipe(response)`, which awaits nothing — `pipe` returns the destination — so the
+ * request was over before its body, and a body that broke off mid-way left the window's response
+ * open with nobody to end it. Now a broken body rejects, and `handle`'s catch logs it and closes
+ * the response; only the window going away first is not an error, since nobody is left to tell.
+ */
+async function relayBody(
+    ctx: OriginContext,
+    body: ReadableStream<Uint8Array>,
+    response: ServerResponse,
+    path: string
+): Promise<void> {
+    try {
+        await pipeline(Readable.fromWeb(body as never), response);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
+            throw error;
+        }
+        ctx.options.log.debug({ path }, "the window stopped reading an answer");
+    }
+}
+
+/**
  * The server's answer, passed on as it arrives — less what must not reach the window — and, when
  * it is worth keeping or tells this machine who is signed in, collected and written down after
  * the last byte.
@@ -434,7 +458,7 @@ async function relayUpstream(
     // A blob's flag, changed, used to be read in passing here as well; it has a path of its own
     // now, which reads the answer the same way ({@link safetyOffline}).
     if (!keeping && !learning) {
-        await Readable.fromWeb(upstream.body as never).pipe(response);
+        await relayBody(ctx, upstream.body, response, path);
         return;
     }
 

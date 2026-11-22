@@ -1,30 +1,26 @@
-import {
-    decompressStream,
-    encodeAsync,
-    parseRange,
-    sliceStream,
-    worthAttempting,
-    worthKeeping,
-    type StoredEncoding
-} from "@note/compression";
+import { encodeAsync, worthAttempting, worthKeeping, type StoredEncoding } from "@note/compression";
 import { matchesEtag } from "../http/etag.js";
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
 import { blobContentDisposition } from "@note/protocol";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
-import { createHash, type Hash } from "node:crypto";
-import { Transform, type Readable } from "node:stream";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import type { Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
 import type { Database, Queryable } from "../db/index.js";
-import { blobAliases, blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
-import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
+import { blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
+import { AppError, notFound } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
-import { extractText } from "./extract.js";
+import { OrphanCollector } from "./collector.js";
+import { BlobExtraction } from "./extraction.js";
+import { BlobLedger, referenceCount, toDto } from "./ledger.js";
 import { BlobStorage } from "./storage.js";
+import { StoredObjects } from "./stored-object.js";
+import { BlobUploads } from "./uploads.js";
 
 /**
  * Blobs (Note.md §3.4, §7.2): content-addressed bytes in object storage, reference-counted by the
@@ -46,6 +42,12 @@ import { BlobStorage } from "./storage.js";
  *   abandoned halfway look like an orphan to the collector, with no second rule to say so.
  */
 export class BlobService {
+    private readonly ledger: BlobLedger;
+    private readonly objects: StoredObjects;
+    private readonly uploads: BlobUploads;
+    private readonly collector: OrphanCollector;
+    private readonly extraction: BlobExtraction;
+
     constructor(
         private readonly db: Database,
         private readonly storage: BlobStorage,
@@ -53,11 +55,17 @@ export class BlobService {
         private readonly jobs: Jobs,
         private readonly config: Config,
         private readonly log: Logger
-    ) {}
+    ) {
+        this.ledger = new BlobLedger(db);
+        this.objects = new StoredObjects(storage, log);
+        this.uploads = new BlobUploads(db, storage, acl, jobs, config, log, this.ledger, this.objects);
+        this.collector = new OrphanCollector(db, storage, config, log);
+        this.extraction = new BlobExtraction(db, jobs, config, log, this.ledger, this.objects);
+    }
 
     /** Registers the background handlers this service owns (text extraction, orphan collection). */
     start(): void {
-        this.jobs.register("extract", ({ blobId }) => this.runExtraction(blobId));
+        this.jobs.register("extract", ({ blobId }) => this.extraction.runExtraction(blobId));
         this.jobs.register("gc", async () => {
             await this.collectOrphans();
         });
@@ -84,282 +92,21 @@ export class BlobService {
         }
     }
 
-    /** Step one of an upload: quota and size checks, and where to send the bytes. */
+    /** Step one of an upload: quota and size checks, and where to send the bytes (see `BlobUploads`). */
     async requestUpload(actor: Actor, request: CreateUploadRequest): Promise<UploadTicket> {
-        await this.acl.requireActor(actor, request.containerId, "edit");
-        if (request.size > this.config.MAX_UPLOAD_BYTES) {
-            throw badRequest(`This file is larger than the ${this.config.MAX_UPLOAD_BYTES} byte upload limit`);
-        }
-
-        // A name the caller has already handed out (ADR 0227). It may be this very upload asked again
-        // — a queue replaying a ticket whose answer it never saw — which is the ordinary retry, and it
-        // may name bytes this instance already holds under another id, which becomes an alias below.
-        // What it may never do is name *different* bytes: that would be one account deciding what
-        // another account's id points at.
-        const named = request.id === undefined ? undefined : await this.byId(await this.canonical(request.id));
-        if (named && named.sha256 !== request.sha256) {
-            throw conflict("That blob id already names other bytes");
-        }
-
-        const existing = named ?? (await this.byDigest(request.sha256));
-
-        // The instance may already hold these bytes, and this is still a ticket rather than an answer.
-        // Deduplication happens in `receiveUpload`, against the bytes themselves: a digest is a claim
-        // about a file, and a claim is not possession of one. What is skipped here is the *quota* —
-        // the object exists whether or not this container comes to point at it, so the second person
-        // to attach the same slide deck is not charged for storing it a second time.
-        const deduplicating = existing?.status === "ready";
-        if (!deduplicating) {
-            await this.assertWithinQuota(actor, request.size);
-        }
-
-        const storageKey = BlobStorage.key(request.sha256);
-        const row = deduplicating
-            ? existing!
-            : existing
-              ? // A pending row for the same digest: the previous attempt never finished, so its claim
-                // is refreshed and its grace period restarts rather than a second row being created.
-                await this.refreshPending(existing.id, request)
-              : await this.insertPending(actor, request, storageKey);
-
-        // The claim this ticket makes: which container asked, in which role. It is written now because
-        // the PUT that carries the bytes names only the container and the role would otherwise be
-        // lost — and because `receiveUpload` refuses bytes for a blob no ticket was issued for, which
-        // is what stops one account's upload from being hijacked or destroyed by another (F1).
-        //
-        // Uncounted, always. A reference only starts counting once the bytes behind it are verified,
-        // so a claim on a `ready` blob confers nothing until the uploader has proved they hold it.
-        await this.db.transaction(async (tx) => {
-            await this.addReference(tx, row.id, request.containerId, request.role, false);
-            if (request.id !== undefined && request.id !== row.id) {
-                await tx.insert(blobAliases).values({ id: request.id, blobId: row.id }).onConflictDoNothing();
-            }
-        });
-
-        // A route on this origin, not a signature on the store's (ADR 0005). Nothing about the bucket
-        // — not its address, not its credentials, not a URL good for one object — leaves this process.
-        //
-        // Under the name the caller asked by, when it asked by one: the PUT resolves it like every
-        // other route, and a client that compares the two can tell an instance that honoured its name
-        // from one too old to know the field (ADR 0227).
-        return {
-            blob: toDto(row),
-            upload: {
-                url: `/api/blobs/${request.id ?? row.id}/content`,
-                method: "PUT",
-                headers: { "content-type": request.contentType }
-            }
-        };
+        return this.uploads.requestUpload(actor, request);
     }
 
     /**
-     * Step two, and the last one: the bytes arrive here, on this origin, and are written through to
-     * the store as they come (ADR 0005).
-     *
-     * The digest is computed **while streaming**, which is what makes this simpler than the presigned
-     * arrangement it replaced rather than merely different: the platform is holding the bytes anyway,
-     * so there is no separate read-back pass and no window in which an object exists unverified. If
-     * the digest does not match what the ticket claimed, the object is deleted and the pending row
-     * goes with it — a client cannot decide what another account's file contains, which was the whole
-     * reason verification exists.
+     * Step two, and the last one: the bytes arrive on this origin, are hashed while they stream, and
+     * become a verified reference only once they are the file the ticket claimed (see `BlobUploads`).
      */
     async receiveUpload(actor: Actor, named: string, containerId: string, body: Readable): Promise<Blob> {
-        await this.acl.requireActor(actor, containerId, "edit");
-        const blobId = await this.canonical(named);
-        const found = await this.row(blobId);
-
-        // The ticket. `requestUpload` wrote it, which means this container asked for these bytes and
-        // this is the role it asked for them in. Bytes for a blob no ticket was issued for are refused
-        // — otherwise knowing a blob id would be enough to attach somebody else's upload to a
-        // container of one's own, or to destroy theirs by sending something else in its place.
-        const claim = await this.claimOf(blobId, containerId);
-        if (!claim) {
-            throw notFound("No such blob");
-        }
-
-        // Uploading twice is not an error: a client that retried a request whose response it never saw
-        // must not be told its upload failed. Neither is uploading a file the instance already holds.
-        // Both land here, and both are answered the same way — by reading the bytes and comparing them
-        // with the ones already stored.
-        //
-        // **Compared, not hashed.** The digest brought the caller to this object; it is not evidence
-        // that they hold what is in it. Two files that share a SHA-256 are not a thing anybody has
-        // produced, and the cost of assuming they never will is that the assumption is load-bearing:
-        // it would be the whole of what stands between one account and another account's file. So the
-        // bytes are read to the end and matched against the stored object, and the reference is
-        // written only if they are the same file.
-        //
-        // **Unless the stored object is gone.** A row that says `ready` over a key the store no longer
-        // has — a bucket emptied by hand, an object collected by mistake — used to make this a 500 for
-        // every later upload of the same file, for ever: the bytes were compared against nothing and
-        // nothing was ever written. The uploader holds the file, the digest is verified below while
-        // it streams, and the row is already the right one, so the honest answer is to store what
-        // they sent and say so in the log.
-        //
-        // **Under the plain key, as the file it is** (security review 2026-09-17, L6). A compacted row
-        // names `<key>.zst` and says `zstd`, and this path used to write the uploaded bytes to that key
-        // and leave the row saying so: every read then failed in the decompressor, and every later
-        // upload of the file was refused as different from the object. What is written here is the
-        // file, so the row is made to say that — the key its digest names, `identity`, no stored size
-        // — and the sweep may compact it again later.
-        //
-        // And not at all, when the object compaction replaced is still there. Within its grace period
-        // the original sits under the plain key, verified long ago, and pointing the row back at it is
-        // both cheaper than an upload and safer: writing over it would put unverified bytes over the
-        // only good copy, and a digest that then failed to match would delete it.
-        const canonical = BlobStorage.key(found.sha256);
-        const { row, stored } = await this.locateStored(blobId, found, canonical);
-        if (row.status === "ready" && !stored) {
-            this.log.warn(
-                { blobId, sha256: row.sha256, storageKey: row.storageKey },
-                "the stored object of a ready blob is missing; storing this upload in its place"
-            );
-        }
-        if (row.status === "ready" && stored) {
-            return this.acceptDuplicate(row, body, blobId, containerId, claim.role);
-        }
-        return this.storeUpload(row, body, blobId, containerId, claim.role, canonical);
-    }
-
-    /**
-     * The stored object behind a `ready` row, pointing the row back at the plain key first when the
-     * object it names is gone but the one compaction replaced is still there. `stored` is undefined
-     * for a pending row, and for a ready one whose bytes are gone.
-     */
-    private async locateStored(
-        blobId: string,
-        found: BlobRow,
-        canonical: string
-    ): Promise<{ row: BlobRow; stored: Awaited<ReturnType<BlobStorage["head"]>> }> {
-        let row = found;
-        let stored = row.status === "ready" ? await this.storage.head(row.storageKey) : undefined;
-        if (row.status === "ready" && !stored && row.storageKey !== canonical) {
-            const original = await this.storage.head(canonical);
-            if (original && original.size === row.size) {
-                const [restored] = await this.db
-                    .update(blobs)
-                    .set({ ...asPlainObject(canonical), updatedAt: new Date() })
-                    .where(and(eq(blobs.id, row.id), eq(blobs.storageKey, row.storageKey)))
-                    .returning();
-                if (restored) {
-                    this.log.warn(
-                        { blobId, lost: row.storageKey, storageKey: canonical },
-                        "the stored object of a ready blob is missing; pointed it back at the original"
-                    );
-                    row = restored;
-                    stored = original;
-                }
-            }
-        }
-        return { row, stored };
-    }
-
-    /**
-     * An upload of bytes the instance already holds: compared with the stored object, refused when
-     * they differ, and otherwise recorded as a counted reference without writing anything.
-     */
-    private async acceptDuplicate(
-        row: BlobRow,
-        body: Readable,
-        blobId: string,
-        containerId: string,
-        role: string
-    ): Promise<Blob> {
-        const identical = await this.matchesStoredObject(row, body);
-        if (!identical) {
-            // Deliberately not destructive. The stored object belongs to whoever uploaded it and
-            // is untouched; it is this upload that is refused.
-            this.log.warn(
-                { blobId, containerId, sha256: row.sha256 },
-                "refused an upload whose bytes differ from the stored object of the same digest"
-            );
-            throw conflict("These bytes are not the file this digest already names");
-        }
-        const verified = await this.db.transaction(async (tx) => {
-            await this.addReference(tx, row.id, containerId, role, true);
-            await this.settleRefcount(tx, row.id);
-            await this.touch(tx, containerId);
-            return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
-        });
-        this.settle();
-        // The container has new indexable text, and on this path that is the only signal there
-        // will be: extraction ran for somebody else's container long ago, and its "reindex
-        // everyone referencing this blob" pass is over.
-        await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
-        this.log.debug({ blobId, containerId }, "deduplicated an upload against the stored bytes");
-        return toDto(verified);
-    }
-
-    /**
-     * The bytes streamed through to the store under the plain key, hashed and counted as they pass,
-     * and the row made `ready` only once the digest matches what the ticket claimed.
-     */
-    private async storeUpload(
-        row: BlobRow,
-        body: Readable,
-        blobId: string,
-        containerId: string,
-        role: string,
-        canonical: string
-    ): Promise<Blob> {
-        const { stream: digesting, hash, received } = digestingStream(body, row.size);
-
-        try {
-            await this.storage.write(canonical, digesting, row.contentType, row.size);
-        } catch (error) {
-            // A length that does not match the ticket lands here, as does a store that refused the
-            // write. Either way nothing usable exists, and the pending row is left for the collector.
-            this.log.warn(
-                { err: error, blobId, received: received(), expected: row.size },
-                "an upload could not be stored"
-            );
-            throw badRequest("The upload could not be stored");
-        }
-
-        const actual = hash.digest("hex");
-        if (actual !== row.sha256) {
-            // The bytes are not what was promised, so nothing that referenced this digest may keep
-            // pointing at them: the object goes, and the pending row goes with its references. That a
-            // second uploader of the same file has to start over is the right trade — the alternative
-            // is serving them somebody else's content under their own file's address.
-            await this.storage.delete(canonical).catch((error: unknown) => {
-                this.log.warn({ err: error, blobId }, "could not delete the object of a mismatched upload");
-            });
-            await this.db.delete(blobs).where(and(eq(blobs.id, blobId), eq(blobs.status, "pending")));
-            this.log.warn({ blobId, claimed: row.sha256, actual }, "rejected an upload whose digest did not match");
-            throw badRequest("The uploaded bytes do not match the digest that was claimed");
-        }
-
-        const verified = await this.db.transaction(async (tx) => {
-            await this.addReference(tx, blobId, containerId, role, true);
-            await this.touch(tx, containerId);
-            const [updated] = await tx
-                .update(blobs)
-                .set({
-                    status: "ready",
-                    // The count of what the platform actually received, rather than what it was told
-                    // to expect. They agree — the store enforces the length — but the row should
-                    // record the measurement, not the promise.
-                    size: received(),
-                    refcount: referenceCount(blobId),
-                    // What was just written. For a pending row these are the values it already had;
-                    // for a ready row whose object was lost they are the correction L6 is about.
-                    ...asPlainObject(canonical),
-                    updatedAt: new Date()
-                })
-                .where(eq(blobs.id, blobId))
-                .returning();
-            return updated!;
-        });
-        this.settle();
-
-        await this.jobs.enqueue("extract", { blobId }, { key: blobId });
-        this.log.info({ blobId, size: received(), containerId }, "stored and verified an upload");
-        return toDto(verified);
+        return this.uploads.receiveUpload(actor, named, containerId, body);
     }
 
     async get(actor: Actor, blobId: string, containerId: string): Promise<Blob> {
-        return toDto(await this.reachable(actor, await this.canonical(blobId), containerId, "view"));
+        return toDto(await this.reachable(actor, await this.ledger.canonical(blobId), containerId, "view"));
     }
 
     /**
@@ -380,7 +127,7 @@ export class BlobService {
      * which is exactly what was sent.
      */
     async exportedFrom(actor: Actor, named: string, containerId: string): Promise<{ containerId: string } | null> {
-        const blobId = await this.canonical(named);
+        const blobId = await this.ledger.canonical(named);
         await this.reachable(actor, blobId, containerId, "view");
         const rows = await this.db
             .select({ containerId: blobReferences.containerId })
@@ -548,7 +295,7 @@ export class BlobService {
         containerId: string,
         options: { download: boolean; range?: string; ifNoneMatch?: string; stored?: boolean }
     ): Promise<BlobContent> {
-        const row = await this.reachable(actor, await this.canonical(blobId), containerId, "view");
+        const row = await this.reachable(actor, await this.ledger.canonical(blobId), containerId, "view");
         if (row.status !== "ready") {
             // Unverified bytes are not served at all, to anyone, for any reason.
             throw notFound("No such blob");
@@ -610,7 +357,7 @@ export class BlobService {
             };
         }
 
-        const object = await this.openStored(row, options.range);
+        const object = await this.objects.openStored(row, options.range);
         return {
             ...common,
             body: object.body,
@@ -621,51 +368,9 @@ export class BlobService {
         };
     }
 
-    /**
-     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0005).
-     *
-     * The one place the `encoding` column is acted on. An `identity` row is the store's own answer,
-     * untouched — including the `Range`, which `BlobStorage` hands over without interpreting, because
-     * the store already knows how to answer one and a second opinion about that header is a bug
-     * waiting to happen.
-     *
-     * A compressed row cannot work that way: there is no seeking into a zstd frame, so this process
-     * has to do the ranging. It decompresses as a stream and slices the window out of it as it goes
-     * — never assembling the object — and everything it reports is computed from the row, because the
-     * row knows the length of the *file* and the store only knows the length of what it is holding.
-     *
-     * A range this cannot answer becomes the whole body with a 200. That is allowed — a server may
-     * ignore `Range` — and it is the only honest alternative to guessing at a header's meaning.
-     */
-    private async openStored(
-        row: BlobRow,
-        range?: string
-    ): Promise<{ body: Readable; contentLength?: number; contentRange?: string }> {
-        if (row.encoding === "identity") {
-            const object = await this.storage.read(row.storageKey, range);
-            return {
-                body: object.body,
-                ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
-                ...(object.contentRange !== undefined && { contentRange: object.contentRange })
-            };
-        }
-
-        const wanted = range ? parseRange(range, row.size) : undefined;
-        const stored = await this.storage.read(row.storageKey);
-        const plain = stored.body.pipe(decompressStream());
-        if (!wanted) {
-            return { body: plain, contentLength: row.size };
-        }
-        return {
-            body: plain.pipe(sliceStream(wanted.start, wanted.end)),
-            contentLength: wanted.end - wanted.start + 1,
-            contentRange: `bytes ${wanted.start}-${wanted.end}/${row.size}`
-        };
-    }
-
     /** The `safe`/`unsafe` override (§7.2). */
     async setSafety(actor: Actor, named: string, containerId: string, safety: BlobSafety): Promise<Blob> {
-        const blobId = await this.canonical(named);
+        const blobId = await this.ledger.canonical(named);
         await this.reachable(actor, blobId, containerId, "edit");
         // The flag travels with the bytes rather than with the reference: clearing it means "I have
         // looked at this file", and that is a statement about the file, not about one of its homes.
@@ -692,11 +397,11 @@ export class BlobService {
                 .from(blobReferences)
                 .where(eq(blobReferences.blobId, blobId));
             for (const home of homes) {
-                await this.touch(tx, home.containerId);
+                await this.ledger.touch(tx, home.containerId);
             }
             return row!;
         });
-        this.settle();
+        this.ledger.settle();
         return toDto(updated);
     }
 
@@ -714,7 +419,7 @@ export class BlobService {
         // reach goes through the guarded methods above.
         const sha256 = createHash("sha256").update(bytes).digest("hex");
         const storageKey = BlobStorage.key(sha256);
-        const existing = await this.byDigest(sha256);
+        const existing = await this.ledger.byDigest(sha256);
 
         await this.refuseDifferentBytes(existing, bytes, sha256);
 
@@ -747,7 +452,7 @@ export class BlobService {
                 .returning();
             // Verified outright: the platform produced these bytes and has just matched them against
             // whatever was already there. There is no ticket to promote.
-            await this.addReference(tx, row!.id, options.containerId, options.role, true);
+            await this.ledger.addReference(tx, row!.id, options.containerId, options.role, true);
             const [counted] = await tx
                 .update(blobs)
                 .set({ refcount: referenceCount(row!.id) })
@@ -775,7 +480,7 @@ export class BlobService {
             // The same rule the upload path keeps, on the one path that never had a browser in it: a
             // matching digest is where the search stops, not where the trust begins. If the stored
             // object is not these bytes, this render is not going to be filed under it.
-            if (!(await this.matchesStoredBytes(existing, bytes))) {
+            if (!(await this.objects.matchesStoredBytes(existing, bytes))) {
                 this.log.error(
                     { blobId: existing.id, sha256 },
                     "a stored object differs from bytes of the same digest"
@@ -823,7 +528,7 @@ export class BlobService {
 
     /** Drops a container's reference to a blob, decrementing the count the collector reads. */
     async dereference(named: string, containerId: string, role?: string): Promise<void> {
-        const blobId = await this.canonical(named);
+        const blobId = await this.ledger.canonical(named);
         await this.db.transaction(async (tx) => {
             const conditions = [eq(blobReferences.blobId, blobId), eq(blobReferences.containerId, containerId)];
             if (role !== undefined) {
@@ -838,10 +543,10 @@ export class BlobService {
             }
             // Recomputed rather than decremented: an unverified claim is not counted in the first
             // place, so subtracting one for it would take the count below what the table says.
-            await this.settleRefcount(tx, blobId);
-            await this.touch(tx, containerId);
+            await this.ledger.settleRefcount(tx, blobId);
+            await this.ledger.touch(tx, containerId);
         });
-        this.settle();
+        this.ledger.settle();
     }
 
     /**
@@ -867,89 +572,14 @@ export class BlobService {
             .returning({ blobId: blobReferences.blobId });
         const touched = new Set(removed.map((row) => row.blobId));
         for (const blobId of touched) {
-            await this.settleRefcount(tx, blobId);
+            await this.ledger.settleRefcount(tx, blobId);
         }
         return touched.size;
     }
 
     /** Deletes objects nothing has referenced for longer than the grace period. Returns how many. */
     async collectOrphans(): Promise<number> {
-        // `updatedAt` rather than `createdAt`: the clock starts when a blob *became* unreferenced, so a
-        // file attached for a year and then detached still gets its full grace period, and so does an
-        // upload that was requested and abandoned.
-        const cutoff = new Date(Date.now() - this.config.BLOB_GC_GRACE_SECONDS * 1000);
-        const candidates = await this.db
-            .select({ id: blobs.id, storageKey: blobs.storageKey })
-            .from(blobs)
-            .where(and(eq(blobs.refcount, 0), lt(blobs.updatedAt, cutoff)))
-            .limit(gcBatchSize);
-
-        let collected = 0;
-        for (const candidate of candidates) {
-            // The object first: a row that outlives its object is a blob that 404s and gets swept next
-            // time round, whereas an object that outlives its row is billed forever with nothing left
-            // in the database that knows its key.
-            try {
-                await this.storage.delete(candidate.storageKey);
-            } catch (error) {
-                this.log.warn({ err: error, blobId: candidate.id }, "could not delete an orphaned object");
-                continue;
-            }
-
-            // Re-checked in the delete itself, so a blob that was referenced between the scan and here
-            // keeps its row. Its bytes are gone, which is why the grace period is a day and not a
-            // minute — but a dangling row is recoverable and a dangling reference is not.
-            const removed = await this.db
-                .delete(blobs)
-                .where(and(eq(blobs.id, candidate.id), eq(blobs.refcount, 0), lt(blobs.updatedAt, cutoff)))
-                .returning({ id: blobs.id });
-            if (removed.length === 0) {
-                this.log.error({ blobId: candidate.id }, "an orphan was referenced while it was being collected");
-                continue;
-            }
-            collected += 1;
-        }
-
-        if (collected > 0) {
-            this.log.info({ collected }, "collected orphaned blobs");
-        }
-        collected += await this.collectSuperseded(cutoff);
-        return collected;
-    }
-
-    /**
-     * Deletes the objects compaction replaced, once their grace period is up (ADR 0005).
-     *
-     * Compaction repoints the row at a new key and leaves the old object where it is, precisely so
-     * that a reader holding the old row reads the object that row describes. The old object then has
-     * nothing pointing at it, and `superseded_key` is the note to come back for it. The same grace
-     * period as an orphan, for the same reason: a request that read the row a moment before the
-     * repoint is still in flight, and a day is longer than any of them.
-     */
-    private async collectSuperseded(cutoff: Date): Promise<number> {
-        const debris = await this.db
-            .select({ id: blobs.id, key: blobs.supersededKey })
-            .from(blobs)
-            .where(and(isNotNull(blobs.supersededKey), lt(blobs.updatedAt, cutoff)))
-            .limit(gcBatchSize);
-
-        let collected = 0;
-        for (const row of debris) {
-            try {
-                await this.storage.delete(row.key!);
-            } catch (error) {
-                this.log.warn({ err: error, blobId: row.id }, "could not delete a superseded object");
-                continue;
-            }
-            // Cleared whatever happens next: the object is gone, and a note that outlives it is a
-            // delete this sweep would attempt for ever.
-            await this.db.update(blobs).set({ supersededKey: null }).where(eq(blobs.id, row.id));
-            collected += 1;
-        }
-        if (collected > 0) {
-            this.log.info({ collected }, "collected objects that compaction replaced");
-        }
-        return collected;
+        return this.collector.collectOrphans();
     }
 
     /**
@@ -1037,7 +667,7 @@ export class BlobService {
             return undefined;
         }
 
-        const plain = Buffer.from(await this.readAll(row));
+        const plain = Buffer.from(await this.objects.readAll(row));
         const written = await encodeAsync(plain, row.contentType);
         if (written.encoding === "identity" || !worthKeeping(plain.byteLength, written.bytes.byteLength)) {
             await this.db.update(blobs).set(stamped).where(eq(blobs.id, row.id));
@@ -1152,7 +782,7 @@ export class BlobService {
             // length of what is written is known before it starts — it is `size` — so there is no
             // reason to hold the file, and a large one would otherwise cost this process all of it
             // (security review 2026-09-17, L7).
-            const { body } = await this.openStored(row);
+            const { body } = await this.objects.openStored(row);
             try {
                 await this.storage.write(canonical, body, row.contentType, row.size);
             } finally {
@@ -1179,7 +809,7 @@ export class BlobService {
 
     /** The §5 text projection of a blob's bytes, for the search index. Empty until extraction runs. */
     async text(blobId: string): Promise<string> {
-        const row = await this.byId(await this.canonical(blobId));
+        const row = await this.ledger.byId(await this.ledger.canonical(blobId));
         return row?.extractedText ?? "";
     }
 
@@ -1218,335 +848,13 @@ export class BlobService {
         return row.blob;
     }
 
-    /** {@link matchesStoredObject} for bytes the platform already holds in memory. */
-    private async matchesStoredBytes(row: BlobRow, bytes: Uint8Array): Promise<boolean> {
-        // Through `openStored`, so the comparison is between the file and the file rather than
-        // between the file and whatever encoding it happens to be stored in.
-        const stored = await this.openStored(row);
-        const chunks: Buffer[] = [];
-        try {
-            for await (const chunk of stored.body) {
-                chunks.push(Buffer.from(chunk as Uint8Array));
-            }
-        } finally {
-            stored.body.destroy();
-        }
-        return Buffer.concat(chunks).equals(Buffer.from(bytes));
-    }
-
-    /** The ticket `requestUpload` wrote for this container, verified or not. */
-    private async claimOf(blobId: string, containerId: string): Promise<{ role: string } | undefined> {
-        const [row] = await this.db
-            .select({ role: blobReferences.role })
-            .from(blobReferences)
-            .where(and(eq(blobReferences.blobId, blobId), eq(blobReferences.containerId, containerId)))
-            .limit(1);
-        return row;
-    }
-
-    /**
-     * Whether an incoming upload is, byte for byte, the object already stored under this digest.
-     *
-     * Read in lockstep rather than buffered: the two streams are consumed together and the comparison
-     * stops at the first byte that differs, so a mismatched upload is refused without either file
-     * being held in memory. The stored object also bounds how much of the incoming one is read — once
-     * it ends, one more chunk decides whether the uploader was sending more than they claimed.
-     */
-    private async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
-        // What the *object* should weigh, which is not what the file weighs once it has been
-        // compacted (ADR 0005). Comparing the store's answer against `row.size` for a compressed row
-        // would call every compacted blob corrupt and refuse every re-upload of one.
-        const expected = storedBytes(row);
-        if (expected > 0) {
-            // A length that disagrees is a different file, and knowing that costs nothing.
-            const head = await this.storage.head(row.storageKey).catch(() => undefined);
-            if (head && head.size !== expected) {
-                this.log.error({ blobId: row.id }, "the stored object's length disagrees with its row");
-                return false;
-            }
-        }
-        const stored = await this.openStored(row);
-        try {
-            return await identicalStreams(body, stored.body);
-        } finally {
-            stored.body.destroy();
-            body.destroy();
-        }
-    }
-
-    /**
-     * The id of the row a name refers to: itself, or the blob it is an alias of (ADR 0227).
-     *
-     * Asked at every public door that takes a blob id from outside, and nowhere inside them — past
-     * the door the id is the row's, so a query below never has to know aliases exist.
-     */
-    private async canonical(blobId: string): Promise<string> {
-        const [alias] = await this.db
-            .select({ blobId: blobAliases.blobId })
-            .from(blobAliases)
-            .where(eq(blobAliases.id, blobId))
-            .limit(1);
-        return alias?.blobId ?? blobId;
-    }
-
-    private async byId(blobId: string): Promise<BlobRow | undefined> {
-        const [row] = await this.db.select().from(blobs).where(eq(blobs.id, blobId)).limit(1);
-        return row;
-    }
-
-    private async row(blobId: string): Promise<BlobRow> {
-        const row = await this.byId(blobId);
-        if (!row) {
-            throw notFound("No such blob");
-        }
-        return row;
-    }
-
-    private async byDigest(sha256: string): Promise<BlobRow | undefined> {
-        const [row] = await this.db.select().from(blobs).where(eq(blobs.sha256, sha256)).limit(1);
-        return row;
-    }
-
-    private async insertPending(actor: Actor, request: CreateUploadRequest, storageKey: string): Promise<BlobRow> {
-        const [row] = await this.db
-            .insert(blobs)
-            .values({
-                // The caller's name when it gave one (ADR 0227) — checked free in `requestUpload`.
-                id: request.id ?? uuidv7(),
-                sha256: request.sha256,
-                size: request.size,
-                contentType: request.contentType,
-                storageKey,
-                status: "pending",
-                safety: request.safety,
-                // A plugin service is not a person and `uploaded_by` is a user id; the container it
-                // attached the bytes to is what records where they came from.
-                uploadedBy: typeof actor === "string" ? actor : null
-            })
-            // Two people uploading the same new file at the same moment: one insert wins, both get a
-            // ticket for the same object, and whichever completes first verifies it for both.
-            .onConflictDoNothing({ target: blobs.sha256 })
-            .returning();
-        return row ?? (await this.row((await this.byDigest(request.sha256))!.id));
-    }
-
-    private async refreshPending(blobId: string, request: CreateUploadRequest): Promise<BlobRow> {
-        const [row] = await this.db
-            .update(blobs)
-            .set({
-                size: request.size,
-                contentType: request.contentType,
-                safety: request.safety,
-                updatedAt: new Date()
-            })
-            .where(and(eq(blobs.id, blobId), eq(blobs.status, "pending")))
-            .returning();
-        return row ?? (await this.row(blobId));
-    }
-
-    /**
-     * Writes the reference, or promotes one that is already there.
-     *
-     * `verified` is the whole of the difference between a ticket and a file: a claim written when the
-     * upload was requested is `false`, and only the two paths in {@link receiveUpload} that have
-     * actually seen the bytes promote it. A verified reference is never demoted — `or` rather than an
-     * assignment — so a retried upload cannot take a container's own file away from it.
-     *
-     * The refcount is not touched here. It is recomputed from the rows by {@link settleRefcount},
-     * which is the only arithmetic that cannot drift out of step with what the table says.
-     */
-    private async addReference(
-        tx: Queryable,
-        blobId: string,
-        containerId: string,
-        role: string,
-        verified: boolean
-    ): Promise<void> {
-        await tx
-            .insert(blobReferences)
-            .values({ id: uuidv7(), blobId, containerId, role, verified })
-            .onConflictDoUpdate({
-                target: [blobReferences.blobId, blobReferences.containerId, blobReferences.role],
-                set: { verified: sql`${blobReferences.verified} or ${verified}` }
-            });
-    }
-
-    /**
-     * Says on the clock that this container changed, because its files did (ADR 0103).
-     *
-     * **Nothing else said it.** `blob_reference` has no revision and the container row is not written
-     * when one is added or removed, so attaching a file to a container was a change no feed reported
-     * and no reader could learn about: every other client went on showing the listing it had until
-     * something unrelated happened to that container. Invisible while a listing was fetched on demand
-     * and fatal once it is pushed, because a push only ever fires for a row that moved.
-     *
-     * A bare `update`. The `container_rev` trigger sets both `rev` and `updated_at` — see the
-     * migration on why those are one statement — so this is the whole of it, and it goes in the
-     * caller's transaction so that "the file is attached" and "the container changed" are one fact.
-     *
-     * The container's modification time therefore moves when somebody attaches a file to it, which is
-     * the honest answer: a mail with an attachment added is a mail that is not what it was.
-     */
-    private async touch(tx: Queryable, containerId: string): Promise<void> {
-        const [row] = await tx
-            .update(containers)
-            .set({ updatedAt: new Date() })
-            .where(eq(containers.id, containerId))
-            .returning({ parentId: containers.parentId });
-        if (row) {
-            this.changed.push({ containerId, parentId: row.parentId, change: "updated" });
-        }
-    }
-
-    /**
-     * Changes made inside a transaction that has not committed yet.
-     *
-     * Announced **after** it does, by {@link settle}, and not before: a listener that asked the server
-     * for the container it had just been told about would be answered from outside the transaction,
-     * and would read the row as it was. It is the same reason nothing else in this codebase announces
-     * from inside a `db.transaction`.
-     */
-    private readonly changed: ContainerChangeEvent[] = [];
-
     /**
      * Where the announcements go. The app points it at `ContainerService.announce`, so a file being
      * attached reaches the sidebar, the search index and the container push through exactly the same
      * fan-out a rename does — rather than through a second one that would have to be kept in step.
      */
     attachChanged(announce: (event: ContainerChangeEvent) => void): void {
-        this.announceChange = announce;
-    }
-
-    private announceChange: ((event: ContainerChangeEvent) => void) | undefined;
-
-    /** Drains what a committed transaction queued. Safe to call when nothing did. */
-    private settle(): void {
-        for (const event of this.changed.splice(0)) {
-            this.announceChange?.(event);
-        }
-    }
-
-    /** Makes `refcount` say what the reference table says. Counts verified references and no others. */
-    private async settleRefcount(tx: Queryable, blobId: string): Promise<void> {
-        await tx
-            .update(blobs)
-            .set({ refcount: referenceCount(blobId), updatedAt: new Date() })
-            .where(eq(blobs.id, blobId));
-    }
-
-    /**
-     * The per-user storage budget (`USER_QUOTA_BYTES`, off by default). Counted over the bytes an
-     * account has actually caused to be stored — ready blobs it uploaded that something still
-     * references — so deduplicating onto an existing object costs nobody anything, and a file whose
-     * last reference went away stops being charged before the collector gets to it.
-     *
-     * Answered 413 rather than 400: the request is well-formed and would be accepted from an account
-     * with room, which is precisely what "payload too large" means and what a client needs to tell
-     * apart from "this file is malformed".
-     */
-    private async assertWithinQuota(actor: Actor, size: number): Promise<void> {
-        if (this.config.USER_QUOTA_BYTES <= 0 || typeof actor !== "string") {
-            return;
-        }
-        const [row] = await this.db
-            .select({ used: sql<string>`coalesce(sum(${blobs.size}), 0)` })
-            .from(blobs)
-            .where(and(eq(blobs.uploadedBy, actor), eq(blobs.status, "ready"), sql`${blobs.refcount} > 0`));
-
-        const used = Number(row?.used ?? 0);
-        if (used + size > this.config.USER_QUOTA_BYTES) {
-            throw new AppError("payload_too_large", "This upload would exceed your storage quota", {
-                context: { used, size, quota: this.config.USER_QUOTA_BYTES }
-            });
-        }
-    }
-
-    /**
-     * The whole object in memory, for an extractor that needs random access to it. Assembled into a
-     * plain `Uint8Array` rather than a `Buffer`: pdfjs refuses a Buffer outright, because a Node view
-     * over a pooled allocation is exactly the shape that has historically been transferred to a worker
-     * and taken the rest of the pool with it.
-     */
-    private async readAll(row: BlobRow): Promise<Uint8Array> {
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        const { body } = await this.openStored(row);
-        for await (const chunk of body as AsyncIterable<Uint8Array>) {
-            chunks.push(chunk);
-            total += chunk.byteLength;
-        }
-        const bytes = new Uint8Array(total);
-        let offset = 0;
-        for (const chunk of chunks) {
-            bytes.set(chunk, offset);
-            offset += chunk.byteLength;
-        }
-        return bytes;
-    }
-
-    /**
-     * The `extract` job. Nothing in here throws: a PDF the platform cannot parse is a search result
-     * that is a little poorer, not work to retry three times with backoff, and the status column is
-     * where that outcome belongs.
-     */
-    private async runExtraction(blobId: string): Promise<void> {
-        try {
-            const row = await this.byId(blobId);
-            if (!row || row.status !== "ready" || row.extractionStatus !== "pending") {
-                return;
-            }
-            if (row.size > this.config.EXTRACT_MAX_BYTES) {
-                this.log.debug({ blobId, size: row.size }, "blob too large to extract text from");
-                await this.finishExtraction(blobId, "unsupported", null);
-                await this.reindexReferencing(blobId);
-                return;
-            }
-
-            const bytes = await this.readAll(row);
-            const result = await extractText(bytes, row.contentType, {
-                ocrCommand: this.config.OCR_COMMAND,
-                log: this.log
-            });
-            await this.finishExtraction(blobId, result.status, result.text);
-            await this.reindexReferencing(blobId);
-        } catch (error) {
-            this.log.error({ err: error, blobId }, "text extraction failed");
-            await this.finishExtraction(blobId, "failed", null).catch((failure: unknown) => {
-                this.log.error({ err: failure, blobId }, "could not record a failed extraction");
-            });
-        }
-    }
-
-    /**
-     * Reindexes every container holding these bytes, whatever the extraction concluded.
-     *
-     * Not only on success, which is the mistake that is easy to make here: the text lives on the blob
-     * but is *found* through the containers referencing it, and a container whose file turned out to
-     * be a PNG with no OCR configured still has to be findable by its name. Indexing only the ones
-     * that produced text would leave every unsupported file invisible to search.
-     *
-     * Keyed and delayed like every other index job, so ten attachments landing at once still cost one
-     * pass per container.
-     */
-    private async reindexReferencing(blobId: string): Promise<void> {
-        const referencing = await this.db
-            .selectDistinct({ containerId: blobReferences.containerId })
-            .from(blobReferences)
-            .where(eq(blobReferences.blobId, blobId));
-        for (const { containerId } of referencing) {
-            await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
-        }
-    }
-
-    private async finishExtraction(
-        blobId: string,
-        status: "ready" | "unsupported" | "failed",
-        text: string | null
-    ): Promise<void> {
-        await this.db
-            .update(blobs)
-            .set({ extractionStatus: status, extractedText: text, updatedAt: new Date() })
-            .where(eq(blobs.id, blobId));
+        this.ledger.attachChanged(announce);
     }
 }
 
@@ -1570,33 +878,6 @@ export type BlobContent =
           encoding?: StoredEncoding;
       }
     | { status: 304; etag: string };
-
-/**
- * `body` piped through a counter and a SHA-256. The stream fails once more than `limit` bytes have
- * passed; `hash` digests exactly what was passed on, and `received()` is how many bytes that was.
- */
-function digestingStream(body: Readable, limit: number): { stream: Transform; hash: Hash; received: () => number } {
-    const hash = createHash("sha256");
-    let received = 0;
-    const stream = body.pipe(
-        new Transform({
-            transform(chunk: Buffer, _encoding, callback) {
-                received += chunk.length;
-                if (received > limit) {
-                    // The route cannot enforce a body limit here: a content-type parser that hands
-                    // over the raw stream is one Fastify never reads, so its own limit never runs.
-                    // This is where the promise made when the ticket was issued is kept, and it is
-                    // kept while the bytes are in flight rather than after they have all arrived.
-                    callback(new Error(`upload exceeded the ${limit} bytes it declared`));
-                    return;
-                }
-                hash.update(chunk);
-                callback(null, chunk);
-            }
-        })
-    );
-    return { stream, hash, received: () => received };
-}
 
 /**
  * The content types a blob may be served as, inline, for the browser to render.
@@ -1636,18 +917,8 @@ function renderableInline(contentType: string): boolean {
     return inlineRenderable.has(contentType.split(";")[0]!.trim().toLowerCase());
 }
 
-/**
- * How long an `index` job waits before it runs. The delay is the debounce (ADR 0006), and it matches
- * `SearchService`'s own so that a container being written to and given a file at the same moment is
- * still indexed once.
- */
-const indexDelay = 500;
-
 /** How often the repeating sweep is enqueued. Hourly: the grace period is measured in days. */
 const gcSweepIntervalMs = 60 * 60 * 1000;
-
-/** How many orphans one sweep deletes. The next sweep takes the rest; nothing here is urgent. */
-const gcBatchSize = 500;
 
 /**
  * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0005).
@@ -1689,67 +960,6 @@ const compactionFloor = 4096;
 const compactionCeiling = 64 * 1024 * 1024;
 
 /**
- * The refcount recomputed from the reference rows. Used only where a blob's status changes, never in
- * the collector's scan — that is the whole reason the column exists (ADR 0005).
- */
-/**
- * Compares two streams byte for byte, to the end of both.
- *
- * Written out rather than delegated to a digest, because a digest is exactly what this exists not to
- * trust. It holds one chunk from each side and advances by the shorter of the two, so neither file is
- * ever fully in memory and a difference at byte zero costs one chunk of each.
- */
-async function identicalStreams(left: Readable, right: Readable): Promise<boolean> {
-    const a = left[Symbol.asyncIterator]();
-    const b = right[Symbol.asyncIterator]();
-    let bufA = Buffer.alloc(0);
-    let bufB = Buffer.alloc(0);
-
-    for (;;) {
-        while (bufA.length === 0) {
-            const next = await a.next();
-            if (next.done) {
-                break;
-            }
-            bufA = Buffer.from(next.value as Uint8Array);
-        }
-        while (bufB.length === 0) {
-            const next = await b.next();
-            if (next.done) {
-                break;
-            }
-            bufB = Buffer.from(next.value as Uint8Array);
-        }
-        if (bufA.length === 0 || bufB.length === 0) {
-            // One of them is exhausted. Identical only if the other is too — a file that is a prefix
-            // of another file is not that file.
-            return bufA.length === 0 && bufB.length === 0;
-        }
-        const step = Math.min(bufA.length, bufB.length);
-        if (!bufA.subarray(0, step).equals(bufB.subarray(0, step))) {
-            return false;
-        }
-        bufA = bufA.subarray(step);
-        bufB = bufB.subarray(step);
-    }
-}
-
-function referenceCount(blobId: string) {
-    return sql<number>`(select count(*)::int from ${blobReferences}
-        where ${blobReferences.blobId} = ${blobId} and ${blobReferences.verified})`;
-}
-
-/**
- * What this blob's object weighs in the bucket, which is `size` until compaction has been past.
- *
- * `stored_size` is null on every row that has never been compacted and on every row compaction
- * looked at and left alone, so "null means the same as `size`" is the rule rather than a fallback.
- */
-function storedBytes(row: BlobRow): number {
-    return row.storedSize ?? row.size;
-}
-
-/**
  * The encoding columns for a row whose object has just been written, or nothing at all.
  *
  * Nothing at all is the important half: on a path that stored no object — a deduplicated render —
@@ -1765,35 +975,4 @@ function encodingOf(
     // Stamped as compacted on the way past: this path has already made the decision the sweep
     // exists to make, and leaving it null would have the sweep read the object back to repeat it.
     return { encoding: written.encoding, storedSize: written.bytes.byteLength, compactedAt: new Date() };
-}
-
-/**
- * The encoding columns for a row whose object is the plain file under `key`.
- *
- * `compacted_at` goes back to null because the object it described is not the one there now, and
- * `superseded_key` is cleared only if it names `key`: the collector would otherwise delete the object
- * this row has just been pointed at, and any other debris it names is still debris.
- */
-function asPlainObject(key: string) {
-    return {
-        storageKey: key,
-        encoding: "identity" as const,
-        storedSize: null,
-        compactedAt: null,
-        supersededKey: sql<string | null>`nullif(${blobs.supersededKey}, ${key})`
-    };
-}
-
-/** A blob row as the wire's `Blob`. */
-function toDto(row: BlobRow): Blob {
-    return {
-        id: row.id,
-        sha256: row.sha256,
-        size: row.size,
-        contentType: row.contentType,
-        status: row.status,
-        safety: row.safety,
-        extractionStatus: row.extractionStatus,
-        createdAt: row.createdAt.toISOString()
-    };
 }

@@ -81,6 +81,7 @@ const gapTopic = "bus.gap";
 /** Both connections come back within moments of each other; one resync covers both. */
 const gapDebounceMs = 250;
 
+/** The {@link Bus} over Redis pub/sub, with a resync signal when a connection drops and returns. */
 export class RedisBus implements Bus {
     readonly instanceId: string;
     private readonly listeners = new Set<BusListener>();

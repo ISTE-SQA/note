@@ -39,6 +39,7 @@ const heartbeatIntervalMs = 30_000;
  */
 const socketsPerAccount = 32;
 
+/** A user's authenticated socket, as the hubs see it. */
 export interface Connection {
     readonly socket: WebSocket;
     readonly clientId: string;
@@ -68,6 +69,7 @@ export interface ServiceConnection {
     close(code: number, reason: string): void;
 }
 
+/** Every socket on this instance: user connections by account, and plugin service connections. */
 export class ConnectionRegistry {
     private readonly byUser = new Map<string, Set<Connection>>();
     private readonly serviceConnections = new Set<ServiceConnection>();

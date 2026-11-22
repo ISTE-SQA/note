@@ -75,6 +75,7 @@ export interface AgentTurnsDeps {
     log: Logger;
 }
 
+/** A turn as a job: its row, its queue entry, and its park on a person (see the file comment). */
 export class AgentTurns {
     /**
      * Set by the composition root to whatever carries an event to the user's sockets.

@@ -76,6 +76,7 @@ function isChangeKind(value: unknown): value is ContainerChangeEvent["change"] {
     return typeof value === "string" && changeKinds.has(value);
 }
 
+/** The `sync` and `presence` channels (see the file comment): subscriptions, updates and their fan-out. */
 export class SyncHub {
     /** document → the connections on this instance watching it. */
     private readonly subscribers = new Map<DocKey, Set<Connection>>();

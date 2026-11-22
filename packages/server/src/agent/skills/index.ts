@@ -43,6 +43,7 @@ export const platformSource = "note.core";
  */
 export const maxIndexed = 40;
 
+/** The platform's skills, then every enabled plugin's, skipping a manifest that no longer parses. */
 export async function allSkills(plugins: PluginRegistry): Promise<Skill[]> {
     const skills: Skill[] = platformSkills.map((skill) => named(platformSource, "Note", skill));
     for (const row of await plugins.enabledRows()) {

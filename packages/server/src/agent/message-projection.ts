@@ -69,6 +69,7 @@ interface Pending {
     title: string;
 }
 
+/** Writes each settled chat message into a `document` container under its chat (ADR 0009). */
 export class ChatMessageProjection {
     /**
      * How markdown is written server-side (ADR 0010): the CRDT plus the publish to open sockets, in

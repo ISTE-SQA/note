@@ -63,6 +63,7 @@ export interface AskOptions {
 /** Told about every answer, so whoever parked on this request can be started again. */
 export type ApprovalResumer = (approval: AgentApprovalRow, outcome: ApprovalOutcome) => Promise<void>;
 
+/** The approval rows: asking, answering, outstanding requests, sticky grants and what a chat owns. See the file comment. */
 export class ApprovalService {
     constructor(
         private readonly db: Database,

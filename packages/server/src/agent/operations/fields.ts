@@ -62,6 +62,10 @@ export interface FilterResult {
     malformed: string[];
 }
 
+/**
+ * What a caller gave, sorted against the type's agent schema for `mode`: the fields to write, and the
+ * names that were undeclared, missing or of the wrong kind (see {@link FilterResult}).
+ */
 export function filterAgentFields(
     descriptor: ContainerTypeDescriptor | undefined,
     mode: "create" | "edit",

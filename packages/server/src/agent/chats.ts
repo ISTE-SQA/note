@@ -123,6 +123,7 @@ export interface AppendAgentNode {
     error: string | null;
 }
 
+/** The chat container and its message tree: create, read, send, switch and fork (see the file comment). */
 export class ChatService {
     constructor(
         private readonly db: Database,

@@ -45,6 +45,7 @@ export interface MemoryDeps {
     log: Logger;
 }
 
+/** The person's Memory document: read into every turn, appended to by `remember` (ADR 0050). */
 export class MemoryStore {
     constructor(private readonly deps: MemoryDeps) {}
 

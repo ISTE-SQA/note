@@ -153,6 +153,7 @@ function etagOf(text: string): string {
     return `W/"${createHash("sha1").update(text).digest("base64url")}"`;
 }
 
+/** One socket's `request` and `cancel` frames, answered by the operations in `http/operations.ts`. */
 export class SocketRequests {
     /**
      * Ids whose caller has gone.

@@ -221,6 +221,7 @@ export function cleanTitle(raw: string): string {
     return bare.length > titleMaxChars ? `${bare.slice(0, titleMaxChars - 1).trimEnd()}…` : bare;
 }
 
+/** The conversation loop of one turn, with no knowledge of how the turn is stored (see the file comment). */
 export class AgentRuntime {
     constructor(private readonly deps: RuntimeDeps) {}
 

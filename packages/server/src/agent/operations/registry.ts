@@ -225,6 +225,7 @@ export function containerArgsOf(operation: Operation): string[] {
     return Object.keys(properties).filter((name) => containerNames.has(name));
 }
 
+/** The operations of one turn, by name, with the rule that a call's class can only be raised. */
 export class OperationRegistry {
     private readonly byName: Map<string, Operation>;
 

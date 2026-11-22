@@ -116,6 +116,7 @@ function reserveCatchUp(userId: string, now: number): number {
     return entry.tokens >= 0 ? 0 : Math.ceil(-entry.tokens / perMs);
 }
 
+/** Pushes container rows to a socket: the catch-up a client asks for once, then every change. */
 export class ContainerPush {
     /**
      * Connections that asked for the files as well as the rows (ADR 0103).

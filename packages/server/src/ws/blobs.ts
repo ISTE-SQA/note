@@ -88,6 +88,7 @@ const largestPushedBytes = 64 * 1024 * 1024;
  */
 const queuedFramesPerConnection = 8;
 
+/** Serves `blobFetch` frames: files over the socket, queued per connection (ADR 0103). */
 export class BlobPush {
     /** The fetch frame being served on each connection, and what is queued behind it. */
     private readonly serving = new WeakMap<Connection, Promise<void>>();

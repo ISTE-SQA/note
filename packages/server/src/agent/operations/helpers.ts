@@ -91,6 +91,7 @@ export async function subtreeSize(deps: OperationDeps, ctx: OperationContext, co
     return lines.length;
 }
 
+/** The titles from the root down to a container's parent, as far as the user can see. */
 export async function ancestry(deps: OperationDeps, ctx: OperationContext, containerId: string): Promise<string[]> {
     const path: string[] = [];
     let current = await deps.containers.get(ctx.userId, containerId);
@@ -141,6 +142,7 @@ export async function references(
     return visible.filter((row) => row !== undefined).map((row) => `${row.title || "(untitled)"} (${row.id})`);
 }
 
+/** One search hit as a line the model reads: title, type, id, where it lives, and the snippet. */
 export function describeHit(hit: SearchHit): string {
     const where = hit.path.map((step) => step.title).join(" / ");
     const snippet = hit.snippet
@@ -172,6 +174,7 @@ export function requireId(value: unknown): string {
     return id;
 }
 
+/** A UUID, trimmed, or nothing. */
 export function asId(value: unknown): string | undefined {
     if (typeof value !== "string") {
         return undefined;
@@ -180,6 +183,7 @@ export function asId(value: unknown): string | undefined {
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed) ? trimmed : undefined;
 }
 
+/** The strings of an array, or a lone string as a list of one. */
 export function asStringArray(value: unknown): string[] {
     if (Array.isArray(value)) {
         return value.filter((entry): entry is string => typeof entry === "string");
@@ -187,11 +191,13 @@ export function asStringArray(value: unknown): string[] {
     return typeof value === "string" ? [value] : [];
 }
 
+/** A positive number, floored, or the fallback. */
 export function asNumber(value: unknown, fallback: number): number {
     const parsed = typeof value === "number" ? value : Number(value);
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
+/** A plain object, or an empty one for anything else. */
 export function asRecord(value: unknown): Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value)
         ? (value as Record<string, unknown>)

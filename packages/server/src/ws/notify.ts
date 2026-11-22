@@ -38,6 +38,7 @@ export interface ReadEvent {
     removed?: boolean;
 }
 
+/** Delivers notification frames to every socket of their user, across instances. */
 export class NotifyHub {
     private unsubscribeBus: (() => void) | undefined;
     /** One timer per person and read, so a burst of writes is one frame. See {@link readChangedAfterMs}. */

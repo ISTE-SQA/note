@@ -2,6 +2,27 @@ import type { Extension } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import { blockEmbedLine, landAt } from "./embed-select.js";
 
+/** The same press as `event`, moved to the viewport `x` — a new event to hand the content. */
+function pressAt(event: MouseEvent, x: number): MouseEvent {
+    return new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: event.view,
+        detail: event.detail,
+        clientX: x,
+        clientY: event.clientY,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        button: event.button,
+        buttons: event.buttons,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey
+    });
+}
+
 /**
  * **The strip either side of the text is the page**, so a press there lands on the line beside it.
  *
@@ -73,25 +94,7 @@ export function marginClick(): Extension {
                 return;
             }
             view.focus();
-            view.contentDOM.dispatchEvent(
-                new MouseEvent("mousedown", {
-                    bubbles: true,
-                    cancelable: true,
-                    composed: true,
-                    view: event.view,
-                    detail: event.detail,
-                    clientX: x,
-                    clientY: event.clientY,
-                    screenX: event.screenX,
-                    screenY: event.screenY,
-                    button: event.button,
-                    buttons: event.buttons,
-                    ctrlKey: event.ctrlKey,
-                    shiftKey: event.shiftKey,
-                    altKey: event.altKey,
-                    metaKey: event.metaKey
-                })
-            );
+            view.contentDOM.dispatchEvent(pressAt(event, x));
         };
 
         const dom = view.scrollDOM;

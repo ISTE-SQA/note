@@ -297,16 +297,21 @@ function linkHref(node: SyntaxNode, source: string): string {
     return decodeEntities(inner.replace(/\\(?=[!-/:-@[-`{-~])/g, ""));
 }
 
+/** An inline that only wraps the inlines inside `node`: emphasis, strong or strikethrough. */
+function wrappingInline(kind: "strong" | "emphasis" | "strike", node: SyntaxNode, source: string, span: Span): Inline {
+    return { kind, ...span, children: collectInlines(node, source, node.from, node.to) };
+}
+
 /** The inline a syntax node stands for; null for an embed that does not parse. */
 function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
     const span: Span = { from: node.from, to: node.to };
     switch (node.name) {
         case "Emphasis":
-            return { kind: "emphasis", ...span, children: collectInlines(node, source, node.from, node.to) };
+            return wrappingInline("emphasis", node, source, span);
         case "StrongEmphasis":
-            return { kind: "strong", ...span, children: collectInlines(node, source, node.from, node.to) };
+            return wrappingInline("strong", node, source, span);
         case "Strikethrough":
-            return { kind: "strike", ...span, children: collectInlines(node, source, node.from, node.to) };
+            return wrappingInline("strike", node, source, span);
         case "InlineCode":
             return inlineCode(node, source, span);
         case "Link":

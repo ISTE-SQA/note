@@ -961,6 +961,56 @@ function pageInFlight(): Promise<void> {
     });
 }
 
+/**
+ * Where among the shown rows a revealed mail is: the row of `message` itself when there is one,
+ * otherwise the first row for conversation `id`; -1 when neither is shown.
+ */
+function shownIndexOf(id: string, message: string | undefined): number {
+    const exact = message ? shown.value.findIndex((candidate) => candidate.container.id === message) : -1;
+    return exact >= 0
+        ? exact
+        : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
+}
+
+/**
+ * Pages down the folder, at most forty pages, until `find` answers with a row, and traces how far it
+ * read. Returns that row's index, -1 when the folder ended or stalled without it, or `undefined` once
+ * `superseded` says a newer reveal has taken over.
+ */
+async function pageDownTo(find: () => number, superseded: () => boolean): Promise<number | undefined> {
+    let at = -1;
+    let pages = 0;
+    let stalled = false;
+    for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
+        // A page the window is already taking is the next page: waited for, not asked for twice.
+        await pageInFlight();
+        if (superseded()) {
+            return undefined;
+        }
+        at = find();
+        if (at >= 0 || !after) {
+            break;
+        }
+        const cursor = after;
+        await loadMore();
+        if (superseded()) {
+            return undefined;
+        }
+        if (after === cursor) {
+            // Nothing was read: a page already in flight, a listing started underneath, a failure.
+            // Counting it as a page searched is how forty pages went by in a quarter of a second.
+            stalled = true;
+            break;
+        }
+        pages += 1;
+        at = find();
+    }
+    if (pages > 0 || stalled) {
+        traceOpen("mail: paged down", { pages, rows: shown.value.length, ...(stalled && { stalled }) });
+    }
+    return at;
+}
+
 async function showRevealed(): Promise<void> {
     const id = revealed.value;
     if (!id) {
@@ -989,12 +1039,7 @@ async function showRevealed(): Promise<void> {
     // of them, which is the first one down.
     const message = revealedMessage;
     revealedMessage = undefined;
-    const find = (): number => {
-        const exact = message ? shown.value.findIndex((candidate) => candidate.container.id === message) : -1;
-        return exact >= 0
-            ? exact
-            : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
-    };
+    const find = (): number => shownIndexOf(id, message);
     let at = find();
     traceOpen("mail: list searched", at >= 0 ? "found" : { missing: id, message, rows: shown.value.length });
     if (at < 0) {
@@ -1013,34 +1058,12 @@ async function showRevealed(): Promise<void> {
         at = find();
         traceOpen("mail: list read again", at >= 0 ? "found" : { missing: true, rows: shown.value.length });
     }
-    let pages = 0;
-    let stalled = false;
-    for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
-        // A page the window is already taking is the next page: waited for, not asked for twice.
-        await pageInFlight();
-        if (superseded()) {
+    if (at < 0) {
+        const paged = await pageDownTo(find, superseded);
+        if (paged === undefined) {
             return;
         }
-        at = find();
-        if (at >= 0 || !after) {
-            break;
-        }
-        const cursor = after;
-        await loadMore();
-        if (superseded()) {
-            return;
-        }
-        if (after === cursor) {
-            // Nothing was read: a page already in flight, a listing started underneath, a failure.
-            // Counting it as a page searched is how forty pages went by in a quarter of a second.
-            stalled = true;
-            break;
-        }
-        pages += 1;
-        at = find();
-    }
-    if (pages > 0 || stalled) {
-        traceOpen("mail: paged down", { pages, rows: shown.value.length, ...(stalled && { stalled }) });
+        at = paged;
     }
     if (at < 0) {
         traceOpen("mail: row not found", { ended: !after }, "failed");
@@ -1363,12 +1386,12 @@ const reader = embeddedReader(
 );
 
 watch(reading, (containerId) => void reader.mount(containerId));
-// And whatever was selected before this list existed: a new mail written from another folder switches
-// to Drafts with the draft already chosen (`MailAccount.compose`), and a watcher never hears a value
-// that was there from the start — the reader opened with its header and nothing under it.
 // Reads an earlier window made offline and closed before the network came back (`lib/read.ts`).
 onMounted(() => settleOwed(props.ctx));
 
+// And whatever was selected before this list existed: a new mail written from another folder switches
+// to Drafts with the draft already chosen (`MailAccount.compose`), and a watcher never hears a value
+// that was there from the start — the reader opened with its header and nothing under it.
 onMounted(() => {
     if (reading.value) {
         void reader.mount(reading.value);
@@ -1465,6 +1488,88 @@ function registerFolderNavigator(): void {
     }
 }
 
+/** One change {@link followTree} hears from the container tree. */
+type TreeChange = Parameters<Parameters<ContainerContext["containers"]["onChanged"]>[0]>[0];
+
+/** What {@link followTree} has heard and not yet redrawn, shared by its steps. */
+interface TreeFollow {
+    /** Rows whose own container, or a container inside them, changed. */
+    dirty: Set<string>;
+    /** Conversations in the folder that changed without being rows of it — see {@link conversationChanged}. */
+    conversations: Set<string>;
+    /** The coalescing timer of {@link flushTreeSoon}. */
+    pending: ReturnType<typeof setTimeout> | undefined;
+    /** Which rows exist may have changed: the next flush lists the folder again instead of redrawing rows. */
+    reloading: boolean;
+}
+
+/**
+ * (Re)starts the 200 ms window that coalesces a burst of changes, then redraws what `follow` collected:
+ * the whole folder when a change needs it, otherwise each changed conversation and row.
+ */
+function flushTreeSoon(follow: TreeFollow): void {
+    clearTimeout(follow.pending);
+    follow.pending = setTimeout(() => {
+        const ids = [...follow.dirty];
+        follow.dirty.clear();
+        const touched = [...follow.conversations];
+        follow.conversations.clear();
+        if (follow.reloading) {
+            follow.reloading = false;
+            void load({ quiet: true });
+            return;
+        }
+        for (const id of touched) {
+            void conversationChanged(id);
+        }
+        for (const id of ids) {
+            void refreshRow(id);
+        }
+    }, 200);
+}
+
+/** Sorts one tree change into `follow`: a row taken off now, one row to redraw, or a relist. */
+function onTreeChange(follow: TreeFollow, event: TreeChange): void {
+    // A row is drawn from containers, never from a mail's text, so a body arriving changes nothing
+    // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0135).
+    if (event.change === "content") {
+        return;
+    }
+    /**
+     * What a row is about has gone — a draft sent or thrown away, a mail deleted from the tree.
+     * Taken off the list, and out of the reader, **now**: the relist below is 200 ms and a
+     * listing away, and until it lands the reader embeds a container the shell has already
+     * dropped, which it draws as "not shared with you". A draft in a conversation is a row of
+     * the Drafts folder through a link, so its deletion is not an event about this folder at all.
+     */
+    if (event.change === "deleted" && rows.value.some((row) => row.container.id === event.containerId)) {
+        rows.value = rows.value.filter((row) => row.container.id !== event.containerId);
+        if (selected.value === event.containerId) {
+            closeReader();
+        }
+        follow.reloading = true;
+        flushTreeSoon(follow);
+        return;
+    }
+    const inside = rows.value.find((row) => row.container.id === event.parentId);
+    const itself =
+        event.change === "updated" ? rows.value.find((row) => row.container.id === event.containerId) : undefined;
+    const row = inside ?? itself;
+    if (row) {
+        follow.dirty.add(row.container.id);
+        flushTreeSoon(follow);
+        return;
+    }
+    if (event.parentId === folderId.value) {
+        if (event.change === "updated") {
+            follow.conversations.add(event.containerId);
+        } else {
+            follow.reloading = true;
+        }
+        flushTreeSoon(follow);
+    }
+}
+
 /**
  * Following the tree, in the smallest redraw each change actually needs.
  *
@@ -1483,73 +1588,9 @@ function registerFolderNavigator(): void {
  * revisions, and the list wants to be redrawn once when they have all landed.
  */
 function followTree(): void {
-    const dirty = new Set<string>();
-    /** Conversations in the folder that changed without being rows of it — see {@link conversationChanged}. */
-    const conversations = new Set<string>();
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    let reloading = false;
+    const follow: TreeFollow = { dirty: new Set(), conversations: new Set(), pending: undefined, reloading: false };
 
-    function later(): void {
-        clearTimeout(pending);
-        pending = setTimeout(() => {
-            const ids = [...dirty];
-            dirty.clear();
-            const touched = [...conversations];
-            conversations.clear();
-            if (reloading) {
-                reloading = false;
-                void load({ quiet: true });
-                return;
-            }
-            for (const id of touched) {
-                void conversationChanged(id);
-            }
-            for (const id of ids) {
-                void refreshRow(id);
-            }
-        }, 200);
-    }
-
-    const stop = props.ctx.containers.onChanged((event) => {
-        // A row is drawn from containers, never from a mail's text, so a body arriving changes nothing
-        // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0135).
-        if (event.change === "content") {
-            return;
-        }
-        /**
-         * What a row is about has gone — a draft sent or thrown away, a mail deleted from the tree.
-         * Taken off the list, and out of the reader, **now**: the relist below is 200 ms and a
-         * listing away, and until it lands the reader embeds a container the shell has already
-         * dropped, which it draws as "not shared with you". A draft in a conversation is a row of
-         * the Drafts folder through a link, so its deletion is not an event about this folder at all.
-         */
-        if (event.change === "deleted" && rows.value.some((row) => row.container.id === event.containerId)) {
-            rows.value = rows.value.filter((row) => row.container.id !== event.containerId);
-            if (selected.value === event.containerId) {
-                closeReader();
-            }
-            reloading = true;
-            later();
-            return;
-        }
-        const inside = rows.value.find((row) => row.container.id === event.parentId);
-        const itself =
-            event.change === "updated" ? rows.value.find((row) => row.container.id === event.containerId) : undefined;
-        const row = inside ?? itself;
-        if (row) {
-            dirty.add(row.container.id);
-            later();
-            return;
-        }
-        if (event.parentId === folderId.value) {
-            if (event.change === "updated") {
-                conversations.add(event.containerId);
-            } else {
-                reloading = true;
-            }
-            later();
-        }
-    });
+    const stop = props.ctx.containers.onChanged((event) => onTreeChange(follow, event));
 
     /**
      * Torn down on *unmount*, not on the view's disposal.
@@ -1560,7 +1601,7 @@ function followTree(): void {
      * longer on screen.
      */
     onBeforeUnmount(() => {
-        clearTimeout(pending);
+        clearTimeout(follow.pending);
         stop();
     });
 }

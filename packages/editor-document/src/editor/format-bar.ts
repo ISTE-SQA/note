@@ -104,6 +104,10 @@ function listen(): void {
     });
 }
 
+/**
+ * Toggles an inline format over the main selection as one transaction, and keeps the same text selected
+ * afterwards so formats can be stacked.
+ */
 export function applyFormat(view: EditorView, format: InlineFormat): void {
     const range = view.state.selection.main;
     const edit = toggleFormat(view.state.doc.toString(), range.from, range.to, format);
@@ -254,6 +258,7 @@ class FormatBar {
     }
 }
 
+/** The floating format bar over a mouse selection; it stands aside for a touch selection (`touch.ts`). */
 export function formatBar(): Extension {
     return [touchTracker, ViewPlugin.fromClass(FormatBar)];
 }

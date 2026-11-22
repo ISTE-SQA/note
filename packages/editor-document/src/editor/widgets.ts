@@ -235,6 +235,10 @@ export class TaskHandleWidget extends WidgetType {
     }
 }
 
+/**
+ * The checkbox drawn over a task list's `[ ]` / `[x]`. It only draws: ticking it is `toggleTask`
+ * rewriting the source, so the change syncs and undoes like a keystroke.
+ */
 export class CheckboxWidget extends WidgetType {
     constructor(private readonly checked: boolean) {
         super();
@@ -329,6 +333,7 @@ export class CodeBlockHeaderWidget extends WidgetType {
     }
 }
 
+/** A thematic break (`---`) drawn as an `<hr>` in place of its source line. */
 export class RuleWidget extends WidgetType {
     override eq(): boolean {
         return true;
@@ -346,6 +351,10 @@ export class RuleWidget extends WidgetType {
     }
 }
 
+/**
+ * A markdown picture drawn in place of its source, at its `{width=…}` when it has one, ringed when a
+ * selection covers it; it opens the shell's viewer (`preview.ts`).
+ */
 export class ImageWidget extends WidgetType {
     constructor(
         private readonly src: string,
@@ -1215,6 +1224,10 @@ function selectOnClick(view: EditorView, wrapper: HTMLElement, host: HTMLElement
     });
 }
 
+/**
+ * An `!embed[…]` drawn as the container itself (a block card) or as a badge in the line, mounted through
+ * the host's {@link EmbedRenderer}. Equal regardless of width, so a resize does not remount it.
+ */
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
     private unwatch: (() => void) | undefined;

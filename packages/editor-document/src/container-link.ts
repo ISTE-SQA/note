@@ -20,6 +20,10 @@
  */
 const containerLink = /^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
+/**
+ * The container id a `/c/<uuid>` link on this origin names, or `undefined` for any other link, a
+ * malformed one, or outside a browser.
+ */
 export function containerIdOfLink(href: string): string | undefined {
     if (typeof window === "undefined") {
         return undefined;

@@ -155,6 +155,10 @@ export function placeholderLine(text: string): Extension {
     ];
 }
 
+/**
+ * The extensions that make a view a Note editor, without collaboration: the caller adds a CRDT binding
+ * through `options.extra` and turns `nativeHistory` off when it does. See the module comment.
+ */
 export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     const nativeHistory = options.nativeHistory ?? true;
     const extensions: Extension[] = [

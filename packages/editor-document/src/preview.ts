@@ -30,6 +30,10 @@ export interface PreviewEventDetail {
     index: number;
 }
 
+/**
+ * Dispatches the composed `note:preview-image` event from `from`, asking the shell to show these pictures
+ * starting at `index`. Nothing happens when no shell listens.
+ */
 export function askForImagePreview(from: EventTarget, images: PreviewImage[], index = 0): void {
     from.dispatchEvent(
         new CustomEvent<PreviewEventDetail>(previewEventName, {

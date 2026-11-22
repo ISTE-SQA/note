@@ -29,6 +29,10 @@ export const timestampCommand: SlashCommand = {
     search: async (query) => timestampResults(query)
 };
 
+/**
+ * The rows `/time <words>` offers: first "Pick a date and time…", opening the picker (on the moment the
+ * words name, if any), then one row per format inserting that moment directly when the words were read.
+ */
 export function timestampResults(query: string, now: Date = new Date()): SlashResult[] {
     const time = readMoment(query, now);
     const pick: SlashResult = {

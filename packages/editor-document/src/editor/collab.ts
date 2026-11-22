@@ -10,6 +10,7 @@ import type { LoroDoc, LoroText } from "loro-crdt";
  */
 export const CONTENT = DOCUMENT_CONTENT;
 
+/** The `LoroText` holding a document's markdown source, under {@link CONTENT}. */
 export function documentText(doc: LoroDoc): LoroText {
     return doc.getText(CONTENT);
 }

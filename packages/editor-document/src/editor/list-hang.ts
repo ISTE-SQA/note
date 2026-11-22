@@ -159,6 +159,7 @@ function sameWidths(a: Map<number, number>, b: Map<number, number>): boolean {
     return true;
 }
 
+/** A hanging indent for wrapped list items, measured from each line's drawn prefix. See the module comment. */
 export function listHang(): Extension {
     return ViewPlugin.fromClass(ListHang, { decorations: (plugin) => plugin.decorations });
 }

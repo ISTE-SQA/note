@@ -76,6 +76,10 @@ async function paste(view: EditorView): Promise<void> {
     view.focus();
 }
 
+/**
+ * Replaces the browser's right-click menu in the editor with its own cut / copy / paste, except for a
+ * touch press, which keeps the system's.
+ */
 export function contextMenu(): Extension {
     return [touchTracker, menuOnRightClick];
 }

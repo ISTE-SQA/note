@@ -37,6 +37,7 @@ export interface MenuItem {
 
 let dismiss: (() => void) | undefined;
 
+/** Closes the editor's menu, whichever caller opened it. Safe when none is open. */
 export function closeMenu(): void {
     dismiss?.();
     dismiss = undefined;

@@ -225,6 +225,7 @@ function exitPlugin(): Extension {
     });
 }
 
+/** ↑/↓ stop on a block embed instead of jumping it, and Enter goes into it. See the module comment. */
 export function embedNavigation(): Extension {
     return [
         // Above the default keymap, which would otherwise move the caret past the embed first.

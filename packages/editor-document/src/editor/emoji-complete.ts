@@ -21,6 +21,10 @@ const TYPED = /(?:^|[\s([{"'*_~])(:[a-z0-9_+\-ñ]*)$/i;
 /** Inside these, a colon is somebody's code or somebody's URL. */
 const LITERAL = new Set(["InlineCode", "FencedCode", "CodeText", "CodeBlock", "URL", "Autolink", "Embed"]);
 
+/**
+ * Completion source for `:name` emoji shortcodes: opens after a colon at the start of a word and two
+ * letters (or on explicit request), never inside code or a URL, and inserts the shortcode.
+ */
 export function emojiCompletions(context: CompletionContext): CompletionResult | null {
     const line = context.state.doc.lineAt(context.pos);
     const typed = TYPED.exec(context.state.sliceDoc(Math.max(line.from, context.pos - 64), context.pos))?.[1];

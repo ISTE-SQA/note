@@ -72,6 +72,10 @@ export interface SlashResult {
  */
 export const CARET = "\u0000";
 
+/**
+ * A {@link SlashResult.apply} that replaces the typed command with `text`, leaving the caret where
+ * {@link CARET} marks it (or at the end) and the marker itself removed.
+ */
 export function insert(text: string): (view: EditorView, from: number, to: number) => void {
     const caret = text.indexOf(CARET);
     const body = caret >= 0 ? text.slice(0, caret) + text.slice(caret + 1) : text;

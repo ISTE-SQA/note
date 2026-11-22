@@ -55,6 +55,10 @@ function fencedBlockAt(state: EditorState, pos: number): number | null {
     return null;
 }
 
+/**
+ * Tracks which fenced block the pointer is in and marks its lines, so the header on the opening line can
+ * show while the pointer is anywhere in the block.
+ */
 export function codeHover(): Extension {
     return [
         hoverField,

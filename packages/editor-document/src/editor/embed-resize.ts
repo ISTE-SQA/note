@@ -311,6 +311,10 @@ const embedWidths = ViewPlugin.fromClass(
     }
 );
 
+/**
+ * The width handle on block embeds, tables and pictures, writing `width=` into the source; see the module
+ * comment.
+ */
 export function embedResize(): Extension {
     return [embedWidths];
 }

@@ -210,6 +210,10 @@ class ScrollAnchor implements PluginValue {
 
 const anchorPlugin = ViewPlugin.fromClass(ScrollAnchor);
 
+/**
+ * Keeps the line at the top of the window in place when content above it changes height, for an editor
+ * that scrolls in the pane rather than in `.cm-scroller`. See the module comment.
+ */
 export function scrollAnchor(): Extension {
     return anchorPlugin;
 }

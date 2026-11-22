@@ -33,6 +33,7 @@ export interface TimestampPickerOptions {
 
 let open: { unmount: () => void; holder: HTMLElement } | undefined;
 
+/** Unmounts the open timestamp picker and removes its holder. Safe when none is open. */
 export function closeTimestampPicker(): void {
     const current = open;
     open = undefined;

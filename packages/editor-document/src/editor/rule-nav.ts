@@ -48,6 +48,7 @@ function step(view: EditorView, direction: -1 | 1): boolean {
     return true;
 }
 
+/** ↑/↓ land on a divider's line instead of stepping over it. See the module comment. */
 export function ruleNavigation(): Extension {
     // Above the default keymap, which would otherwise have moved past the line already.
     return Prec.high(

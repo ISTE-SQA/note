@@ -101,6 +101,10 @@ function ownContentEnd(item: SyntaxNode): number {
     return item.to;
 }
 
+/**
+ * The range that reveals its markup as one when the caret is at `pos`. The orphaned comment above
+ * `ownContentEnd` ("The range that reveals as one…") is this function's.
+ */
 export function activeUnit(state: EditorState, pos: number): { from: number; to: number } {
     let unit: SyntaxNode | null = null;
     let item: SyntaxNode | null = null;

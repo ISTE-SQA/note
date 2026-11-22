@@ -948,6 +948,10 @@ function selectionClass(): Extension {
     });
 }
 
+/**
+ * Block embeds as single selectable objects: the selected-card state, its ring, the parked caret, and
+ * the rules that keep one selection on the page. See the module comment.
+ */
 export function embedSelection(): Extension {
     return [
         selectedEmbedField,

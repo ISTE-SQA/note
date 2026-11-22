@@ -185,6 +185,10 @@ function followLink(event: MouseEvent, view: EditorView): boolean {
     return true;
 }
 
+/**
+ * The bar under a link the caret is in, holding the target as a real anchor; Ctrl-click follows a link
+ * directly (`followLink`).
+ */
 export function linkBar(): Extension {
     return ViewPlugin.fromClass(LinkBar, { eventHandlers: { mousedown: followLink } });
 }

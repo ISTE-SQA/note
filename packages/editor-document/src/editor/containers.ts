@@ -652,6 +652,7 @@ export function takeBlockDrop(view: EditorView): number | null {
     return line;
 }
 
+/** Takes away the drop rule {@link offerBlockDrop} drew, for a host whose drag left or ended without a drop. */
 export function endBlockDrop(view: EditorView): void {
     showBlockDropLine(view, null);
 }
@@ -785,6 +786,12 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
     return ctx.permission.value !== "view" && view?.state.readOnly !== true;
 }
 
+/**
+ * Drag-and-drop into the text: a container (shift for a reference) or files from outside, at the drop
+ * point, created under `options.containerId` or the context's container. The two orphaned comments
+ * above {@link takeFilesAtEnd} ("Dropping a container into the text." and the one on files from
+ * outside) describe this extension.
+ */
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
     watchLocalDrags();

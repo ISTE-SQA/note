@@ -274,6 +274,10 @@ function endsAnywhere(): Extension {
     });
 }
 
+/**
+ * This package's replacement for CodeMirror's `dropCursor()`: a drop caret that also shows on lines with
+ * no text under the pointer. See the module comment.
+ */
 export function dropCaret(): Extension {
     return [dropCaretPos, ViewPlugin.define((view) => new DropCaret(view)), follow, endsAnywhere()];
 }

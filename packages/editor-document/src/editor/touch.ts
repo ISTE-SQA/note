@@ -12,12 +12,14 @@ import { ViewPlugin, type EditorView } from "@codemirror/view";
  */
 const touched = new WeakMap<EditorView, boolean>();
 
+/** Records, per editor, whether each press was a finger — the input {@link touchedLast} answers from. */
 export const touchTracker = ViewPlugin.define((view) => {
     const press = (event: PointerEvent) => touched.set(view, event.pointerType === "touch");
     view.dom.addEventListener("pointerdown", press, true);
     return { destroy: () => view.dom.removeEventListener("pointerdown", press, true) };
 });
 
+/** Whether the last press on this editor was a finger. Needs {@link touchTracker} installed; false otherwise. */
 export function touchedLast(view: EditorView): boolean {
     return touched.get(view) === true;
 }

@@ -307,6 +307,10 @@ const marginText = ViewPlugin.define((view) => {
     };
 });
 
+/**
+ * Makes a text drag between two editors on one page a move rather than a copy, as within one editor; see
+ * the module comment. Install in every view that should take part.
+ */
 export function textDrag(): Extension {
     return [textDragPlugin, marginText];
 }

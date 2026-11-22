@@ -1,7 +1,7 @@
 import type { Container, Risk } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 import { describeFields, describesCreation, filterAgentFields, type AgentFields } from "./fields.js";
-import { asNumber, asRecord, containerIdArgs, named, requireId, subtreeSize } from "./helpers.js";
+import { asNumber, asRecord, containerIdArgs, containerToEdit, named, requireId, subtreeSize } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
 /**
@@ -217,8 +217,7 @@ function editContainerOperation(deps: OperationDeps): Operation {
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
             // The guard, before anything is read or written. `edit`, not `view`.
-            await deps.acl.require(ctx.userId, containerId, "edit");
-            const container = await deps.containers.get(ctx.userId, containerId);
+            const container = await containerToEdit(deps, ctx, containerId);
             const descriptor = (await deps.types.ready()).get(container.type);
             const { fields, missing, dropped, malformed } = filterAgentFields(
                 descriptor,

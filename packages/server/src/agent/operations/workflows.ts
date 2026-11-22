@@ -1,5 +1,5 @@
 import { functionDocs, templateKeyOf } from "@note/container-model";
-import { requireId } from "./helpers.js";
+import { containerToEdit, requireId } from "./helpers.js";
 import type { Operation, OperationDeps } from "./registry.js";
 import type { GraphSpec, WorkflowEdgeSpec, WorkflowNodeSpec } from "../../workflows/authoring.js";
 import type { WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
@@ -307,8 +307,7 @@ function writeWorkflowOperation(deps: OperationDeps): Operation {
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
             // The guard, before anything is read or written. `edit`, like every other write.
-            await deps.acl.require(ctx.userId, containerId, "edit");
-            const container = await deps.containers.get(ctx.userId, containerId);
+            const container = await containerToEdit(deps, ctx, containerId);
             if (container.type !== "workflow") {
                 throw new Error(
                     `“${container.title}” is a ${container.type}, not a workflow. ` +

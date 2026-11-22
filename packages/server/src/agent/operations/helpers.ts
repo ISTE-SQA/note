@@ -91,6 +91,16 @@ export async function walk(
     return lines;
 }
 
+/** The container, read once the `edit` guard has passed for it — the check comes before any read. */
+export async function containerToEdit(
+    deps: OperationDeps,
+    ctx: OperationContext,
+    containerId: string
+): Promise<Container> {
+    await deps.acl.require(ctx.userId, containerId, "edit");
+    return deps.containers.get(ctx.userId, containerId);
+}
+
 /** How many containers a soft delete would take with it. What the approval dialog counts. */
 export async function subtreeSize(deps: OperationDeps, ctx: OperationContext, containerId: string): Promise<number> {
     const budget = { left: maxTreeNodes };

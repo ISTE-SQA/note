@@ -31,6 +31,14 @@ const idParam = z.object({ id: idSchema });
  * have I been having lately", which is what `GET /api/chats` is for and all it is for.
  */
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
+    registerAgentStateRoutes(app);
+    registerChatListRoutes(app);
+    registerChatRoutes(app);
+    registerChatTreeRoutes(app);
+}
+
+/** What the assistant is right now, for this person: the models on offer and the approvals it is waiting on. */
+function registerAgentStateRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
@@ -67,6 +75,11 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.approvals.outstanding(request.principal!.userId)
     );
+}
+
+/** `/api/chats`: the conversations someone has been having lately, and starting a new one. */
+function registerChatListRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/chats",
@@ -95,6 +108,11 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
             return reply.status(201).send(chat);
         }
     );
+}
+
+/** `/api/chats/:id`: one conversation's transcript, and changing its model or mode. */
+function registerChatRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/chats/:id",
@@ -122,6 +140,11 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) => app.chats.update(request.principal!.userId, request.params.id, request.body)
     );
+}
+
+/** The transcript tree: switching which version of a turn is live, and forking at a node. */
+function registerChatTreeRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/chats/:id/active",

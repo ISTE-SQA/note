@@ -145,11 +145,59 @@ function sinceLaunch(): number {
     return Math.round(process.uptime() * 1000);
 }
 
+/**
+ * The launch, once Electron is ready: the splash, the core, the updater, notifications and
+ * downloads, the handlers and the tray, and then the first window — in that order, because each
+ * of the later steps reads something an earlier one made.
+ */
 async function start(): Promise<void> {
     log.info({ sinceLaunchMs: sinceLaunch() }, "the app is ready; starting");
     // First, before anything that can take time: until the window paints, this is all there is.
     splash = showSplash();
     // The session, the shell source, the origin and the copy (`core.ts`).
+    await startElectronCore();
+
+    updater = new Updater({
+        session: core.session!,
+        origin: core.origin!,
+        log,
+        onChange: (state) => broadcast("note:update-changed", state)
+    });
+    updater.start();
+
+    startNotifications();
+    startDownloads();
+
+    watchPower();
+    // Whether background copying is on a connection somebody pays for by the byte (ADR 0211).
+    watchNetworkCost(setMetered, log);
+    registerHandlers();
+    // Before the first window can be closed, because whether closing it hides or quits depends on it.
+    tray = createTray(trayIconPath(app.isPackaged, process.resourcesPath), {
+        log,
+        onOpen: reveal,
+        onNewWindow: () => newWindow(),
+        onQuit: () => app.quit()
+    });
+    openWindow();
+
+    /*
+     * **The check runs behind the window** (ADR 0002).
+     *
+     * It was awaited before the window, so that the first paint was the newest shell rather than the
+     * previous one replaced a second later. What that costs against a server that is merely slow is up
+     * to four seconds of nothing on screen before the app starts — and another four when the build has
+     * moved — in front of an application whose whole claim is that it is holding everything already.
+     *
+     * So the window opens on what this machine has, and a shell that has really moved is a reload a
+     * moment later. The common launch — the server serving the build the cache was filled from —
+     * costs one request that nobody is waiting on and reloads nothing.
+     */
+    refreshShellBehindTheWindow();
+}
+
+/** {@link startCore}, given what Electron provides: the paths, `safeStorage`, the dialogs and the windows. */
+async function startElectronCore(): Promise<void> {
     await startCore({
         userData: app.getPath("userData"),
         isPackaged: app.isPackaged,
@@ -192,15 +240,10 @@ async function start(): Promise<void> {
         },
         reloadShell: reloadTheShell
     });
+}
 
-    updater = new Updater({
-        session: core.session!,
-        origin: core.origin!,
-        log,
-        onChange: (state) => broadcast("note:update-changed", state)
-    });
-    updater.start();
-
+/** The native notifications, under this app's own identity, and the Windows activation handler. */
+function startNotifications(): void {
     /*
      * The identity the platform files a toast under. On Windows a notification belongs to an
      * AppUserModelID and is shown under the name and icon of the Start Menu shortcut carrying the
@@ -227,7 +270,10 @@ async function start(): Promise<void> {
             notifications?.activated(activationId(details.arguments ?? ""));
         });
     }
+}
 
+/** The download list, and the one listener that feeds every window's downloads into it. */
+function startDownloads(): void {
     /*
      * Downloads land in the Downloads folder without a dialog, and are listed in the shell (ADR 0194).
      * Every window shares the default session, so one listener covers all of them; the window that
@@ -275,33 +321,6 @@ async function start(): Promise<void> {
             contents.send("note:download-started", id);
         }
     });
-
-    watchPower();
-    // Whether background copying is on a connection somebody pays for by the byte (ADR 0211).
-    watchNetworkCost(setMetered, log);
-    registerHandlers();
-    // Before the first window can be closed, because whether closing it hides or quits depends on it.
-    tray = createTray(trayIconPath(app.isPackaged, process.resourcesPath), {
-        log,
-        onOpen: reveal,
-        onNewWindow: () => newWindow(),
-        onQuit: () => app.quit()
-    });
-    openWindow();
-
-    /*
-     * **The check runs behind the window** (ADR 0002).
-     *
-     * It was awaited before the window, so that the first paint was the newest shell rather than the
-     * previous one replaced a second later. What that costs against a server that is merely slow is up
-     * to four seconds of nothing on screen before the app starts — and another four when the build has
-     * moved — in front of an application whose whole claim is that it is holding everything already.
-     *
-     * So the window opens on what this machine has, and a shell that has really moved is a reload a
-     * moment later. The common launch — the server serving the build the cache was filled from —
-     * costs one request that nobody is waiting on and reloads nothing.
-     */
-    refreshShellBehindTheWindow();
 }
 
 /**
@@ -581,7 +600,19 @@ async function confirmServerChange(from: string, to: string, parent: BrowserWind
     return response === 1;
 }
 
+/**
+ * The main process's half of the bridge (`preload.cjs`), registered once at start. Grouped by what
+ * the handlers answer for, in the order they have always been registered.
+ */
 function registerHandlers(): void {
+    registerCopyHandlers();
+    registerAppHandlers();
+    registerNotificationHandlers();
+    registerShellHandlers();
+}
+
+/** The clock, and the first-run question, the copy, the outbox and the offline settings (`core.ts`). */
+function registerCopyHandlers(): void {
     // Synchronous, and the only handler that is: the preload reads it while the window loads, so the
     // shell can format its very first date in this machine's clock (`clock.ts`).
     ipcMain.on("note:clock", (event) => {
@@ -596,7 +627,10 @@ function registerHandlers(): void {
     ipcMain.handle("note:survival", (_event, command: unknown) => survival(command));
     ipcMain.handle("note:outbox", (_event, command: unknown) => outboxCommand(command));
     ipcMain.handle("note:offline", (_event, next: unknown) => offline(next));
+}
 
+/** The updater, quitting, what this app is, whether it is connected, and the title bar's colours. */
+function registerAppHandlers(): void {
     /**
      * The updater (ADR 0101). Created after the origin, because it takes its credential from it.
      *
@@ -692,7 +726,10 @@ function registerHandlers(): void {
             height: titleBarHeight
         });
     });
+}
 
+/** Notifications through the operating system, and the clicks on them (ADR 0053, 0210). */
+function registerNotificationHandlers(): void {
     /**
      * Says something through the operating system, because the person is not looking at the window.
      *
@@ -757,7 +794,10 @@ function registerHandlers(): void {
         };
         return notifications.show(request);
     });
+}
 
+/** The download list (ADR 0194), and where the window controls sit over the shell. */
+function registerShellHandlers(): void {
     /**
      * The download list and what can be done to a row (ADR 0194). The page names a row by its id and
      * never by a path: what a path is, and whether a file may be run, is decided here.

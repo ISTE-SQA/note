@@ -706,6 +706,32 @@ export class Projection {
             return;
         }
 
+        await this.writeContainers(containers);
+
+        try {
+            // `insert … on conflict` rather than an update: a level can be listed before anything has
+            // described the parent itself, and the mark has to survive that order.
+            await this.markManyListed([...levels]);
+
+            await this.writeTexts(texts);
+
+            if (attachments.length > 0) {
+                await this.writeAttachments(attachments);
+            }
+
+            // After the listings, so a blob's own newer answer wins over a listing in the same burst.
+            // See {@link blobRows}.
+            await this.writeBlobRows(blobRows);
+
+            await this.writeBodies(stale);
+        } catch (error) {
+            // A projection that cannot be written is a search that finds less, not an app that stops.
+            this.log.warn({ err: error }, "could not write part of the projection");
+        }
+    }
+
+    /** The drained containers, batch by batch; a batch the database refuses is written again one row at a time. */
+    private async writeContainers(containers: readonly Harvested[]): Promise<void> {
         /*
          * **In batches, and one at a time only when a batch would not go in.**
          *
@@ -729,27 +755,6 @@ export class Projection {
                 this.log.debug({ err: error, containers: batch.length }, "a batch of rows went in one at a time");
                 await this.projectOneByOne(batch);
             }
-        }
-
-        try {
-            // `insert … on conflict` rather than an update: a level can be listed before anything has
-            // described the parent itself, and the mark has to survive that order.
-            await this.markManyListed([...levels]);
-
-            await this.writeTexts(texts);
-
-            if (attachments.length > 0) {
-                await this.writeAttachments(attachments);
-            }
-
-            // After the listings, so a blob's own newer answer wins over a listing in the same burst.
-            // See {@link blobRows}.
-            await this.writeBlobRows(blobRows);
-
-            await this.writeBodies(stale);
-        } catch (error) {
-            // A projection that cannot be written is a search that finds less, not an app that stops.
-            this.log.warn({ err: error }, "could not write part of the projection");
         }
     }
 

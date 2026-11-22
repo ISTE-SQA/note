@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import CheckNowButton from "../components/CheckNowButton.vue";
 import Composer from "../components/Composer.vue";
-import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
+import { Glyph } from "@note/ui/glyph";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
@@ -3094,19 +3095,7 @@ defineExpose({
                      it three centimetres away was two buttons for one thing. The fast path from a
                      particular message is the right-click menu. -->
 
-                <Button
-                    :class="[SPIN_WHEN_BUSY, 'size-8 text-muted-foreground']"
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    :disabled="refreshing"
-                    :data-busy="refreshing || undefined"
-                    aria-label="Check for new messages now"
-                    data-tip="Check now"
-                    @click="refresh"
-                >
-                    <Glyph name="refresh" />
-                </Button>
+                <CheckNowButton :busy="refreshing" @click="refresh" />
             </div>
         </header>
 

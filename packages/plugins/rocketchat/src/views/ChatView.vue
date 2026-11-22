@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
+import { Glyph } from "@note/ui/glyph";
 import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { Button } from "@note/ui/button";
@@ -13,6 +13,7 @@ import {
     ContextMenuTrigger
 } from "@note/ui/context-menu";
 import Conversation from "./Conversation.vue";
+import CheckNowButton from "../components/CheckNowButton.vue";
 import NewChannelDialog from "../components/NewChannelDialog.vue";
 import RoomFace from "../components/RoomFace.vue";
 import { listLabel, readAvatars, readSelf } from "../lib/config";
@@ -750,19 +751,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                     >
                         <Glyph name="plus" />
                     </Button>
-                    <Button
-                        :class="[SPIN_WHEN_BUSY, 'size-8 text-muted-foreground']"
-                        variant="ghost"
-                        size="icon"
-                        type="button"
-                        :disabled="refreshing"
-                        :data-busy="refreshing || undefined"
-                        aria-label="Check for new messages now"
-                        data-tip="Check now"
-                        @click="refresh"
-                    >
-                        <Glyph name="refresh" />
-                    </Button>
+                    <CheckNowButton :busy="refreshing" @click="refresh" />
                 </div>
             </header>
 

@@ -44,6 +44,7 @@ export interface NotificationTransport {
 /** How the store tells the user something went wrong, or that it cannot do what was asked. */
 export type NotificationNotice = (message: string, options?: { description?: string; info?: boolean }) => void;
 
+/** What a store is built from: its transport, and every connection to the world outside it. */
 export interface NotificationStoreOptions {
     transport: NotificationTransport;
     /** Subscribes to server frames and returns the unsubscribe. */
@@ -88,6 +89,7 @@ export interface NotificationStoreOptions {
     enabled?: () => boolean;
 }
 
+/** One notification centre's state and the operations on it; see the module comment. */
 export interface NotificationStore {
     readonly notifications: ComputedRef<Notification[]>;
     readonly unreadCount: Ref<number>;
@@ -133,41 +135,101 @@ function byNewest(a: Notification, b: Notification): number {
     return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
 }
 
-export function createNotificationStore(options: NotificationStoreOptions): NotificationStore {
-    const transport = options.transport;
-    const pageSize = options.pageSize ?? NOTIFICATION_PAGE_SIZE;
-    const enabled = options.enabled ?? (() => true);
-    const notice: NotificationNotice =
-        options.notice ??
-        ((message, detail) => {
-            const body = detail?.description ? { description: detail.description } : undefined;
-            if (detail?.info === true) {
-                toast.info(message, body);
-            } else {
-                toast.error(message, body);
-            }
-        });
-
-    const items = ref<Notification[]>([]);
-    const unread = ref(0);
-    const centreOpen = ref(false);
-    const loading = ref(false);
+/**
+ * The state every part of one store shares: its refs, its options, and the two counters more than one
+ * part reads and writes. The parts below are closures over one of these, so the store is still one set
+ * of refs however it is cut up.
+ */
+interface StoreCore {
+    readonly options: NotificationStoreOptions;
+    readonly transport: NotificationTransport;
+    readonly pageSize: number;
+    readonly enabled: () => boolean;
+    readonly notice: NotificationNotice;
+    readonly items: Ref<Notification[]>;
+    readonly unread: Ref<number>;
+    readonly centreOpen: Ref<boolean>;
+    readonly loading: Ref<boolean>;
     /** The `createdAt` to page before; null once the end has been reached. */
-    const cursor = ref<string | null>(null);
-    const mutes = ref<NotificationMute[]>([]);
-
-    let loadedOnce = false;
-    let firstLoad: Promise<void> | undefined;
+    readonly cursor: Ref<string | null>;
+    readonly mutes: Ref<NotificationMute[]>;
+    loadedOnce: boolean;
     /**
      * Counts the clears this window has made or been told of. A page asked for before one is a list
      * that no longer exists: answered after it, it put every cleared row back — on whichever device
      * happened to be refreshing (opening Activity, coming back from the background) when another
      * cleared, which read as "clear all does not reach my other devices".
      */
-    let clears = 0;
-    let mutesLoad: Promise<void> | undefined;
+    clears: number;
+    /** Logs a failure and puts it in front of the person. */
+    report(message: string, error: unknown): void;
+}
 
-    // --- reading ------------------------------------------------------------------------------------
+/** The toast the store falls back on when the caller passes no `notice`. */
+function toastNotice(message: string, detail?: { description?: string; info?: boolean }): void {
+    const body = detail?.description ? { description: detail.description } : undefined;
+    if (detail?.info === true) {
+        toast.info(message, body);
+    } else {
+        toast.error(message, body);
+    }
+}
+
+/** Resolves the options' defaults and creates the store's refs, in the order the store always had them. */
+function createCore(options: NotificationStoreOptions): StoreCore {
+    const notice: NotificationNotice = options.notice ?? toastNotice;
+    return {
+        options,
+        transport: options.transport,
+        pageSize: options.pageSize ?? NOTIFICATION_PAGE_SIZE,
+        enabled: options.enabled ?? (() => true),
+        notice,
+        items: ref<Notification[]>([]),
+        unread: ref(0),
+        centreOpen: ref(false),
+        loading: ref(false),
+        cursor: ref<string | null>(null),
+        mutes: ref<NotificationMute[]>([]),
+        loadedOnce: false,
+        clears: 0,
+        report(message: string, error: unknown): void {
+            logger.warn(message, error);
+            notice(message, { description: error instanceof Error ? error.message : undefined });
+        }
+    };
+}
+
+/**
+ * A fetched first page, with every held row that is newer than the page's newest kept on top.
+ *
+ * Anything that arrived over the socket while this request was in flight sorts above the
+ * page's newest row and would otherwise be thrown away by its own answer.
+ */
+function mergeFirstPage(page: readonly Notification[], held: readonly Notification[]): Notification[] {
+    const newest = page.reduce<string | undefined>(
+        (top, item) => (top === undefined || item.createdAt > top ? item.createdAt : top),
+        undefined
+    );
+    const known = new Set(page.map((item) => item.id));
+    const pushed = held.filter((item) => !known.has(item.id) && (newest === undefined || item.createdAt > newest));
+    return [...page, ...pushed].sort(byNewest);
+}
+
+/** Applies a read to the rows we hold. The count always comes from the server, never from here. */
+function applyRead(core: StoreCore, ids: readonly string[], all: boolean): void {
+    const wanted = new Set(ids);
+    const at = new Date().toISOString();
+    core.items.value = core.items.value.map((item) =>
+        item.readAt !== null || (!all && !wanted.has(item.id)) ? item : { ...item, readAt: at }
+    );
+}
+
+type Reading = Pick<NotificationStore, "refresh" | "ensureLoaded" | "loadMore">;
+
+/** The store's reads — the first page, its refreshes and the pages below — and the centre-open watcher. */
+function createReading(core: StoreCore): Reading {
+    const { transport, pageSize, enabled, items, unread, centreOpen, loading, cursor } = core;
+    let firstLoad: Promise<void> | undefined;
 
     /**
      * **One refresh at a time** (2026-11-21). A reconnect, a missed frame and the centre opening can
@@ -198,36 +260,26 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     async function refreshOnce(): Promise<void> {
         loading.value = true;
-        const asked = clears;
+        const asked = core.clears;
         try {
             const page = await transport.list({ limit: pageSize });
-            if (asked !== clears) {
+            if (asked !== core.clears) {
                 // Rows from before a clear, and the clear's own count stands. Loaded all the same:
                 // the list is known to be empty.
-                loadedOnce = true;
+                core.loadedOnce = true;
                 return;
             }
-            // Anything that arrived over the socket while this request was in flight sorts above the
-            // page's newest row and would otherwise be thrown away by its own answer.
-            const newest = page.items.reduce<string | undefined>(
-                (top, item) => (top === undefined || item.createdAt > top ? item.createdAt : top),
-                undefined
-            );
-            const known = new Set(page.items.map((item) => item.id));
-            const pushed = items.value.filter(
-                (item) => !known.has(item.id) && (newest === undefined || item.createdAt > newest)
-            );
-            items.value = [...page.items, ...pushed].sort(byNewest);
+            items.value = mergeFirstPage(page.items, items.value);
             cursor.value = page.nextCursor;
             unread.value = page.unreadCount;
-            loadedOnce = true;
+            core.loadedOnce = true;
             // What was read somewhere while this window was not listening still has a toast up.
             const read = page.items.filter((item) => item.readAt !== null).map((item) => item.id);
             if (read.length > 0) {
-                options.retract?.(read);
+                core.options.retract?.(read);
             }
         } catch (error) {
-            report("Could not load your notifications", error);
+            core.report("Could not load your notifications", error);
         } finally {
             loading.value = false;
         }
@@ -245,7 +297,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         if (!enabled()) {
             return;
         }
-        void (loadedOnce ? refresh() : ensureLoaded());
+        void (core.loadedOnce ? refresh() : ensureLoaded());
     }
 
     watch(centreOpen, (open) => {
@@ -255,7 +307,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
     });
 
     function ensureLoaded(): Promise<void> {
-        if (loadedOnce || !enabled()) {
+        if (core.loadedOnce || !enabled()) {
             // The centre is mounted beside the other global dialogs, so it is alive over the login
             // view too. Asking for somebody's notifications before there is a somebody produces a 401
             // and a toast on the login screen, which is a worse first impression than an empty bell.
@@ -274,10 +326,10 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             return;
         }
         loading.value = true;
-        const asked = clears;
+        const asked = core.clears;
         try {
             const page = await transport.list({ limit: pageSize, before: cursor.value });
-            if (asked !== clears) {
+            if (asked !== core.clears) {
                 return;
             }
             const known = new Set(items.value.map((item) => item.id));
@@ -285,39 +337,20 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             cursor.value = page.nextCursor;
             unread.value = page.unreadCount;
         } catch (error) {
-            report("Could not load more notifications", error);
+            core.report("Could not load more notifications", error);
         } finally {
             loading.value = false;
         }
     }
 
-    // --- what the socket pushes ---------------------------------------------------------------------
+    return { refresh, ensureLoaded, loadMore };
+}
 
-    /**
-     * A new row, or one the server deduplicated onto an id we already hold — the emission bumped its
-     * `count` and made it unread again, and it is the same row, not a second one.
-     */
-    function receive(notification: Notification, unreadCount: number): void {
-        items.value = [...items.value.filter((item) => item.id !== notification.id), notification].sort(byNewest);
-        unread.value = unreadCount;
-        if (notification.readAt === null) {
-            // A re-raise announces again, because that is what a re-raise *is* (§9): the same thing
-            // said a second time, marked unread again. One that arrives already read is a row the
-            // server is correcting, not news.
-            options.announce?.(notification, { centreOpen: centreOpen.value });
-        }
-    }
+type Mutations = Pick<NotificationStore, "markRead" | "markAllRead" | "dismiss" | "clearAll">;
 
-    /** Applies a read to the rows we hold. The count always comes from the server, never from here. */
-    function applyRead(ids: readonly string[], all: boolean): void {
-        const wanted = new Set(ids);
-        const at = new Date().toISOString();
-        items.value = items.value.map((item) =>
-            item.readAt !== null || (!all && !wanted.has(item.id)) ? item : { ...item, readAt: at }
-        );
-    }
-
-    // --- mutations ----------------------------------------------------------------------------------
+/** The optimistic writes: each applies locally, then takes the server's count or rolls back. */
+function createMutations(core: StoreCore): Mutations {
+    const { transport, items, unread, cursor } = core;
 
     async function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
         if (ids.length === 0) {
@@ -328,7 +361,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         // Only rows we hold *and* know to be unread may lower the badge; anything further down the
         // list than this tab has loaded is the server's answer to correct.
         const unseen = previous.filter((item) => item.readAt === null && ids.includes(item.id)).length;
-        applyRead(ids, false);
+        applyRead(core, ids, false);
         unread.value = Math.max(0, unread.value - unseen);
         try {
             const { unreadCount } = await transport.markRead({ ids });
@@ -340,7 +373,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             if (options?.quiet === true) {
                 logger.debug("could not mark notifications read", error);
             } else {
-                report("Could not mark that as read", error);
+                core.report("Could not mark that as read", error);
             }
             return false;
         }
@@ -349,7 +382,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
     async function markAllRead(): Promise<void> {
         const previous = items.value;
         const previousUnread = unread.value;
-        applyRead([], true);
+        applyRead(core, [], true);
         unread.value = 0;
         try {
             const { unreadCount } = await transport.markRead({ all: true });
@@ -357,7 +390,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         } catch (error) {
             items.value = previous;
             unread.value = previousUnread;
-            report("Could not mark your notifications as read", error);
+            core.report("Could not mark your notifications as read", error);
         }
     }
 
@@ -378,7 +411,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         } catch (error) {
             items.value = previous;
             unread.value = previousUnread;
-            report("Could not dismiss that notification", error);
+            core.report("Could not dismiss that notification", error);
         }
     }
 
@@ -397,7 +430,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         items.value = [];
         unread.value = 0;
         cursor.value = null;
-        clears += 1;
+        core.clears += 1;
         try {
             const { unreadCount } = await transport.clear();
             unread.value = unreadCount;
@@ -405,9 +438,18 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             items.value = previous;
             unread.value = previousUnread;
             cursor.value = previousCursor;
-            report("Could not clear your notifications", error);
+            core.report("Could not clear your notifications", error);
         }
     }
+
+    return { markRead, markAllRead, dismiss, clearAll };
+}
+
+type Opening = Pick<NotificationStore, "takeFocusBack" | "openNotification" | "activate" | "runAction">;
+
+/** Everything that takes the person somewhere: a row clicked here, a toast clicked elsewhere, a button. */
+function createOpening(core: StoreCore, reading: Reading, markRead: Mutations["markRead"]): Opening {
+    const { items, centreOpen, enabled } = core;
 
     /**
      * Set while the centre is closing because a row opened something.
@@ -444,13 +486,13 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
 
     async function navigateTo(containerId: string): Promise<void> {
         try {
-            await options.open?.(containerId);
+            await core.options.open?.(containerId);
             openMark("navigated");
         } catch (error) {
             finishOpenTrace("failed", String(error));
             // A notification outlives the thing it is about: the container may have been deleted, or
             // the grant that made it readable withdrawn. Either way this is a message, not a crash.
-            report("That container is no longer available", error);
+            core.report("That container is no longer available", error);
         }
     }
 
@@ -482,7 +524,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
             // and the page they are asking about is the first one.
             openMark("refreshing list");
-            await refresh();
+            await reading.refresh();
             openMark("list refreshed");
             held = find();
         }
@@ -492,7 +534,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }
         finishOpenTrace("failed", "not in the list");
         centreOpen.value = true;
-        await ensureLoaded();
+        await reading.ensureLoaded();
     }
 
     /**
@@ -509,24 +551,13 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             // Nothing to navigate to, and no way to run the plugin's own action: say so rather than
             // letting the button look like it worked.
             logger.warn(`cannot run the "${action.kind}" action of a notification about no container`);
-            notice(
-                action.kind === "open"
-                    ? "There is nothing to open"
-                    : `Only ${notification.source} can run “${action.label}”`,
-                {
-                    description:
-                        action.kind === "open"
-                            ? "This notification is about the instance rather than about a container."
-                            : "This shell cannot pass an action back to the plugin that sent it.",
-                    info: true
-                }
-            );
+            noticeNothingToOpen(core.notice, notification, action);
             void markRead([notification.id]);
             return;
         }
         if (action.kind !== "open") {
             logger.warn(`no handler for the "${action.kind}" notification action from ${notification.source}`);
-            notice(`Only ${notification.source} can run “${action.label}”`, {
+            core.notice(`Only ${notification.source} can run “${action.label}”`, {
                 description: "Opening what the notification is about instead — the shell cannot run a plugin's action.",
                 info: true
             });
@@ -534,7 +565,29 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         await openNotification(notification);
     }
 
-    // --- mutes --------------------------------------------------------------------------------------
+    return { takeFocusBack, openNotification, activate, runAction };
+}
+
+/** What {@link NotificationStore.runAction} says about a notification that names no container. */
+function noticeNothingToOpen(notice: NotificationNotice, notification: Notification, action: NotificationAction): void {
+    notice(
+        action.kind === "open" ? "There is nothing to open" : `Only ${notification.source} can run “${action.label}”`,
+        {
+            description:
+                action.kind === "open"
+                    ? "This notification is about the instance rather than about a container."
+                    : "This shell cannot pass an action back to the plugin that sent it.",
+            info: true
+        }
+    );
+}
+
+type Muting = Pick<NotificationStore, "isMuted" | "ensureMutesLoaded" | "setMuted">;
+
+/** The mute rules the settings dialog edits. */
+function createMuting(core: StoreCore): Muting {
+    const { transport, mutes } = core;
+    let mutesLoad: Promise<void> | undefined;
 
     function isMuted(source: string, kind = "*"): boolean {
         return mutes.value.some((mute) => mute.source === source && mute.kind === kind);
@@ -548,7 +601,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             })
             .catch((error: unknown) => {
                 mutesLoad = undefined;
-                report("Could not load your notification settings", error);
+                core.report("Could not load your notification settings", error);
             });
         return mutesLoad;
     }
@@ -568,60 +621,88 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             mutes.value = await transport.setMutes(next);
         } catch (error) {
             mutes.value = previous;
-            report("Could not save that notification setting", error);
+            core.report("Could not save that notification setting", error);
         }
     }
 
-    /**
-     * The number on the bell — the server's, **except when this tab holds the whole list**.
-     *
-     * The count is the server's on purpose: the list is paged, so a badge counted from the rows this
-     * tab happens to have would be wrong the moment somebody had more than a page of them. What that
-     * leaves is the case the count and the list can disagree in without either being wrong — and a
-     * badge saying three over a tray with nothing unread in it is not a distinction anybody is going
-     * to make on its behalf. So when there is no next page, the rows *are* the whole list and they
-     * are what the badge counts; with a page below, the server's number stands.
-     *
-     * Writable, because everything that has a count from the server assigns one. A write reaches the
-     * underlying ref and is read back through this, so an assignment made while the whole list is
-     * held shows as what the list says — which is the point.
-     */
-    const shownUnread = computed({
+    return { isMuted, ensureMutesLoaded, setMuted };
+}
+
+/**
+ * The number on the bell — the server's, **except when this tab holds the whole list**.
+ *
+ * The count is the server's on purpose: the list is paged, so a badge counted from the rows this
+ * tab happens to have would be wrong the moment somebody had more than a page of them. What that
+ * leaves is the case the count and the list can disagree in without either being wrong — and a
+ * badge saying three over a tray with nothing unread in it is not a distinction anybody is going
+ * to make on its behalf. So when there is no next page, the rows *are* the whole list and they
+ * are what the badge counts; with a page below, the server's number stands.
+ *
+ * Writable, because everything that has a count from the server assigns one. A write reaches the
+ * underlying ref and is read back through this, so an assignment made while the whole list is
+ * held shows as what the list says — which is the point.
+ */
+function createShownUnread(core: StoreCore): Ref<number> {
+    const { items, unread, cursor } = core;
+    return computed({
         get: () => (cursor.value === null ? items.value.filter((item) => item.readAt === null).length : unread.value),
         set: (value: number) => {
             unread.value = value;
         }
     });
+}
 
-    // --- wiring -------------------------------------------------------------------------------------
+/** What a pushed `notify` frame does to the store. Every other channel is ignored. */
+function applyFrame(core: StoreCore, message: ServerMessage): void {
+    if (message.channel !== "notify") {
+        return;
+    }
+    const { items, unread, cursor, options } = core;
+    if (message.type === "notification") {
+        receive(core, message.notification, message.unreadCount);
+    } else if (message.type === "notificationsRead") {
+        // Somebody read them, very probably in another tab. Same change, applied locally.
+        if (message.removed === true) {
+            // Dismissed there: gone here too, rather than left behind as read.
+            const gone = new Set(message.ids);
+            items.value = items.value.filter((item) => !gone.has(item.id));
+        } else {
+            applyRead(core, message.ids, message.all);
+        }
+        unread.value = message.unreadCount;
+        options.retract?.(message.all ? "all" : message.ids);
+    } else if (message.type === "notificationsCleared") {
+        // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
+        core.clears += 1;
+        items.value = [];
+        cursor.value = null;
+        unread.value = message.unreadCount;
+        options.retract?.("all");
+    }
+}
 
-    const unsubscribe =
-        options.subscribe?.((message) => {
-            if (message.channel !== "notify") {
-                return;
-            }
-            if (message.type === "notification") {
-                receive(message.notification, message.unreadCount);
-            } else if (message.type === "notificationsRead") {
-                // Somebody read them, very probably in another tab. Same change, applied locally.
-                if (message.removed === true) {
-                    // Dismissed there: gone here too, rather than left behind as read.
-                    const gone = new Set(message.ids);
-                    items.value = items.value.filter((item) => !gone.has(item.id));
-                } else {
-                    applyRead(message.ids, message.all);
-                }
-                unread.value = message.unreadCount;
-                options.retract?.(message.all ? "all" : message.ids);
-            } else if (message.type === "notificationsCleared") {
-                // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
-                clears += 1;
-                items.value = [];
-                cursor.value = null;
-                unread.value = message.unreadCount;
-                options.retract?.("all");
-            }
-        }) ?? (() => {});
+/**
+ * A new row, or one the server deduplicated onto an id we already hold — the emission bumped its
+ * `count` and made it unread again, and it is the same row, not a second one.
+ */
+function receive(core: StoreCore, notification: Notification, unreadCount: number): void {
+    core.items.value = [...core.items.value.filter((item) => item.id !== notification.id), notification].sort(byNewest);
+    core.unread.value = unreadCount;
+    if (notification.readAt === null) {
+        // A re-raise announces again, because that is what a re-raise *is* (§9): the same thing
+        // said a second time, marked unread again. One that arrives already read is a row the
+        // server is correcting, not news.
+        core.options.announce?.(notification, { centreOpen: core.centreOpen.value });
+    }
+}
+
+/**
+ * Connects the store to its socket, the session and the reconnect signals, in that order, and
+ * returns what undoes all of it.
+ */
+function wireStore(core: StoreCore, reading: Reading): () => void {
+    const { options, enabled } = core;
+    const unsubscribe = options.subscribe?.((message) => applyFrame(core, message)) ?? (() => {});
 
     /**
      * The first load happens when there is somebody to load for, not when somebody asks.
@@ -642,13 +723,13 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         () => enabled(),
         (on, was) => {
             if (on) {
-                void ensureLoaded();
+                void reading.ensureLoaded();
             } else if (was) {
                 // Signed out. The next account's notifications are not this one's.
-                loadedOnce = false;
-                items.value = [];
-                cursor.value = null;
-                unread.value = 0;
+                core.loadedOnce = false;
+                core.items.value = [];
+                core.cursor.value = null;
+                core.unread.value = 0;
             }
         }
     );
@@ -660,51 +741,66 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
      */
     const stopWatching = options.connectionState
         ? watch(options.connectionState, (state, previous) => {
-              if (state === "open" && previous !== "open" && loadedOnce) {
-                  void refresh();
+              if (state === "open" && previous !== "open" && core.loadedOnce) {
+                  void reading.refresh();
               }
           })
         : () => {};
 
     const stopMissing =
         options.missed?.(() => {
-            if (loadedOnce && enabled()) {
-                void refresh();
+            if (core.loadedOnce && enabled()) {
+                void reading.refresh();
             }
         }) ?? (() => {});
 
-    function report(message: string, error: unknown): void {
-        logger.warn(message, error);
-        notice(message, { description: error instanceof Error ? error.message : undefined });
-    }
+    return () => {
+        unsubscribe();
+        stopWaiting();
+        stopWatching();
+        stopMissing();
+    };
+}
+
+/**
+ * Builds one notification store over the given transport, socket and navigation. The shell's
+ * singleton below is one; tests build their own with fakes.
+ *
+ * The parts are created in a fixed order — reads (with the centre-open watcher), writes, opening,
+ * mutes, the badge, then the socket and session wiring — which is the order the store's watchers
+ * were always created in.
+ */
+export function createNotificationStore(options: NotificationStoreOptions): NotificationStore {
+    const core = createCore(options);
+    const reading = createReading(core);
+    const mutations = createMutations(core);
+    const opening = createOpening(core, reading, mutations.markRead);
+    const muting = createMuting(core);
+    const shownUnread = createShownUnread(core);
+    const dispose = wireStore(core, reading);
 
     return {
-        notifications: computed(() => items.value),
+        notifications: computed(() => core.items.value),
         unreadCount: shownUnread,
-        centreOpen,
-        takeFocusBack,
-        loading,
-        hasMore: computed(() => cursor.value !== null),
-        mutes,
-        ensureLoaded,
-        refresh,
-        loadMore,
-        markRead,
-        markAllRead,
-        dismiss,
-        clearAll,
-        openNotification,
-        activate,
-        runAction,
-        ensureMutesLoaded,
-        setMuted,
-        isMuted,
-        dispose(): void {
-            unsubscribe();
-            stopWaiting();
-            stopWatching();
-            stopMissing();
-        }
+        centreOpen: core.centreOpen,
+        takeFocusBack: opening.takeFocusBack,
+        loading: core.loading,
+        hasMore: computed(() => core.cursor.value !== null),
+        mutes: core.mutes,
+        ensureLoaded: reading.ensureLoaded,
+        refresh: reading.refresh,
+        loadMore: reading.loadMore,
+        markRead: mutations.markRead,
+        markAllRead: mutations.markAllRead,
+        dismiss: mutations.dismiss,
+        clearAll: mutations.clearAll,
+        openNotification: opening.openNotification,
+        activate: opening.activate,
+        runAction: opening.runAction,
+        ensureMutesLoaded: muting.ensureMutesLoaded,
+        setMuted: muting.setMuted,
+        isMuted: muting.isMuted,
+        dispose
     };
 }
 
@@ -774,30 +870,39 @@ export const unreadCount: Ref<number> = store.unreadCount;
 /** Whether the centre is showing. The rail's bell toggles this. */
 export const centreOpen: Ref<boolean> = store.centreOpen;
 
+/** Whether a page is being fetched. */
 export const loading: Ref<boolean> = store.loading;
+/** Whether there is a page below the ones held. */
 export const hasMore: ComputedRef<boolean> = store.hasMore;
+/** The person's mute rules, once {@link ensureMutesLoaded} has fetched them. */
 export const mutes: Ref<NotificationMute[]> = store.mutes;
 
+/** Loads the first page once there is somebody signed in; see {@link NotificationStore.ensureLoaded}. */
 export function ensureNotificationsLoaded(): Promise<void> {
     return store.ensureLoaded();
 }
 
+/** Appends the next page, if there is one and none is loading. */
 export function loadMore(): Promise<void> {
     return store.loadMore();
 }
 
+/** See {@link NotificationStore.markRead}. */
 export function markRead(ids: string[], options?: { quiet?: boolean }): Promise<boolean> {
     return store.markRead(ids, options);
 }
 
+/** Marks every notification read, the unloaded pages included. */
 export function markAllRead(): Promise<void> {
     return store.markAllRead();
 }
 
+/** Deletes one notification, optimistically. */
 export function dismiss(id: string): Promise<void> {
     return store.dismiss(id);
 }
 
+/** See {@link NotificationStore.clearAll}. */
 export function clearAll(): Promise<void> {
     return store.clearAll();
 }
@@ -807,6 +912,7 @@ export function takeFocusBack(): boolean {
     return store.takeFocusBack();
 }
 
+/** See {@link NotificationStore.openNotification}. */
 export function openNotification(notification: Notification): Promise<void> {
     return store.openNotification(notification);
 }
@@ -822,18 +928,22 @@ export function activateNotification(id: string, containerId?: string): Promise<
     return store.activate(id, containerId);
 }
 
+/** See {@link NotificationStore.runAction}. */
 export function runAction(notification: Notification, action: NotificationAction): Promise<void> {
     return store.runAction(notification, action);
 }
 
+/** Fetches the mute rules once; a failed fetch may be retried. */
 export function ensureMutesLoaded(): Promise<void> {
     return store.ensureMutesLoaded();
 }
 
+/** Mutes or unmutes one `source`/`kind` pair and saves the whole set. */
 export function setMuted(source: string, kind: string, muted: boolean): Promise<void> {
     return store.setMuted(source, kind, muted);
 }
 
+/** Whether the pair is muted; `kind` defaults to the source-wide `*` rule. */
 export function isMuted(source: string, kind?: string): boolean {
     return store.isMuted(source, kind);
 }

@@ -23,7 +23,7 @@ Two traps found on the way:
   the sha256s are the index's rather than guessed. Only that one package moved — libicu is still
   79.1, so `prepare.mjs`'s `libicu*.so.79` renames were left alone.
 - **`../note2/node_modules/@note/*` are absolute symlinks into `git/note`**, written when that
-  checkout *was* `note`. They now all resolve into this clone, so note2 cannot build and its
+  checkout _was_ `note`. They now all resolve into this clone, so note2 cannot build and its
   `node_modules` cannot stand in for one here. `scripts/publish-desktop-release.mjs` imports exactly
   one thing (`releasePlatforms`) and this clone has no `node_modules`, which is the whole reason the
   publish needed a resolution supplied from outside both repositories.
@@ -1454,15 +1454,15 @@ next person to look will otherwise start where this started.
 `LLM_BASE_URL=http://llm.example.org:4000`, `LLM_MODEL=qwen-38-27B`, probed from inside
 the `note-server` pod:
 
-| probe                                         | result                                                                               |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| probe                                         | result                                                                           |
+| --------------------------------------------- | -------------------------------------------------------------------------------- |
 | DNS                                           | `192.0.2.45` **and** `2001:7c0:2015:217:2::245`                                  |
-| TCP to the IPv6 address                       | `ENETUNREACH` in 6 ms — the cluster has no IPv6 route                                |
-| TCP to `192.0.2.45:4000`                  | **OPEN, but 1014 ms** to complete the handshake                                      |
-| `/health/liveliness`                          | 200 `"I'm alive!"` in 2.1 s                                                          |
-| `/health/readiness`                           | 200 `{"status":"healthy","db":"connected"}` in **32 s**                              |
-| `GET /v1/models`                              | 200 in 231 ms, 26 models, `qwen-38-27B` among them                                   |
-| `POST /v1/chat/completions`, configured model | **200 in 12.5 s** — the model answered                                               |
+| TCP to the IPv6 address                       | `ENETUNREACH` in 6 ms — the cluster has no IPv6 route                            |
+| TCP to `192.0.2.45:4000`                      | **OPEN, but 1014 ms** to complete the handshake                                  |
+| `/health/liveliness`                          | 200 `"I'm alive!"` in 2.1 s                                                      |
+| `/health/readiness`                           | 200 `{"status":"healthy","db":"connected"}` in **32 s**                          |
+| `GET /v1/models`                              | 200 in 231 ms, 26 models, `qwen-38-27B` among them                               |
+| `POST /v1/chat/completions`, configured model | **200 in 12.5 s** — the model answered                                           |
 | the same POST, moments later                  | `UND_ERR_CONNECT_TIMEOUT … attempted address: 192.0.2.45:4000, timeout: 10000ms` |
 
 So the gateway is up, the key is valid, the configured model exists and answers. What fails is the

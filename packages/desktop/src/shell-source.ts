@@ -325,37 +325,7 @@ export class ShellSource {
                 return { changed: false };
             }
 
-            const html = await this.fetchText(new URL("/index.html", server), 4000);
-            if (!html) {
-                this.lastCheck = {
-                    at: new Date().toISOString(),
-                    ...(build && { build }),
-                    message: "The server did not answer for the shell. What is here is being used."
-                };
-                return { changed: false };
-            }
-            if (isDevelopmentShell(html)) {
-                this.developmentServer();
-                return { changed: true };
-            }
-            this.development = false;
-            if (build) {
-                // A different build. What Vite hashed is safe by name and stays; everything else is
-                // a name that can now mean different bytes, so it goes rather than being revalidated
-                // one request at a time — and it goes *before* the new index is written, or the
-                // first thing dropped is the file just fetched.
-                this.dropMutable();
-                this.rememberStamp(build);
-                this.trusted = true;
-            }
-            this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
-            this.lastCheck = {
-                at: new Date().toISOString(),
-                ...(build && { build }),
-                ...(build ? {} : { message: "This server declares no build, so every file is asked about." })
-            };
-            this.options.log.info({ ...(build && { build }) }, "refreshed the shell from the server");
-            return { changed: true };
+            return await this.takeIndex(server, build);
         } catch (error) {
             // Nothing else this launch should wait on the same address to fail again.
             this.unreachableUntil = Date.now() + unreachableFor;
@@ -366,6 +336,45 @@ export class ShellSource {
             this.options.log.info({ err: error }, "could not reach the server for the shell; using what is here");
             return { changed: false };
         }
+    }
+
+    /**
+     * Fetches the index of a build this machine does not hold (or of a server that declares none) and
+     * writes it in; `changed` unless the server did not answer for it. A failure is thrown, for
+     * {@link refresh} to answer as an unreachable server.
+     */
+    private async takeIndex(server: string, build: string | undefined): Promise<{ changed: boolean }> {
+        const html = await this.fetchText(new URL("/index.html", server), 4000);
+        if (!html) {
+            this.lastCheck = {
+                at: new Date().toISOString(),
+                ...(build && { build }),
+                message: "The server did not answer for the shell. What is here is being used."
+            };
+            return { changed: false };
+        }
+        if (isDevelopmentShell(html)) {
+            this.developmentServer();
+            return { changed: true };
+        }
+        this.development = false;
+        if (build) {
+            // A different build. What Vite hashed is safe by name and stays; everything else is
+            // a name that can now mean different bytes, so it goes rather than being revalidated
+            // one request at a time — and it goes *before* the new index is written, or the
+            // first thing dropped is the file just fetched.
+            this.dropMutable();
+            this.rememberStamp(build);
+            this.trusted = true;
+        }
+        this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
+        this.lastCheck = {
+            at: new Date().toISOString(),
+            ...(build && { build }),
+            ...(build ? {} : { message: "This server declares no build, so every file is asked about." })
+        };
+        this.options.log.info({ ...(build && { build }) }, "refreshed the shell from the server");
+        return { changed: true };
     }
 
     /**

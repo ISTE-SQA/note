@@ -170,10 +170,12 @@ async function times(name) {
     }
 }
 
-async function audit() {
-    const problems = checkEnforcement();
-    const wanted = locked();
-    const names = [...wanted.keys()];
+/**
+ * Asks the registry when each locked version was published, 24 packages at a time. Answers the
+ * versions younger than the cooldown — or missing, which is unpublished — and the names it could not
+ * reach.
+ */
+async function askRegistry(wanted, names) {
     const queue = [...names];
     const young = [];
     const unreachable = [];
@@ -203,6 +205,14 @@ async function audit() {
     }
 
     await Promise.all(Array.from({ length: 24 }, worker));
+    return { young, unreachable };
+}
+
+async function audit() {
+    const problems = checkEnforcement();
+    const wanted = locked();
+    const names = [...wanted.keys()];
+    const { young, unreachable } = await askRegistry(wanted, names);
 
     if (unreachable.length > names.length / 4) {
         console.warn(`Could not reach the registry for ${unreachable.length} of ${names.length} packages. Skipped.`);

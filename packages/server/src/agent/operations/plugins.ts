@@ -68,163 +68,171 @@ function budgetNote(ctx: OperationContext, declared: Risk): string {
         : "";
 }
 
+/** The two dispatchers into a plugin's own verbs, classified per call from the manifest. */
 export function pluginOperations(deps: OperationDeps): Operation[] {
-    return [
-        {
-            name: "invoke_capability",
-            label: "Call a capability",
-            /**
-             * **`read` as the declared floor, and the manifest raises it.**
-             *
-             * These two are dispatchers, not operations: they have no class of their own, because
-             * what a call costs is a fact about the capability it dispatches to. So the declaration
-             * has to be the *least* this door can ever be, and `classify` — which reads the actual
-             * manifest — supplies the rest. {@link OperationRegistry.riskOf} raises and never lowers
-             * (ADR 0035: "a tool cannot decide a call is safer than its declaration"), so a floor of
-             * `confirm` here would clamp every capability in the product to `confirm` no matter what
-             * its author declared, and the classes would be computed and thrown away.
-             *
-             * Nothing is loosened by the low floor. A capability this instance cannot resolve — a
-             * misspelling, a plugin that is not installed — is classified `confirm` by `classify`
-             * below and refused by `run` with the list of real names; a `never` one is not in the
-             * description at all and is classified `never` if asked for anyway.
-             */
-            risk: "read",
-            description:
-                "Call a capability a plugin publishes, through a container of the type that declares it. " +
-                "The capabilities available on this instance are listed below with what each one does.",
-            args: {
-                type: "object",
-                properties: {
-                    containerId: { type: "string", description: "A container whose type declares the capability." },
-                    capability: { type: "string", description: "The dotted name, e.g. calendar.createEvent." },
-                    args: { type: "object", description: "The capability's own arguments.", additionalProperties: true }
-                },
-                required: ["containerId", "capability"]
+    return [invokeCapabilityOperation(deps), runActionOperation(deps)];
+}
+
+/** `invoke_capability`: a plugin's published capability, called on its service and classified by its manifest. */
+function invokeCapabilityOperation(deps: OperationDeps): Operation {
+    return {
+        name: "invoke_capability",
+        label: "Call a capability",
+        /**
+         * **`read` as the declared floor, and the manifest raises it.**
+         *
+         * These two are dispatchers, not operations: they have no class of their own, because
+         * what a call costs is a fact about the capability it dispatches to. So the declaration
+         * has to be the *least* this door can ever be, and `classify` — which reads the actual
+         * manifest — supplies the rest. {@link OperationRegistry.riskOf} raises and never lowers
+         * (ADR 0035: "a tool cannot decide a call is safer than its declaration"), so a floor of
+         * `confirm` here would clamp every capability in the product to `confirm` no matter what
+         * its author declared, and the classes would be computed and thrown away.
+         *
+         * Nothing is loosened by the low floor. A capability this instance cannot resolve — a
+         * misspelling, a plugin that is not installed — is classified `confirm` by `classify`
+         * below and refused by `run` with the list of real names; a `never` one is not in the
+         * description at all and is classified `never` if asked for anyway.
+         */
+        risk: "read",
+        description:
+            "Call a capability a plugin publishes, through a container of the type that declares it. " +
+            "The capabilities available on this instance are listed below with what each one does.",
+        args: {
+            type: "object",
+            properties: {
+                containerId: { type: "string", description: "A container whose type declares the capability." },
+                capability: { type: "string", description: "The dotted name, e.g. calendar.createEvent." },
+                args: { type: "object", description: "The capability's own arguments.", additionalProperties: true }
             },
-            result: { type: "object", properties: { capability: { type: "string" }, result: {} } },
-            async classify(ctx, args) {
-                const found = await findCapability(deps, args);
-                if (!found) {
-                    // An unknown name is refused by `run` with a sentence that lists the real ones.
-                    // Classified `confirm` rather than `never` so that the refusal is what the caller
-                    // sees, instead of a gate refusing something that does not exist.
-                    return "confirm";
-                }
-                const declared = resolveRisk(found.capability);
-                const escalators = escalatingArguments[found.capability.name] ?? [];
-                const supplied = asRecord(args.args);
-                const touched = escalators.filter((name) => supplied[name] !== undefined);
-                if (touched.length > 0) {
-                    return "confirm";
-                }
-                return budgeted(ctx, declared);
-            },
-            async describe(ctx, args) {
-                const found = await findCapability(deps, args);
-                const what = found?.capability.description ?? String(args.capability ?? "a capability");
-                const where = named(await titleOf(deps, String(args.containerId ?? "")));
-                const given = argumentsInWords(asRecord(args.args));
-                return (
-                    `${what} — on ${where}${given ? `. With ${given}` : ""}` +
-                    budgetNote(ctx, found ? resolveRisk(found.capability) : "confirm")
-                );
-            },
-            async run(ctx, args) {
-                const containerId = requireId(args.containerId);
-                const name = String(args.capability ?? "");
-                const found = await findCapability(deps, args);
-                if (!found) {
-                    const available = await capabilityNames(deps);
-                    throw new Error(
-                        `No capability called "${name}" is published for that container's type. ` +
-                            `Available: ${available.join(", ") || "none"}.`
-                    );
-                }
-                if (found.capability.browserOnly) {
-                    // It is not in the list above, so this is a name the model knew from somewhere
-                    // else. Saying where the code lives is the difference between "try again" and
-                    // "look for another way".
-                    const available = await capabilityNames(deps);
-                    throw new Error(
-                        `"${name}" is implemented in the browser and a turn has no page, so it cannot ` +
-                            `be called from here. Available: ${available.join(", ") || "none"}.`
-                    );
-                }
-                const result = await callService(deps, ctx, {
-                    containerId,
-                    pluginId: found.descriptor.pluginId,
-                    containerType: found.descriptor.type,
-                    action: found.capability.name,
-                    payload: asRecord(args.args),
-                    declared: resolveRisk(found.capability)
-                });
-                return {
-                    summary: `called ${name}`,
-                    detail: describeResult(name, result),
-                    value: { capability: name, result }
-                };
-            }
+            required: ["containerId", "capability"]
         },
-        {
-            name: "run_action",
-            label: "Run an action",
-            /** The same floor, and the same reason: the manifest classifies the call, not this. */
-            risk: "read",
-            description:
-                "Run one of a container type's own actions — the items in its context menu. Which actions " +
-                "a container has comes from container_info; each one says what it does.",
-            args: {
-                type: "object",
-                properties: {
-                    containerId: { type: "string" },
-                    action: { type: "string", description: "The action's id, from the list below." },
-                    args: { type: "object", description: "The action's own arguments, if it takes any." }
-                },
-                required: ["containerId", "action"]
-            },
-            result: { type: "object", properties: { action: { type: "string" }, result: {} } },
-            async classify(ctx, args) {
-                const found = await findAction(deps, args);
-                if (!found) {
-                    return "confirm";
-                }
-                return budgeted(ctx, resolveRisk({ name: found.action.id, risk: found.action.risk }));
-            },
-            async describe(ctx, args) {
-                const found = await findAction(deps, args);
-                const what = found?.action.description ?? found?.action.name ?? String(args.action ?? "an action");
-                const where = named(await titleOf(deps, String(args.containerId ?? "")));
-                const declared = found ? resolveRisk({ name: found.action.id, risk: found.action.risk }) : "confirm";
-                return `${what} — on ${where}${budgetNote(ctx, declared)}`;
-            },
-            async run(ctx, args) {
-                const containerId = requireId(args.containerId);
-                const id = String(args.action ?? "");
-                const found = await findAction(deps, args);
-                if (!found) {
-                    const available = (await actionsFor(deps, containerId)).map((action) => action.id);
-                    throw new Error(
-                        `That container has no action called "${id}". Available: ${available.join(", ") || "none"}.`
-                    );
-                }
-                const result = await callService(deps, ctx, {
-                    containerId,
-                    pluginId: found.descriptor.pluginId,
-                    containerType: found.descriptor.type,
-                    action: found.action.id,
-                    payload: asRecord(args.args),
-                    permission: found.action.permission,
-                    declared: resolveRisk({ name: found.action.id, risk: found.action.risk })
-                });
-                return {
-                    summary: `ran ${found.action.name}`,
-                    detail: describeResult(found.action.name, result),
-                    value: { action: id, result }
-                };
+        result: { type: "object", properties: { capability: { type: "string" }, result: {} } },
+        async classify(ctx, args) {
+            const found = await findCapability(deps, args);
+            if (!found) {
+                // An unknown name is refused by `run` with a sentence that lists the real ones.
+                // Classified `confirm` rather than `never` so that the refusal is what the caller
+                // sees, instead of a gate refusing something that does not exist.
+                return "confirm";
             }
+            const declared = resolveRisk(found.capability);
+            const escalators = escalatingArguments[found.capability.name] ?? [];
+            const supplied = asRecord(args.args);
+            const touched = escalators.filter((name) => supplied[name] !== undefined);
+            if (touched.length > 0) {
+                return "confirm";
+            }
+            return budgeted(ctx, declared);
+        },
+        async describe(ctx, args) {
+            const found = await findCapability(deps, args);
+            const what = found?.capability.description ?? String(args.capability ?? "a capability");
+            const where = named(await titleOf(deps, String(args.containerId ?? "")));
+            const given = argumentsInWords(asRecord(args.args));
+            return (
+                `${what} — on ${where}${given ? `. With ${given}` : ""}` +
+                budgetNote(ctx, found ? resolveRisk(found.capability) : "confirm")
+            );
+        },
+        async run(ctx, args) {
+            const containerId = requireId(args.containerId);
+            const name = String(args.capability ?? "");
+            const found = await findCapability(deps, args);
+            if (!found) {
+                const available = await capabilityNames(deps);
+                throw new Error(
+                    `No capability called "${name}" is published for that container's type. ` +
+                        `Available: ${available.join(", ") || "none"}.`
+                );
+            }
+            if (found.capability.browserOnly) {
+                // It is not in the list above, so this is a name the model knew from somewhere
+                // else. Saying where the code lives is the difference between "try again" and
+                // "look for another way".
+                const available = await capabilityNames(deps);
+                throw new Error(
+                    `"${name}" is implemented in the browser and a turn has no page, so it cannot ` +
+                        `be called from here. Available: ${available.join(", ") || "none"}.`
+                );
+            }
+            const result = await callService(deps, ctx, {
+                containerId,
+                pluginId: found.descriptor.pluginId,
+                containerType: found.descriptor.type,
+                action: found.capability.name,
+                payload: asRecord(args.args),
+                declared: resolveRisk(found.capability)
+            });
+            return {
+                summary: `called ${name}`,
+                detail: describeResult(name, result),
+                value: { capability: name, result }
+            };
         }
-    ];
+    };
+}
+
+/** `run_action`: one of a container type's context-menu actions, called on its plugin's service. */
+function runActionOperation(deps: OperationDeps): Operation {
+    return {
+        name: "run_action",
+        label: "Run an action",
+        /** The same floor, and the same reason: the manifest classifies the call, not this. */
+        risk: "read",
+        description:
+            "Run one of a container type's own actions — the items in its context menu. Which actions " +
+            "a container has comes from container_info; each one says what it does.",
+        args: {
+            type: "object",
+            properties: {
+                containerId: { type: "string" },
+                action: { type: "string", description: "The action's id, from the list below." },
+                args: { type: "object", description: "The action's own arguments, if it takes any." }
+            },
+            required: ["containerId", "action"]
+        },
+        result: { type: "object", properties: { action: { type: "string" }, result: {} } },
+        async classify(ctx, args) {
+            const found = await findAction(deps, args);
+            if (!found) {
+                return "confirm";
+            }
+            return budgeted(ctx, resolveRisk({ name: found.action.id, risk: found.action.risk }));
+        },
+        async describe(ctx, args) {
+            const found = await findAction(deps, args);
+            const what = found?.action.description ?? found?.action.name ?? String(args.action ?? "an action");
+            const where = named(await titleOf(deps, String(args.containerId ?? "")));
+            const declared = found ? resolveRisk({ name: found.action.id, risk: found.action.risk }) : "confirm";
+            return `${what} — on ${where}${budgetNote(ctx, declared)}`;
+        },
+        async run(ctx, args) {
+            const containerId = requireId(args.containerId);
+            const id = String(args.action ?? "");
+            const found = await findAction(deps, args);
+            if (!found) {
+                const available = (await actionsFor(deps, containerId)).map((action) => action.id);
+                throw new Error(
+                    `That container has no action called "${id}". Available: ${available.join(", ") || "none"}.`
+                );
+            }
+            const result = await callService(deps, ctx, {
+                containerId,
+                pluginId: found.descriptor.pluginId,
+                containerType: found.descriptor.type,
+                action: found.action.id,
+                payload: asRecord(args.args),
+                permission: found.action.permission,
+                declared: resolveRisk({ name: found.action.id, risk: found.action.risk })
+            });
+            return {
+                summary: `ran ${found.action.name}`,
+                detail: describeResult(found.action.name, result),
+                value: { action: id, result }
+            };
+        }
+    };
 }
 
 /**
@@ -268,6 +276,7 @@ export async function offeredActions(deps: OperationDeps): Promise<string[]> {
     return lines;
 }
 
+/** The names a refusal may suggest instead: every capability that could actually be called from a turn. */
 async function capabilityNames(deps: OperationDeps): Promise<string[]> {
     const names = new Set<string>();
     for (const descriptor of await deps.types.knownTypes()) {
@@ -282,6 +291,7 @@ async function capabilityNames(deps: OperationDeps): Promise<string[]> {
     return [...names];
 }
 
+/** The actions a container's type offers a turn, `never` ones left out. Empty for a container that cannot be read. */
 async function actionsFor(deps: OperationDeps, containerId: string) {
     const row = await deps.containers.row(containerId).catch(() => undefined);
     const descriptor = row ? (await deps.types.ready()).get(row.type) : undefined;
@@ -290,6 +300,7 @@ async function actionsFor(deps: OperationDeps, containerId: string) {
     );
 }
 
+/** The capability `args` names, on the type of the container `args` names; nothing if either is not there. */
 async function findCapability(deps: OperationDeps, args: Record<string, unknown>) {
     const name = String(args.capability ?? "");
     const containerId = typeof args.containerId === "string" ? args.containerId : "";
@@ -302,6 +313,7 @@ async function findCapability(deps: OperationDeps, args: Record<string, unknown>
     return capability && descriptor ? { descriptor, capability } : undefined;
 }
 
+/** The action `args` names, on the type of the container `args` names; nothing if either is not there. */
 async function findAction(deps: OperationDeps, args: Record<string, unknown>) {
     const id = String(args.action ?? "");
     const containerId = typeof args.containerId === "string" ? args.containerId : "";
@@ -314,6 +326,7 @@ async function findAction(deps: OperationDeps, args: Record<string, unknown>) {
     return action && descriptor ? { descriptor, action } : undefined;
 }
 
+/** Titles for the approval sentence. A container the reader cannot see is named by nothing. */
 async function titleOf(deps: OperationDeps, containerId: string): Promise<string> {
     const row = await deps.containers.row(containerId).catch(() => undefined);
     return row?.title ?? "";
@@ -358,7 +371,6 @@ async function callService(
     });
 }
 
-/** A service answers with whatever it likes. This is what the model is told about it. */
 /**
  * A capability's arguments as the person approving it reads them: `presses: control: Add a choice;
  * control: mode, value: single`. A capability's description is fixed and says what it *can* do; what
@@ -384,6 +396,7 @@ export function argumentsInWords(args: Record<string, unknown>): string {
     return said.length > 600 ? `${said.slice(0, 599)}…` : said;
 }
 
+/** A service answers with whatever it likes. This is what the model is told about it. */
 function describeResult(name: string, result: unknown): string {
     if (result === undefined || result === null) {
         return `${name} completed.`;

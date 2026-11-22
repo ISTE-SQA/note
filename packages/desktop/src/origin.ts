@@ -825,21 +825,128 @@ export class LocalOrigin {
         }
     }
 
+    /**
+     * Answers one `/api/*` request: out of what this machine holds when that is the whole answer, by
+     * this machine when there is nothing to try against, and otherwise by the server — whose answer is
+     * passed on, checked for an impostor, and kept for next time. Each step is a method below, in the
+     * order it is tried; the order is the policy.
+     */
     private async forward(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
         const remote = this.options.session.serverUrl();
         if (!remote) {
-            response.writeHead(503, { "content-type": "application/json" });
-            response.end(
-                JSON.stringify({
-                    error: { code: "not_configured", message: "No server is configured yet." },
-                    code: "not_configured",
-                    message: "No server is configured yet."
-                })
-            );
+            answerNotConfigured(response);
             return;
         }
 
         const target = new URL(url.pathname + url.search, remote);
+        const headers = this.upstreamHeaders(request, url);
+
+        const hasBody = request.method !== "GET" && request.method !== "HEAD";
+        /*
+         * **Path and query, and no rewriting of either.**
+         *
+         * There used to be a carve-out here: `limit` was stripped from a children listing's key,
+         * because the sidebar pages by 200 and three plugin views ask for 500, so the same level
+         * was a miss for two callers out of three. It worked and it was a workaround for the shape
+         * of the store rather than a fact about the data — and it only ever covered `limit`, never a
+         * different order or a title filter, which no key rewriting can reach.
+         *
+         * Container reads come out of rows now (`store/model.ts`, ADR 0135), where paging, ordering
+         * and filtering are `where` clauses over a level the copy holds. What is left keyed by URL is
+         * a body whose URL genuinely identifies it — a blob, a plugin's asset — and the listings this
+         * store still answers as the model's fallback. The next person to notice that two URLs mean
+         * the same thing should reach for the model rather than for a key.
+         */
+        const path = url.pathname + url.search;
+        const store = this.storeFor(request, url);
+
+        if (store && (await this.answerHeldBytes(request, url, response, path, store))) {
+            return;
+        }
+        if (await this.answerFromCopy(request, url, response, path, store)) {
+            return;
+        }
+        if (
+            request.headers[copyFirstHeader] === "1" &&
+            (await this.answerCopyFirst(request, url, response, path, store))
+        ) {
+            return;
+        }
+        if (await this.answerWithoutForwarding(request, url, response, path, store)) {
+            return;
+        }
+
+        /*
+         * **"Has this changed?", when this machine holds the answer.**
+         *
+         * A read the copy already holds was fetched whole every time: the shell's second, server-side
+         * read behind a copy-first answer (ADR 0135) is exactly that, on every room opened and every
+         * level expanded, so the copy saved the window the wait and saved the network nothing. The
+         * stored answer's entity tag goes up instead, and a 304 is answered out of the store.
+         *
+         * **The window's own validator never goes up** where there is a store. It came from the
+         * window's HTTP cache, which outlives this copy — a server switch, a second account — and a
+         * 304 about something the store does not hold would leave the store without it for good.
+         */
+        // The answer itself and not only its tag, read before asking: a 304 then always has something to
+        // answer with, whatever the store evicts or fails to open while the question is out.
+        const heldBefore = store && request.method === "GET" ? store.get(path, { touch: false }) : undefined;
+        const revalidate = heldBefore?.status === 200 ? heldBefore.etag : undefined;
+        if (store) {
+            headers.delete("if-none-match");
+            if (revalidate) {
+                headers.set("if-none-match", revalidate);
+            }
+        }
+
+        await this.afterUploadsItNames(request, url, url.pathname);
+
+        const asked = await this.askUpstream(request, url, response, { target, headers, hasBody, path, store });
+        if (!asked) {
+            return;
+        }
+        const { upstream, upstreamMs } = asked;
+
+        /*
+         * **An answer is not proof that the server answered.**
+         *
+         * Every test this proxy made for "is the server there" was whether a request came back, and
+         * the thing between this machine and the server is not always a wire. A forwarded port, a
+         * dev tunnel, a captive portal and a reverse proxy whose upstream has gone all *reply* when
+         * the far end is unreachable — with a 401 of their own — so `fetch` resolves, this code
+         * concluded the server was fine, and the window was handed the 401. The copy was never
+         * consulted, nothing said the word offline, and the 401 on `/api/auth/refresh` read as a dead
+         * session: the app fell back to the sign-in screen while holding a complete local copy of the
+         * workspace. Reported as "offline detection is still broken", and it was.
+         *
+         * So a reply that could only have come from something in between is treated exactly as a
+         * refused connection is. {@link fromThePlatform} is the test, and it is deliberately narrow.
+         */
+        if (!(await fromThePlatform(upstream))) {
+            // An impostor's answer is evidence however long it took to arrive: nothing was cut short.
+            this.failed(url, firstByteMs, new Error(`answered ${upstream.status} by something else`));
+            this.options.log.info(
+                { path, status: upstream.status },
+                "something answered for the server; treating it as unreachable"
+            );
+            await this.answerWithoutServer(request, url, response, path, store);
+            return;
+        }
+
+        if (revalidate && heldBefore && store && upstream.status === 304) {
+            await this.answerUnchanged(upstream, url, response, path, store, heldBefore, revalidate);
+            return;
+        }
+
+        await this.relayUpstream(upstream, upstreamMs, url, response, path, store, hasBody);
+    }
+
+    /**
+     * The headers a forwarded request carries: the window's own, less hop-by-hop ones, the cookie
+     * and the host, plus the session's cookie on `/api/auth/*` and the bearer a navigation cannot
+     * carry. The if-none-match rewrite is {@link forward}'s, because it depends on the store.
+     */
+    private upstreamHeaders(request: IncomingMessage, url: URL): Headers {
         const headers = new Headers();
         for (const [name, value] of Object.entries(request.headers)) {
             if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
@@ -876,26 +983,21 @@ export class LocalOrigin {
         if (this.bearer && request.method === "GET" && !headers.has("authorization") && navigable(url)) {
             headers.set("authorization", `Bearer ${this.bearer}`);
         }
+        return headers;
+    }
 
-        const hasBody = request.method !== "GET" && request.method !== "HEAD";
-        /*
-         * **Path and query, and no rewriting of either.**
-         *
-         * There used to be a carve-out here: `limit` was stripped from a children listing's key,
-         * because the sidebar pages by 200 and three plugin views ask for 500, so the same level
-         * was a miss for two callers out of three. It worked and it was a workaround for the shape
-         * of the store rather than a fact about the data — and it only ever covered `limit`, never a
-         * different order or a title filter, which no key rewriting can reach.
-         *
-         * Container reads come out of rows now (`store/model.ts`, ADR 0135), where paging, ordering
-         * and filtering are `where` clauses over a level the copy holds. What is left keyed by URL is
-         * a body whose URL genuinely identifies it — a blob, a plugin's asset — and the listings this
-         * store still answers as the model's fallback. The next person to notice that two URLs mean
-         * the same thing should reach for the model rather than for a key.
-         */
-        const path = url.pathname + url.search;
-        const store = this.storeFor(request, url);
-
+    /**
+     * Bytes whose URL names them for good — an upload still on this machine, a content-hashed plugin
+     * asset, a content-addressed blob — answered out of the copy whether or not there is a network.
+     * True when answered.
+     */
+    private async answerHeldBytes(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore
+    ): Promise<boolean> {
         // A content-hashed plugin asset cannot have changed, so the cached copy is the answer whether
         // or not there is a network — the same rule `packages/client/public/sw.js` follows, and the
         // reason a plugin bundle is not re-fetched on every launch.
@@ -906,17 +1008,17 @@ export class LocalOrigin {
         // every face in a chat rail and every picture in a document waiting for a round trip to be
         // told what this machine is holding. An `<img src>` cannot carry a header, so there is nothing
         // for the shell to ask for here: this is the answer whenever the copy has it.
-        if (store && (await this.answerWaitingUpload(request, url, response, store))) {
-            return;
+        if (await this.answerWaitingUpload(request, url, response, store)) {
+            return true;
         }
-        if (store && immutableAsset(url)) {
+        if (immutableAsset(url)) {
             const held = store.get(path);
             if (held) {
                 this.answerFromStore(path, response, held);
-                return;
+                return true;
             }
         }
-        if (store && immutableBlob(url)) {
+        if (immutableBlob(url)) {
             // Opened and decompressed off this thread when it is large: this is the read that serves
             // a PDF or a photo, and doing it here held every window while it happened.
             const held = await store.getAsync(path);
@@ -932,10 +1034,24 @@ export class LocalOrigin {
                     this.failedAt <= this.reachedAt,
                     rangeOf(request)
                 );
-                return;
+                return true;
             }
         }
+        return false;
+    }
 
+    /**
+     * A read this machine can answer in full, answered from the copy while connected (ADR 0135):
+     * container reads from the model, the launch reads and a blob's source from what was stored. True
+     * when answered.
+     */
+    private async answerFromCopy(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore | undefined
+    ): Promise<boolean> {
         /*
          * **The copy first, while connected, when the window asks for it** (ADR 0135).
          *
@@ -963,115 +1079,142 @@ export class LocalOrigin {
          * way it expects: marked, so it asks again, and partial where the offline answer is partial.
          */
         if (
-            request.headers[copyFirstHeader] !== "1" &&
-            (request.method ?? "GET") === "GET" &&
-            this.carriesThisSession(request)
+            request.headers[copyFirstHeader] === "1" ||
+            (request.method ?? "GET") !== "GET" ||
+            !this.carriesThisSession(request)
         ) {
-            const route = match("GET", url.pathname) as RouteName | undefined;
-            if (
-                copyFirstRoutes.has(route as RouteName) &&
-                ((await this.answerFromModel(request, url, response, false, true)) ||
-                    this.answerBatched(request, url, response, false, true))
-            ) {
+            return false;
+        }
+        const route = match("GET", url.pathname) as RouteName | undefined;
+        if (
+            copyFirstRoutes.has(route as RouteName) &&
+            ((await this.answerFromModel(request, url, response, false, true)) ||
+                this.answerBatched(request, url, response, false, true))
+        ) {
+            this.keepTheCopyLevel();
+            return true;
+        }
+        /*
+         * **The launch reads, the same way** (ADR 0135). The registry, the container types, the
+         * saved workspaces and the shares, out of what was stored under their URLs. The gateway
+         * keeps those level: it checks each on every connection, and refreshes one before it
+         * passes on the frame that says it moved (`refreshLaunchRead`). One that was never stored
+         * goes to the server below and is stored on the way back.
+         */
+        if (launchReadPaths.has(path)) {
+            const held = store?.get(path);
+            if (held && held.status === 200) {
+                this.options.log.debug({ route }, "answered a launch read from the copy");
+                this.answerFromStore(path, response, held, {}, "whole");
                 this.keepTheCopyLevel();
-                return;
-            }
-            /*
-             * **The launch reads, the same way** (ADR 0135). The registry, the container types, the
-             * saved workspaces and the shares, out of what was stored under their URLs. The gateway
-             * keeps those level: it checks each on every connection, and refreshes one before it
-             * passes on the frame that says it moved (`refreshLaunchRead`). One that was never stored
-             * goes to the server below and is stored on the way back.
-             */
-            if (launchReadPaths.has(path)) {
-                const held = store?.get(path);
-                if (held && held.status === 200) {
-                    this.options.log.debug({ route }, "answered a launch read from the copy");
-                    this.answerFromStore(path, response, held, {}, "whole");
-                    this.keepTheCopyLevel();
-                    return;
-                }
-            }
-            /*
-             * **What a file is a picture of, the same way** (ADR 0135).
-             *
-             * The walk fetches this beside every blob's bytes and every answer that passes through is
-             * kept (`store/offline.ts`), so the copy holds the server's own sentence for nearly every
-             * attachment — and while connected it was asked again anyway. A chat transcript holds its
-             * rows back until each message's files are known, so on a phone that was a round trip in
-             * front of every room with a picture in it, on every open.
-             *
-             * A source is trusted while this copy still holds it. The copy is what this account may
-             * read, and a container deleted or taken out of reach is forgotten here, so a kept answer
-             * naming one that is gone is asked again rather than drawn as an embed nobody can open.
-             * `null` is kept as said: it moves only when the account gains a share, and the walk lets
-             * go of those answers then (`Backfill.settleShares`).
-             */
-            if (route === "blobSource") {
-                const held = store?.get(path);
-                if (held && held.status === 200 && (await this.sourceStillHeld(held.body))) {
-                    this.options.log.debug({ route }, "answered a blob's source from the copy");
-                    this.answerFromStore(path, response, held, {}, "whole");
-                    this.keepTheCopyLevel();
-                    return;
-                }
+                return true;
             }
         }
-
-        if (request.headers[copyFirstHeader] === "1") {
-            /*
-             * **The session this machine remembers, ahead of the server** (ADR 0002).
-             *
-             * Everything above is a read the window makes *after* it is let in, and it is not let in
-             * until this answers: the router awaits the refresh before it renders a route, so a slow
-             * one is a blank window with a copy of everything sitting behind it. Answered from here
-             * the app is up at once and **behaves exactly as it does offline** — which is what it is,
-             * until the shell's own second call comes back with a session the server issued.
-             */
-            if (
-                request.method === "POST" &&
-                url.pathname === "/api/auth/refresh" &&
-                // Only where there is a copy to be offline *with*. An installation without one — no
-                // keyring, so no store and no rows — would let the window in and then have nothing to
-                // answer it with, which is a blank window with a spinner instead of a blank window.
-                // `this.options.store`, not the `store` above: that one is deliberately refused for
-                // `/api/auth/*`, because a session is the one thing a cache must not answer for.
-                this.options.store !== undefined &&
-                this.answerRefreshOffline(response, true)
-            ) {
-                return;
-            }
-            const route = match("GET", url.pathname) as RouteName | undefined;
-            if (
-                copyFirstRoutes.has(route as RouteName) &&
-                ((await this.answerFromModel(request, url, response, true)) ||
-                    this.answerBatched(request, url, response, true))
-            ) {
-                return;
-            }
-            /*
-             * **The launch reads, out of the response cache** (ADR 0002).
-             *
-             * These are the handful whose URL *is* the question — the plugin registry, the saved
-             * workspaces, the container types, the shares, the notifications — so what the last
-             * online launch stored under that URL is the answer to the same question, and the store
-             * has held every one of them for the offline case all along. They were nonetheless
-             * fetched over the network on every launch, and between them they are the difference
-             * between a window that is drawn and a window that is a skeleton with no panes in it.
-             *
-             * Only a shell from before ADR 0135 asks this way now; a newer one asks once, without the
-             * header, and is answered whole above.
-             */
-            if (storedCopyFirstRoutes.has(route as RouteName)) {
-                const held = store?.get(path);
-                if (held && held.status < 400) {
-                    this.options.log.debug({ route }, "answered a launch read from the store, ahead of the server");
-                    this.answerFromStore(path, response, held, {}, true);
-                    return;
-                }
+        /*
+         * **What a file is a picture of, the same way** (ADR 0135).
+         *
+         * The walk fetches this beside every blob's bytes and every answer that passes through is
+         * kept (`store/offline.ts`), so the copy holds the server's own sentence for nearly every
+         * attachment — and while connected it was asked again anyway. A chat transcript holds its
+         * rows back until each message's files are known, so on a phone that was a round trip in
+         * front of every room with a picture in it, on every open.
+         *
+         * A source is trusted while this copy still holds it. The copy is what this account may
+         * read, and a container deleted or taken out of reach is forgotten here, so a kept answer
+         * naming one that is gone is asked again rather than drawn as an embed nobody can open.
+         * `null` is kept as said: it moves only when the account gains a share, and the walk lets
+         * go of those answers then (`Backfill.settleShares`).
+         */
+        if (route === "blobSource") {
+            const held = store?.get(path);
+            if (held && held.status === 200 && (await this.sourceStillHeld(held.body))) {
+                this.options.log.debug({ route }, "answered a blob's source from the copy");
+                this.answerFromStore(path, response, held, {}, "whole");
+                this.keepTheCopyLevel();
+                return true;
             }
         }
+        return false;
+    }
 
+    /**
+     * The answers a shell from before ADR 0135 asks for with {@link copyFirstHeader}: the remembered
+     * session, the container reads and the stored launch reads, marked so that it asks again. True
+     * when answered.
+     */
+    private async answerCopyFirst(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore | undefined
+    ): Promise<boolean> {
+        /*
+         * **The session this machine remembers, ahead of the server** (ADR 0002).
+         *
+         * Everything above is a read the window makes *after* it is let in, and it is not let in
+         * until this answers: the router awaits the refresh before it renders a route, so a slow
+         * one is a blank window with a copy of everything sitting behind it. Answered from here
+         * the app is up at once and **behaves exactly as it does offline** — which is what it is,
+         * until the shell's own second call comes back with a session the server issued.
+         */
+        if (
+            request.method === "POST" &&
+            url.pathname === "/api/auth/refresh" &&
+            // Only where there is a copy to be offline *with*. An installation without one — no
+            // keyring, so no store and no rows — would let the window in and then have nothing to
+            // answer it with, which is a blank window with a spinner instead of a blank window.
+            // `this.options.store`, not the `store` above: that one is deliberately refused for
+            // `/api/auth/*`, because a session is the one thing a cache must not answer for.
+            this.options.store !== undefined &&
+            this.answerRefreshOffline(response, true)
+        ) {
+            return true;
+        }
+        const route = match("GET", url.pathname) as RouteName | undefined;
+        if (
+            copyFirstRoutes.has(route as RouteName) &&
+            ((await this.answerFromModel(request, url, response, true)) ||
+                this.answerBatched(request, url, response, true))
+        ) {
+            return true;
+        }
+        /*
+         * **The launch reads, out of the response cache** (ADR 0002).
+         *
+         * These are the handful whose URL *is* the question — the plugin registry, the saved
+         * workspaces, the container types, the shares, the notifications — so what the last
+         * online launch stored under that URL is the answer to the same question, and the store
+         * has held every one of them for the offline case all along. They were nonetheless
+         * fetched over the network on every launch, and between them they are the difference
+         * between a window that is drawn and a window that is a skeleton with no panes in it.
+         *
+         * Only a shell from before ADR 0135 asks this way now; a newer one asks once, without the
+         * header, and is answered whole above.
+         */
+        if (storedCopyFirstRoutes.has(route as RouteName)) {
+            const held = store?.get(path);
+            if (held && held.status < 400) {
+                this.options.log.debug({ route }, "answered a launch read from the store, ahead of the server");
+                this.answerFromStore(path, response, held, {}, true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * What is answered by this machine rather than forwarded: anything carrying a token this process
+     * invented, and the writes this machine takes on when there is nothing to send them to. True
+     * when answered.
+     */
+    private async answerWithoutForwarding(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore | undefined
+    ): Promise<boolean> {
         /*
          * **A token this process invented never leaves this machine** (ADR 0002).
          *
@@ -1113,44 +1256,58 @@ export class LocalOrigin {
                 (await this.layoutOffline(request, url, response, false)) ||
                 (await this.safetyOffline(request, url, response, false))
             ) {
-                return;
+                return true;
             }
             await this.answerWithoutServer(request, url, response, path, store);
-            return;
+            return true;
         }
 
         // A file, taken here and delivered from here (ADR 0227): the ticket from the server when there
         // is one, the bytes always into the copy and the outbox.
         if (await this.takeUpload(request, url, response, true)) {
-            return;
+            return true;
         }
 
         // A send with nowhere to send it. Written down and answered as accepted, because it has
         // been — by this machine, which will finish the job (ADR 0042).
         const deferred = await this.deferIfSend(request, url, response, true);
         if (deferred) {
-            return;
+            return true;
         }
 
         // Structure with no server (ADR 0042): making, renaming, moving and deleting a container.
         // Same shape as the send above — tried against the network first, and answered here only
         // when there is nothing to try.
         if (await this.structureOffline(request, url, response, true)) {
-            return;
+            return true;
         }
 
         // A saved workspace opened, closed, renamed or refiled with no server (ADR 0008, 0042). Same
         // shape again: the network first, then this machine's own copy plus the queue.
         if (await this.layoutOffline(request, url, response, true)) {
-            return;
+            return true;
         }
 
         // A file marked safe, or unsafe again, with no server (§7.2, ADR 0042). The same shape once
         // more: the server when there is one, and otherwise the copy's row changed and the call queued.
         if (await this.safetyOffline(request, url, response, true)) {
-            return;
+            return true;
         }
+        return false;
+    }
 
+    /**
+     * The request itself, on the app's socket or over `fetch`, abandoned if no first byte arrives in
+     * time. Undefined when it failed, in which case the window has already been answered without the
+     * server.
+     */
+    private async askUpstream(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ask: { target: URL; headers: Headers; hasBody: boolean; path: string; store: LocalStore | undefined }
+    ): Promise<{ upstream: Response; upstreamMs: number } | undefined> {
+        const { target, headers, hasBody, path, store } = ask;
         let upstream: Response;
         let upstreamMs = 0;
         /*
@@ -1169,31 +1326,6 @@ export class LocalOrigin {
          * clearing the timer once the headers are in leaves a 500 MB attachment as long as it needs
          * while still refusing to wait forever for a server that will never speak.
          */
-        /*
-         * **"Has this changed?", when this machine holds the answer.**
-         *
-         * A read the copy already holds was fetched whole every time: the shell's second, server-side
-         * read behind a copy-first answer (ADR 0135) is exactly that, on every room opened and every
-         * level expanded, so the copy saved the window the wait and saved the network nothing. The
-         * stored answer's entity tag goes up instead, and a 304 is answered out of the store.
-         *
-         * **The window's own validator never goes up** where there is a store. It came from the
-         * window's HTTP cache, which outlives this copy — a server switch, a second account — and a
-         * 304 about something the store does not hold would leave the store without it for good.
-         */
-        // The answer itself and not only its tag, read before asking: a 304 then always has something to
-        // answer with, whatever the store evicts or fails to open while the question is out.
-        const heldBefore = store && request.method === "GET" ? store.get(path, { touch: false }) : undefined;
-        const revalidate = heldBefore?.status === 200 ? heldBefore.etag : undefined;
-        if (store) {
-            headers.delete("if-none-match");
-            if (revalidate) {
-                headers.set("if-none-match", revalidate);
-            }
-        }
-
-        await this.afterUploadsItNames(request, url, url.pathname);
-
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
         const waiting = setTimeout(() => giveUp.abort(), deadline);
@@ -1233,83 +1365,58 @@ export class LocalOrigin {
             // {@link LocalOrigin.seemsOffline}.
             this.failed(url, deadline, error);
             await this.answerWithoutServer(request, url, response, path, store, error);
-            return;
+            return undefined;
         } finally {
             clearTimeout(waiting);
         }
+        return { upstream, upstreamMs };
+    }
 
-        /*
-         * **An answer is not proof that the server answered.**
-         *
-         * Every test this proxy made for "is the server there" was whether a request came back, and
-         * the thing between this machine and the server is not always a wire. A forwarded port, a
-         * dev tunnel, a captive portal and a reverse proxy whose upstream has gone all *reply* when
-         * the far end is unreachable — with a 401 of their own — so `fetch` resolves, this code
-         * concluded the server was fine, and the window was handed the 401. The copy was never
-         * consulted, nothing said the word offline, and the 401 on `/api/auth/refresh` read as a dead
-         * session: the app fell back to the sign-in screen while holding a complete local copy of the
-         * workspace. Reported as "offline detection is still broken", and it was.
-         *
-         * So a reply that could only have come from something in between is treated exactly as a
-         * refused connection is. {@link fromThePlatform} is the test, and it is deliberately narrow.
-         */
-        if (!(await fromThePlatform(upstream))) {
-            // An impostor's answer is evidence however long it took to arrive: nothing was cut short.
-            this.failed(url, firstByteMs, new Error(`answered ${upstream.status} by something else`));
-            this.options.log.info(
-                { path, status: upstream.status },
-                "something answered for the server; treating it as unreachable"
-            );
-            await this.answerWithoutServer(request, url, response, path, store);
-            return;
-        }
-
-        if (revalidate && heldBefore && store && upstream.status === 304) {
-            await upstream.body?.cancel();
-            store.revalidated(path);
-            const unchanged: Record<string, string> = {};
-            upstream.headers.forEach((value, name) => {
-                if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
-                    unchanged[name] = value;
-                }
-            });
-            response.writeHead(200, {
-                // A 304 carries no `content-disposition`, and a download replayed without one is
-                // nameless (`downloadName`).
-                ...(await this.downloadName(url)),
-                ...unchanged,
-                "content-type": heldBefore.contentType,
-                etag: revalidate,
-                ...blobPolicy(path)
-            });
-            response.end(heldBefore.body);
-            return;
-        }
-
-        const out: Record<string, string | string[]> = {};
-        const decoded = upstream.headers.has("content-encoding");
+    /** A 304 to the store's own entity tag, answered with the body the store held before asking. */
+    private async answerUnchanged(
+        upstream: Response,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore,
+        heldBefore: NonNullable<ReturnType<LocalStore["get"]>>,
+        revalidate: string
+    ): Promise<void> {
+        await upstream.body?.cancel();
+        store.revalidated(path);
+        const unchanged: Record<string, string> = {};
         upstream.headers.forEach((value, name) => {
-            /*
-             * **The length, when it is still the length of what is sent** — a body `fetch` did not
-             * decode. It is hop-by-hop in general, because a decoded body is longer than the length
-             * the server gave; but a file that was not compressed arrives byte for byte, and without
-             * its length the Android app's download of a file the copy does not hold could only say
-             * "busy", never how far it was (`DownloadService.kt`), and could not tell a file the
-             * server stopped sending half way from a whole one.
-             */
-            if (name === "content-length" && !decoded) {
-                out[name] = value;
-                return;
+            if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {
+                unchanged[name] = value;
             }
-            if (hopByHop.has(name) || decodedAway.has(name)) {
-                return;
-            }
-            if (name === "set-cookie") {
-                // Taken, not passed on. See the class comment: the session lives in this process.
-                return;
-            }
-            out[name] = value;
         });
+        response.writeHead(200, {
+            // A 304 carries no `content-disposition`, and a download replayed without one is
+            // nameless (`downloadName`).
+            ...(await this.downloadName(url)),
+            ...unchanged,
+            "content-type": heldBefore.contentType,
+            etag: revalidate,
+            ...blobPolicy(path)
+        });
+        response.end(heldBefore.body);
+    }
+
+    /**
+     * The server's answer, passed on as it arrives — less what must not reach the window — and, when
+     * it is worth keeping or tells this machine who is signed in, collected and written down after
+     * the last byte.
+     */
+    private async relayUpstream(
+        upstream: Response,
+        upstreamMs: number,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore | undefined,
+        hasBody: boolean
+    ): Promise<void> {
+        const out = relayedHeaders(upstream);
         const setCookie = upstream.headers.getSetCookie?.() ?? [];
         if (setCookie.length > 0) {
             this.options.session.absorbCookies(setCookie);
@@ -1346,28 +1453,11 @@ export class LocalOrigin {
         // Streamed *and* collected, up to the point where collecting stops being reasonable. The
         // client is never made to wait for the store: the bytes go out as they arrive and what was
         // gathered is written after the last one.
-        const chunks: Buffer[] = [];
-        let total = 0;
-        let storable = true;
-        for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
-            const buffer = Buffer.from(chunk);
-            response.write(buffer);
-            if (storable) {
-                total += buffer.length;
-                if (total > storableBytes) {
-                    storable = false;
-                    chunks.length = 0;
-                } else {
-                    chunks.push(buffer);
-                }
-            }
-        }
-        response.end();
-        if (!storable) {
+        const body = await streamCollecting(upstream.body as unknown as AsyncIterable<Uint8Array>, response);
+        if (!body) {
             return;
         }
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-        const body = Buffer.concat(chunks);
         if (learning) {
             try {
                 this.options.session.rememberUser((JSON.parse(body.toString("utf8")) as { user?: unknown }).user);
@@ -3359,6 +3449,81 @@ function withoutDownload(url: URL): string | undefined {
     const plain = new URL(url);
     plain.searchParams.delete("download");
     return `${plain.pathname}${plain.search}`;
+}
+
+/**
+ * The upstream headers the window is given: none that are hop-by-hop or describe an encoding `fetch`
+ * already undid, and never `set-cookie`.
+ */
+function relayedHeaders(upstream: Response): Record<string, string | string[]> {
+    const out: Record<string, string | string[]> = {};
+    const decoded = upstream.headers.has("content-encoding");
+    upstream.headers.forEach((value, name) => {
+        /*
+         * **The length, when it is still the length of what is sent** — a body `fetch` did not
+         * decode. It is hop-by-hop in general, because a decoded body is longer than the length
+         * the server gave; but a file that was not compressed arrives byte for byte, and without
+         * its length the Android app's download of a file the copy does not hold could only say
+         * "busy", never how far it was (`DownloadService.kt`), and could not tell a file the
+         * server stopped sending half way from a whole one.
+         */
+        if (name === "content-length" && !decoded) {
+            out[name] = value;
+            return;
+        }
+        if (hopByHop.has(name) || decodedAway.has(name)) {
+            return;
+        }
+        if (name === "set-cookie") {
+            // Taken, not passed on. See the class comment: the session lives in this process.
+            return;
+        }
+        out[name] = value;
+    });
+    return out;
+}
+
+/**
+ * Streams a body to the window and collects it as it goes, up to {@link storableBytes}. The whole
+ * body once the last chunk has been written, or undefined when it was too large to keep.
+ */
+async function streamCollecting(
+    body: AsyncIterable<Uint8Array>,
+    response: ServerResponse
+): Promise<Buffer | undefined> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let storable = true;
+    for await (const chunk of body) {
+        const buffer = Buffer.from(chunk);
+        response.write(buffer);
+        if (storable) {
+            total += buffer.length;
+            if (total > storableBytes) {
+                storable = false;
+                chunks.length = 0;
+            } else {
+                chunks.push(buffer);
+            }
+        }
+    }
+    response.end();
+    if (!storable) {
+        return undefined;
+    }
+    return Buffer.concat(chunks);
+}
+
+/** The 503 every `/api/*` request gets before the user has said which server to use. */
+function answerNotConfigured(response: ServerResponse): void {
+    response.writeHead(503, { "content-type": "application/json" });
+    response.end(
+        JSON.stringify({
+            error: { code: "not_configured", message: "No server is configured yet." },
+            code: "not_configured",
+            message: "No server is configured yet."
+        })
+    );
 }
 
 /**

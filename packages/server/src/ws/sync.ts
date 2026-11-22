@@ -17,7 +17,7 @@ import type { CrdtService } from "../crdt/service.js";
 import { AppError } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { PluginChangeEvent } from "../plugins/registry.js";
-import type { Bus } from "./bus.js";
+import type { Bus, BusMessage } from "./bus.js";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 
 /**
@@ -143,107 +143,106 @@ export class SyncHub {
                 this.bus.publish(topics.update, { containerId, kind, origin: this.bus.instanceId }, payload);
             }
         });
-        this.unsubscribeBus ??= this.bus.subscribe((message) => {
-            // Registry changes carry no container, so they are handled before the guard below.
-            if (message.topic === topics.plugin) {
-                this.onPluginChanged?.();
-                this.broadcast(message.header);
-                return;
-            }
+        this.unsubscribeBus ??= this.bus.subscribe((message) => this.onBusMessage(message));
+    }
 
-            const containerId = message.header.containerId;
-            if (typeof containerId !== "string") {
+    /** One message from another instance, by topic. Registry changes are the only ones without a container. */
+    private onBusMessage(message: BusMessage): void {
+        // Registry changes carry no container, so they are handled before the guard below.
+        if (message.topic === topics.plugin) {
+            this.onPluginChanged?.();
+            this.broadcast(message.header);
+            return;
+        }
+
+        const containerId = message.header.containerId;
+        if (typeof containerId !== "string") {
+            return;
+        }
+        switch (message.topic) {
+            case topics.update: {
+                if (!message.payload) {
+                    return;
+                }
+                // Another instance accepted this update. Fold it into our copy if we hold one,
+                // then pass it to our own subscribers. Anything but `tree` is the content
+                // document: a header is somebody else's string, so it is read rather than
+                // trusted, and content is the answer that cannot corrupt a tree by mistake.
+                const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
+                void this.crdt.absorb(containerId, kind, message.payload);
+                this.fanOutUpdate(containerId, kind, message.payload, String(message.header.origin ?? ""), undefined);
                 return;
             }
-            switch (message.topic) {
-                case topics.update: {
-                    if (!message.payload) {
-                        return;
-                    }
-                    // Another instance accepted this update. Fold it into our copy if we hold one,
-                    // then pass it to our own subscribers. Anything but `tree` is the content
-                    // document: a header is somebody else's string, so it is read rather than
-                    // trusted, and content is the answer that cannot corrupt a tree by mistake.
-                    const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
-                    void this.crdt.absorb(containerId, kind, message.payload);
-                    this.fanOutUpdate(
-                        containerId,
-                        kind,
-                        message.payload,
-                        String(message.header.origin ?? ""),
-                        undefined
-                    );
-                    return;
-                }
-                case topics.document: {
-                    const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
-                    void Promise.resolve(this.onDocumentSettled?.(containerId, kind)).catch((error: unknown) => {
-                        this.log.error(
-                            { err: error, containerId },
-                            "failed to announce a settled document from the bus"
-                        );
-                    });
-                    return;
-                }
-                case topics.presence:
-                case topics.presenceLeft: {
-                    // Retained here as well as on the instance it came from, so that whichever
-                    // instance a new subscriber lands on can hand them the whole room (ADR 0075).
-                    this.retainPresence(message.header as PresenceFrame);
-                    this.relayJson(containerId, message.header, undefined);
-                    return;
-                }
-                case topics.container: {
-                    // Arrived from another instance; re-run the same visibility filter locally.
-                    const header = message.header;
-                    const parentId = header.parentId;
-                    const subject =
-                        header.change === "created" && typeof parentId === "string" ? parentId : containerId;
-                    // The row itself, on the same terms — and in the same order — as the instance
-                    // that made the change sends it locally: the row first, the nudge behind it
-                    // (ADR 0103). A plugin re-reads its copy when it is nudged, so a nudge that
-                    // arrives first is a plugin reading the state the change replaced.
-                    //
-                    // Started here rather than inside the fan-out below, so the event still reaches
-                    // the push synchronously — `sync-hub.test.ts` says so, and a hop would put the
-                    // row behind whatever else the microtask queue is holding.
-                    //
-                    // `change` is narrowed rather than cast: it arrives as JSON from another process,
-                    // and an unrecognised one is a message from a newer instance that this one should
-                    // ignore rather than push a row for. There is then no row to wait for, and the
-                    // nudge goes out on its own.
-                    const row = isChangeKind(header.change)
-                        ? this.onContainerChanged?.({
-                              containerId,
-                              parentId: typeof parentId === "string" ? parentId : null,
-                              change: header.change
-                          })
-                        : undefined;
-                    void (async () => {
-                        try {
-                            await row;
-                        } catch (error) {
-                            // A push that failed still leaves the nudge worth sending — the same
-                            // reasoning as the local half in `http/app.ts`.
-                            this.log.error({ err: error, containerId }, "failed to push a container row from the bus");
-                        }
-                        await this.sendToPermitted(subject, header);
-                        await this.sendToServices(containerId, header);
-                    })().catch((error: unknown) => {
-                        this.log.error({ err: error, containerId }, "failed to relay a container change");
-                    });
-                    // And the same revocation. A grant revoked on one instance has to close the
-                    // subscriptions held by every other one, or the guard is only as good as which
-                    // process the revoked reader's socket happens to be attached to.
-                    if (header.change === "aclChanged" || header.change === "moved") {
-                        void this.revalidateSubtree(containerId);
-                    }
-                    return;
-                }
-                default:
-                    return;
+            case topics.document: {
+                const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
+                void Promise.resolve(this.onDocumentSettled?.(containerId, kind)).catch((error: unknown) => {
+                    this.log.error({ err: error, containerId }, "failed to announce a settled document from the bus");
+                });
+                return;
             }
+            case topics.presence:
+            case topics.presenceLeft: {
+                // Retained here as well as on the instance it came from, so that whichever
+                // instance a new subscriber lands on can hand them the whole room (ADR 0075).
+                this.retainPresence(message.header as PresenceFrame);
+                this.relayJson(containerId, message.header, undefined);
+                return;
+            }
+            case topics.container:
+                this.relayContainerChange(containerId, message.header);
+                return;
+            default:
+                return;
+        }
+    }
+
+    /**
+     * A container change from another instance: the row pushed, then the nudge, and the same
+     * revocation a local change makes.
+     */
+    private relayContainerChange(containerId: string, header: Record<string, unknown>): void {
+        // Arrived from another instance; re-run the same visibility filter locally.
+        const parentId = header.parentId;
+        const subject = header.change === "created" && typeof parentId === "string" ? parentId : containerId;
+        // The row itself, on the same terms — and in the same order — as the instance
+        // that made the change sends it locally: the row first, the nudge behind it
+        // (ADR 0103). A plugin re-reads its copy when it is nudged, so a nudge that
+        // arrives first is a plugin reading the state the change replaced.
+        //
+        // Started here rather than inside the fan-out below, so the event still reaches
+        // the push synchronously — `sync-hub.test.ts` says so, and a hop would put the
+        // row behind whatever else the microtask queue is holding.
+        //
+        // `change` is narrowed rather than cast: it arrives as JSON from another process,
+        // and an unrecognised one is a message from a newer instance that this one should
+        // ignore rather than push a row for. There is then no row to wait for, and the
+        // nudge goes out on its own.
+        const row = isChangeKind(header.change)
+            ? this.onContainerChanged?.({
+                  containerId,
+                  parentId: typeof parentId === "string" ? parentId : null,
+                  change: header.change
+              })
+            : undefined;
+        void (async () => {
+            try {
+                await row;
+            } catch (error) {
+                // A push that failed still leaves the nudge worth sending — the same
+                // reasoning as the local half in `http/app.ts`.
+                this.log.error({ err: error, containerId }, "failed to push a container row from the bus");
+            }
+            await this.sendToPermitted(subject, header);
+            await this.sendToServices(containerId, header);
+        })().catch((error: unknown) => {
+            this.log.error({ err: error, containerId }, "failed to relay a container change");
         });
+        // And the same revocation. A grant revoked on one instance has to close the
+        // subscriptions held by every other one, or the guard is only as good as which
+        // process the revoked reader's socket happens to be attached to.
+        if (header.change === "aclChanged" || header.change === "moved") {
+            void this.revalidateSubtree(containerId);
+        }
     }
 
     stop(): void {
@@ -268,14 +267,7 @@ export class SyncHub {
         // decides whether this user may read even their own scoped container.
         const scope = connection.principal.scope;
         if (scope && scope.containerId !== message.containerId) {
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId: message.containerId,
-                kind: message.kind,
-                code: "forbidden",
-                message: "This session is scoped to a single container"
-            });
+            refuseSubscribe(connection, message, "forbidden", "This session is scoped to a single container");
             return;
         }
 
@@ -286,25 +278,11 @@ export class SyncHub {
             // The database did not answer, which is not a verdict. A subscribe nobody answers leaves
             // the client waiting for ever with its edits held back, so it is told, and retries.
             this.log.error({ err: error, containerId: message.containerId }, "failed to resolve a subscribe");
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId: message.containerId,
-                kind: message.kind,
-                code: "internal",
-                message: "Could not load this container"
-            });
+            refuseSubscribe(connection, message, "internal", "Could not load this container");
             return;
         }
         if (!permission) {
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId: message.containerId,
-                kind: message.kind,
-                code: "forbidden",
-                message: "No access to this container"
-            });
+            refuseSubscribe(connection, message, "forbidden", "No access to this container");
             return;
         }
 
@@ -325,14 +303,7 @@ export class SyncHub {
                 this.remove(subscription, connection);
             }
             this.log.error({ err: error, containerId: message.containerId }, "failed to load a document");
-            connection.send({
-                channel: "sync",
-                type: "syncError",
-                containerId: message.containerId,
-                kind: message.kind,
-                code: "internal",
-                message: "Could not load this container"
-            });
+            refuseSubscribe(connection, message, "internal", "Could not load this container");
             return;
         }
 
@@ -851,4 +822,21 @@ export class SyncHub {
         this.relayJson(containerId, frame, connection);
         this.bus.publish(topics.presenceLeft, frame);
     }
+}
+
+/** The `syncError` a subscribe is answered with when it gets no snapshot. */
+function refuseSubscribe(
+    connection: Connection,
+    message: SyncSubscribe,
+    code: "forbidden" | "internal",
+    text: string
+): void {
+    connection.send({
+        channel: "sync",
+        type: "syncError",
+        containerId: message.containerId,
+        kind: message.kind,
+        code,
+        message: text
+    });
 }

@@ -209,6 +209,12 @@ export function articleUrl(base: string, title: string): string {
     return `${base.replace(/\/+$/, "")}/index.php/${encodeURIComponent(title.replace(/ /g, "_"))}`;
 }
 
+/** The site's own address as its config holds it, or "" when it has none — the base its links are read against. */
+export function siteBase(site: Container | undefined): string {
+    const url = (site?.config as { url?: unknown } | null)?.url;
+    return typeof url === "string" ? url : "";
+}
+
 /** The address of a page on the site's own wiki, when the site has an address. */
 export function wikiUrl(site: Container | undefined, title: string): string | undefined {
     const url = site ? configOf(site).url : undefined;

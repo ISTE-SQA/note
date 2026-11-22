@@ -2,8 +2,9 @@
 import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
+import CategoryChip from "../components/CategoryChip.vue";
 import WikiBody from "../components/WikiBody.vue";
-import { editedLabel, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
+import { editedLabel, pageIndex, readCategoryIds, readPage, siteBase, wikiUrl } from "../lib/config";
 import { registerFinder } from "../lib/finder";
 import { OutlineFrame, documentText } from "@note/editor-document";
 import { maybeContainer } from "@note/plugin-api";
@@ -47,10 +48,7 @@ const siblings = shallowRef<Container[]>([]);
 
 const info = computed(() => readPage(subject.value));
 const externalUrl = computed(() => wikiUrl(site.value, info.value.wikiTitle));
-const base = computed(() => {
-    const url = (site.value?.config as { url?: unknown } | null)?.url;
-    return typeof url === "string" ? url : "";
-});
+const base = computed(() => siteBase(site.value));
 
 /** A wiki title to the container mirroring it, redirects included. Shared with the category view. */
 const index = computed(() => pageIndex(siblings.value, site.value));
@@ -286,19 +284,7 @@ const note = "px-6 py-5 text-muted-foreground select-none";
                         <template v-for="chip in chips" :key="chip.name">
                             <!-- A button rather than a styled span when there is somewhere to go, so it is
                              reachable by keyboard and announced as the control it is. -->
-                            <button
-                                v-if="chip.containerId"
-                                type="button"
-                                class="cursor-pointer rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                                @click="open(chip.containerId)"
-                            >
-                                {{ chip.name }}
-                            </button>
-                            <span
-                                v-else
-                                class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
-                                >{{ chip.name }}</span
-                            >
+                            <CategoryChip :name="chip.name" :container-id="chip.containerId" @open="open" />
                         </template>
                     </p>
                 </div>

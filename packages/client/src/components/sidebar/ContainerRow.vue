@@ -43,7 +43,6 @@ import {
     pasteLink
 } from "@/state/clipboard";
 import {
-    childrenOf,
     containersById,
     ensureContainer,
     expanded,
@@ -59,10 +58,9 @@ import {
     type TreeScope
 } from "@/state/containers";
 import { asOneGesture } from "@/state/undo";
-import { place, placeInside } from "@/state/placement";
 import { openContainer } from "@/components/search/navigate";
 import { noteTreeClick } from "./auto-reveal";
-import { addFavouriteAt, favourites, isFavourite, toggleFavourite } from "@/state/favourites";
+import { isFavourite, toggleFavourite } from "@/state/favourites";
 import { isSharedByMe, isSharedWithMe, leaveShare, openSharing } from "@/state/sharing";
 import { currentUser } from "@/state/auth";
 import { isProjectedType, permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
@@ -98,18 +96,10 @@ import {
     rowFocused,
     type DropPosition
 } from "./state";
-import {
-    activeDrag,
-    beginDrag,
-    cancelSpring,
-    dragging,
-    dropIndicator,
-    dragPayload,
-    endDrag,
-    leftElement,
-    springLoaded
-} from "@/state/drag";
-import { addDropped, carriesExternalFiles, chooseFilesInto, fileDropTarget, fileTargetFor, readDrop } from "./uploads";
+import { activeDrag, beginDrag, dragging, dropIndicator, endDrag } from "@/state/drag";
+import { LONG_PRESS_MS, useHeldMenu } from "./held-menu";
+import { useRowDrop } from "./row-drop";
+import { chooseFilesInto, fileTargetFor } from "./uploads";
 import { GUIDE_OFFSET, INDENT, ROW_GAP, rowBody, rowHeight } from "./flatten";
 import { compact } from "@/state/compact";
 import {
@@ -871,134 +861,14 @@ const reach = computed(() => `${-(GUTTER + INDENT * props.depth)}px`);
 const indent = computed(() => `${INDENT * props.depth}px`);
 const guides = computed(() => Array.from({ length: props.depth }, (_, level) => `${GUIDE_OFFSET + INDENT * level}px`));
 
-/**
- * A held finger opens **this** row's menu and not the tree's as well.
- *
- * `ContainerTree` wraps the whole rows container in a `ContextMenuTrigger` of its own, so that the
- * empty run under the last row is the top level and can be right-clicked into. Every row is inside
- * it. reka opens a context menu on touch by timing a `pointerdown`, and a `pointerdown` on a row
- * reaches both triggers — so a long press opened the row's ten-item menu **and** the tree's
- * three-item one, one on top of the other.
- *
- * Invisible until now: both were drawn at the point that was pressed, one over the other, and read as
- * a single menu with an odd first item. Drawn as panels at the bottom edge they are two panels.
- *
- * The mouse needs none of this — reka's `contextmenu` handler stops its own event, so a right-click
- * has always opened one — which is why this is narrowed to touch rather than stopping every
- * `pointerdown` a row sees. Measured both ways, at both widths, before and after.
- */
-function onPointerDown(event: PointerEvent): void {
-    if (event.pointerType === "touch") {
-        event.stopPropagation();
-        pressedAt = { x: event.clientX, y: event.clientY };
-    }
-}
-
-/**
- * **A held finger is both this row's menu and the start of dragging it**, as on Android's home screen:
- * the menu opens while the finger is still down, and if the finger then carries the row away, the
- * menu gets out of the way of where it is going.
- *
- * Opening is reka's long press, at Android's own long-press timeout rather than reka's 700ms. On a
- * phone Chrome then starts its touch drag-and-drop under the open menu, and the drag works — the one
- * thing missing was the menu going away, which left the panel and its dim over the rows the row was
- * being dropped on. (DevTools' touch emulation is not a phone here: it ends its drag the moment the menu
- * mounts, so a hold there can open the menu or drag, not both. Measured, 2026-10-01.)
- *
- * Closing waits for the drag to be a drag — {@link DRAG_SLOP} from where the finger came down — and
- * never comes sooner than {@link MIN_SHOWN_MS} after the menu appeared, so a hold that turns straight
- * into a drag does not flash the panel up and away. It is instant once it comes, without the exit
- * animation: reka holds `pointer-events: none` on the page until the menu has gone, and the dim is in
- * the way.
- *
- * **What it may not assume**, because the first version did and closed nothing on an Android device:
- * the order (Chrome on Android opens the menu on its `contextmenu` and starts the drag only once the
- * finger moves, so `dragstart` can come after the menu as easily as before it), or a position on
- * `drag` (where Chrome reports 0,0 for its last event and a platform may for every one). So the
- * starting point is the `pointerdown`'s, every drag event that does carry a position is measured —
- * `dragstart` itself, the row's `drag`, and the document's `dragover`, which the drop targets depend
- * on and is the one a platform cannot leave blank — and a drag that has said nowhere where it is by
- * the time it started is taken at its word: a drag.
- */
-const LONG_PRESS_MS = 500;
-const DRAG_SLOP = 16;
-const MIN_SHOWN_MS = 150;
-
-/** When this row's menu opened, while it is open — reka's `ContextMenuRoot` reports it, and has no `open` to set. */
-let menuOpenedAt: number | undefined;
-/** Where the finger came down on this row. */
-let pressedAt: { x: number; y: number } | undefined;
-/** A drag from this row is under way, and has not yet closed the menu. */
-let heldDrag = false;
-/** That drag began without saying where — so only the drag itself can say it moved. */
-let unplaced = false;
-let closing: ReturnType<typeof setTimeout> | undefined;
-
-function onMenuOpen(open: boolean): void {
-    menuOpenedAt = open ? performance.now() : undefined;
-    // The menu came after a drag that could not be measured: the drag is the move.
-    if (open && heldDrag && unplaced) {
-        giveWay();
-    }
-    if (!open) {
-        clearTimeout(closing);
-        closing = undefined;
-    }
-}
-
-/** The way the panel's own drag closes it: an Escape to the content, which reka answers. */
-function closeMenu(): void {
-    closing = undefined;
-    for (const content of document.querySelectorAll<HTMLElement>("[data-slot=context-menu-content][data-state=open]")) {
-        content.style.setProperty("animation", "none", "important");
-        content.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true })
-        );
-    }
-}
-
-/** The drag has moved: the menu goes, as soon as it has been seen. */
-function giveWay(): void {
-    if (menuOpenedAt === undefined || closing) {
-        return;
-    }
-    heldDrag = false;
-    closing = setTimeout(closeMenu, Math.max(0, MIN_SHOWN_MS - (performance.now() - menuOpenedAt)));
-}
-
-/** Measures one drag event against where the finger came down. A position of 0,0 is no position. */
-function onDragMoved(event: DragEvent): void {
-    if (!heldDrag || (event.clientX === 0 && event.clientY === 0)) {
-        return;
-    }
-    unplaced = false;
-    if (menuOpenedAt === undefined || !pressedAt) {
-        return;
-    }
-    if (Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) >= DRAG_SLOP) {
-        giveWay();
-    }
-}
-
-onBeforeUnmount(() => {
-    clearTimeout(closing);
-    document.removeEventListener("dragover", onDragMoved, true);
-});
+const { onPointerDown, onMenuOpen, onDragMoved, dragStarted, dragEnded } = useHeldMenu();
 
 function onDragStart(event: DragEvent): void {
     if (renaming.value) {
         event.preventDefault();
         return;
     }
-    heldDrag = true;
-    unplaced = event.clientX === 0 && event.clientY === 0;
-    document.addEventListener("dragover", onDragMoved, true);
-    if (unplaced) {
-        // Nowhere to measure from: the platform's own drag gesture is the evidence of a move.
-        giveWay();
-    } else {
-        onDragMoved(event);
-    }
+    dragStarted(event);
     /**
      * **A drag of a marked row carries the whole selection**, and a drag of any other row is that row
      * alone — which means dropping the marks first, the way every file manager does. Picking up
@@ -1027,409 +897,21 @@ function onDragStart(event: DragEvent): void {
 }
 
 function onDragEnd(): void {
-    heldDrag = false;
-    unplaced = false;
-    document.removeEventListener("dragover", onDragMoved, true);
+    dragEnded();
     endDrag();
     dropPosition.value = undefined;
 }
 
-/**
- * A drop is only offered where it could actually succeed: the top and bottom quarters of a row
- * reorder within its parent, the middle moves into it, and anything that would make a container its
- * own descendant is not a target at all.
- */
-function isValidDrop(position: DropPosition, dragged: string, linkOnly: boolean): boolean {
-    return favouriteOrdering(position, dragged) || dropInto(position, dragged, linkOnly) !== undefined;
-}
-
-/**
- * Whether dropping here would place something in the **favourites list** rather than in a tree.
- *
- * Between two favourites is the one boundary in the sidebar that is not a place in a containment
- * tree: it is an order somebody chose, per person, over shortcuts to containers that live elsewhere
- * (§6.4). So the gesture that everywhere else reorders siblings here adds a favourite — or moves one
- * that is already in the list — and it is offered for anything that can be dragged, because anything
- * can be a favourite.
- *
- * Dropping *into* a favourite is deliberately left alone. That row names a real container, and
- * putting something inside it is the ordinary move the rest of this file describes.
- */
-function favouriteOrdering(position: DropPosition, dragged: string | undefined): boolean {
-    return isFavouriteRoot.value && position !== "inside" && dragged !== undefined;
-}
-
-/**
- * What a drop here would actually do, or nothing if it would do nothing.
- *
- * Two outcomes, and which one it is comes from the containment rules (§2.3) rather than from the
- * gesture: a container the destination will hold is **moved** into it, and one it will not — a chat
- * outside its folder, a table outside a document — leaves a **link** instead, if its type allows one.
- * Deciding it here rather than at the drop means the row can say which of the two it is offering
- * before the mouse comes up.
- */
-function dropInto(
-    position: DropPosition,
-    dragged: string,
-    linkOnly: boolean
-): { parentId: string; link: boolean } | undefined {
-    if (dragged === props.container.id || dragged === treeId.value) {
-        return undefined;
-    }
-    // A link is a leaf wherever it appears: dropping *into* one would mean dropping into whatever it
-    // points at, several folders away, which is not what the row under the pointer says.
-    const parentId = position === "inside" ? (linkTo.value ? undefined : props.container.id) : props.container.parentId;
-    if (!parentId) {
-        // A shared root: there is no parent to reorder within, and its place among the other roots is
-        // somebody else's business. Dropping *into* it is still offered, which is the branch above.
-        return undefined;
-    }
-    // The rule itself is `state/placement.ts`'s — an open directory files a drop by the same one, and
-    // the two must agree about what a drag is offering. What is left here is which container a
-    // position on *this row* means.
-    return placeInside(parentId, dragged, linkOnly);
-}
-
-/**
- * Which of the three a drop on this row would be — and, when that one cannot happen, what to offer
- * in its place.
- *
- * The middle of a row means "into it", but a great many rows cannot hold what is being dragged: a
- * document is not a place, and a folder may refuse this type. Offering nothing there left the middle
- * half of every such row dead, so a drag that had to pass over one to get anywhere read as "you
- * cannot put this in the sidebar at all", and landing the drop meant hunting for the quarter-height
- * strip at the row's edge. A refused "inside" now falls back to the edge the pointer is nearer: an
- * insert directly above or below *this* row.
- *
- * The fallback stops there, deliberately. Walking up the ancestors for some level that would take the
- * drop is how a gesture aimed at one row lands three levels away, in a place the pointer never
- * touched — if this row's own level will not have it, the answer is no.
- */
-function positionFor(event: DragEvent): DropPosition | undefined {
-    const drag = activeDrag.value;
-    // `null` is a tab with no container behind it; nothing here has anything to do with one.
-    const dragged = drag?.containerId ?? undefined;
-    if (!drag || !dragged) {
-        return undefined;
-    }
-    const linkOnly = drag.origin !== "tree";
-    if (props.pinned) {
-        return isValidDrop("inside", dragged, linkOnly) ? "inside" : undefined;
-    }
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
-    const candidate: DropPosition = ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "inside";
-    if (isValidDrop(candidate, dragged, linkOnly)) {
-        return candidate;
-    }
-    if (candidate !== "inside") {
-        // An edge with nothing to order against — a shared root has no siblings of its own — still
-        // offers the container itself.
-        return isValidDrop("inside", dragged, linkOnly) ? "inside" : undefined;
-    }
-    // "before" and "after" stand or fall together (both reorder within this row's parent), so the
-    // half the pointer is in picks which line to draw, and one check answers for both.
-    const beside: DropPosition = ratio < 0.5 ? "before" : "after";
-    return isValidDrop(beside, dragged, linkOnly) ? beside : undefined;
-}
-
-/**
- * A drag from outside the browser — files from the desktop (§6.2). It is recognised by the `Files`
- * flavour rather than by the absence of a payload, because a drag that started in another tab
- * of the same app looks like an external drag from here too, and only one of the two carries bytes.
- *
- * Files always go *into* a container, never between two rows: "before" and "after" are about sort
- * order among siblings, and a file that has not been created yet has no place in that order to argue
- * about. Which container is {@link fileTargetFor}'s answer — this row when it holds files, the one it
- * is in when it does not — and the ring goes on that one, wherever it is drawn.
- */
-const droppingFiles = computed(() => fileDropTarget.value === props.container.id);
-
-function onDragOver(event: DragEvent): void {
-    if (carriesExternalFiles(event.dataTransfer)) {
-        const target = fileTargetFor(props.container);
-        fileDropTarget.value = target;
-        if (!target) {
-            return;
-        }
-        event.preventDefault();
-        if (target === props.container.id) {
-            springOpen();
-        }
-        if (event.dataTransfer) {
-            // `copy`, not `move`: the file stays on the desktop. A file drag arrives with
-            // `effectAllowed: "all"`, so `copy` is in it — but a drop target whose `dropEffect` is
-            // outside `effectAllowed` is refused silently, with no event and no error, so this pair
-            // is worth reading twice before changing either half.
-            event.dataTransfer.dropEffect = "copy";
-        }
-        return;
-    }
-
-    const position = positionFor(event);
-    dropPosition.value = position;
-    springOpen();
-    if (!position) {
-        return;
-    }
-    // Without preventDefault the browser treats the row as a non-target and never fires `drop`.
-    event.preventDefault();
-    if (event.dataTransfer) {
-        // A drop that leaves a link behind is a `copy` — the container itself does not go anywhere,
-        // and the pointer says so before the mouse comes up. Pinning a favourite is the same answer
-        // for the same reason: nothing in any tree moves.
-        const over = activeDrag.value;
-        const outcome = over?.containerId ? dropInto(position, over.containerId, over.origin !== "tree") : undefined;
-        const pinning = favouriteOrdering(position, over?.containerId ?? undefined);
-        event.dataTransfer.dropEffect = pinning || outcome?.link ? "copy" : "move";
-    }
-}
-
-/**
- * Resting a drag on a closed row opens it (`springLoaded`).
- *
- * Which is the only way to reach a directory that is three levels down while holding something: the
- * alternative is to drop what you are carrying, open the tree, and pick it up again. The row does not
- * *select* — hovering is not a click — it only reveals what is inside, and moving away before the
- * timer is up cancels it.
- */
-function springOpen(): void {
-    if (!expandable.value || isOpen.value) {
-        return;
-    }
-    springLoaded(`row:${openKey.value}`, toggle);
-}
-
-/**
- * `dragleave` bubbles and fires on the way between this row's own children — the chevron, the icon,
- * the label — so taking the indicator down on every one of them is what made it flicker across a row
- * rather than sit still on it (`leftElement`).
- */
-function onDragLeave(event: DragEvent): void {
-    if (!leftElement(event)) {
-        return;
-    }
-    dropPosition.value = undefined;
-    // The row being entered has already said where its files go, and says it again on its next
-    // `dragover` — both before anything is painted — so this only ever clears a ring for real when
-    // the drag leaves the tree.
-    fileDropTarget.value = undefined;
-    cancelSpring(`row:${openKey.value}`);
-}
-
-/** Files from the desktop dropped on this row go where its files go, if anywhere; call before any `await`. */
-async function dropFiles(transfer: DataTransfer | null): Promise<void> {
-    // Read before anything is awaited: the transfer is emptied when this handler returns.
-    const dropped = readDrop(transfer);
-    const target = fileTargetFor(props.container);
-    fileDropTarget.value = undefined;
-    if (target) {
-        await addDropped(target, await dropped);
-    }
-}
-
-/** Pins the `carried` containers' subjects as favourites `position` this row, in the order carried. */
-async function pinBeside(carried: readonly string[], position: DropPosition): Promise<void> {
-    // The favourites are a list of ids in a user setting, so "where" is an index among the rows
-    // of *this* section — not a sort key among somebody's children.
-    const at = favourites.value.findIndex((favourite) => favourite.id === props.container.id);
-    const base = at < 0 ? undefined : at + (position === "after" ? 1 : 0);
-    for (const [offset, id] of carried.entries()) {
-        await addFavouriteAt(subjectOf(id), base === undefined ? undefined : base + offset);
-    }
-}
-
-async function onDrop(event: DragEvent): Promise<void> {
-    event.preventDefault();
-
-    if (carriesExternalFiles(event.dataTransfer)) {
-        dropPosition.value = undefined;
-        await dropFiles(event.dataTransfer);
-        return;
-    }
-
-    const drag = dragPayload(event);
-    // `null` is a tab with no container behind it; nothing here has anything to do with one.
-    const dragged = drag?.containerId ?? undefined;
-    const position = dropPosition.value;
-    dropPosition.value = undefined;
-    endDrag();
-    if (!drag || !dragged || !position) {
-        return;
-    }
-    /**
-     * Everything the drag is carrying, in the order it was picked up — one container for an ordinary
-     * drag, and the whole marked run for a multiple one (`selection.ts`). The row that was grabbed is
-     * first, which is what makes the loops below land the selection in the order the tree showed it.
-     */
-    const carried = drag.containerIds ?? [dragged];
-    // Whatever was marked has landed somewhere; leaving the marks up would highlight rows in a place
-    // they are no longer in.
-    clearMarks();
-    if (favouriteOrdering(position, dragged)) {
-        await pinBeside(carried, position);
-        return;
-    }
-    /**
-     * **One drop is one gesture**, however many rows it carried. Without this a selection of three
-     * dropped into a folder is three entries on the undo stack and three toasts, and taking it back
-     * means pressing Ctrl-Z once per row — which is not what the person did. A single row is left to
-     * `place`, which names itself ("Moved “Notes”") better than a count could.
-     */
-    const asTheDrop = async (run: () => Promise<void>): Promise<void> =>
-        carried.length > 1 ? asOneGesture(`Moved ${carried.length} items`, run, { offer: true }) : run();
-
-    if (position === "inside") {
-        await asTheDrop(async () => {
-            for (const id of carried) {
-                // Asked per container rather than once for the row: a folder that will hold a document
-                // may still refuse a chat, so a mixed selection is part moved and part linked, and part
-                // of it may be refused outright. Each answer is that container's own.
-                const outcome = dropInto(position, id, drag.origin !== "tree");
-                if (outcome) {
-                    await place(outcome, id);
-                }
-            }
-        });
-        return;
-    }
-    /*
-     * Between two rows: they go in one after another, keeping the order they were marked in.
-     *
-     * **The index is recounted for each of them**, against the level as it stands at that moment — the
-     * server computes a sort key against the siblings *without* the container being moved, so the
-     * count has to be taken the same way, and the previous `place` has already refreshed the level it
-     * is taken from.
-     *
-     * `offset` is added only on the `after` side, and that asymmetry is the arithmetic rather than a
-     * special case. Dropping *before* this row, the row itself moves down as things pile up in front
-     * of it, so the recount alone puts each next container behind the last. Dropping *after* it, the
-     * row does not move — every container would land in the one slot immediately behind it, and the
-     * selection would arrive reversed.
-     */
-    await asTheDrop(async () => {
-        for (const [offset, id] of carried.entries()) {
-            const outcome = dropInto(position, id, drag.origin !== "tree");
-            if (!outcome) {
-                continue;
-            }
-            const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== id);
-            const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
-            await place(
-                outcome,
-                id,
-                targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 + offset : 0)
-            );
-        }
-    });
-}
-
-/**
- * What a drag is really about: a link's target, and otherwise the container itself.
- *
- * A favourite of a link would be a shortcut to a shortcut, and it would break the first time somebody
- * tidied the tree — the same reasoning the context menu's "Add to favourites" already follows.
- */
-function subjectOf(dragged: string): string {
-    return containersById.get(dragged)?.linkTo ?? dragged;
-}
-
-// --- dropping in the space this row's children occupy -------------------------------------------
-
-/**
- * An open row's children sit in an indented box, and that box is wider and taller than they are. That
- * space is the inside of *this* container, the same way the run below the last row is the inside of
- * the top level — but it is not a row, so `ContainerTree` used to read a drag over it as "the empty
- * space of the tree" and offer the top level, however deep the space belonged. Dropping beside a
- * six-levels-down child moved it to the root.
- *
- * So the box takes its own drops, at the level it is actually drawn: into this container, never past
- * it. `ContainerTree` skips anything inside one of these for the same reason.
- *
- * What is left for it to answer is smaller than it sounds. The strips *beside* the rows are the rows'
- * own during a drag ({@link reach}), because a point level with a row means that row and not its
- * parent. This is the rest: chiefly the "Empty" line of a level that is open and has nothing in it,
- * which is the one place a deep, empty folder can be dropped into at all.
- */
-const droppingInChildren = dropIndicator(false);
-
-/**
- * This line's own space, and not a row's.
- *
- * It used to ask about `container-children`, the indented box a level's children sat in — which no
- * longer exists, so the question was silently always answered "no" and an empty level stopped taking
- * drops entirely. The line drawn in the children's place is the box's successor, and since it holds
- * no rows, being inside it is the whole test.
- */
-function overOwnChildSpace(event: DragEvent): boolean {
-    if (!(event.target instanceof Element)) {
-        return true;
-    }
-    return event.target.closest("[data-slot=container-placeholder]") === event.currentTarget;
-}
-
-function onChildrenDragOver(event: DragEvent): void {
-    if (!overOwnChildSpace(event)) {
-        droppingInChildren.value = false;
-        return;
-    }
-    if (carriesExternalFiles(event.dataTransfer)) {
-        const target = fileTargetFor(props.container);
-        fileDropTarget.value = target;
-        if (!target) {
-            return;
-        }
-        event.preventDefault();
-        if (event.dataTransfer) {
-            event.dataTransfer.dropEffect = "copy";
-        }
-        return;
-    }
-    const over = activeDrag.value;
-    const outcome = over?.containerId ? dropInto("inside", over.containerId, over.origin !== "tree") : undefined;
-    if (!outcome) {
-        droppingInChildren.value = false;
-        return;
-    }
-    event.preventDefault();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = outcome.link ? "copy" : "move";
-    }
-    droppingInChildren.value = true;
-}
-
-function onChildrenDragLeave(event: DragEvent): void {
-    if (leftElement(event)) {
-        droppingInChildren.value = false;
-    }
-}
-
-async function onChildrenDrop(event: DragEvent): Promise<void> {
-    droppingInChildren.value = false;
-    if (!overOwnChildSpace(event)) {
-        return;
-    }
-    event.preventDefault();
-    // The tree's own handler is an ancestor of this line and answers with "the top level". Guarding
-    // there is not enough on its own: both handlers would run and the later move would win, which is
-    // a race rather than a rule.
-    event.stopPropagation();
-
-    if (carriesExternalFiles(event.dataTransfer)) {
-        await dropFiles(event.dataTransfer);
-        return;
-    }
-
-    const drag = dragPayload(event);
-    // `null` is a tab with no container behind it; nothing here has anything to do with one.
-    const dragged = drag?.containerId ?? undefined;
-    endDrag();
-    const outcome = drag && dragged ? dropInto("inside", dragged, drag.origin !== "tree") : undefined;
-    if (!dragged || !outcome) {
-        return;
-    }
-    await place(outcome, dragged);
-}
+const {
+    droppingFiles,
+    droppingInChildren,
+    onDragOver,
+    onDragLeave,
+    onDrop,
+    onChildrenDragOver,
+    onChildrenDragLeave,
+    onChildrenDrop
+} = useRowDrop({ props, treeId, linkTo, isFavouriteRoot, expandable, isOpen, openKey, toggle, dropPosition });
 </script>
 
 <template>

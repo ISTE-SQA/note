@@ -1,4 +1,5 @@
 import type { Shown } from "./runtime";
+import { fingers, type Fingers } from "../lib/fingers";
 import { scrollersUnder } from "./scrollbars";
 
 /** What the library's page and slide viewers offer: a scale, and a zoom about a point of the view. */
@@ -30,60 +31,10 @@ export function withPinch(host: HTMLElement, viewer: Zoomable): Shown {
         return viewer;
     }
 
-    let pinch: { distance: number; scale: number; x: number; y: number } | undefined;
-    let latest: Fingers | undefined;
-    let frame = 0;
-
-    function apply(): void {
-        frame = 0;
-        if (!pinch || !latest || !scroller) {
-            return;
-        }
-        // Moving both fingers pans: the point that was under them follows them.
-        scroller.scrollLeft += pinch.x - latest.x;
-        scroller.scrollTop += pinch.y - latest.y;
-        pinch.x = latest.x;
-        pinch.y = latest.y;
-        const box = scroller.getBoundingClientRect();
-        zoomAbout(viewer, { x: latest.x - box.left, y: latest.y - box.top });
-        viewer.setScale(pinch.scale * (latest.distance / pinch.distance));
-    }
-
-    const start = (event: TouchEvent): void => {
-        const pair = fingers(event);
-        if (!pair || pair.distance < 1) {
-            return;
-        }
-        // The second finger: from here the gesture is the pinch's, and not the scroller's.
-        if (event.cancelable) {
-            event.preventDefault();
-        }
-        pinch = { distance: pair.distance, scale: viewer.getScale(), x: pair.x, y: pair.y };
-        latest = pair;
-    };
-    const move = (event: TouchEvent): void => {
-        const pair = fingers(event);
-        if (!pinch || !pair) {
-            return;
-        }
-        if (event.cancelable) {
-            event.preventDefault();
-        }
-        latest = pair;
-        frame ||= requestAnimationFrame(apply);
-    };
-    const end = (event: TouchEvent): void => {
-        if (!pinch || event.touches.length >= 2) {
-            return;
-        }
-        // The last frame of the gesture, if one was waiting, so the scale is where the fingers left it.
-        if (frame) {
-            cancelAnimationFrame(frame);
-            apply();
-        }
-        pinch = undefined;
-        latest = undefined;
-    };
+    const state: PinchState = { viewer, scroller, pinch: undefined, latest: undefined, frame: 0 };
+    const start = (event: TouchEvent): void => pinchStart(state, event);
+    const move = (event: TouchEvent): void => pinchMove(state, event);
+    const end = (event: TouchEvent): void => pinchEnd(state, event);
 
     // Non-passive, or `preventDefault` does nothing and the scroller pans under the fingers.
     host.addEventListener("touchstart", start, { passive: false });
@@ -92,7 +43,7 @@ export function withPinch(host: HTMLElement, viewer: Zoomable): Shown {
     host.addEventListener("touchcancel", end);
     return {
         destroy() {
-            cancelAnimationFrame(frame);
+            cancelAnimationFrame(state.frame);
             host.removeEventListener("touchstart", start);
             host.removeEventListener("touchmove", move);
             host.removeEventListener("touchend", end);
@@ -102,22 +53,72 @@ export function withPinch(host: HTMLElement, viewer: Zoomable): Shown {
     };
 }
 
-interface Fingers {
-    x: number;
-    y: number;
-    distance: number;
+/** One {@link withPinch} installation: the viewer and its scroller, the pinch under way and its pending frame. */
+interface PinchState {
+    readonly viewer: Zoomable;
+    readonly scroller: HTMLElement;
+    /** Where the pinch began: the fingers' distance and midpoint, and the viewer's scale then. */
+    pinch: { distance: number; scale: number; x: number; y: number } | undefined;
+    latest: Fingers | undefined;
+    frame: number;
 }
 
-function fingers(event: TouchEvent): Fingers | undefined {
-    const [a, b] = [event.touches[0], event.touches[1]];
-    if (!a || !b || event.touches.length !== 2) {
-        return undefined;
+/** One frame of the gesture: pans by how far the fingers moved, and zooms about the point between them. */
+function applyPinch(state: PinchState): void {
+    state.frame = 0;
+    const { pinch, latest, scroller, viewer } = state;
+    if (!pinch || !latest || !scroller) {
+        return;
     }
-    return {
-        x: (a.clientX + b.clientX) / 2,
-        y: (a.clientY + b.clientY) / 2,
-        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-    };
+    // Moving both fingers pans: the point that was under them follows them.
+    scroller.scrollLeft += pinch.x - latest.x;
+    scroller.scrollTop += pinch.y - latest.y;
+    pinch.x = latest.x;
+    pinch.y = latest.y;
+    const box = scroller.getBoundingClientRect();
+    zoomAbout(viewer, { x: latest.x - box.left, y: latest.y - box.top });
+    viewer.setScale(pinch.scale * (latest.distance / pinch.distance));
+}
+
+/** A second finger landed: the pinch begins from here, and the scroller no longer has the gesture. */
+function pinchStart(state: PinchState, event: TouchEvent): void {
+    const pair = fingers(event);
+    if (!pair || pair.distance < 1) {
+        return;
+    }
+    // The second finger: from here the gesture is the pinch's, and not the scroller's.
+    if (event.cancelable) {
+        event.preventDefault();
+    }
+    state.pinch = { distance: pair.distance, scale: state.viewer.getScale(), x: pair.x, y: pair.y };
+    state.latest = pair;
+}
+
+/** The fingers moved during a pinch: the next frame applies where they are now. */
+function pinchMove(state: PinchState, event: TouchEvent): void {
+    const pair = fingers(event);
+    if (!state.pinch || !pair) {
+        return;
+    }
+    if (event.cancelable) {
+        event.preventDefault();
+    }
+    state.latest = pair;
+    state.frame ||= requestAnimationFrame(() => applyPinch(state));
+}
+
+/** A finger lifted: the pinch ends, its waiting frame applied first. */
+function pinchEnd(state: PinchState, event: TouchEvent): void {
+    if (!state.pinch || event.touches.length >= 2) {
+        return;
+    }
+    // The last frame of the gesture, if one was waiting, so the scale is where the fingers left it.
+    if (state.frame) {
+        cancelAnimationFrame(state.frame);
+        applyPinch(state);
+    }
+    state.pinch = undefined;
+    state.latest = undefined;
 }
 
 /**

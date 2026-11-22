@@ -3,6 +3,7 @@ import PdfPage from "./PdfPage.vue";
 import type { ContainerContext } from "@note/plugin-api";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { openPdf, type PDFDocumentProxy } from "../lib/pdf";
+import { fingers } from "../lib/fingers";
 import { findMatches, joinTextItems } from "../lib/pdf-search";
 import { registerReader, type PdfMatch } from "../lib/readers";
 import { snippetAround } from "@note/ui/lib/snippet";
@@ -255,18 +256,6 @@ let pinch:
 
 function pagesColumn(): HTMLElement | null {
     return frame.value?.querySelector<HTMLElement>(".note-file-pdf-pages") ?? null;
-}
-
-function fingers(event: TouchEvent): { x: number; y: number; distance: number } | undefined {
-    const [a, b] = [event.touches[0], event.touches[1]];
-    if (!a || !b || event.touches.length !== 2) {
-        return undefined;
-    }
-    return {
-        x: (a.clientX + b.clientX) / 2,
-        y: (a.clientY + b.clientY) / 2,
-        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
-    };
 }
 
 function onTouchStart(event: TouchEvent): void {

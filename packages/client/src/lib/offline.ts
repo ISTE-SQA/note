@@ -710,40 +710,54 @@ export function describeCopy(
             };
         case "copying":
             return describeCopying(progress, bars, rows, filesLeft);
-        case "waiting": {
-            const seconds = progress.resumesAt
-                ? Math.max(0, Math.round((Date.parse(progress.resumesAt) - now) / 1000))
-                : undefined;
-            return {
-                stage,
-                bars,
-                moving: true,
-                label: "waiting",
-                headline: progress.message ?? "Waiting for the server's rate limit.",
-                ...(seconds !== undefined && { detail: `Resuming in ${seconds}s.` })
-            };
-        }
+        case "waiting":
+            return describeWaiting(progress, bars, now);
         case "done":
             return describeDone(progress, files, `${copied}${size}`);
         case "stopped":
-            return {
-                stage,
-                bars,
-                moving: false,
-                label: "stopped",
-                headline: progress.message ?? "Stopped part way. It carries on from here next time.",
-                ...(progress.containers > 0 && { detail: `${copied}${size} arrived before it stopped.` })
-            };
+            return describeStopped(progress, bars, `${copied}${size}`);
         case "failed":
-            return {
-                stage,
-                bars,
-                moving: false,
-                label: "failed",
-                headline: progress.message ?? "The last pass could not finish.",
-                detail: "It is tried again when the app starts, and every few hours."
-            };
+            return describeFailed(progress, bars);
     }
+}
+
+/** {@link describeCopy} for a pass held by the rate limit: its words and, when known, the seconds left after `now`. */
+function describeWaiting(progress: BackfillProgress, bars: CopyBar[], now: number): CopyStatus {
+    const seconds = progress.resumesAt
+        ? Math.max(0, Math.round((Date.parse(progress.resumesAt) - now) / 1000))
+        : undefined;
+    return {
+        stage: "waiting",
+        bars,
+        moving: true,
+        label: "waiting",
+        headline: progress.message ?? "Waiting for the server's rate limit.",
+        ...(seconds !== undefined && { detail: `Resuming in ${seconds}s.` })
+    };
+}
+
+/** {@link describeCopy} for a pass stopped part way; `arrived` is what it had copied, said when it is anything. */
+function describeStopped(progress: BackfillProgress, bars: CopyBar[], arrived: string): CopyStatus {
+    return {
+        stage: "stopped",
+        bars,
+        moving: false,
+        label: "stopped",
+        headline: progress.message ?? "Stopped part way. It carries on from here next time.",
+        ...(progress.containers > 0 && { detail: `${arrived} arrived before it stopped.` })
+    };
+}
+
+/** {@link describeCopy} for a pass that could not finish: its message, and when it is tried again. */
+function describeFailed(progress: BackfillProgress, bars: CopyBar[]): CopyStatus {
+    return {
+        stage: "failed",
+        bars,
+        moving: false,
+        label: "failed",
+        headline: progress.message ?? "The last pass could not finish.",
+        detail: "It is tried again when the app starts, and every few hours."
+    };
 }
 
 /** {@link describeCopy} with no walk to report on: the file queue alone, or nothing. */

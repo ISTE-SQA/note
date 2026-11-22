@@ -231,6 +231,46 @@ export function wordsIn(raw: Record<string, unknown>): string {
     return said.join(" — ");
 }
 
+/** A `section` block: its text, fields and accessory; undefined when it has none of the three. */
+function readSection(raw: Record<string, unknown>, where: { appId: string; blockId: string }): UiBlock | undefined {
+    const text = readText(raw.text);
+    const fields = list(raw.fields).flatMap((field) => readText(field) ?? []);
+    const accessory = readElement(raw.accessory, where);
+    if (!text && fields.length === 0 && !accessory) {
+        return undefined;
+    }
+    return { type: "section", ...(text ? { text } : {}), fields, ...(accessory ? { accessory } : {}) };
+}
+
+/** A `context` block: its text and image elements, in order; undefined when it has neither. */
+function readContext(raw: Record<string, unknown>, where: { appId: string; blockId: string }): UiBlock | undefined {
+    const elements = list(raw.elements).flatMap((element): (UiText | UiImage)[] => {
+        const text = readText(element);
+        if (text) {
+            return [text];
+        }
+        const image = readElement(element, where);
+        return image?.type === "image" ? [image] : [];
+    });
+    return elements.length > 0 ? { type: "context", elements } : undefined;
+}
+
+/** A `callout` block, its variant `info` unless it names another; undefined without text. */
+function readCallout(raw: Record<string, unknown>): UiBlock | undefined {
+    const text = readText(raw.text);
+    if (!text) {
+        return undefined;
+    }
+    const title = readText(raw.title);
+    const variant = str(raw.variant);
+    return {
+        type: "callout",
+        variant: variant === "success" || variant === "warning" || variant === "danger" ? variant : "info",
+        ...(title ? { title } : {}),
+        text
+    };
+}
+
 /** One block of an app's message or view, read defensively; undefined for a kind this does not draw. */
 export function readBlock(value: unknown): UiBlock | undefined {
     const raw = record(value);
@@ -240,30 +280,14 @@ export function readBlock(value: unknown): UiBlock | undefined {
     const where = { appId: str(raw.appId), blockId: str(raw.blockId) };
     const type = str(raw.type);
     switch (type) {
-        case "section": {
-            const text = readText(raw.text);
-            const fields = list(raw.fields).flatMap((field) => readText(field) ?? []);
-            const accessory = readElement(raw.accessory, where);
-            if (!text && fields.length === 0 && !accessory) {
-                return undefined;
-            }
-            return { type: "section", ...(text ? { text } : {}), fields, ...(accessory ? { accessory } : {}) };
-        }
+        case "section":
+            return readSection(raw, where);
         case "actions": {
             const elements = list(raw.elements).flatMap((element) => readElement(element, where) ?? []);
             return elements.length > 0 ? { type: "actions", elements } : undefined;
         }
-        case "context": {
-            const elements = list(raw.elements).flatMap((element): (UiText | UiImage)[] => {
-                const text = readText(element);
-                if (text) {
-                    return [text];
-                }
-                const image = readElement(element, where);
-                return image?.type === "image" ? [image] : [];
-            });
-            return elements.length > 0 ? { type: "context", elements } : undefined;
-        }
+        case "context":
+            return readContext(raw, where);
         case "divider":
             return { type: "divider" };
         case "image": {
@@ -275,20 +299,8 @@ export function readBlock(value: unknown): UiBlock | undefined {
                 ...(title ? { title } : {})
             };
         }
-        case "callout": {
-            const text = readText(raw.text);
-            if (!text) {
-                return undefined;
-            }
-            const title = readText(raw.title);
-            const variant = str(raw.variant);
-            return {
-                type: "callout",
-                variant: variant === "success" || variant === "warning" || variant === "danger" ? variant : "info",
-                ...(title ? { title } : {}),
-                text
-            };
-        }
+        case "callout":
+            return readCallout(raw);
         default:
             return { type: "unsupported", kind: type || "unknown", text: wordsIn(raw) };
     }

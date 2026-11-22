@@ -932,69 +932,7 @@ async function act(id: string, request: MenuRequest): Promise<void> {
     const target = request.target;
     try {
         if (target.kind === "event") {
-            const entry = target.entry;
-            if (id === "open") {
-                // `exact` (ADR 0028): "Open" on a chip means the appointment's own view. This calendar
-                // captures it, and capture would hand it straight back here to be flashed where it
-                // already is — a menu item that appears to do nothing.
-                props.ctx.ui.open(entry.container.id, { exact: true, permanent: true });
-            } else if (id === "skip") {
-                // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
-                // what every other client writes for the same gesture — so the meeting is missing
-                // from that Thursday in Outlook too, rather than only here.
-                const series = readEvent(entry.container.config);
-                const stamp = occurrenceStamp(startsAt(entry.fields), series.allDay);
-                if (!series.exdates.includes(stamp)) {
-                    await props.ctx.containers.update(entry.container.id, {
-                        config: eventConfig({ ...series, exdates: [...series.exdates, stamp] })
-                    });
-                }
-                await load();
-            } else if (id === "open-series" && entry.container.parentId) {
-                props.ctx.ui.open(entry.container.parentId, { exact: true, permanent: true });
-            } else if (id === "change-one") {
-                await changeOne(entry);
-            } else if (id === "change-following") {
-                await changeFollowing(entry);
-            } else if (id === "restore") {
-                // The container goes and the rule takes the occurrence back at the time it always
-                // said. Nothing is written to the series: it never knew the occurrence had moved.
-                await props.ctx.containers.remove(entry.container.id);
-                await load();
-            } else if (id === "skip-override") {
-                await skipOverride(entry);
-            } else if (id === "duplicate") {
-                // A copy of *this* occurrence, and only of it: duplicating a series into a second
-                // series is not what anybody means by the word, and it is two standups for ever.
-                const copied = { ...entry.fields, recurrence: "", exdates: [] };
-                await props.ctx.containers.create({
-                    type: "calendar-event",
-                    parentId: await fileInto(copied),
-                    title: `${entry.title} (copy)`,
-                    config: eventConfig(copied)
-                });
-                await load();
-            } else if (id === "today") {
-                // Stamped as a change to the appointment, exactly as dragging the fields in the editor
-                // would be: this is the one gesture out here that moves a meeting, and without the
-                // stamp the guests' invitations would silently stop matching (ADR 0029).
-                const moved = { ...movedToToday(entry.fields, new Date()), changedAt: new Date().toISOString() };
-                await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
-                // Today is very often a different month from wherever it was, and an entry that keeps
-                // its old folder after its date changes is what makes the filing stop meaning anything.
-                await refile(props.ctx.containers, entry.container, moved, locale);
-                await load();
-                await offerUpdate(entry, moved);
-            } else if (id === "cancel") {
-                await cancelEntry(entry);
-            } else if (id === "uncancel") {
-                await uncancelEntry(entry);
-            } else if (id === "delete") {
-                if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
-                    await props.ctx.containers.remove(entry.container.id);
-                    await load();
-                }
-            }
+            await actOnEvent(id, target.entry);
             return;
         }
 
@@ -1016,6 +954,72 @@ async function act(id: string, request: MenuRequest): Promise<void> {
         }
     } catch (error) {
         props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
+    }
+}
+
+/** A menu item chosen on an event chip; {@link act} reports what fails. */
+async function actOnEvent(id: string, entry: CalendarEntry): Promise<void> {
+    if (id === "open") {
+        // `exact` (ADR 0028): "Open" on a chip means the appointment's own view. This calendar
+        // captures it, and capture would hand it straight back here to be flashed where it
+        // already is — a menu item that appears to do nothing.
+        props.ctx.ui.open(entry.container.id, { exact: true, permanent: true });
+    } else if (id === "skip") {
+        // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
+        // what every other client writes for the same gesture — so the meeting is missing
+        // from that Thursday in Outlook too, rather than only here.
+        const series = readEvent(entry.container.config);
+        const stamp = occurrenceStamp(startsAt(entry.fields), series.allDay);
+        if (!series.exdates.includes(stamp)) {
+            await props.ctx.containers.update(entry.container.id, {
+                config: eventConfig({ ...series, exdates: [...series.exdates, stamp] })
+            });
+        }
+        await load();
+    } else if (id === "open-series" && entry.container.parentId) {
+        props.ctx.ui.open(entry.container.parentId, { exact: true, permanent: true });
+    } else if (id === "change-one") {
+        await changeOne(entry);
+    } else if (id === "change-following") {
+        await changeFollowing(entry);
+    } else if (id === "restore") {
+        // The container goes and the rule takes the occurrence back at the time it always
+        // said. Nothing is written to the series: it never knew the occurrence had moved.
+        await props.ctx.containers.remove(entry.container.id);
+        await load();
+    } else if (id === "skip-override") {
+        await skipOverride(entry);
+    } else if (id === "duplicate") {
+        // A copy of *this* occurrence, and only of it: duplicating a series into a second
+        // series is not what anybody means by the word, and it is two standups for ever.
+        const copied = { ...entry.fields, recurrence: "", exdates: [] };
+        await props.ctx.containers.create({
+            type: "calendar-event",
+            parentId: await fileInto(copied),
+            title: `${entry.title} (copy)`,
+            config: eventConfig(copied)
+        });
+        await load();
+    } else if (id === "today") {
+        // Stamped as a change to the appointment, exactly as dragging the fields in the editor
+        // would be: this is the one gesture out here that moves a meeting, and without the
+        // stamp the guests' invitations would silently stop matching (ADR 0029).
+        const moved = { ...movedToToday(entry.fields, new Date()), changedAt: new Date().toISOString() };
+        await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
+        // Today is very often a different month from wherever it was, and an entry that keeps
+        // its old folder after its date changes is what makes the filing stop meaning anything.
+        await refile(props.ctx.containers, entry.container, moved, locale);
+        await load();
+        await offerUpdate(entry, moved);
+    } else if (id === "cancel") {
+        await cancelEntry(entry);
+    } else if (id === "uncancel") {
+        await uncancelEntry(entry);
+    } else if (id === "delete") {
+        if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
+            await props.ctx.containers.remove(entry.container.id);
+            await load();
+        }
     }
 }
 

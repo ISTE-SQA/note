@@ -287,6 +287,12 @@ function readOrganizer(value: unknown): { name: string; address: string } | null
     return address ? { name: typeof raw.name === "string" ? raw.name : "", address } : null;
 }
 
+/** `{ [key]: value }` when `raw[key]` is a non-empty string, `{}` otherwise — an optional text field. */
+function textField<K extends string>(raw: Record<string, unknown>, key: K): Partial<Record<K, string>> {
+    const value = raw[key];
+    return typeof value === "string" && value ? ({ [key]: value } as Partial<Record<K, string>>) : {};
+}
+
 /**
  * The guest list, defensively.
  *
@@ -321,17 +327,17 @@ function readInvitees(value: unknown): Invitee[] {
             address,
             name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : address,
             providerId: typeof raw.providerId === "string" ? raw.providerId : "",
-            ...(typeof raw.containerId === "string" && raw.containerId ? { containerId: raw.containerId } : {}),
-            ...(typeof raw.via === "string" && raw.via ? { via: raw.via } : {}),
-            ...(typeof raw.sentAt === "string" && raw.sentAt ? { sentAt: raw.sentAt } : {}),
-            ...(typeof raw.messageId === "string" && raw.messageId ? { messageId: raw.messageId } : {}),
-            ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
+            ...textField(raw, "containerId"),
+            ...textField(raw, "via"),
+            ...textField(raw, "sentAt"),
+            ...textField(raw, "messageId"),
+            ...textField(raw, "error"),
             // Read back, because `calendar.applyResponse` writes them: an answer that arrived through
             // the mirror was being dropped on the very next read of the event, so the list said "no
             // answer" for everybody however many people had replied — and a re-send then carried that
             // emptiness out to all of them, which is the one thing ADR 0029 added `PARTSTAT` to avoid.
             ...(readPartstat(raw.partstat) ? { partstat: readPartstat(raw.partstat) as Partstat } : {}),
-            ...(typeof raw.answeredAt === "string" && raw.answeredAt ? { answeredAt: raw.answeredAt } : {})
+            ...textField(raw, "answeredAt")
         });
     }
     return invitees;

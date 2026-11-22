@@ -70,6 +70,98 @@ export function looksLikeIcs(text: string): boolean {
 }
 
 /**
+ * What each property of a `VEVENT` writes into the event being read. A property not named here is
+ * ignored. `unfold` upper-cases the names, so no key of `Object.prototype` can match one.
+ */
+const PROPERTY_READERS: Record<string, (current: ParsedEvent, line: Line) => void> = {
+    SUMMARY: (current, line) => {
+        current.title = unescapeText(line.value);
+    },
+    LOCATION: (current, line) => {
+        current.fields.location = unescapeText(line.value);
+    },
+    DESCRIPTION: (current, line) => {
+        current.fields.notes = unescapeText(line.value);
+    },
+    DTSTART: (current, line) => {
+        const parsed = parseStamp(line);
+        if (parsed) {
+            current.fields.start = parsed.value;
+            current.fields.allDay = parsed.dateOnly;
+        }
+    },
+    DTEND: (current, line) => {
+        const parsed = parseStamp(line);
+        if (parsed) {
+            // ICS ends the day *after* an all-day event; this model stores the last day.
+            current.fields.end = parsed.dateOnly
+                ? formatDay(addDays(new Date(`${parsed.value}T00:00:00`), -1))
+                : parsed.value;
+        }
+    },
+    UID: (current, line) => {
+        current.uid = line.value.trim();
+        current.fields.uid = current.uid;
+    },
+    SEQUENCE: (current, line) => {
+        const sequence = Number.parseInt(line.value.trim(), 10);
+        current.sequence = Number.isFinite(sequence) && sequence >= 0 ? sequence : 0;
+        current.fields.sequence = current.sequence;
+    },
+    STATUS: (current, line) => {
+        current.fields.status = line.value.trim().toUpperCase() === "CANCELLED" ? "CANCELLED" : "";
+    },
+    PRIORITY: (current, line) => {
+        current.fields.priority = priorityFromIcs(line.value);
+    },
+    "RECURRENCE-ID": (current, line) => {
+        /*
+         * The occurrence this component **replaces**, which is what makes a second `VEVENT`
+         * under one `UID` an exception rather than a duplicate. Read through the same
+         * `parseStamp` as `DTSTART`, so a zoned `RECURRENCE-ID;TZID=Europe/Berlin` names the
+         * same instant our own expansion produced — matching them as text would fail on every
+         * invitation from a client that writes its own zone.
+         */
+        const parsed = parseStamp(line);
+        if (parsed) {
+            current.fields.recurrenceId = parsed.value;
+        }
+        if ((line.params.RANGE ?? "").toUpperCase() === "THISANDFUTURE") {
+            current.recurrenceRange = "THISANDFUTURE";
+        }
+    },
+    RRULE: (current, line) => {
+        // Verbatim, whatever it says. `recurrence.ts` decides what it can expand, and what it
+        // cannot expand it still writes back out unchanged.
+        current.fields.recurrence = line.value.trim();
+    },
+    EXDATE: (current, line) => {
+        for (const entry of line.value.split(",")) {
+            const parsed = parseStamp({ ...line, value: entry });
+            if (parsed) {
+                current.fields.exdates.push(parsed.value);
+            }
+        }
+    },
+    ORGANIZER: (current, line) => {
+        const address = mailtoOf(line.value);
+        if (address) {
+            current.fields.organizer = { name: line.params.CN ?? "", address };
+        }
+    },
+    ATTENDEE: (current, line) => {
+        const address = mailtoOf(line.value);
+        if (address) {
+            current.attendees.push({
+                name: line.params.CN ?? "",
+                address,
+                partstat: readPartstat(line.params.PARTSTAT)
+            });
+        }
+    }
+};
+
+/**
  * Every `VEVENT` in an iCalendar document, in the order they appear.
  *
  * Returns an empty array rather than throwing on anything malformed: this is fed by mail, which is
@@ -131,101 +223,7 @@ export function parseIcs(text: string): ParsedEvent[] {
             continue;
         }
 
-        switch (line.name) {
-            case "SUMMARY":
-                current.title = unescapeText(line.value);
-                break;
-            case "LOCATION":
-                current.fields.location = unescapeText(line.value);
-                break;
-            case "DESCRIPTION":
-                current.fields.notes = unescapeText(line.value);
-                break;
-            case "DTSTART": {
-                const parsed = parseStamp(line);
-                if (parsed) {
-                    current.fields.start = parsed.value;
-                    current.fields.allDay = parsed.dateOnly;
-                }
-                break;
-            }
-            case "DTEND": {
-                const parsed = parseStamp(line);
-                if (parsed) {
-                    // ICS ends the day *after* an all-day event; this model stores the last day.
-                    current.fields.end = parsed.dateOnly
-                        ? formatDay(addDays(new Date(`${parsed.value}T00:00:00`), -1))
-                        : parsed.value;
-                }
-                break;
-            }
-            case "UID":
-                current.uid = line.value.trim();
-                current.fields.uid = current.uid;
-                break;
-            case "SEQUENCE": {
-                const sequence = Number.parseInt(line.value.trim(), 10);
-                current.sequence = Number.isFinite(sequence) && sequence >= 0 ? sequence : 0;
-                current.fields.sequence = current.sequence;
-                break;
-            }
-            case "STATUS":
-                current.fields.status = line.value.trim().toUpperCase() === "CANCELLED" ? "CANCELLED" : "";
-                break;
-            case "PRIORITY":
-                current.fields.priority = priorityFromIcs(line.value);
-                break;
-            case "RECURRENCE-ID": {
-                /*
-                 * The occurrence this component **replaces**, which is what makes a second `VEVENT`
-                 * under one `UID` an exception rather than a duplicate. Read through the same
-                 * `parseStamp` as `DTSTART`, so a zoned `RECURRENCE-ID;TZID=Europe/Berlin` names the
-                 * same instant our own expansion produced — matching them as text would fail on every
-                 * invitation from a client that writes its own zone.
-                 */
-                const parsed = parseStamp(line);
-                if (parsed) {
-                    current.fields.recurrenceId = parsed.value;
-                }
-                if ((line.params.RANGE ?? "").toUpperCase() === "THISANDFUTURE") {
-                    current.recurrenceRange = "THISANDFUTURE";
-                }
-                break;
-            }
-            case "RRULE":
-                // Verbatim, whatever it says. `recurrence.ts` decides what it can expand, and what it
-                // cannot expand it still writes back out unchanged.
-                current.fields.recurrence = line.value.trim();
-                break;
-            case "EXDATE":
-                for (const entry of line.value.split(",")) {
-                    const parsed = parseStamp({ ...line, value: entry });
-                    if (parsed) {
-                        current.fields.exdates.push(parsed.value);
-                    }
-                }
-                break;
-            case "ORGANIZER": {
-                const address = mailtoOf(line.value);
-                if (address) {
-                    current.fields.organizer = { name: line.params.CN ?? "", address };
-                }
-                break;
-            }
-            case "ATTENDEE": {
-                const address = mailtoOf(line.value);
-                if (address) {
-                    current.attendees.push({
-                        name: line.params.CN ?? "",
-                        address,
-                        partstat: readPartstat(line.params.PARTSTAT)
-                    });
-                }
-                break;
-            }
-            default:
-                break;
-        }
+        PROPERTY_READERS[line.name]?.(current, line);
     }
     return events;
 }
@@ -671,16 +669,7 @@ function eventBlock(
         lines.push(`DTEND:${stampUtc(new Date(fields.end))}`);
     }
 
-    if (fields.recurrence) {
-        lines.push(`RRULE:${fields.recurrence}`);
-    }
-    for (const exdate of fields.exdates) {
-        // One line each rather than a comma-separated list: they may be of different kinds after a
-        // round trip through another client, and `VALUE=DATE` is a property of the whole line.
-        lines.push(
-            isDateOnly(exdate) ? `EXDATE;VALUE=DATE:${compactDay(exdate)}` : `EXDATE:${stampUtc(new Date(exdate))}`
-        );
-    }
+    lines.push(...repeatLines(fields));
     if (fields.location) {
         lines.push(`LOCATION:${escapeText(fields.location)}`);
     }
@@ -709,6 +698,22 @@ function eventBlock(
         );
     }
     lines.push("END:VEVENT");
+    return lines;
+}
+
+/** The `RRULE` and `EXDATE` lines of a component: how it repeats, and which occurrences it skips. */
+function repeatLines(fields: EventFields): string[] {
+    const lines: string[] = [];
+    if (fields.recurrence) {
+        lines.push(`RRULE:${fields.recurrence}`);
+    }
+    for (const exdate of fields.exdates) {
+        // One line each rather than a comma-separated list: they may be of different kinds after a
+        // round trip through another client, and `VALUE=DATE` is a property of the whole line.
+        lines.push(
+            isDateOnly(exdate) ? `EXDATE;VALUE=DATE:${compactDay(exdate)}` : `EXDATE:${stampUtc(new Date(exdate))}`
+        );
+    }
     return lines;
 }
 

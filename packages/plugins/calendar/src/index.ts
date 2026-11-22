@@ -205,33 +205,7 @@ const calendar: ContainerTypeImpl = {
                 }
 
                 const allDay = input.allDay === true || (isDateOnly(start) && input.allDay !== false);
-                const fields: EventFields = readEvent(
-                    {
-                        start,
-                        end: typeof input.end === "string" ? input.end : "",
-                        allDay,
-                        location: typeof input.location === "string" ? input.location : "",
-                        notes: typeof input.notes === "string" ? input.notes : "",
-                        priority: input.priority,
-                        source: typeof input.source === "string" ? input.source : null,
-                        // Read through `readEvent`, which drops anything that could not be delivered
-                        // to. A caller writing a guest list is not a caller sending to it (§7.9).
-                        invitees: Array.isArray(input.invitees) ? input.invitees : [],
-                        // What an invitation carries beyond the appointment (ADR 0029): the rule it
-                        // repeats by, the identity it keeps, and who called it. Without these an
-                        // event made from somebody else's `REQUEST` is a copy of the first
-                        // occurrence with nobody to answer — which is what it used to be.
-                        recurrence: typeof input.recurrence === "string" ? input.recurrence : "",
-                        exdates: Array.isArray(input.exdates) ? input.exdates : [],
-                        uid: typeof input.uid === "string" ? input.uid : "",
-                        organizer: input.organizer ?? null,
-                        sequence: typeof input.sequence === "number" ? input.sequence : 0,
-                        // An invitation this instance did not send is one somebody is waiting for an
-                        // answer to, and the event says so until they give one.
-                        myPartstat: input.organizer ? "NEEDS-ACTION" : ""
-                    },
-                    new Date()
-                );
+                const fields: EventFields = readEvent(eventInput(input, start, allDay), new Date());
 
                 // Filed under its year and month like anything the views make. A caller reaching
                 // this from a mail or from the agent has no idea the folders exist, and should not
@@ -693,6 +667,37 @@ const event: ContainerTypeImpl = {
         }
     ]
 };
+
+/**
+ * The raw event `calendar.createEvent` was given, in the shape `readEvent` reads: each argument taken
+ * when it has the right type, and an empty value for it otherwise.
+ */
+function eventInput(input: Record<string, unknown>, start: string, allDay: boolean): Record<string, unknown> {
+    return {
+        start,
+        end: typeof input.end === "string" ? input.end : "",
+        allDay,
+        location: typeof input.location === "string" ? input.location : "",
+        notes: typeof input.notes === "string" ? input.notes : "",
+        priority: input.priority,
+        source: typeof input.source === "string" ? input.source : null,
+        // Read through `readEvent`, which drops anything that could not be delivered
+        // to. A caller writing a guest list is not a caller sending to it (§7.9).
+        invitees: Array.isArray(input.invitees) ? input.invitees : [],
+        // What an invitation carries beyond the appointment (ADR 0029): the rule it
+        // repeats by, the identity it keeps, and who called it. Without these an
+        // event made from somebody else's `REQUEST` is a copy of the first
+        // occurrence with nobody to answer — which is what it used to be.
+        recurrence: typeof input.recurrence === "string" ? input.recurrence : "",
+        exdates: Array.isArray(input.exdates) ? input.exdates : [],
+        uid: typeof input.uid === "string" ? input.uid : "",
+        organizer: input.organizer ?? null,
+        sequence: typeof input.sequence === "number" ? input.sequence : 0,
+        // An invitation this instance did not send is one somebody is waiting for an
+        // answer to, and the event says so until they give one.
+        myPartstat: input.organizer ? "NEEDS-ACTION" : ""
+    };
+}
 
 const plugin: NotePlugin = {
     id: manifest.id,

@@ -93,6 +93,30 @@ function check(
         return refusal("the server sent none");
     }
 
+    const path = pathToTrust(leaf, offered, trusted);
+    if (path instanceof Error) {
+        return path;
+    }
+
+    for (const certificate of path) {
+        if (now < certificate.validFromDate || now > certificate.validToDate) {
+            return refusal(`${describe(certificate)} is not valid at this time`);
+        }
+    }
+
+    return checkLeaf(leaf, host) ?? checkAuthorities(path);
+}
+
+/**
+ * The chain from `leaf` up to a CA in `trusted`, each link a CA that issued and signed the one below,
+ * taken from `offered` where the server sent it; the refusal when there is no such chain or it is
+ * longer than {@link longestChain}.
+ */
+function pathToTrust(
+    leaf: X509Certificate,
+    offered: readonly X509Certificate[],
+    trusted: readonly X509Certificate[]
+): X509Certificate[] | Error {
     const path: X509Certificate[] = [leaf];
     for (;;) {
         const current = path[path.length - 1] as X509Certificate;
@@ -112,13 +136,11 @@ function check(
         }
         path.push(next);
     }
+    return path;
+}
 
-    for (const certificate of path) {
-        if (now < certificate.validFromDate || now > certificate.validToDate) {
-            return refusal(`${describe(certificate)} is not valid at this time`);
-        }
-    }
-
+/** Whether the server's own certificate is a server's, for servers, and names `host`: the refusal if not. */
+function checkLeaf(leaf: X509Certificate, host: string): Error | undefined {
     if (leaf.ca) {
         return refusal("it is a certificate authority, not a server");
     }
@@ -132,7 +154,11 @@ function check(
     if (named === undefined) {
         return refusal(`it is not for ${host}`, "ERR_TLS_CERT_ALTNAME_INVALID");
     }
+    return undefined;
+}
 
+/** Whether every CA on `path` keeps to its path length and name constraints: the first refusal if not. */
+function checkAuthorities(path: readonly X509Certificate[]): Error | undefined {
     for (let index = 1; index < path.length; index++) {
         const authority = path[index] as X509Certificate;
         const allowed = pathLength(authority);

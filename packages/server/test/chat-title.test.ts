@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { firstPromptTitle } from "../src/agent/chats.js";
-import { cleanTitle } from "../src/agent/runtime.js";
+import { cleanTitle } from "../src/agent/runtime/chat-title.js";
 
 /** What a model's title is tidied into, and what a chat is called before the model is asked. */
 describe("a conversation's name", () => {

@@ -1,5 +1,4 @@
 import type { AgentEvent, AgentMode, ChatNode, ChatStep, Risk } from "@note/protocol";
-import { uuidv7 } from "uuidv7";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { Logger } from "../logger.js";
@@ -13,20 +12,15 @@ import { allSkills } from "./skills/index.js";
 import type { OperationRegistry } from "./operations/index.js";
 import {
     buildRegistry,
-    containerArgsOf,
     PullBudget,
     type Operation,
     type OperationContext,
     type OperationDeps
 } from "./operations/index.js";
-import {
-    ProviderError,
-    type LlmMessage,
-    type LlmProvider,
-    type LlmResponseFormat,
-    type LlmToolCall,
-    type LlmToolSpec
-} from "./provider.js";
+import type { LlmMessage, LlmProvider, LlmToolCall, LlmToolSpec } from "./provider.js";
+import { nameConversation } from "./runtime/chat-title.js";
+import { conversationToSend } from "./runtime/compaction.js";
+import { describe, runningStep, seconds, ToolCalls } from "./runtime/tool-calls.js";
 
 /**
  * One turn, from the user's message to the settled answer (Note.md §8.1).
@@ -58,8 +52,8 @@ import {
 /**
  * How many tool rounds one turn may take before the finishing round is forced.
  *
- * **Twenty-four, and this is the chat's number only** — `workflows/runner.ts` has its own `agentRounds`
- * and is unaffected, which is the difference that makes a high bound affordable: a chat turn has
+ * **Twenty-four, and this is the chat's number only** — `workflows/runner/model-nodes.ts` has its own
+ * `agentRounds` and is unaffected, which is the difference that makes a high bound affordable: a chat turn has
  * somebody watching it, every step streams as it happens, and both "stop" and "answer now" are one
  * click away. A workflow step running at three in the morning has none of that and keeps its four.
  *
@@ -99,21 +93,6 @@ const roundsBudget = 80_000;
  * research task anybody has described and few enough that a loop is stopped inside one turn.
  */
 const pullBudget = 8;
-
-/**
- * How much conversation is worth sending before it is worth summarising, in **characters**.
- *
- * Characters rather than tokens, deliberately (ADR 0050). LiteLLM fronts several deployments and
- * there is no tokenizer that is right for all of them; a wrong count is worse than a rough one, and
- * this is a threshold for "long enough to be worth compacting" rather than an attempt to fill a
- * context window exactly. Roughly 25k characters is 6k tokens, which every deployment behind the
- * gateway has room for several times over — the point is to stop growth, not to run close to a limit.
- */
-const compactionBudget = 25_000;
-
-/** How many messages at the end are always kept verbatim: two exchanges and the prompt in hand. */
-const keepVerbatim = 5;
-
 export interface TurnRequest {
     userId: string;
     chatId: string;
@@ -201,55 +180,14 @@ export interface RuntimeDeps extends OperationDeps {
     /** The model that names a conversation (`LLM_TITLE_MODEL`); absent or empty uses the turn's own. */
     titleModel?: string;
 }
-
-/** How long a title may take before the chat keeps its provisional one. */
-const titleTimeoutMs = 30_000;
-/** Longer than a title is ever meant to be; a model that writes a sentence is clipped to this. */
-const titleMaxChars = 80;
-/** How much of the first answer goes into the request: enough to know what it was about. */
-const titleAnswerChars = 2000;
-
-/** The system message that asks for a conversation's name, from its first exchange. */
-const titleInstruction =
-    "Name this conversation for a list of conversations. The user message holds the " +
-    "person's first message, followed by the assistant's reply between <reply> tags. " +
-    "Answer with a title of two to six words saying what the conversation is about — " +
-    "not a sentence, not a question, no quotes, no closing punctuation, no emoji. Use " +
-    "the language the person wrote in, and keep names and terms they used.";
-
-/** The shape a title is asked for in: one string, and nothing around it. */
-const titleFormat: LlmResponseFormat = {
-    name: "chat_title",
-    schema: {
-        type: "object",
-        properties: { title: { type: "string" } },
-        required: ["title"],
-        additionalProperties: false
-    }
-};
-
-/**
- * A model's title, tidied: one line, no quotes or `Title:` around it, no closing full stop. Models
- * add all three now and then however plainly they are asked not to.
- */
-export function cleanTitle(raw: string): string {
-    const line =
-        raw
-            .split("\n")
-            .map((part) => part.trim())
-            .find((part) => part.length > 0) ?? "";
-    const bare = line
-        .replace(/^(title|titel)\s*:\s*/i, "")
-        .replace(/^[*_#"'“”‘’„«»`]+|[*_"'“”‘’„«»`]+$/g, "")
-        .replace(/[.。]+$/, "")
-        .replace(/\s+/g, " ")
-        .trim();
-    return bare.length > titleMaxChars ? `${bare.slice(0, titleMaxChars - 1).trimEnd()}…` : bare;
-}
-
 /** The conversation loop of one turn, with no knowledge of how the turn is stored (see the file comment). */
 export class AgentRuntime {
-    constructor(private readonly deps: RuntimeDeps) {}
+    /** The gate, the question and the run of each tool call the model asks for. */
+    private readonly toolCalls: ToolCalls;
+
+    constructor(private readonly deps: RuntimeDeps) {
+        this.toolCalls = new ToolCalls(deps);
+    }
 
     /**
      * The guard a turn is written under, asked without starting one.
@@ -304,65 +242,11 @@ export class AgentRuntime {
     }
 
     /**
-     * Names the conversation from its first exchange, the way claude.ai and ChatGPT do.
-     *
-     * Until now the name was the first line of the first prompt, clipped — free, and there before the
-     * answer started, which is why it is still the name *while* the first answer is written. But a
-     * first line is how somebody opens a question, not what the conversation is about: "hey, quick
-     * one", "can you look at this", a pasted error. So once the first answer has settled, the model
-     * that can read both halves is asked for a few words, and they replace the provisional name — only
-     * if it still is the provisional one ({@link ChatService.firstExchange}, {@link ChatService.retitle}).
-     *
-     * Best effort and off the turn's path: the caller does not wait, and a model that fails, times out
-     * or says nothing leaves the provisional name where it was.
+     * Names the conversation from its first exchange, once the first answer has settled. Best effort
+     * and off the turn's path; see {@link nameConversation}.
      */
-    async nameChat(state: TurnState): Promise<void> {
-        const exchange = await this.deps.chats.firstExchange(state.chatId, state.userNodeId);
-        if (!exchange) {
-            return;
-        }
-        const answer = state.answer.trim();
-        const messages: LlmMessage[] = [
-            { role: "system", content: titleInstruction },
-            {
-                role: "user",
-                content:
-                    answer === ""
-                        ? exchange.prompt
-                        : `${exchange.prompt}\n\n<reply>\n${answer.slice(0, titleAnswerChars)}\n</reply>`
-            }
-        ];
-
-        let raw = "";
-        for await (const event of this.deps.provider.stream({
-            model: this.deps.titleModel || state.model,
-            messages,
-            tools: [],
-            // Structured, so the answer is the title and not "Sure! Here is a title: …" around it.
-            responseFormat: titleFormat,
-            signal: AbortSignal.timeout(titleTimeoutMs)
-        })) {
-            if (event.type === "text") {
-                raw += event.delta;
-            }
-        }
-
-        let said = raw;
-        try {
-            const parsed = JSON.parse(raw) as { title?: unknown };
-            if (typeof parsed.title === "string") {
-                said = parsed.title;
-            }
-        } catch {
-            // A provider that ignored the format answered in prose, which is still a title to tidy.
-        }
-        const title = cleanTitle(said);
-        if (title === "" || title === exchange.title) {
-            return;
-        }
-        if (await this.deps.chats.retitle(state.chatId, exchange.title, title)) {
-            this.deps.log.debug({ chatId: state.chatId }, "named a conversation from its first exchange");
-        }
+    nameChat(state: TurnState): Promise<void> {
+        return nameConversation(this.deps, state);
     }
 
     /**
@@ -545,7 +429,7 @@ export class AgentRuntime {
         context: string[]
     ): Promise<void> {
         const [conversation, roots, opened, memory, skills, timeZone] = await Promise.all([
-            this.conversation(state, control, emit),
+            conversationToSend(this.deps, state, control, emit),
             rootsBlock(this.deps.containers, state.userId),
             contextBlock(this.deps.containers, state.userId, context),
             this.deps.memory.read(state.userId),
@@ -729,7 +613,7 @@ export class AgentRuntime {
             if (state.messages.some((message) => message.role === "tool" && message.toolCallId === call.id)) {
                 continue;
             }
-            const outcome = await this.callTool(registry, ctx, state, mode, call, emit);
+            const outcome = await this.toolCalls.callTool(registry, ctx, state, mode, call, emit);
             if (outcome.kind === "ask") {
                 state.awaitingApprovalId = outcome.question.id;
                 await remember();
@@ -741,362 +625,6 @@ export class AgentRuntime {
         }
         return undefined;
     }
-
-    /**
-     * The conversation as it will be sent: everything since the last summary, and a new summary when
-     * that is more than it is worth sending (ADR 0050).
-     *
-     * Compaction happens **here**, in the turn that would otherwise be too big, rather than on a timer
-     * or in a background job. It is one model call, it is paid once per threshold crossing rather than
-     * per turn, and the alternative — a provider answering 400 about tokens — is an error the person
-     * did not cause and cannot act on.
-     *
-     * A summary that cannot be produced is not a turn that fails: the conversation is sent as it is,
-     * and whatever the provider makes of it is a better outcome than refusing to answer at all.
-     */
-    private async conversation(
-        state: TurnState,
-        control: TurnControl,
-        emit: TurnSink
-    ): Promise<{ path: ChatNode[]; summary: string | null }> {
-        const full = await this.deps.chats.activePath(state.chatId);
-        const chat = await this.deps.chats.ensure(state.userId, state.chatId);
-
-        const covered = chat.summaryThrough ? full.findIndex((node) => node.id === chat.summaryThrough) : -1;
-        // A summary whose node is no longer on the path belongs to a branch the conversation has been
-        // switched away from. It describes messages that are not being sent, so it is not sent either.
-        const stale = Boolean(chat.summaryThrough) && covered < 0;
-        const summary = stale ? null : chat.summary;
-        const path = stale ? full : full.slice(covered + 1);
-
-        const size = (nodes: readonly ChatNode[]): number =>
-            nodes.reduce((total, node) => total + node.content.length, 0);
-        if (size(path) + (summary?.length ?? 0) <= compactionBudget || path.length <= keepVerbatim) {
-            return { path, summary };
-        }
-
-        const head = path.slice(0, path.length - keepVerbatim);
-        try {
-            const written = await this.summarise(state, control, summary, head);
-            if (written) {
-                const through = head.at(-1)!.id;
-                await this.deps.chats.setSummary(state.chatId, written, through);
-                emit({ kind: "summarised", summary: written, through });
-                this.deps.log.info(
-                    { chatId: state.chatId, messages: head.length },
-                    "summarised the older half of a conversation"
-                );
-                return { path: path.slice(path.length - keepVerbatim), summary: written };
-            }
-        } catch (error) {
-            this.deps.log.warn({ err: error, chatId: state.chatId }, "could not summarise the conversation");
-        }
-        return { path, summary };
-    }
-
-    /** One model call, no tools: the older messages and any previous summary, in a paragraph. */
-    private async summarise(
-        state: TurnState,
-        control: TurnControl,
-        previous: string | null,
-        head: readonly ChatNode[]
-    ): Promise<string> {
-        const transcript = head
-            .map((node) => `${node.role === "user" ? "User" : "Assistant"}: ${node.content}`)
-            .join("\n\n");
-        const messages: LlmMessage[] = [
-            {
-                role: "system",
-                content:
-                    "Summarise this conversation so that it can be continued without the original " +
-                    "messages. Keep what was decided, what the user is trying to do, the containers " +
-                    "and names that came up, and anything they said about how they want things done. " +
-                    "Drop pleasantries and anything already superseded. At most 250 words, plain " +
-                    "prose, no preamble."
-            },
-            {
-                role: "user",
-                content: previous
-                    ? `Summary so far:\n${previous}\n\nWhat has happened since:\n${transcript}`
-                    : transcript
-            }
-        ];
-
-        let text = "";
-        for await (const event of this.deps.provider.stream({
-            model: state.model,
-            messages,
-            tools: [],
-            signal: control.signal
-        })) {
-            if (event.type === "text") {
-                text += event.delta;
-            }
-        }
-        return text.trim();
-    }
-
-    /**
-     * Runs one tool call and reports it twice: to the UI as a step, and to the model as a result.
-     *
-     * A failure is a *result*, never an exception. The model asked for something it could not have —
-     * a container the user cannot read, an id it invented, markdown into a container whose content is
-     * not markdown — and the useful thing to do is tell it so and let it try something else. Only a
-     * provider failure ends a turn.
-     */
-    private async callTool(
-        registry: OperationRegistry,
-        ctx: OperationContext,
-        state: TurnState,
-        mode: AgentMode,
-        call: LlmToolCall,
-        emit: TurnSink
-    ): Promise<CallOutcome> {
-        const steps = state.steps;
-        const started = Date.now();
-        // A model that produced invalid JSON gets an empty argument object and, a moment later, the
-        // operation's own complaint about what is missing — which it can act on. Refusing the call
-        // here would end the turn over a typo.
-        const args = parseArguments(call.arguments);
-
-        const running = runningStep(call.id, call.name, args);
-        emit({ kind: "tool", step: running });
-
-        const finish = (step: ChatStep): CallOutcome => settleStep(steps, call.id, step, emit);
-
-        const operation = registry.get(call.name);
-        if (!operation) {
-            return finish({
-                ...running,
-                state: "error",
-                summary: "unknown tool",
-                detail: `There is no tool called ${call.name}.`,
-                seconds: seconds(started)
-            });
-        }
-
-        /**
-         * The class of this call, resolved before it runs and recorded on the step whatever happens.
-         *
-         * `never` is refused here rather than being unreachable, because it is reachable: the *name*
-         * is not offered, but a model can produce any string, and `invoke_capability` takes the name
-         * of a plugin verb as an argument — which is exactly where `mail.send` would arrive. The
-         * refusal is an outcome, not an exception, for the same reason a rejected approval is
-         * (ADR 0035): the turn continues and the model says what it could not do.
-         */
-        const risk = await registry.riskOf(operation, ctx, args);
-        if (risk === "never") {
-            return finish({
-                ...running,
-                risk,
-                state: "error",
-                summary: "not permitted",
-                detail: notPermitted(call.name, args),
-                seconds: seconds(started)
-            });
-        }
-
-        /**
-         * The gate (ADR 0035). Four classes, two modes, and one table:
-         *
-         * |          | `read` | `write` | `confirm` |
-         * | -------- | ------ | ------- | --------- |
-         * | **auto** | runs   | runs    | asks      |
-         * | **ask**  | runs   | asks    | asks      |
-         *
-         * A refusal is an **outcome**, not a throw. The model asked for something the user said no
-         * to, and the useful thing is to tell it so and let it do something else; ending the turn
-         * would stop the conversation at the one moment the person is present and engaged.
-         */
-        const asks = risk === "confirm" || (risk === "write" && mode === "ask");
-        /*
-         * **A grant answers for `write` and for nothing else.**
-         *
-         * A grant row is keyed by `(chat, tool)` and is only ever *written* for a `write` call — but
-         * a tool name is not a class. `classify` exists precisely to make one call of a tool
-         * `confirm` while another is `write`: renaming a container the agent made this turn is
-         * `write` and renaming somebody else's is `confirm`, and `invoke_capability`/`run_action`
-         * dispatch to a whole manifest's worth of classes under one name. So consulting the grant on
-         * the class it was *not* taken for let one click on "stop asking" wave through every later
-         * `confirm` of that tool — the escalations of ADR 0035, the pull budget's ninth call, and
-         * `importHistory` behind a grant taken for `stopImport`.
-         *
-         * ADR 0035: a `confirm` operation "cannot be auto-approved and cannot be stickied". This is
-         * where that is true, and it has to be checked against the class of *this* call.
-         */
-        const waved =
-            risk === "write" &&
-            ((await this.deps.approvals.granted(state.chatId, call.name)) || insideOwn(operation, ctx, args));
-        const attempt: Attempt = { call, operation, args, risk, running, started, finish };
-        if (asks && !waved) {
-            const stop = await this.askFirst(attempt, ctx, state, emit);
-            if (stop) {
-                return stop;
-            }
-        }
-
-        return this.runOperation(attempt, ctx);
-    }
-
-    /**
-     * Runs a call that has passed the gate. A throw becomes a failed step and a sentence for the
-     * model, never an exception out of the turn.
-     */
-    private async runOperation(attempt: Attempt, ctx: OperationContext): Promise<CallOutcome> {
-        const { call, operation, args, risk, running, started, finish } = attempt;
-        try {
-            const outcome = await operation.run(ctx, args);
-            return finish({
-                ...running,
-                risk,
-                state: "done",
-                summary: outcome.summary,
-                detail: outcome.detail,
-                seconds: seconds(started)
-            });
-        } catch (error) {
-            const message = describe(error);
-            this.deps.log.debug({ err: error, tool: call.name }, "an agent tool call failed");
-            finish({
-                ...running,
-                risk,
-                state: "error",
-                summary: "failed",
-                detail: message,
-                seconds: seconds(started)
-            });
-            // The model is told it failed in as many words; the step already carries the detail on
-            // its own, where the row that expands is about what happened rather than about blame.
-            return { kind: "result", content: `That failed: ${message}` };
-        }
-    }
-
-    /**
-     * The question for a call that has to ask, or the answer to it if this is the call the turn parked
-     * on. Answers the outcome that stops the call — a question, or a refusal — and nothing once a
-     * person has said yes.
-     */
-    private async askFirst(
-        attempt: Attempt,
-        ctx: OperationContext,
-        state: TurnState,
-        emit: TurnSink
-    ): Promise<CallOutcome | undefined> {
-        const { call, operation, args, risk, running, started, finish } = attempt;
-        /*
-         * The answer, if this is the call the turn already stopped on.
-         *
-         * A resumed turn arrives here with the same call and the same arguments; what has changed
-         * is that there is a row with an answer in it. A question that is still pending gives
-         * `undefined` and the turn parks again — which is correct rather than wasteful: the same
-         * request id is reused, so nobody is asked twice.
-         */
-        const answered = state.awaitingApprovalId
-            ? await this.deps.approvals.outcomeOf(state.awaitingApprovalId)
-            : undefined;
-
-        if (!answered) {
-            const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
-            const step: ChatStep = { ...running, risk, state: "awaiting", summary: question };
-            // The step is kept as well as emitted, so a window that joins late — or one that
-            // reloads while the turn is parked — sees what it is waiting on.
-            state.steps.push(step);
-            emit({ kind: "tool", step });
-            return {
-                kind: "ask",
-                question: {
-                    id: state.awaitingApprovalId ?? uuidv7(),
-                    callId: call.id,
-                    tool: call.name,
-                    risk,
-                    question,
-                    args,
-                    // Said in the question, because this is the one answer that reaches past the
-                    // call it is about (ADR 0035).
-                    grantsContents: operation.creates === true
-                }
-            };
-        }
-
-        if (!answered.approved) {
-            return finish({
-                ...running,
-                risk,
-                state: "error",
-                summary: "declined",
-                detail: answered.reason,
-                seconds: seconds(started)
-            });
-        }
-        return undefined;
-    }
-}
-
-/**
- * Whether this call happens entirely **inside what the person has already approved** (ADR 0035).
- *
- * `own` is what the assistant has made in this conversation, and in ask mode nothing gets into it
- * without a yes: the call that made it was a `write`, so it asked, and only a yes let it run. So a
- * `write` whose every container argument is in the set is a call the person has already agreed to in
- * the only terms they were ever going to be offered — "yes, make that folder" is not a sentence
- * anybody means as "and ask me again before you put anything in it".
- *
- * Three properties of the check, each of which is the point rather than an implementation detail:
- *
- *  - **`write` only.** The caller checks that. `confirm` cannot be waved by anything — not by a
- *    grant, not by this — and delete is `confirm`.
- *  - **Every argument, and absent counts as outside.** `move_container` names two containers, so
- *    moving something the assistant made into a folder it did not still asks. The same rule
- *    `scope.ts` applies to a confined step, for the same reason: an argument that is skipped when it
- *    is missing is a hole shaped exactly like the calls that leave it out.
- *  - **What it makes joins the set**, so a folder approved once covers the pages put in it and the
- *    pages put in those. That is a subtree of things whose existence was consented to, and it is
- *    bounded by the yes at the root of it.
- */
-function insideOwn(operation: Operation, ctx: OperationContext, args: Record<string, unknown>): boolean {
-    const names = containerArgsOf(operation);
-    if (names.length === 0) {
-        return false;
-    }
-    return names.every((name) => {
-        const value = args[name];
-        return typeof value === "string" && ctx.own.has(value);
-    });
-}
-
-/**
- * Puts a call's settled step on the rail and answers the model with its detail.
- *
- * A step for this call may already be there: the `awaiting` one this turn parked on. The
- * timeline shows one row per call, so the answer replaces the question rather than
- * arriving under it.
- */
-function settleStep(steps: ChatStep[], callId: string, step: ChatStep, emit: TurnSink): CallOutcome {
-    const held = steps.findIndex((entry) => entry.kind === "tool" && entry.callId === callId);
-    if (held >= 0) {
-        steps.splice(held, 1);
-    }
-    steps.push(step);
-    emit({ kind: "tool", step });
-    return { kind: "result", content: step.kind === "tool" ? step.detail : "" };
-}
-
-/** What the model is told about a `never` call: that it may not, and what to do instead. */
-function notPermitted(name: string, args: Record<string, unknown>): string {
-    return (
-        `${name} is not something the assistant may do${
-            typeof args.capability === "string" || typeof args.action === "string" ? ` with those arguments` : ""
-        }. It reaches outside this system, or a person has to be the one who did it. ` +
-        "Say what you would have done and let the user do it."
-    );
-}
-
-/** A tool call's row on the rail. */
-type ToolStep = Extract<ChatStep, { kind: "tool" }>;
-
-/** A call's row while it runs: no class yet, and nothing to say about it until it settles. */
-function runningStep(callId: string, tool: string, args: Record<string, unknown>): ToolStep {
-    return { kind: "tool", callId, tool, args, state: "running", summary: "", detail: "" };
 }
 
 /** What every round of one turn works against: its state, its controls, and where its calls run. */
@@ -1110,20 +638,6 @@ interface Turn {
     /** Saves the turn at a boundary (see `remember`). */
     remember: () => Promise<void>;
 }
-
-/** One tool call while it is being decided: what it is, its class, its running row, and how it settles. */
-interface Attempt {
-    call: LlmToolCall;
-    operation: Operation;
-    args: Record<string, unknown>;
-    risk: Risk;
-    running: ToolStep;
-    started: number;
-    finish: (step: ChatStep) => CallOutcome;
-}
-
-/** What one tool call answers with: a result for the model, or a question for a person. */
-type CallOutcome = { kind: "result"; content: string } | { kind: "ask"; question: TurnQuestion };
 
 /**
  * The calls of the last assistant message that have no result yet.
@@ -1169,29 +683,6 @@ export function outgrown(messages: LlmMessage[]): boolean {
         }
     }
     return false;
-}
-
-function parseArguments(raw: string): Record<string, unknown> {
-    try {
-        return raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    } catch {
-        return {};
-    }
-}
-
-function seconds(since: number): number {
-    return Math.round((Date.now() - since) / 100) / 10;
-}
-
-/** What the user is shown when something failed. Provider detail included; stack traces never. */
-function describe(error: unknown): string {
-    if (error instanceof ProviderError) {
-        return error.message;
-    }
-    if (error instanceof Error) {
-        return error.message;
-    }
-    return String(error);
 }
 
 /**

@@ -59,7 +59,8 @@ async function currentSchema(): Promise<string> {
  * them (ADR 0184 added the source dates to that list, and ADR 0066 the vector it rebuilds with the path,
  * which needs the parent and the old vector to be there to walk and drop; the filter text's trigram
  * index needs `pg_trgm`, which every checkpoint since schema 4 has created, and its trigger names the
- * columns it is computed from).
+ * columns it is computed from; the listing indexes of be48374d are partial on `complete` and
+ * `deleted_at` and keyed by `sort_key`).
  */
 async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer> {
     const old = new PGlite({ extensions: { pg_trgm } });
@@ -72,10 +73,13 @@ async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer
             parent_id uuid,
             type text not null default 'document',
             title text not null default '',
+            sort_key text not null default '',
             config text,
             link_to uuid,
+            complete boolean not null default false,
             created_at timestamptz not null default now(),
-            updated_at timestamptz not null default now()
+            updated_at timestamptz not null default now(),
+            deleted_at timestamptz
         );
         create table search_document (
             container_id uuid primary key,

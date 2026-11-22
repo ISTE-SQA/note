@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { url as routeUrl } from "@note/protocol";
+import { url as routeUrl, type User } from "@note/protocol";
 import { Agent, setGlobalDispatcher } from "undici";
 import {
     backgroundPass,
@@ -135,13 +135,7 @@ async function main(): Promise<void> {
     routeProcessOutput(log);
 
     // --- the questions the core puts to the person, answered by the app -------------------------
-    const asked = new Map<string, (value: unknown) => void>();
-    const ask = (question: Record<string, unknown>): Promise<unknown> =>
-        new Promise((resolve) => {
-            const id = randomUUID();
-            asked.set(id, resolve);
-            send({ ...question, id });
-        });
+    const { asked, ask } = questionsForTheApp();
 
     const push = new PushRegistration(log, launch.device, send);
     // What the app schedules its background job by: Android should not even start it on mobile data
@@ -150,20 +144,11 @@ async function main(): Promise<void> {
 
     // --- the window's half of `ipcRenderer.on`: server-sent events ------------------------------
     const listeners = new Set<ServerResponse>();
-    const broadcast = (channel: string, ...args: unknown[]): void => {
-        const frame = `data: ${JSON.stringify({ channel, args })}\n\n`;
-        for (const listener of listeners) {
-            listener.write(frame);
-        }
-        if (channel === "note:server-changed" && args[0] === true) {
-            void push.register();
-        }
-        if (channel === "note:offline-changed") {
-            tellSettings();
-            // The metered switch, or the network under it, may have changed what is allowed.
-            considerHeadlessSoon?.();
-        }
-    };
+    const broadcast = eventBroadcaster(listeners, push, () => {
+        tellSettings();
+        // The metered switch, or the network under it, may have changed what is allowed.
+        considerHeadlessSoon?.();
+    });
 
     const state: HostState = { foreground: false, passes: 0, headless: undefined };
     /** Set once the origin is up; see `considerHeadless`. */
@@ -191,37 +176,11 @@ async function main(): Promise<void> {
         native
     });
 
-    // With no server yet, the window opens on the first-run page, exactly as the desktop's does; the
-    // navigation carries the launch secret either way, which is what earns the page its cookie.
-    const first = new URL(running.url);
-    if (!core.session?.serverUrl()) {
-        first.pathname = "/__setup";
-    }
-    send({ type: "ready", url: first.toString(), port: running.port });
+    sendReady(running);
     tellSettings();
     refreshShellBehindTheWindow();
 
-    /**
-     * A window of its own **for the length of a background pass**. See `headless.ts`.
-     *
-     * Only then, because only then is there a network to use. Android cuts a cached app off the
-     * network (DNS included) seconds after it leaves the screen and freezes it a few minutes later
-     * (host tests 6 and 10); a WorkManager job is what lifts both. A window opened outside one dialled
-     * into nothing, six times, and marked a healthy server as slow for failures that were Android's.
-     * Inside a pass the refresh it starts with is also safe from the kill that a swipe is: the job
-     * holds the process until the pass is over (host test 5 was a refresh cut off by one).
-     */
-    const considerHeadless = (): void => {
-        const wanted =
-            !state.foreground && state.passes > 0 && networkAllowed() && core.session?.serverUrl() !== undefined;
-        if (wanted && !state.headless) {
-            state.headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
-            state.headless.start();
-        } else if (!wanted && state.headless) {
-            state.headless.stop();
-            state.headless = undefined;
-        }
-    };
+    const considerHeadless = (): void => considerHeadlessWindow(state, running, log);
     considerHeadlessSoon = considerHeadless;
     setAway(!state.foreground);
     considerHeadless();
@@ -229,6 +188,80 @@ async function main(): Promise<void> {
     const context: CommandContext = { state, log, push, asked, broadcast, considerHeadless };
     await readCommands(lines, context);
     await shutdown(log);
+}
+
+/** The core's questions to the person: `ask` sends one to the app; its `answer` command resolves it from `asked`. */
+function questionsForTheApp(): {
+    asked: Map<string, (value: unknown) => void>;
+    ask: (question: Record<string, unknown>) => Promise<unknown>;
+} {
+    const asked = new Map<string, (value: unknown) => void>();
+    const ask = (question: Record<string, unknown>): Promise<unknown> =>
+        new Promise((resolve) => {
+            const id = randomUUID();
+            asked.set(id, resolve);
+            send({ ...question, id });
+        });
+    return { asked, ask };
+}
+
+/**
+ * The core's `broadcast`: every event goes to each open event stream; a welcome from the server also
+ * registers for pushes, and an offline change calls `onOfflineChanged`.
+ */
+function eventBroadcaster(
+    listeners: Set<ServerResponse>,
+    push: PushRegistration,
+    onOfflineChanged: () => void
+): (channel: string, ...args: unknown[]) => void {
+    return (channel: string, ...args: unknown[]): void => {
+        const frame = `data: ${JSON.stringify({ channel, args })}\n\n`;
+        for (const listener of listeners) {
+            listener.write(frame);
+        }
+        if (channel === "note:server-changed" && args[0] === true) {
+            void push.register();
+        }
+        if (channel === "note:offline-changed") {
+            onOfflineChanged();
+        }
+    };
+}
+
+/** Tells the app the origin is serving, and which URL its window opens on. */
+function sendReady(running: { url: string; port: number }): void {
+    // With no server yet, the window opens on the first-run page, exactly as the desktop's does; the
+    // navigation carries the launch secret either way, which is what earns the page its cookie.
+    const first = new URL(running.url);
+    if (!core.session?.serverUrl()) {
+        first.pathname = "/__setup";
+    }
+    send({ type: "ready", url: first.toString(), port: running.port });
+}
+
+/**
+ * A window of its own **for the length of a background pass**. See `headless.ts`.
+ *
+ * Only then, because only then is there a network to use. Android cuts a cached app off the
+ * network (DNS included) seconds after it leaves the screen and freezes it a few minutes later
+ * (host tests 6 and 10); a WorkManager job is what lifts both. A window opened outside one dialled
+ * into nothing, six times, and marked a healthy server as slow for failures that were Android's.
+ * Inside a pass the refresh it starts with is also safe from the kill that a swipe is: the job
+ * holds the process until the pass is over (host test 5 was a refresh cut off by one).
+ */
+function considerHeadlessWindow(
+    state: HostState,
+    running: { port: number; secret: string },
+    log: ReturnType<typeof createLogger>
+): void {
+    const wanted = !state.foreground && state.passes > 0 && networkAllowed() && core.session?.serverUrl() !== undefined;
+    if (wanted && !state.headless) {
+        state.headless = new HeadlessWindow({ port: running.port, secret: running.secret, log });
+        state.headless.start();
+    } else if (!wanted && state.headless) {
+        state.headless.stop();
+        state.headless = undefined;
+    }
 }
 
 /** The app's commands, one per line, until it says `stop` or its pipe closes. */
@@ -428,7 +461,7 @@ async function answerInvoke(
 
 /** One command from the app. True for `stop`, which the caller answers by shutting down. */
 function runCommand(command: Command, context: CommandContext): boolean {
-    const { state, log, push, asked, broadcast, considerHeadless } = context;
+    const { state, push, asked, broadcast, considerHeadless } = context;
     switch (command.type) {
         case "metered":
             setMetered(command.value);
@@ -450,22 +483,7 @@ function runCommand(command: Command, context: CommandContext): boolean {
             nudge();
             break;
         case "pass":
-            state.passes += 1;
-            considerHeadless();
-            state.headless?.wake();
-            nudge();
-            void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs))
-                .then(
-                    (result) => send({ type: "pass-done", id: command.id, ...result }),
-                    (error: unknown) => {
-                        log.warn({ err: error }, "the background pass failed");
-                        send({ type: "pass-done", id: command.id, outcome: "failed" });
-                    }
-                )
-                .finally(() => {
-                    state.passes -= 1;
-                    considerHeadless();
-                });
+            startPass(command, context);
             break;
         case "notification-activated":
             // The container rides along so the shell can open it without first fetching the
@@ -485,6 +503,30 @@ function runCommand(command: Command, context: CommandContext): boolean {
             return true;
     }
     return false;
+}
+
+/**
+ * A background pass the app's job asked for: it counts as running (which is what opens the headless
+ * window) until it settles, and the app hears `pass-done` either way.
+ */
+function startPass(command: Extract<Command, { type: "pass" }>, context: CommandContext): void {
+    const { state, log, considerHeadless } = context;
+    state.passes += 1;
+    considerHeadless();
+    state.headless?.wake();
+    nudge();
+    void backgroundPass(Date.now() + Math.max(10_000, command.budgetMs))
+        .then(
+            (result) => send({ type: "pass-done", id: command.id, ...result }),
+            (error: unknown) => {
+                log.warn({ err: error }, "the background pass failed");
+                send({ type: "pass-done", id: command.id, outcome: "failed" });
+            }
+        )
+        .finally(() => {
+            state.passes -= 1;
+            considerHeadless();
+        });
 }
 
 async function shutdown(log: ReturnType<typeof createLogger>): Promise<void> {
@@ -525,7 +567,11 @@ class PushRegistration {
         };
     }
 
-    async register(): Promise<void> {
+    /**
+     * Where and as whom to register now, or undefined when not now: no token, no network allowed,
+     * not signed in yet, a registration already running, or this token already registered for this user.
+     */
+    private target(): { server: string; user: User; bearer: string } | undefined {
         const server = core.session?.serverUrl();
         const user = core.session?.user();
         const bearer = core.token;
@@ -536,22 +582,31 @@ class PushRegistration {
                 this.saidNoToken = true;
                 this.log.info("not registering for pushed notifications: this build has no Firebase token");
             }
-            return;
+            return undefined;
         }
         if (!networkAllowed()) {
             // Off the screen on a metered connection: tried again at the next welcome (ADR 0211).
-            return;
+            return undefined;
         }
         if (!server || !user || !bearer || this.busy) {
             this.log.debug(
                 { server: Boolean(server), user: Boolean(user), bearer: Boolean(bearer) },
                 "not registering for pushed notifications yet"
             );
-            return;
+            return undefined;
         }
         if (this.registered?.token === this.token && this.registered.userId === user.id) {
+            return undefined;
+        }
+        return { server, user, bearer };
+    }
+
+    async register(): Promise<void> {
+        const target = this.target();
+        if (!target || !this.token) {
             return;
         }
+        const { server, user, bearer } = target;
         this.busy = true;
         try {
             const response = await fetch(new URL(routeUrl("pushDevicesCreate"), server), {

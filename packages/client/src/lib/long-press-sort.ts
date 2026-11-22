@@ -41,288 +41,211 @@ export interface LongPressSortOptions {
 
 const SLOP = 8;
 
-export function useLongPressSort(
-    container: Ref<HTMLElement | null | undefined>,
-    options: LongPressSortOptions
-): { sorting: Ref<boolean> } {
-    const sorting = ref(false);
-    const delay = options.delay ?? 380;
-    const horizontal = options.axis === "x";
-    const grid = options.axis === "grid";
+/** A press that has not lifted yet: where it went down, and the timer that will lift it. */
+interface Pending {
+    item: HTMLElement;
+    pointerId: number;
+    x: number;
+    y: number;
+    timer: number;
+}
 
-    let pending: { item: HTMLElement; pointerId: number; x: number; y: number; timer: number } | undefined;
-    let lifted:
-        | {
-              item: HTMLElement;
-              group: string;
-              items: HTMLElement[];
-              rects: DOMRect[];
-              from: number;
-              to: number;
-              on: number | undefined;
-              shifts: number[];
-              start: number;
-              step: number;
-              startX: number;
-              startY: number;
-          }
-        | undefined;
+/** The item being carried, the group it moves in, and where everything was when it lifted. */
+interface Lifted {
+    item: HTMLElement;
+    group: string;
+    items: HTMLElement[];
+    rects: DOMRect[];
+    from: number;
+    to: number;
+    on: number | undefined;
+    shifts: number[];
+    start: number;
+    step: number;
+    startX: number;
+    startY: number;
+}
 
-    const coordinate = (event: PointerEvent): number => (horizontal ? event.clientX : event.clientY);
+/** Measures the group as it stands at the moment `item` (at `from`) lifts. */
+function measureLift(pending: Pending, group: string, items: HTMLElement[], from: number, horizontal: boolean): Lifted {
+    const rects = items.map((element) => element.getBoundingClientRect());
+    const own = rects[from]!;
+    const neighbour = rects[from + 1] ?? rects[from - 1];
+    // The distance an item steps aside: the lifted one's size plus the gap the list keeps.
+    const gap = neighbour
+        ? horizontal
+            ? Math.max(0, Math.abs(neighbour.left - own.left) - own.width)
+            : Math.max(0, Math.abs(neighbour.top - own.top) - own.height)
+        : 0;
+    return {
+        item: pending.item,
+        group,
+        items,
+        rects,
+        from,
+        to: from,
+        on: undefined,
+        shifts: items.map(() => 0),
+        start: horizontal ? pending.x : pending.y,
+        step: (horizontal ? own.width : own.height) + gap,
+        startX: pending.x,
+        startY: pending.y
+    };
+}
+
+/** Draws the lifted item raised, and lets the others animate as they step aside. */
+function styleLifted(lifted: Lifted): void {
+    const { item, items, from } = lifted;
+    for (const [index, element] of items.entries()) {
+        element.style.transition = index === from ? "box-shadow 150ms, scale 150ms" : "transform 180ms ease-out";
+    }
+    item.style.position = "relative";
+    item.style.zIndex = "30";
+    item.style.scale = "1.04";
+    item.style.boxShadow = "0 10px 28px -8px rgb(0 0 0 / 0.35)";
+    item.dataset.sortLifted = "";
+}
+
+/** Takes every style and mark the gesture put on the group's items away again. */
+function clearLifted(lifted: Lifted): void {
+    for (const element of lifted.items) {
+        element.style.transition = "";
+        element.style.transform = "";
+        element.style.position = "";
+        element.style.zIndex = "";
+        element.style.scale = "";
+        element.style.boxShadow = "";
+        delete element.dataset.sortLifted;
+        delete element.dataset.sortTarget;
+    }
+}
+
+/** Marks the item the lifted one is held over the middle of, or none. */
+function setTarget(lifted: Lifted, index: number | undefined): void {
+    if (lifted.on === index) {
+        return;
+    }
+    if (lifted.on !== undefined) {
+        delete lifted.items[lifted.on]?.dataset.sortTarget;
+    }
+    lifted.on = index;
+    if (index !== undefined) {
+        const target = lifted.items[index];
+        if (target) {
+            target.dataset.sortTarget = "";
+        }
+        navigator.vibrate?.(5);
+    }
+}
+
+/**
+ * One move along a row or a column: the lifted item follows the finger, and either an item becomes
+ * the drop target or the items between `from` and the new `to` step aside.
+ */
+function moveAlong(lifted: Lifted, event: PointerEvent, horizontal: boolean, dropOn: boolean): void {
     const along = (rect: DOMRect): number => (horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2);
+    const delta = (horizontal ? event.clientX : event.clientY) - lifted.start;
+    lifted.item.style.transform = horizontal ? `translateX(${delta}px)` : `translateY(${delta}px)`;
+    const centre = along(lifted.rects[lifted.from]!) + delta;
 
-    function groupItems(group: string): HTMLElement[] {
-        return [...(container.value?.querySelectorAll<HTMLElement>(`[data-sort-group="${CSS.escape(group)}"]`) ?? [])];
+    // Over the middle of another item, where it is drawn now: that item is the target, and the
+    // others stay exactly where they are so it does not slide out from under the finger.
+    const on = dropOn
+        ? lifted.rects.findIndex((rect, index) => {
+              if (index === lifted.from) {
+                  return false;
+              }
+              const size = horizontal ? rect.width : rect.height;
+              return Math.abs(centre - (along(rect) + lifted.shifts[index]!)) < size / 4;
+          })
+        : -1;
+    setTarget(lifted, on >= 0 ? on : undefined);
+    if (on >= 0) {
+        return;
     }
 
-    function onPointerDown(event: PointerEvent): void {
-        if (lifted || (event.pointerType === "mouse" && event.button !== 0)) {
-            return;
+    let to = lifted.from;
+    for (const [index, rect] of lifted.rects.entries()) {
+        if (index > lifted.from && along(rect) < centre) {
+            to = index;
+        } else if (index < lifted.from && along(rect) > centre && to === lifted.from) {
+            to = index;
         }
-        const item = (event.target as Element | null)?.closest<HTMLElement>("[data-sort-group]");
-        if (!item || !container.value?.contains(item) || (event.target as Element).closest("[data-sort-ignore]")) {
-            return;
-        }
-        cancelPending();
-        pending = {
-            item,
-            pointerId: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-            timer: window.setTimeout(lift, delay)
-        };
-        document.addEventListener("pointermove", onPointerMove, true);
-        document.addEventListener("pointerup", onPointerUp, true);
-        document.addEventListener("pointercancel", onPointerCancel, true);
     }
-
-    function lift(): void {
-        if (!pending) {
-            return;
+    lifted.to = to;
+    for (const [index, element] of lifted.items.entries()) {
+        if (index === lifted.from) {
+            continue;
         }
-        const { item } = pending;
-        const group = item.dataset.sortGroup ?? "";
-        const items = groupItems(group);
-        const from = items.indexOf(item);
-        if (from < 0) {
-            cancelPending();
-            return;
-        }
-        const rects = items.map((element) => element.getBoundingClientRect());
-        const own = rects[from]!;
-        const neighbour = rects[from + 1] ?? rects[from - 1];
-        // The distance an item steps aside: the lifted one's size plus the gap the list keeps.
-        const gap = neighbour
-            ? horizontal
-                ? Math.max(0, Math.abs(neighbour.left - own.left) - own.width)
-                : Math.max(0, Math.abs(neighbour.top - own.top) - own.height)
-            : 0;
-        lifted = {
-            item,
-            group,
-            items,
-            rects,
-            from,
-            to: from,
-            on: undefined,
-            shifts: items.map(() => 0),
-            start: horizontal ? pending.x : pending.y,
-            step: (horizontal ? own.width : own.height) + gap,
-            startX: pending.x,
-            startY: pending.y
-        };
-        pending = undefined;
-        sorting.value = true;
-        for (const [index, element] of items.entries()) {
-            element.style.transition = index === from ? "box-shadow 150ms, scale 150ms" : "transform 180ms ease-out";
-        }
-        item.style.position = "relative";
-        item.style.zIndex = "30";
-        item.style.scale = "1.04";
-        item.style.boxShadow = "0 10px 28px -8px rgb(0 0 0 / 0.35)";
-        item.dataset.sortLifted = "";
-        document.addEventListener("touchmove", preventScroll, { passive: false, capture: true });
-        document.addEventListener("contextmenu", preventDefault, true);
-        navigator.vibrate?.(8);
+        const shift =
+            index > lifted.from && index <= to ? -lifted.step : index < lifted.from && index >= to ? lifted.step : 0;
+        lifted.shifts[index] = shift;
+        element.style.transform = shift ? (horizontal ? `translateX(${shift}px)` : `translateY(${shift}px)`) : "";
     }
+}
 
-    function onPointerMove(event: PointerEvent): void {
-        if (pending && event.pointerId === pending.pointerId) {
-            if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > SLOP) {
-                cancelPending();
-            }
-            return;
+/** One move in a wrapping grid: the nearest centre is where it lands, and the items between shift slot by slot. */
+function moveInGrid(lifted: Lifted, event: PointerEvent): void {
+    const dx = event.clientX - lifted.startX;
+    const dy = event.clientY - lifted.startY;
+    lifted.item.style.transform = `translate(${dx}px, ${dy}px)`;
+    const own = lifted.rects[lifted.from]!;
+    const x = own.left + own.width / 2 + dx;
+    const y = own.top + own.height / 2 + dy;
+    let to = lifted.from;
+    let best = Infinity;
+    for (const [index, rect] of lifted.rects.entries()) {
+        const distance = Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y);
+        if (distance < best) {
+            best = distance;
+            to = index;
         }
-        if (!lifted) {
-            return;
+    }
+    lifted.to = to;
+    for (const [index, element] of lifted.items.entries()) {
+        if (index === lifted.from) {
+            continue;
         }
+        // Into the slot of the neighbour on the side the lifted item came from.
+        const slot =
+            index > lifted.from && index <= to
+                ? lifted.rects[index - 1]
+                : index < lifted.from && index >= to
+                  ? lifted.rects[index + 1]
+                  : undefined;
+        const rect = lifted.rects[index]!;
+        element.style.transform = slot ? `translate(${slot.left - rect.left}px, ${slot.top - rect.top}px)` : "";
+    }
+}
+
+/** The release would otherwise click what was carried. */
+function swallowNextClick(): void {
+    const swallow = (event: Event): void => {
+        event.stopPropagation();
         event.preventDefault();
-        if (grid) {
-            moveInGrid(event);
-            return;
-        }
-        const delta = coordinate(event) - lifted.start;
-        lifted.item.style.transform = horizontal ? `translateX(${delta}px)` : `translateY(${delta}px)`;
-        const centre = along(lifted.rects[lifted.from]!) + delta;
+    };
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
+}
 
-        // Over the middle of another item, where it is drawn now: that item is the target, and the
-        // others stay exactly where they are so it does not slide out from under the finger.
-        const on = options.onDropOn
-            ? lifted.rects.findIndex((rect, index) => {
-                  if (index === lifted!.from) {
-                      return false;
-                  }
-                  const size = horizontal ? rect.width : rect.height;
-                  return Math.abs(centre - (along(rect) + lifted!.shifts[index]!)) < size / 4;
-              })
-            : -1;
-        setTarget(on >= 0 ? on : undefined);
-        if (on >= 0) {
-            return;
-        }
+/** The document-level listeners one gesture holds, added in two steps and released together. */
+interface GestureListeners {
+    /** From the press: the pointer's moves, release and cancel. */
+    listenPointer(): void;
+    /** From the lift: the scroll and the context menu, both refused. */
+    listenLifted(): void;
+    release(): void;
+}
 
-        let to = lifted.from;
-        for (const [index, rect] of lifted.rects.entries()) {
-            if (index > lifted.from && along(rect) < centre) {
-                to = index;
-            } else if (index < lifted.from && along(rect) > centre && to === lifted.from) {
-                to = index;
-            }
-        }
-        lifted.to = to;
-        for (const [index, element] of lifted.items.entries()) {
-            if (index === lifted.from) {
-                continue;
-            }
-            const shift =
-                index > lifted.from && index <= to
-                    ? -lifted.step
-                    : index < lifted.from && index >= to
-                      ? lifted.step
-                      : 0;
-            lifted.shifts[index] = shift;
-            element.style.transform = shift ? (horizontal ? `translateX(${shift}px)` : `translateY(${shift}px)`) : "";
-        }
-    }
-
-    function moveInGrid(event: PointerEvent): void {
-        if (!lifted) {
-            return;
-        }
-        const dx = event.clientX - lifted.startX;
-        const dy = event.clientY - lifted.startY;
-        lifted.item.style.transform = `translate(${dx}px, ${dy}px)`;
-        const own = lifted.rects[lifted.from]!;
-        const x = own.left + own.width / 2 + dx;
-        const y = own.top + own.height / 2 + dy;
-        let to = lifted.from;
-        let best = Infinity;
-        for (const [index, rect] of lifted.rects.entries()) {
-            const distance = Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y);
-            if (distance < best) {
-                best = distance;
-                to = index;
-            }
-        }
-        lifted.to = to;
-        for (const [index, element] of lifted.items.entries()) {
-            if (index === lifted.from) {
-                continue;
-            }
-            // Into the slot of the neighbour on the side the lifted item came from.
-            const slot =
-                index > lifted.from && index <= to
-                    ? lifted.rects[index - 1]
-                    : index < lifted.from && index >= to
-                      ? lifted.rects[index + 1]
-                      : undefined;
-            const rect = lifted.rects[index]!;
-            element.style.transform = slot ? `translate(${slot.left - rect.left}px, ${slot.top - rect.top}px)` : "";
-        }
-    }
-
-    function setTarget(index: number | undefined): void {
-        if (!lifted || lifted.on === index) {
-            return;
-        }
-        if (lifted.on !== undefined) {
-            delete lifted.items[lifted.on]?.dataset.sortTarget;
-        }
-        lifted.on = index;
-        if (index !== undefined) {
-            const target = lifted.items[index];
-            if (target) {
-                target.dataset.sortTarget = "";
-            }
-            navigator.vibrate?.(5);
-        }
-    }
-
-    function onPointerUp(): void {
-        if (pending) {
-            cancelPending();
-            return;
-        }
-        if (!lifted) {
-            return;
-        }
-        const { group, from, to, on } = lifted;
-        drop();
-        // The release would otherwise click what was carried.
-        const swallow = (event: Event): void => {
-            event.stopPropagation();
-            event.preventDefault();
-        };
-        window.addEventListener("click", swallow, { capture: true, once: true });
-        window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
-        if (on !== undefined) {
-            options.onDropOn?.(group, from, on);
-        } else if (to !== from) {
-            options.onMove(group, from, to);
-        }
-    }
-
-    function onPointerCancel(): void {
-        cancelPending();
-        drop();
-    }
-
-    function drop(): void {
-        if (lifted) {
-            for (const element of lifted.items) {
-                element.style.transition = "";
-                element.style.transform = "";
-                element.style.position = "";
-                element.style.zIndex = "";
-                element.style.scale = "";
-                element.style.boxShadow = "";
-                delete element.dataset.sortLifted;
-                delete element.dataset.sortTarget;
-            }
-            lifted = undefined;
-        }
-        sorting.value = false;
-        release();
-    }
-
-    function cancelPending(): void {
-        if (pending) {
-            window.clearTimeout(pending.timer);
-            pending = undefined;
-        }
-        if (!lifted) {
-            release();
-        }
-    }
-
-    function release(): void {
-        document.removeEventListener("pointermove", onPointerMove, true);
-        document.removeEventListener("pointerup", onPointerUp, true);
-        document.removeEventListener("pointercancel", onPointerCancel, true);
-        document.removeEventListener("touchmove", preventScroll, { capture: true });
-        document.removeEventListener("contextmenu", preventDefault, true);
-    }
-
+/**
+ * Builds one instance's document listeners. The two `prevent…` handlers are created here, per
+ * instance, so that one list's release can never take another's away.
+ */
+function createGestureListeners(handlers: {
+    move: (event: PointerEvent) => void;
+    up: () => void;
+    cancel: () => void;
+}): GestureListeners {
     function preventScroll(event: TouchEvent): void {
         if (event.cancelable) {
             event.preventDefault();
@@ -333,6 +256,35 @@ export function useLongPressSort(
         event.preventDefault();
     }
 
+    return {
+        listenPointer(): void {
+            document.addEventListener("pointermove", handlers.move, true);
+            document.addEventListener("pointerup", handlers.up, true);
+            document.addEventListener("pointercancel", handlers.cancel, true);
+        },
+        listenLifted(): void {
+            document.addEventListener("touchmove", preventScroll, { passive: false, capture: true });
+            document.addEventListener("contextmenu", preventDefault, true);
+        },
+        release(): void {
+            document.removeEventListener("pointermove", handlers.move, true);
+            document.removeEventListener("pointerup", handlers.up, true);
+            document.removeEventListener("pointercancel", handlers.cancel, true);
+            document.removeEventListener("touchmove", preventScroll, { capture: true });
+            document.removeEventListener("contextmenu", preventDefault, true);
+        }
+    };
+}
+
+/**
+ * Attaches the press and the context-menu refusal to whatever element `container` holds, following
+ * it as it changes, and runs `teardown` when the component unmounts.
+ */
+function bindContainer(
+    container: Ref<HTMLElement | null | undefined>,
+    onPointerDown: (event: PointerEvent) => void,
+    teardown: () => void
+): void {
     /**
      * A long press on a phone is also the browser's context menu (and, on iOS, a callout). Held
      * still over a sortable item, the gesture is ours, so that is refused for the items alone.
@@ -357,6 +309,130 @@ export function useLongPressSort(
     onBeforeUnmount(() => {
         container.value?.removeEventListener("pointerdown", onPointerDown);
         container.value?.removeEventListener("contextmenu", onContextMenu);
+        teardown();
+    });
+}
+
+/**
+ * Makes the `data-sort-group` items under `container` reorderable by long press; see
+ * {@link LongPressSortOptions}. `sorting` is true while an item is lifted.
+ */
+export function useLongPressSort(
+    container: Ref<HTMLElement | null | undefined>,
+    options: LongPressSortOptions
+): { sorting: Ref<boolean> } {
+    const sorting = ref(false);
+    const delay = options.delay ?? 380;
+    const horizontal = options.axis === "x";
+    const grid = options.axis === "grid";
+
+    let pending: Pending | undefined;
+    let lifted: Lifted | undefined;
+    const listeners = createGestureListeners({ move: onPointerMove, up: onPointerUp, cancel: onPointerCancel });
+
+    function groupItems(group: string): HTMLElement[] {
+        return [...(container.value?.querySelectorAll<HTMLElement>(`[data-sort-group="${CSS.escape(group)}"]`) ?? [])];
+    }
+
+    function onPointerDown(event: PointerEvent): void {
+        if (lifted || (event.pointerType === "mouse" && event.button !== 0)) {
+            return;
+        }
+        const item = (event.target as Element | null)?.closest<HTMLElement>("[data-sort-group]");
+        if (!item || !container.value?.contains(item) || (event.target as Element).closest("[data-sort-ignore]")) {
+            return;
+        }
+        cancelPending();
+        pending = {
+            item,
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            timer: window.setTimeout(lift, delay)
+        };
+        listeners.listenPointer();
+    }
+
+    function lift(): void {
+        if (!pending) {
+            return;
+        }
+        const group = pending.item.dataset.sortGroup ?? "";
+        const items = groupItems(group);
+        const from = items.indexOf(pending.item);
+        if (from < 0) {
+            cancelPending();
+            return;
+        }
+        lifted = measureLift(pending, group, items, from, horizontal);
+        pending = undefined;
+        sorting.value = true;
+        styleLifted(lifted);
+        listeners.listenLifted();
+        navigator.vibrate?.(8);
+    }
+
+    function onPointerMove(event: PointerEvent): void {
+        if (pending && event.pointerId === pending.pointerId) {
+            if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > SLOP) {
+                cancelPending();
+            }
+            return;
+        }
+        if (!lifted) {
+            return;
+        }
+        event.preventDefault();
+        if (grid) {
+            moveInGrid(lifted, event);
+            return;
+        }
+        moveAlong(lifted, event, horizontal, Boolean(options.onDropOn));
+    }
+
+    function onPointerUp(): void {
+        if (pending) {
+            cancelPending();
+            return;
+        }
+        if (!lifted) {
+            return;
+        }
+        const { group, from, to, on } = lifted;
+        drop();
+        swallowNextClick();
+        if (on !== undefined) {
+            options.onDropOn?.(group, from, on);
+        } else if (to !== from) {
+            options.onMove(group, from, to);
+        }
+    }
+
+    function onPointerCancel(): void {
+        cancelPending();
+        drop();
+    }
+
+    function drop(): void {
+        if (lifted) {
+            clearLifted(lifted);
+            lifted = undefined;
+        }
+        sorting.value = false;
+        listeners.release();
+    }
+
+    function cancelPending(): void {
+        if (pending) {
+            window.clearTimeout(pending.timer);
+            pending = undefined;
+        }
+        if (!lifted) {
+            listeners.release();
+        }
+    }
+
+    bindContainer(container, onPointerDown, () => {
         cancelPending();
         drop();
     });

@@ -180,7 +180,9 @@ function anyFilter(filters: SearchFilters): boolean {
         filters.types.length > 0 ||
         filters.containerId !== undefined ||
         filters.from !== undefined ||
-        filters.to !== undefined
+        filters.to !== undefined ||
+        filters.createdFrom !== undefined ||
+        filters.createdTo !== undefined
     );
 }
 

@@ -212,6 +212,17 @@ describe("debounce", () => {
         expect(runner.calls[0]!.query.type).toEqual(["document"]);
     });
 
+    it("searches on a creation date alone, like any other filter", async () => {
+        // The start page offers "made in March" beside "changed in March"; the first went unasked
+        // because only the second counted as a filter.
+        controller.filters.createdFrom = "2026-03-01";
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(defaultDebounceMs);
+
+        expect(runner.calls).toHaveLength(1);
+        expect(runner.calls[0]!.query.createdFrom).toBe("2026-03-01T00:00:00.000Z");
+    });
+
     it("goes quiet again when the last filter is taken off an empty box", async () => {
         controller.filters.types = ["document"];
         await nextTick();

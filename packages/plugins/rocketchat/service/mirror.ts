@@ -2840,13 +2840,7 @@ export class ChatMirror {
             const since = typeof config.customEmojiSince === "string" ? config.customEmojiSince : undefined;
             const listed = await source.listCustomEmoji(since);
             doing(`custom emoji: ${listed.update.length} listed${since ? " as changed" : ""}`);
-            const next: Record<string, CustomEmojiEntry> = since ? { ...known } : {};
-            const removed = new Set(listed.remove);
-            for (const [name, entry] of Object.entries(next)) {
-                if (removed.has(entry.id)) {
-                    delete next[name];
-                }
-            }
+            const next = carriedEmoji(known, since, listed.remove);
             let newest = since ?? "";
             // One that could not be fetched is asked about again next pass: the mark does not pass it.
             let failed = false;
@@ -3157,6 +3151,25 @@ function unchangedEmoji(
         };
     }
     return undefined;
+}
+
+/**
+ * The entries a custom-emoji listing starts from: none for a full listing (no `since`), and for a
+ * listing of changes every `known` one whose id it does not list as removed. A new record.
+ */
+function carriedEmoji(
+    known: Record<string, CustomEmojiEntry>,
+    since: string | undefined,
+    remove: string[]
+): Record<string, CustomEmojiEntry> {
+    const next: Record<string, CustomEmojiEntry> = since ? { ...known } : {};
+    const removed = new Set(remove);
+    for (const [name, entry] of Object.entries(next)) {
+        if (removed.has(entry.id)) {
+            delete next[name];
+        }
+    }
+    return next;
 }
 
 /** Drops every name in `next` that is this emoji's id under another name: what a rename leaves behind. */

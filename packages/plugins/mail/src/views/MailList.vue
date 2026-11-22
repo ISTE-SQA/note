@@ -16,25 +16,17 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { noClickThrough } from "@note/ui/lib/click-through";
 import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
-import { ownAddress, readDraft } from "../lib/draft";
-import {
-    partyAvatar,
-    partyLabel,
-    readMessage,
-    senderLabel,
-    text,
-    whenLabel,
-    type MessageInfo,
-    type RowParty
-} from "../lib/config";
-import { isFiled, readSummary, summarise, type ThreadSummary } from "../lib/thread";
-import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
+import { ownAddress } from "../lib/draft";
+import { partyAvatar, partyLabel, text, type MessageInfo, type RowParty } from "../lib/config";
+import { readSummary } from "../lib/thread";
+import { queueMessage, registerNavigator, showInThread } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
 import { settleOwed } from "../lib/read";
 import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
-import { maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import { describe, readAhead, type Row, type RowSource } from "./mail-list/rows";
+import { revealHere, showRevealed, type RevealScope } from "./mail-list/reveal";
+import { followTree, type FollowedList } from "./mail-list/tree-follow";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -64,49 +56,6 @@ const props = defineProps<{
      */
     folderId?: string;
 }>();
-
-interface Row {
-    /**
-     * The container this row *is*: the mail, or the link standing in for one filed in another folder.
-     * Distinct from {@link Row.container} only for a link, and it is what the row is keyed by.
-     */
-    id: string;
-    /** The container this row is about: a conversation, or what a link in this folder points at. */
-    container: Container;
-    /**
-     * What a **reference** to this row points at — the conversation, not the message (ADR 0027).
-     *
-     * Dragging a mail into a project folder is a request to keep an eye on the exchange, and a
-     * pointer at one message of it stops being that the moment somebody answers. It is the same
-     * container {@link openThread} lands on, which is the rule: what you drag is what you would open.
-     */
-    reference: string;
-    /** True when the folder holds a pointer rather than the mail — see {@link openThread}. */
-    linked: boolean;
-    subject: string;
-    from: string;
-    /**
-     * Who the mail was addressed to, as the mail says — bare addresses, which is all the mirror keeps
-     * of a recipient (there is no `toName` to go with `fromName`).
-     *
-     * Drawn instead of {@link Row.from} in `Sent` and `Drafts`, where the sender is this account on
-     * every row and therefore tells the reader nothing. Empty when it is not known, which for a
-     * conversation means a summary written before it carried recipients.
-     */
-    to: string[];
-    info: MessageInfo | undefined;
-    preview: string;
-    when: string;
-    /** The full date, for the title attribute: the row shows "Tue 09:14" and this says which Tuesday. */
-    fullWhen: string;
-    at: number;
-    unread: boolean;
-    /** An unsent reply is waiting here — in this conversation, or as a mail on its own. */
-    draft: boolean;
-    /** For a draft row: the service is sending it, or gave up on it (`service/courier.ts`). */
-    pending?: "sending" | "failed";
-    count: number;
-}
 
 const rows = shallowRef<Row[]>([]);
 const loading = ref(true);
@@ -187,6 +136,14 @@ watch(
  * which is the useful half there.
  */
 const namesRecipient = computed(() => folderRole.value === "sent" || folderRole.value === "drafts");
+
+/** What the row descriptions read (`mail-list/rows.ts`): the tab's containers, and the answer above. */
+const rowSource: RowSource = {
+    get containers() {
+        return props.ctx.containers;
+    },
+    namesRecipient: () => namesRecipient.value
+};
 
 /** The people on a row, as `lib/config` wants them: the answers live there so they can be tested. */
 function party(row: Row): RowParty {
@@ -383,234 +340,6 @@ function scrollToIndex(at: number): void {
     scrollTop.value = viewport.scrollTop;
 }
 
-/** A row for one child of the folder, whichever of the four shapes it is. */
-async function describe(child: Container): Promise<Row | undefined> {
-    if (child.type === "mail-message") {
-        return describeMessage(child);
-    }
-    if (child.type === "mail-draft") {
-        return describeDraft(child);
-    }
-    if (child.type === "mail-thread") {
-        // Its mail is listed one row each, through the links the mirror files for every mail in the
-        // folder it arrived in (`FILED_VERSION`) — so the conversation itself is not a row as well.
-        // One holding nothing but a draft has no mail to be listed by, and stays.
-        const summary = readSummary(child);
-        if (isFiled(child) && (summary === undefined || summary.count > 0)) {
-            return undefined;
-        }
-        return await describeThread(child);
-    }
-    return child.type === "link" ? await describeLink(child) : undefined;
-}
-
-/**
- * A mail this folder points at rather than holds (ADR 0027): the reply filed into its conversation,
- * the draft being written inside one.
- *
- * Drawn as whatever it points at — a link has no sender, no date and no preview of its own, and a
- * `Sent` folder listing the word "link" forty times would be a folder that had forgotten what it was
- * for. The cost is one read per link, which is why the mirror links to the **message** and not to its
- * conversation: a folder is a record of what the server put in it, and a `Sent` whose rows were
- * conversations would show you the last thing the *other* person said.
- *
- * What the link *records* is the conversation it points into (`fileHere`), so opening one of these
- * rows and filing a reference from it are both about the exchange, and neither costs a second read.
- *
- * A link that will not resolve is dropped rather than drawn as a broken row. The platform deletes a
- * link whose target is purged, so the state this covers is a target the reader may not see — and the
- * honest thing to show for a mail you are not allowed to read is nothing.
- */
-async function describeLink(link: Container): Promise<Row | undefined> {
-    if (!link.linkTo) {
-        return undefined;
-    }
-    try {
-        // Never itself a link: the platform collapses a chain to what it ends at when the link is
-        // made, so one hop is all there ever is.
-        //
-        // Asked for with `maybeContainer`, because a link is the one row here that points *out* of
-        // what the reader was given: a Drafts folder is full of links to conversations in other
-        // folders, and somebody who was shared the folder alone (ADR 0112) may read none of them.
-        // The row is dropped either way; this drops it without a 404 in the console.
-        //
-        // The conversation is read beside it for one number: the row is drawn as the mail that
-        // arrived here, but the badge counts the exchange it belongs to. Drawn from the message
-        // alone, every reply that landed in INBOX to something you started in Sent said "one mail",
-        // while opening it showed the whole thread.
-        const conversationId = text(link, "conversation");
-        const [target, conversation] = await Promise.all([
-            maybeContainer(props.ctx.containers, link.linkTo),
-            conversationId ? maybeContainer(props.ctx.containers, conversationId) : undefined
-        ]);
-        const row = target ? await describe(target) : undefined;
-        if (!row) {
-            return undefined;
-        }
-        // Only for a mail: a link to a draft is the draft, and counts as one whatever it answers.
-        const summary = target?.type === "mail-message" && conversation ? readSummary(conversation) : undefined;
-        return {
-            ...row,
-            id: link.id,
-            linked: true,
-            reference: conversationId || row.reference,
-            count: summary?.count ?? row.count,
-            // The reply being written in this exchange, which the conversation's own row used to say.
-            draft: row.draft || (summary?.drafts ?? 0) > 0
-        };
-    } catch {
-        return undefined;
-    }
-}
-
-/**
- * An unsent mail sitting in the folder itself: a new message to somebody there is no conversation
- * with yet. It costs no request either — a draft's recipients and subject are its own config — and it
- * is listed with everything else rather than in a "Drafts" corner of its own, because it is a mail in
- * this folder that happens not to have left.
- */
-function describeDraft(container: Container): Row {
-    const fields = readDraft(container);
-    return {
-        id: container.id,
-        container,
-        // An unsent mail is the thing itself: there is no conversation to point at that is any more
-        // what somebody filing it means than the draft they are writing.
-        reference: container.id,
-        linked: false,
-        subject: fields.subject || container.title,
-        // An unsent mail has no sender to name — it has not been sent by anybody yet — so who it is
-        // *for* is the only answer either column can give, and both give it.
-        from: fields.to.join(", "),
-        to: fields.to,
-        info: undefined,
-        preview: "",
-        // A draft has no date worth showing — it is not an event — so it sorts by when it was last
-        // touched, which puts the one being written at the top where it was left.
-        when: whenLabel(container.updatedAt),
-        fullWhen: container.updatedAt ? new Date(container.updatedAt).toLocaleString() : "",
-        at: Date.parse(container.updatedAt) || 0,
-        unread: false,
-        draft: true,
-        ...(fields.sending?.state === "failed"
-            ? { pending: "failed" as const }
-            : fields.sending
-              ? { pending: "sending" as const }
-              : {}),
-        count: 1
-    };
-}
-
-/**
- * One message, drawn as a row — which in a folder listing is only ever what a **link** points at
- * (ADR 0027): the reply you sent, filed into the conversation it answers and pointed at from `Sent`.
- * Everything the row needs is in the container's own `config`, so it costs no request at all.
- *
- * `reference` is the message rather than the conversation holding it, and the link overrides it with
- * what the mirror recorded there. Reading the parent from here would be a guess about a container
- * this function has not seen.
- */
-function describeMessage(container: Container): Row {
-    const info = readMessage(container);
-    return {
-        id: container.id,
-        container,
-        reference: container.id,
-        linked: false,
-        subject: container.title,
-        from: senderLabel(info),
-        to: info.to,
-        info,
-        preview: info.preview,
-        when: whenLabel(info.date),
-        fullWhen: info.date ? new Date(info.date).toLocaleString() : "",
-        at: Date.parse(info.date) || 0,
-        unread: !info.seen,
-        draft: false,
-        count: 1
-    };
-}
-
-/**
- * A conversation, summarised by its most recent message.
- *
- * **From the conversation's own `config` when it has one** (ADR 0027). Every mail is a thread now, so
- * listing each one to find out who it is from would be a request per row — a hundred and one for a
- * hundred mails, which is exactly the cost the mirror stores a message's `preview` and `seen` to
- * avoid. The mirror keeps the same answer one level up as it files each mail.
- *
- * The listing is the fallback, not the path — for the conversation whose summary could not be
- * written (the mirror logs that failure and carries on, because a mail that arrived is worth more
- * than a tidy row). Drawing such a row blank would hide a mail that is really there.
- */
-async function describeThread(thread: Container): Promise<Row> {
-    const stored = readSummary(thread);
-    if (stored) {
-        return rowFor(thread, await answering(stored));
-    }
-    const page = await props.ctx.containers.children(thread.id, { limit: 200 });
-    return rowFor(thread, summarise(page.items));
-}
-
-/**
- * The stored summary, with the recipients read back where this folder needs them and it has none.
- *
- * `ThreadSummary.latest` gained `to` after most summaries in any real mailbox were written, and a
- * summary is only rewritten when something happens in the conversation. So without this, `Sent` on an
- * established account goes on drawing the fallback — the account's own address, on every row — until
- * the mirror happens to touch each thread, which for an exchange that ended in March is never. The
- * change would be invisible exactly where it was asked for.
- *
- * One `get` of the one message the row is already drawn from, not a listing of the conversation: the
- * summary names it. That is the cost `Sent` already pays per row for the links in it (`describeLink`),
- * and it is bounded twice over — only in the two folders that name a recipient, and only for a summary
- * written before they did, so it stops happening as the mirror catches up. A message that answers with
- * no recipients at all is left alone rather than re-read on every pass.
- */
-async function answering(summary: ThreadSummary): Promise<ThreadSummary> {
-    const latest = summary.latest;
-    if (!namesRecipient.value || !latest || latest.to.length > 0) {
-        return summary;
-    }
-    const message = await maybeContainer(props.ctx.containers, latest.id);
-    const to = message ? readMessage(message).to : [];
-    return to.length > 0 ? { ...summary, latest: { ...latest, to } } : summary;
-}
-
-/** One conversation's row, out of the summary — however that summary was arrived at. */
-function rowFor(thread: Container, summary: ThreadSummary): Row {
-    const latest = summary.latest;
-    // Enough of a message for the avatar and the sender line, which is all a row draws of one.
-    const info: MessageInfo | undefined = latest
-        ? {
-              ...readMessage(thread),
-              from: latest.from,
-              fromName: latest.fromName,
-              to: latest.to,
-              date: latest.date,
-              preview: latest.preview,
-              seen: !summary.unread
-          }
-        : undefined;
-    return {
-        id: thread.id,
-        container: thread,
-        reference: thread.id,
-        linked: false,
-        subject: thread.title,
-        from: info ? senderLabel(info) : "",
-        to: latest?.to ?? [],
-        info,
-        preview: latest?.preview ?? "",
-        when: latest ? whenLabel(latest.date) : "",
-        fullWhen: latest?.date ? new Date(latest.date).toLocaleString() : "",
-        at: latest ? Date.parse(latest.date) || 0 : 0,
-        unread: summary.unread,
-        draft: summary.drafts > 0,
-        count: summary.count
-    };
-}
-
 /**
  * The folder, listed in the order it is read in — by the platform, a page at a time.
  *
@@ -676,7 +405,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
                     // A reveal is a scroll of its own, and the two must not both run: putting the list
                     // back where it was and then jumping somewhere else is one jump too many, in that
                     // order.
-                    void (revealed.value ? showRevealed() : restoreScroll());
+                    void (revealed.value ? showRevealed(revealScope) : restoreScroll());
                 }
             }
             if (!cursor) {
@@ -713,42 +442,9 @@ async function fetchPage(cursor: string | undefined): Promise<{ rows: Row[]; aft
         ...(needle ? { query: needle } : {}),
         ...(cursor ? { after: cursor } : {})
     });
-    await readAhead(page.items);
-    const described = await Promise.all(page.items.map((child) => describe(child)));
+    await readAhead(rowSource, page.items);
+    const described = await Promise.all(page.items.map((child) => describe(rowSource, child)));
     return { rows: described.filter((row): row is Row => row !== undefined), after: page.nextCursor ?? undefined };
-}
-
-/**
- * Every container a page's rows will read besides their own, in one request.
- *
- * Since every mail is filed into its folder through a link (`FILED_VERSION`), nearly every row is a
- * {@link describeLink}, and each of those asked for its mail and its conversation on its own: opening
- * a folder of three hundred mails was **103 requests and 147 KB** before the first row was drawn, six
- * seconds of it in a browser. `many` answers from the tab's memory for what it has already seen, so
- * asking for the page's worth up front turns every per-row read after it into a lookup.
- *
- * A failure here is not the page's: the rows ask again one at a time, which is what they did before.
- */
-async function readAhead(items: readonly Container[]): Promise<void> {
-    const ids = new Set<string>();
-    for (const child of items) {
-        if (child.type === "link" && child.linkTo) {
-            ids.add(child.linkTo);
-            const conversation = text(child, "conversation");
-            if (conversation) {
-                ids.add(conversation);
-            }
-        } else if (child.type === "mail-thread" && namesRecipient.value) {
-            // What `answering` reads for a summary written before it named the recipients.
-            const latest = readSummary(child)?.latest;
-            if (latest && latest.to.length === 0) {
-                ids.add(latest.id);
-            }
-        }
-    }
-    if (ids.size > 0) {
-        await props.ctx.containers.many([...ids]).catch(() => undefined);
-    }
 }
 
 /** The next page, appended. Nothing when the folder has ended or a page is already in flight. */
@@ -828,7 +524,7 @@ async function refreshRow(containerId: string): Promise<void> {
     }
     try {
         const container = await props.ctx.containers.get(containerId);
-        const described = await describe(container);
+        const described = await describe(rowSource, container);
         if (!described) {
             return;
         }
@@ -866,7 +562,7 @@ async function refreshRow(containerId: string): Promise<void> {
 async function conversationChanged(id: string): Promise<void> {
     try {
         const thread = await props.ctx.containers.get(id);
-        if (thread.type !== "mail-thread" || (await describe(thread)) !== undefined) {
+        if (thread.type !== "mail-thread" || (await describe(rowSource, thread)) !== undefined) {
             relistSoon();
             return;
         }
@@ -921,188 +617,24 @@ function onScroll(): void {
     void fillViewport();
 }
 
-/**
- * The row {@link revealed} names: selected, unhidden and scrolled to.
- *
- * Selected even when it is not a row of this folder — the reader draws any container it is given, and
- * {@link follow} hoists a mail into the conversation holding it when there is one. Only the scrolling
- * needs a row, because only a row is a thing on screen to scroll to.
- */
-/** The mail inside {@link revealed} that was asked for, when the asker knew — see {@link showRevealed}. */
-let revealedMessage: string | undefined;
-
-/**
- * Which reveal is the current one. **A newer one ends an older one**, quietly (2026-10-19): a reveal
- * that has not found its row keeps paging after the reader has shown the mail — the open it was
- * traced under already over — and one still going when the next notification was opened paged on
- * under *that* open's trace and ended it as "row not found". It also restarted nothing: the new
- * reveal's listing left the old one's pages coming back to nobody, so it counted forty pages it had
- * never read.
- */
-let revealing = 0;
-
-/** Until a page being taken has landed — or ten seconds, since a listing can end without saying so. */
-function pageInFlight(): Promise<void> {
-    if (!filling.value) {
-        return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-        const done = (): void => {
-            clearTimeout(timer);
-            stop();
-            resolve();
-        };
-        const timer = setTimeout(done, 10_000);
-        const stop = watch(filling, (now) => {
-            if (!now) {
-                done();
-            }
-        });
-    });
-}
-
-/**
- * Where among the shown rows a revealed mail is: the row of `message` itself when there is one,
- * otherwise the first row for conversation `id`; -1 when neither is shown.
- */
-function shownIndexOf(id: string, message: string | undefined): number {
-    const exact = message ? shown.value.findIndex((candidate) => candidate.container.id === message) : -1;
-    return exact >= 0
-        ? exact
-        : shown.value.findIndex((candidate) => candidate.container.id === id || candidate.reference === id);
-}
-
-/**
- * Pages down the folder, at most forty pages, until `find` answers with a row, and traces how far it
- * read. Returns that row's index, -1 when the folder ended or stalled without it, or `undefined` once
- * `superseded` says a newer reveal has taken over.
- */
-async function pageDownTo(find: () => number, superseded: () => boolean): Promise<number | undefined> {
-    let at = -1;
-    let pages = 0;
-    let stalled = false;
-    for (let guard = 0; at < 0 && after && guard < 40; guard += 1) {
-        // A page the window is already taking is the next page: waited for, not asked for twice.
-        await pageInFlight();
-        if (superseded()) {
-            return undefined;
-        }
-        at = find();
-        if (at >= 0 || !after) {
-            break;
-        }
-        const cursor = after;
-        await loadMore();
-        if (superseded()) {
-            return undefined;
-        }
-        if (after === cursor) {
-            // Nothing was read: a page already in flight, a listing started underneath, a failure.
-            // Counting it as a page searched is how forty pages went by in a quarter of a second.
-            stalled = true;
-            break;
-        }
-        pages += 1;
-        at = find();
-    }
-    if (pages > 0 || stalled) {
-        traceOpen("mail: paged down", { pages, rows: shown.value.length, ...(stalled && { stalled }) });
-    }
-    return at;
-}
-
-async function showRevealed(): Promise<void> {
-    const id = revealed.value;
-    if (!id) {
-        return;
-    }
-    const turn = ++revealing;
-    const superseded = (): boolean => turn !== revealing;
-    revealed.value = undefined;
-    selected.value = id;
-    selectedRow.value = undefined;
-    // A filter typed earlier can be hiding the very row that was asked for, and a list that answers
-    // "no thread matches" to a mail somebody has just clicked on is the search saying it found
-    // nothing where it has in fact found something. Clearing it lists the folder again, so this
-    // waits for that listing rather than for a re-render.
-    if (filter.value.trim()) {
-        filter.value = "";
-        await load();
-        if (superseded()) {
-            return;
-        }
-    }
-    // A hit is as likely to be the oldest mail in the folder as the newest, and the folder is paged:
-    // the row may be in a page nobody has asked for yet.
-    // A conversation is listed by its mail (`FILED_VERSION`): the row for the very mail that was
-    // asked for when this folder has one, and otherwise any row whose conversation it is — the newest
-    // of them, which is the first one down.
-    const message = revealedMessage;
-    revealedMessage = undefined;
-    const find = (): number => shownIndexOf(id, message);
-    let at = find();
-    traceOpen("mail: list searched", at >= 0 ? "found" : { missing: id, message, rows: shown.value.length });
-    if (at < 0) {
-        /**
-         * **Listed again from the top before paging down**, because the row is most often *newer*
-         * than the list, not older: a notification is about a mail that has just arrived, and a
-         * folder already on screen has rows from before it — the change that would have redrawn it is
-         * still on its way, or was missed while the phone slept. Paging only ever reads further
-         * *down*, past the end of what is drawn, so it could not find that row at all: it read up
-         * to forty pages of two hundred, one after the other, and then gave up (2026-10-13).
-         */
-        await load({ quiet: true });
-        if (superseded()) {
-            return;
-        }
-        at = find();
-        traceOpen("mail: list read again", at >= 0 ? "found" : { missing: true, rows: shown.value.length });
-    }
-    if (at < 0) {
-        const paged = await pageDownTo(find, superseded);
-        if (paged === undefined) {
-            return;
-        }
-        at = paged;
-    }
-    if (at < 0) {
-        traceOpen("mail: row not found", { ended: !after }, "failed");
-        return;
-    }
-    selectedSubject.value = shown.value[at]!.subject;
-    selectedRow.value = shown.value[at]!.id;
-    await nextTick();
-    scrollToIndex(at);
-    traceOpen("mail: row selected");
-}
-
-/**
- * A folder opened as a tab of its own, answering for what is found in it (ADR 0059).
- *
- * Registered only when this list **is** the container's view. Inside the account it shares that
- * view's context, and a second registrar on one context is two answers to the same question — so the
- * account's own navigator would be the one overwritten, and a hit under the account would be shown by
- * whichever folder happened to be on screen.
- */
-async function revealHere(target: MailTarget): Promise<boolean> {
-    if (target.folderId !== folderId.value) {
-        // Another folder entirely: this view cannot show it, and the shell opens the mail in a tab.
-        return false;
-    }
-    if (!target.rowId) {
-        // The folder itself was the hit, and it is what this view already is.
-        return true;
-    }
-    revealed.value = target.rowId;
-    revealedMessage = target.messageId;
-    if (!loading.value) {
-        await showRevealed();
-    }
-    if (target.messageId && !showInThread(target.rowId, target.messageId)) {
-        queueMessage(target.rowId, target.messageId);
-    }
-    return true;
-}
+/** The list's state, as a reveal reads and writes it (`mail-list/reveal.ts`). */
+const revealScope: RevealScope = {
+    revealed,
+    selected,
+    selectedRow,
+    selectedSubject,
+    filter,
+    shown,
+    filling,
+    loading,
+    folderId,
+    after: () => after,
+    load,
+    loadMore,
+    scrollToIndex,
+    message: undefined,
+    turn: 0
+};
 
 /**
  * "Check now": the platform forwards it to this plugin's service, which reads the account (ADR 0010).
@@ -1405,7 +937,7 @@ onMounted(() => {
  */
 watch(revealed, (id) => {
     if (id && !loading.value) {
-        void showRevealed();
+        void showRevealed(revealScope);
     }
 });
 
@@ -1459,7 +991,7 @@ function registerFolderNavigator(): void {
     if (!props.folderId) {
         onBeforeUnmount(
             registerNavigator(props.ctx, {
-                reveal: revealHere,
+                reveal: (target) => revealHere(revealScope, target),
                 /**
                  * The mail on screen, then this folder (ADR 0059).
                  *
@@ -1488,123 +1020,19 @@ function registerFolderNavigator(): void {
     }
 }
 
-/** One change {@link followTree} hears from the container tree. */
-type TreeChange = Parameters<Parameters<ContainerContext["containers"]["onChanged"]>[0]>[0];
-
-/** What {@link followTree} has heard and not yet redrawn, shared by its steps. */
-interface TreeFollow {
-    /** Rows whose own container, or a container inside them, changed. */
-    dirty: Set<string>;
-    /** Conversations in the folder that changed without being rows of it — see {@link conversationChanged}. */
-    conversations: Set<string>;
-    /** The coalescing timer of {@link flushTreeSoon}. */
-    pending: ReturnType<typeof setTimeout> | undefined;
-    /** Which rows exist may have changed: the next flush lists the folder again instead of redrawing rows. */
-    reloading: boolean;
-}
-
-/**
- * (Re)starts the 200 ms window that coalesces a burst of changes, then redraws what `follow` collected:
- * the whole folder when a change needs it, otherwise each changed conversation and row.
- */
-function flushTreeSoon(follow: TreeFollow): void {
-    clearTimeout(follow.pending);
-    follow.pending = setTimeout(() => {
-        const ids = [...follow.dirty];
-        follow.dirty.clear();
-        const touched = [...follow.conversations];
-        follow.conversations.clear();
-        if (follow.reloading) {
-            follow.reloading = false;
-            void load({ quiet: true });
-            return;
-        }
-        for (const id of touched) {
-            void conversationChanged(id);
-        }
-        for (const id of ids) {
-            void refreshRow(id);
-        }
-    }, 200);
-}
-
-/** Sorts one tree change into `follow`: a row taken off now, one row to redraw, or a relist. */
-function onTreeChange(follow: TreeFollow, event: TreeChange): void {
-    // A row is drawn from containers, never from a mail's text, so a body arriving changes nothing
-    // here — and a sync filing three hundred of them must not relist the folder for each (ADR 0135).
-    if (event.change === "content") {
-        return;
-    }
-    /**
-     * What a row is about has gone — a draft sent or thrown away, a mail deleted from the tree.
-     * Taken off the list, and out of the reader, **now**: the relist below is 200 ms and a
-     * listing away, and until it lands the reader embeds a container the shell has already
-     * dropped, which it draws as "not shared with you". A draft in a conversation is a row of
-     * the Drafts folder through a link, so its deletion is not an event about this folder at all.
-     */
-    if (event.change === "deleted" && rows.value.some((row) => row.container.id === event.containerId)) {
-        rows.value = rows.value.filter((row) => row.container.id !== event.containerId);
-        if (selected.value === event.containerId) {
-            closeReader();
-        }
-        follow.reloading = true;
-        flushTreeSoon(follow);
-        return;
-    }
-    const inside = rows.value.find((row) => row.container.id === event.parentId);
-    const itself =
-        event.change === "updated" ? rows.value.find((row) => row.container.id === event.containerId) : undefined;
-    const row = inside ?? itself;
-    if (row) {
-        follow.dirty.add(row.container.id);
-        flushTreeSoon(follow);
-        return;
-    }
-    if (event.parentId === folderId.value) {
-        if (event.change === "updated") {
-            follow.conversations.add(event.containerId);
-        } else {
-            follow.reloading = true;
-        }
-        flushTreeSoon(follow);
-    }
-}
-
-/**
- * Following the tree, in the smallest redraw each change actually needs.
- *
- * Three kinds arrive here, and only the last of them can change which rows exist:
- *
- * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
- *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
- *    about them and drew a row that stayed bold after it had been read.
- * 2. **a row's own container**, renamed or re-summarised: which since ADR 0027 is how most of
- *    the first kind arrives as well, because the row a conversation draws is written on it.
- * 3. **anything else in the folder** — a mail arriving, a conversation deleted. Only then is the
- *    folder listed again.
- *
- * Both of the first two redraw one row (see {@link refreshRow}) and neither touches the scroll.
- * Coalesced, because they arrive in bursts: reading a conversation of fifteen writes fifteen
- * revisions, and the list wants to be redrawn once when they have all landed.
- */
-function followTree(): void {
-    const follow: TreeFollow = { dirty: new Set(), conversations: new Set(), pending: undefined, reloading: false };
-
-    const stop = props.ctx.containers.onChanged((event) => onTreeChange(follow, event));
-
-    /**
-     * Torn down on *unmount*, not on the view's disposal.
-     *
-     * Inside the account view this component is rebuilt every time the rail moves — `ctx.onDispose`
-     * fires when the whole view closes, so hooking it here would leave a subscription and a resize
-     * observer behind for every folder anybody visited, all of them still redrawing a list that is no
-     * longer on screen.
-     */
-    onBeforeUnmount(() => {
-        clearTimeout(follow.pending);
-        stop();
-    });
-}
+/** The list, as following the tree redraws it (`mail-list/tree-follow.ts`). */
+const followed: FollowedList = {
+    get containers() {
+        return props.ctx.containers;
+    },
+    rows,
+    selected,
+    folderId,
+    closeReader,
+    load,
+    conversationChanged,
+    refreshRow
+};
 
 /** Watches the pane's width and the scroller's height, which the split and the row window are built from. */
 function watchPaneSizes(): void {
@@ -1645,7 +1073,7 @@ function watchPaneSizes(): void {
 onMounted(() => {
     void load();
     registerFolderNavigator();
-    followTree();
+    followTree(followed);
     watchPaneSizes();
 });
 </script>

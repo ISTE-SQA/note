@@ -184,6 +184,7 @@ async function main(): Promise<void> {
     let foreground = false;
     let headless: HeadlessWindow | undefined;
     /** Set once the origin is up; see `considerHeadless`. */
+    // eslint-disable-next-line prefer-const -- assigned further down (oxlint 1.91 misses it)
     let considerHeadlessSoon: (() => void) | undefined;
 
     const invoke = async (channel: string, payload: unknown): Promise<unknown> => {

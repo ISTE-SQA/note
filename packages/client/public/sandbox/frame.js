@@ -19,12 +19,12 @@
         if (event.source !== window.parent) {
             return;
         }
-        var data = event.data;
-        var port = event.ports && event.ports[0];
+        const data = event.data;
+        const port = event.ports && event.ports[0];
         if (!data || data.type !== "note:sandbox-load" || typeof data.script !== "string" || !port) {
             return;
         }
-        var url;
+        let url;
         try {
             url = new URL(data.script, location.href);
         } catch {
@@ -35,7 +35,7 @@
         }
         window.removeEventListener("message", load);
         window.noteSandbox = { port: port };
-        var script = document.createElement("script");
+        const script = document.createElement("script");
         script.src = url.href;
         script.onerror = function () {
             port.postMessage({ type: "failed", message: "The viewer could not be loaded." });

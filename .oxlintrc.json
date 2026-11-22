@@ -1,6 +1,10 @@
 {
     "$schema": "./node_modules/oxlint/configuration_schema.json",
-    "plugins": ["typescript", "oxc", "vue"],
+    "plugins": [
+        "typescript",
+        "oxc",
+        "vue"
+    ],
     "categories": {
         "correctness": "error"
     },
@@ -28,7 +32,21 @@
                 "destructuredArrayIgnorePattern": "^_"
             }
         ],
-        "no-async-promise-executor": "off"
+        "no-async-promise-executor": "off",
+        "eqeqeq": [
+            "error",
+            "always",
+            {
+                "null": "ignore"
+            }
+        ],
+        "curly": [
+            "error",
+            "multi-line"
+        ],
+        "prefer-const": "error",
+        "no-var": "error",
+        "typescript/no-explicit-any": "error"
     },
     "overrides": [
         {
@@ -43,6 +61,18 @@
             ],
             "rules": {
                 "no-console": "off"
+            }
+        },
+        {
+            "files": [
+                "**/test/**",
+                "**/*.test.ts",
+                "e2e/**",
+                "e2e-desktop/**",
+                "e2e-offline/**"
+            ],
+            "rules": {
+                "typescript/no-explicit-any": "off"
             }
         }
     ]

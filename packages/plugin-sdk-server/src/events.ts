@@ -33,7 +33,7 @@ export interface WebSocketLike {
     readyState: number;
     send(data: string): void;
     close(code?: number, reason?: string): void;
-    addEventListener(type: "open" | "message" | "close" | "error", listener: (event: any) => void): void;
+    addEventListener(type: "open" | "message" | "close" | "error", listener: (event: never) => void): void;
 }
 
 export type WebSocketFactory = (url: string) => WebSocketLike;

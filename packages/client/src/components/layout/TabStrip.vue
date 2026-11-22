@@ -10,9 +10,9 @@ import {
     ContextMenuSeparator,
     ContextMenuTrigger
 } from "@note/ui/context-menu";
-import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
-import { logger } from "@/lib/logger";
-import { containersById, ensureContainer } from "@/state/containers";
+import { ensureIcons } from "@/components/sidebar/icons";
+import { containersById } from "@/state/containers";
+import { requestTabContainers, tabIcon, tabTitle } from "@/state/tab-label";
 import { isProjectedType } from "@note/protocol";
 import {
     activateTab,
@@ -31,9 +31,8 @@ import { topRightLeaf } from "@/lib/layout-tree";
 import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
-import { pluginViewLabel } from "@/state/plugin-views";
 import { openSharing } from "@/state/sharing";
-import { Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
+import { CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
 import { computed, watch } from "vue";
 
 /**
@@ -129,46 +128,10 @@ const requested = new Set<string>();
 watch(
     tabs,
     (current) => {
-        for (const tab of current) {
-            const id = tab.containerId;
-            if (id === null || containersById.has(id) || requested.has(id)) {
-                continue;
-            }
-            requested.add(id);
-            void ensureContainer(id).catch((error) => {
-                logger.warn("could not load the container behind a tab", id, error);
-            });
-        }
+        requestTabContainers(current, requested);
     },
     { immediate: true, deep: true }
 );
-
-/**
- * An empty tab has no container to be named after, and is named after what it is instead.
- *
- * A tab holding a plugin's own view is named by that plugin (ADR 0052) — the agent's empty tab says
- * "New chat" because the chat plugin says so, not because this file knows what a chat is.
- */
-function titleOf(tab: LayoutTab): string {
-    if (tab.containerId === null) {
-        return pluginViewLabel(tab.kind)?.title ?? "New tab";
-    }
-    return containersById.get(tab.containerId)?.title || "Untitled";
-}
-
-function iconOf(tab: LayoutTab) {
-    if (tab.containerId === null) {
-        // A compass for the start page, which is a place to set off from rather than a document. A
-        // plugin's own tab wears whatever that plugin asked for — the agent's, the same spark as the
-        // button that opened it.
-        const label = pluginViewLabel(tab.kind);
-        return label?.icon ? resolveIcon(label.icon) : Compass;
-    }
-    const container = containersById.get(tab.containerId);
-    // Through `containerIcon`, so a tab wears the same glyph as the row that opened it — including a
-    // type's own drawing and this user's override for the type, neither of which a bare `icon` has.
-    return container ? containerIcon(container) : resolveIcon(null);
-}
 
 /**
  * The new tab button. It opens this pane's start page — the same page an empty pane shows — rather
@@ -222,7 +185,7 @@ function onDragStart(event: DragEvent, tab: LayoutTab): void {
     // document as an embed or onto the file tree as a link — not only carried between panes. The tab
     // id rides along so that a drop on a strip can move *this* tab rather than opening a second one.
     draggingTabId.value = tab.id;
-    beginDrag(event, { origin: "tab", containerId: tab.containerId, tabId: tab.id }, titleOf(tab));
+    beginDrag(event, { origin: "tab", containerId: tab.containerId, tabId: tab.id }, tabTitle(tab));
 }
 
 function onDragEnd(): void {
@@ -411,13 +374,13 @@ function onDrop(event: DragEvent): void {
                         >
                             <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" :gap="TAB_GAP" />
 
-                            <component :is="iconOf(tab)" class="size-4 shrink-0" />
-                            <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>
+                            <component :is="tabIcon(tab)" class="size-4 shrink-0" />
+                            <span class="truncate" :class="tab.preview && 'italic'">{{ tabTitle(tab) }}</span>
                             <button
                                 type="button"
                                 class="ml-1 flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 hover:bg-accent-foreground/10 focus-visible:opacity-100 group-hover:opacity-100"
                                 :class="tab.id === pane.activeTabId && 'opacity-100'"
-                                :aria-label="`Close ${titleOf(tab)}`"
+                                :aria-label="`Close ${tabTitle(tab)}`"
                                 data-testid="layout-tab-close"
                                 :data-tab-id="tab.id"
                                 @click.stop="closeTab(pane.id, tab.id)"

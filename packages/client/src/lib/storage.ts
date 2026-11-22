@@ -11,6 +11,9 @@ import type { LocalStorageReport } from "@/lib/offline";
  * colour one inch apart.
  */
 
+/** One type's share, as both the server and the offline copy report it. */
+type TypeUsage = { type: string; containers: number; documentBytes: number; fileBytes: number };
+
 export interface StorageSegment {
     key: string;
     label: string;
@@ -77,16 +80,21 @@ export function barSegments(
     ];
 }
 
-/** The server's answer as segments: a type each, then the trash, which is still stored. */
-export function serverSegments(storage: AccountStorage, label: (type: string) => string): StorageSegment[] {
-    const segments: StorageSegment[] = storage.types.map((usage) => ({
+/** What one type takes, as a segment keyed and labelled by its type. */
+function typeSegment(usage: TypeUsage, label: (type: string) => string): StorageSegment {
+    return {
         key: `type:${usage.type}`,
         label: label(usage.type),
         type: usage.type,
         containers: usage.containers,
         documentBytes: usage.documentBytes,
         fileBytes: usage.fileBytes
-    }));
+    };
+}
+
+/** The server's answer as segments: a type each, then the trash, which is still stored. */
+export function serverSegments(storage: AccountStorage, label: (type: string) => string): StorageSegment[] {
+    const segments: StorageSegment[] = storage.types.map((usage) => typeSegment(usage, label));
     if (storage.trash.containers > 0 || totalOf(storage.trash) > 0) {
         segments.push({ key: "trash", label: "In the trash", ...storage.trash });
     }
@@ -98,14 +106,7 @@ export function serverSegments(storage: AccountStorage, label: (type: string) =>
  * parts add up to the total the offline copy reports, rather than to something slightly less.
  */
 export function localSegments(report: LocalStorageReport, label: (type: string) => string): StorageSegment[] {
-    const segments: StorageSegment[] = report.types.map((usage) => ({
-        key: `type:${usage.type}`,
-        label: label(usage.type),
-        type: usage.type,
-        containers: usage.containers,
-        documentBytes: usage.documentBytes,
-        fileBytes: usage.fileBytes
-    }));
+    const segments: StorageSegment[] = report.types.map((usage) => typeSegment(usage, label));
     if (totalOf(report.unplaced) > 0) {
         segments.push({ key: "unplaced", label: "Not yet in this machine's index", ...report.unplaced });
     }

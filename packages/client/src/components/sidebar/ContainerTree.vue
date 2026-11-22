@@ -16,16 +16,8 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import { canContain, ensureContainerTypesLoaded, isReferencable } from "@/state/container-types";
 import { canPaste, canPasteLink, clipboardTitle, paste, pasteLink } from "@/state/clipboard";
-import { asOneGesture } from "@/state/undo";
-import {
-    containersById,
-    homeContainer,
-    link as linkContainer,
-    loadRoots,
-    move as moveContainer,
-    topLevel,
-    topLevelPending
-} from "@/state/containers";
+import { place } from "@/state/placement";
+import { containersById, homeContainer, loadRoots, topLevel, topLevelPending } from "@/state/containers";
 import { ClipboardPaste, Link2, Plus, Upload } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref, useTemplateRef } from "vue";
@@ -367,19 +359,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (!dragged || !outcome) {
         return;
     }
-    const title = containersById.get(dragged)?.title.trim() || "Untitled";
-    await asOneGesture(
-        outcome.link ? `Linked “${title}”` : `Moved “${title}”`,
-        async () => {
-            if (outcome.link) {
-                const source = containersById.get(dragged);
-                await linkContainer(source?.linkTo ?? dragged, home.id);
-                return;
-            }
-            await moveContainer(dragged, home.id);
-        },
-        { offer: true }
-    );
+    await place({ parentId: home.id, link: outcome.link }, dragged);
 }
 </script>
 

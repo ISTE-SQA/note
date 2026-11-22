@@ -215,6 +215,27 @@ function shape(layout: Layout): string {
 // --- mutation ---------------------------------------------------------------------------------------
 
 /**
+ * `layout` normalised, a draft of it, and the pane in that draft an open goes to: `paneId`'s when
+ * given, the target pane otherwise — `undefined` when there is no such pane.
+ */
+function openingPane(
+    layout: Layout,
+    paneId: string | undefined
+): { base: Layout; draft: Draft; pane: LayoutNode | undefined } {
+    const base = normalize(layout);
+    const draft = draftOf(base);
+    const pane = paneId ? leafIn(draft, paneId) : targetPaneIn(draft);
+    return { base, draft, pane };
+}
+
+/** Makes `tabId` the active tab of `pane` and `pane` the active pane, and finishes the draft. */
+function activated(draft: Draft, pane: LayoutNode, tabId: string): OpenResult {
+    pane.activeTabId = tabId;
+    draft.activeNodeId = pane.id;
+    return { layout: finish(draft), tabId, paneId: pane.id };
+}
+
+/**
  * Opens a container, and returns the tab it ended up in — which may be one that already existed.
  *
  * The preview rule is the whole point of the function: a preview open *replaces* the target pane's
@@ -223,9 +244,7 @@ function shape(layout: Layout): string {
  */
 export function openTab(layout: Layout, containerId: string, options: OpenTabOptions = {}): OpenResult {
     // Normalised first so that there is certainly a pane to open into, whatever was handed in.
-    const base = normalize(layout);
-    const draft = draftOf(base);
-    const pane = options.paneId ? leafIn(draft, options.paneId) : targetPaneIn(draft);
+    const { base, draft, pane } = openingPane(layout, options.paneId);
     if (!pane) {
         return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
     }
@@ -237,9 +256,7 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
         if (options.preview === false) {
             existing.preview = false;
         }
-        pane.activeTabId = existing.id;
-        draft.activeNodeId = pane.id;
-        return { layout: finish(draft), tabId: existing.id, paneId: pane.id };
+        return activated(draft, pane, existing.id);
     }
 
     const tab: LayoutTab = {
@@ -268,9 +285,7 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     } else {
         pane.tabs.push(tab);
     }
-    pane.activeTabId = tab.id;
-    draft.activeNodeId = pane.id;
-    return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
+    return activated(draft, pane, tab.id);
 }
 
 /** What an empty tab is: the start page (§6.3), or a conversation with no first message yet (§8.1). */
@@ -293,9 +308,7 @@ export function openBlankTab(
     kind: BlankKind,
     options: { paneId?: string; tabId?: string } = {}
 ): OpenResult {
-    const base = normalize(layout);
-    const draft = draftOf(base);
-    const pane = options.paneId ? leafIn(draft, options.paneId) : targetPaneIn(draft);
+    const { base, draft, pane } = openingPane(layout, options.paneId);
     if (!pane) {
         return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
     }
@@ -305,9 +318,7 @@ export function openBlankTab(
     if (!existing) {
         pane.tabs.push(tab);
     }
-    pane.activeTabId = tab.id;
-    draft.activeNodeId = pane.id;
-    return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
+    return activated(draft, pane, tab.id);
 }
 
 /**

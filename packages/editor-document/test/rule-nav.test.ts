@@ -3,6 +3,7 @@ import { trackFocus } from "../src/editor/active";
 import { livePreview } from "../src/editor/live-preview";
 import { isRule } from "../src/editor/rule-nav";
 import { markdown } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { noteMarkdownExtensions } from "@note/editor-model";
@@ -18,8 +19,18 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const language = markdown({ extensions: noteMarkdownExtensions });
 
+/**
+ * A state whose syntax tree is finished. `EditorState.create` parses only for a short time budget, and
+ * the file's first parse — cold, on a loaded machine — can run out of it before line 3, leaving a
+ * tree that says nothing is a rule. A live editor keeps parsing in the background; a bare state does
+ * not, so the parse is finished here and carried into the state by an empty transaction.
+ */
 function parse(doc: string): EditorState {
-    return EditorState.create({ doc, extensions: [language] });
+    const state = EditorState.create({ doc, extensions: [language] });
+    ensureSyntaxTree(state, state.doc.length, 10_000);
+    const parsed = state.update({}).state;
+    expect(syntaxTreeAvailable(parsed)).toBe(true);
+    return parsed;
 }
 
 /** Whether the divider is standing in for its line, which is what makes the stop necessary. */

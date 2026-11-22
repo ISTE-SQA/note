@@ -1,5 +1,5 @@
 import { parseSources, readSource, sourceConfig, type SourceFields } from "./model.js";
-import { everyChild, type ContainerContext } from "@note/plugin-api";
+import { everyChild, type CapabilityHandle, type ContainerContext } from "@note/plugin-api";
 
 /**
  * BibTeX becoming containers — the one path every way in shares (§7.10).
@@ -162,40 +162,54 @@ export async function importBibtexFiles(
     // One at a time: each file is a run of creates against the write limit, and the toasts should
     // arrive in the order the files were dropped.
     for (const file of bib) {
-        try {
-            const text = await file.text();
-            if (parseSources(text).length === 0) {
-                ctx.ui.toast(`No BibTeX entries in ${file.name}`, { kind: "warning" });
-                continue;
-            }
-            const result = (await capability.invoke({
-                containerId: ctx.containerId,
-                bibtex: text,
-                parentId,
-                skipDuplicates: true
-            })) as Partial<FromBibtexResult> | undefined;
-            const ids = result?.ids ?? [];
-            const skipped = result?.skipped ?? 0;
-            created.push(...ids);
-            ctx.ui.toast(
-                ids.length > 0
-                    ? `Imported ${ids.length} ${ids.length === 1 ? "source" : "sources"} from ${file.name}`
-                    : `Nothing new in ${file.name}`,
-                {
-                    kind: ids.length > 0 ? "success" : "info",
-                    description:
-                        skipped > 0
-                            ? `Skipped ${skipped} ${skipped === 1 ? "duplicate" : "duplicates"} already here.`
-                            : undefined
-                }
-            );
-        } catch (error) {
-            ctx.log.warn(`could not import ${file.name}`, { error: String(error) });
-            ctx.ui.toast(`${file.name} could not be imported`, {
-                kind: "error",
-                description: error instanceof Error ? error.message : undefined
-            });
-        }
+        created.push(...(await importBibtexFile(ctx, capability, file, parentId)));
     }
     return created;
+}
+
+/**
+ * One dropped `.bib` imported into `parentId` through `literature.fromBibtex`, with its toast.
+ * Resolves to the ids created — none when the file was empty, held nothing new or failed.
+ */
+async function importBibtexFile(
+    ctx: ContainerContext,
+    capability: CapabilityHandle,
+    file: File,
+    parentId: string
+): Promise<string[]> {
+    try {
+        const text = await file.text();
+        if (parseSources(text).length === 0) {
+            ctx.ui.toast(`No BibTeX entries in ${file.name}`, { kind: "warning" });
+            return [];
+        }
+        const result = (await capability.invoke({
+            containerId: ctx.containerId,
+            bibtex: text,
+            parentId,
+            skipDuplicates: true
+        })) as Partial<FromBibtexResult> | undefined;
+        const ids = result?.ids ?? [];
+        const skipped = result?.skipped ?? 0;
+        ctx.ui.toast(
+            ids.length > 0
+                ? `Imported ${ids.length} ${ids.length === 1 ? "source" : "sources"} from ${file.name}`
+                : `Nothing new in ${file.name}`,
+            {
+                kind: ids.length > 0 ? "success" : "info",
+                description:
+                    skipped > 0
+                        ? `Skipped ${skipped} ${skipped === 1 ? "duplicate" : "duplicates"} already here.`
+                        : undefined
+            }
+        );
+        return ids;
+    } catch (error) {
+        ctx.log.warn(`could not import ${file.name}`, { error: String(error) });
+        ctx.ui.toast(`${file.name} could not be imported`, {
+            kind: "error",
+            description: error instanceof Error ? error.message : undefined
+        });
+        return [];
+    }
 }

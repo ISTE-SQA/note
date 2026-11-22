@@ -1,7 +1,7 @@
 // Types only, exactly as `tree-document.ts` says: this package holds no runtime Loro, both callers
 // hand in a real `LoroDoc`, and that is what lets the browser's WASM build and Node's native build
 // share one implementation of the layout.
-import type { LoroDoc, LoroMap } from "loro-crdt";
+import type { LoroDoc } from "loro-crdt";
 import {
     emptyGraph,
     workflowNodeKinds,
@@ -11,6 +11,7 @@ import {
     type WorkflowNodeKind,
     type WorkflowWaypoint
 } from "@note/protocol";
+import { entries, record, str, type AnyMap } from "./plain-map.js";
 
 /**
  * The `workflow@1` CRDT layout (Note.md §8.2, ADR 0037).
@@ -59,21 +60,9 @@ const metaKey = "meta";
 
 const kinds = new Set<string>(workflowNodeKinds);
 
-type AnyMap = LoroMap<Record<string, unknown>>;
-
 const nodesOf = (doc: LoroDoc): AnyMap => doc.getMap(nodesKey) as AnyMap;
 const edgesOf = (doc: LoroDoc): AnyMap => doc.getMap(edgesKey) as AnyMap;
 const metaOf = (doc: LoroDoc): AnyMap => doc.getMap(metaKey) as AnyMap;
-
-function record(value: unknown): Record<string, unknown> | undefined {
-    return value !== null && typeof value === "object" && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : undefined;
-}
-
-function str(value: unknown): string | undefined {
-    return typeof value === "string" && value.length > 0 ? value : undefined;
-}
 
 function num(value: unknown): number {
     return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -104,17 +93,6 @@ function waypointsOf(value: unknown): WorkflowWaypoint[] {
 
 /** The protocol's cap on a wire's bends, applied on both sides of the document. */
 const maxWaypoints = 24;
-
-/** Every entry of one of the two maps, as plain records, in key order. */
-function entries(map: AnyMap): [string, Record<string, unknown>][] {
-    const plain = record(map.toJSON()) ?? {};
-    return Object.entries(plain)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .flatMap(([id, value]) => {
-            const data = record(value);
-            return data ? [[id, data] as [string, Record<string, unknown>]] : [];
-        });
-}
 
 /**
  * The graph as it stands. Nodes come back in id order, which is creation order in practice because

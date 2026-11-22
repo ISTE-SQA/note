@@ -1,7 +1,7 @@
 // Types only, exactly as `workflow-document.ts` says: this package holds no runtime Loro, both
 // callers hand in a real `LoroDoc`, and that is what lets the browser's WASM build and Node's native
 // build share one implementation of the layout.
-import type { LoroDoc, LoroMap } from "loro-crdt";
+import type { LoroDoc } from "loro-crdt";
 import {
     chatNodeSchema,
     chatStepSchema,
@@ -11,6 +11,7 @@ import {
     type ChatRole,
     type ChatStep
 } from "@note/protocol";
+import { entries, record, str, type AnyMap } from "./plain-map.js";
 
 /**
  * The `chat@1` CRDT layout (Note.md §3.2, §8.1, ADR 0009).
@@ -70,8 +71,6 @@ const nodesKey = "nodes";
 const stepsKey = "steps";
 const metaKey = "meta";
 
-type AnyMap = LoroMap<Record<string, unknown>>;
-
 const nodesOf = (doc: LoroDoc): AnyMap => doc.getMap(nodesKey) as AnyMap;
 const stepsOf = (doc: LoroDoc): AnyMap => doc.getMap(stepsKey) as AnyMap;
 const metaOf = (doc: LoroDoc): AnyMap => doc.getMap(metaKey) as AnyMap;
@@ -85,16 +84,6 @@ const metaOf = (doc: LoroDoc): AnyMap => doc.getMap(metaKey) as AnyMap;
  * the positions whose content actually changed, so an append costs one key.
  */
 const stepKey = (nodeId: string, index: number): string => `${nodeId}.${index}`;
-
-function record(value: unknown): Record<string, unknown> | undefined {
-    return value !== null && typeof value === "object" && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : undefined;
-}
-
-function str(value: unknown): string | undefined {
-    return typeof value === "string" && value.length > 0 ? value : undefined;
-}
 
 function strOrNull(value: unknown): string | null {
     return typeof value === "string" && value.length > 0 ? value : null;
@@ -135,17 +124,6 @@ export interface ChatTranscriptDocument {
     meta: ChatMeta;
     /** Every node, in creation order — ids are uuidv7, so key order is creation order. */
     nodes: ChatNode[];
-}
-
-/** Every entry of a map as plain records, in key order. */
-function entries(map: AnyMap): [string, Record<string, unknown>][] {
-    const plain = record(map.toJSON()) ?? {};
-    return Object.entries(plain)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .flatMap(([id, value]) => {
-            const data = record(value);
-            return data ? [[id, data] as [string, Record<string, unknown>]] : [];
-        });
 }
 
 /**

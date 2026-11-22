@@ -801,6 +801,46 @@ export function evaluate(source: string, scope: Scope): unknown {
     return new Machine(scope).evaluate(parse(trimmed));
 }
 
+/** A node's sub-expressions, in the order they are written. */
+function childrenOf(node: Node): readonly Node[] {
+    switch (node.kind) {
+        case "unary":
+            return [node.operand];
+        case "binary":
+            return [node.left, node.right];
+        case "conditional":
+            return [node.test, node.then, node.otherwise];
+        case "call":
+            return node.args;
+        case "member":
+            return [node.target];
+        case "index":
+            return [node.target, node.index];
+        case "literal":
+        case "name":
+            return [];
+    }
+}
+
+/**
+ * Parses the expression and hands `visit` every node of it, each before its sub-expressions. An empty
+ * expression has none. False when it will not parse (or the walk throws), true otherwise.
+ */
+function visitNodes(source: string, visit: (node: Node) => void): boolean {
+    const walk = (node: Node): void => {
+        visit(node);
+        childrenOf(node).forEach(walk);
+    };
+    try {
+        if (source.trim() !== "") {
+            walk(parse(source.trim()));
+        }
+    } catch {
+        return false;
+    }
+    return true;
+}
+
 /**
  * Every name the expression reads, in the order it first meets them.
  *
@@ -816,47 +856,12 @@ export function evaluate(source: string, scope: Scope): unknown {
  */
 export function namesIn(source: string): string[] {
     const found: string[] = [];
-    const walk = (node: Node): void => {
-        switch (node.kind) {
-            case "name":
-                if (!found.includes(node.name)) {
-                    found.push(node.name);
-                }
-                return;
-            case "unary":
-                walk(node.operand);
-                return;
-            case "binary":
-                walk(node.left);
-                walk(node.right);
-                return;
-            case "conditional":
-                walk(node.test);
-                walk(node.then);
-                walk(node.otherwise);
-                return;
-            case "call":
-                node.args.forEach(walk);
-                return;
-            case "member":
-                walk(node.target);
-                return;
-            case "index":
-                walk(node.target);
-                walk(node.index);
-                return;
-            case "literal":
-                return;
+    const parsed = visitNodes(source, (node) => {
+        if (node.kind === "name" && !found.includes(node.name)) {
+            found.push(node.name);
         }
-    };
-    try {
-        if (source.trim() !== "") {
-            walk(parse(source.trim()));
-        }
-    } catch {
-        return [];
-    }
-    return found;
+    });
+    return parsed ? found : [];
 }
 
 /**
@@ -870,50 +875,16 @@ export function namesIn(source: string): string[] {
  */
 export function membersIn(source: string): { name: string; property: string }[] {
     const found: { name: string; property: string }[] = [];
-    const walk = (node: Node): void => {
-        switch (node.kind) {
-            case "member":
-                if (node.target.kind === "name") {
-                    const target = node.target.name;
-                    const already = found.some((entry) => entry.name === target && entry.property === node.name);
-                    if (!already) {
-                        found.push({ name: target, property: node.name });
-                    }
-                }
-                walk(node.target);
-                return;
-            case "unary":
-                walk(node.operand);
-                return;
-            case "binary":
-                walk(node.left);
-                walk(node.right);
-                return;
-            case "conditional":
-                walk(node.test);
-                walk(node.then);
-                walk(node.otherwise);
-                return;
-            case "call":
-                node.args.forEach(walk);
-                return;
-            case "index":
-                walk(node.target);
-                walk(node.index);
-                return;
-            case "literal":
-            case "name":
-                return;
+    const parsed = visitNodes(source, (node) => {
+        if (node.kind === "member" && node.target.kind === "name") {
+            const target = node.target.name;
+            const already = found.some((entry) => entry.name === target && entry.property === node.name);
+            if (!already) {
+                found.push({ name: target, property: node.name });
+            }
         }
-    };
-    try {
-        if (source.trim() !== "") {
-            walk(parse(source.trim()));
-        }
-    } catch {
-        return [];
-    }
-    return found;
+    });
+    return parsed ? found : [];
 }
 
 /** Parses without running, for the canvas's red underline. Returns the message, or undefined. */

@@ -2769,7 +2769,7 @@ export class LocalOrigin {
                 if (forwarded.ok && blobId && containerId) {
                     this.keepSafety(url, blobId, containerId, answer);
                 }
-                response.writeHead(forwarded.status, relayedHeaders(forwarded));
+                response.writeHead(forwarded.status, jsonHeaders(forwarded));
                 response.end(answer);
                 return true;
             }
@@ -3852,12 +3852,12 @@ async function collect(request: IncomingMessage): Promise<Buffer> {
 
 /** Hands a fetched response back through the proxy, headers and all. */
 async function pipeJson(upstream: Response, response: ServerResponse): Promise<void> {
-    response.writeHead(upstream.status, relayedHeaders(upstream));
+    response.writeHead(upstream.status, jsonHeaders(upstream));
     response.end(Buffer.from(await upstream.arrayBuffer()));
 }
 
 /** A fetched response's headers as the window may see them: no hop-by-hop, decoded-away or cookie header. */
-function relayedHeaders(upstream: Response): Record<string, string> {
+function jsonHeaders(upstream: Response): Record<string, string> {
     const out: Record<string, string> = {};
     upstream.headers.forEach((value, name) => {
         if (!hopByHop.has(name) && !decodedAway.has(name) && name !== "set-cookie") {

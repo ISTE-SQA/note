@@ -8,6 +8,7 @@ export interface ChildPage {
     next: string | undefined;
 }
 
+/** A paged, searchable, sortable listing of one level, as {@link usePagedChildren} hands it out. */
 export interface PagedChildren {
     /**
      * The rows to draw, with every link standing in for what it points at — see `resolveLinks`. The
@@ -47,6 +48,241 @@ export interface PagedChildren {
     dispose: () => void;
 }
 
+/** What one page is asked for with: the caller's `fetchPage` takes exactly this. */
+type PageRequest = {
+    after?: string | undefined;
+    query?: string | undefined;
+    sort?: ChildrenSort | undefined;
+    dir?: SortDirection | undefined;
+};
+
+/** The caller's options to {@link usePagedChildren}. */
+type PagedChildrenOptions = {
+    debounceMs?: number;
+    onError?: (error: unknown) => void;
+    /**
+     * The containers behind a page's links, for drawing them as what they point at.
+     *
+     * A `link` is a second name for something that lives elsewhere (§2.3), and the sidebar has
+     * always drawn one as its target — `subject = target ?? container` — with a small chain badge
+     * to say that is what it is. A listing that drew the link itself instead would fill a wiki
+     * category, which is made of nothing but links, with four identical rows saying "link".
+     *
+     * Optional because a caller with no links to draw should not have to say so. Ids that come
+     * back missing are ones this reader may not follow, and those rows keep the little they have.
+     */
+    resolveLinks?: (ids: readonly string[]) => Promise<Map<string, Container>>;
+};
+
+/** The refs and counters the page loader and the composable share. */
+interface PagingState {
+    readonly rows: Ref<Container[]>;
+    readonly status: Ref<"loading" | "ready" | "failed">;
+    readonly busy: Ref<boolean>;
+    readonly cursor: Ref<string | undefined>;
+    readonly hasMore: Ref<boolean>;
+    /** How many pages are in hand, so a reload after a change restores what was on screen. */
+    pagesTaken: number;
+    /**
+     * Which load is the current one. A slow first page for "bar" must not overwrite the rows for
+     * "barn" typed while it was in flight — the answer arrives looking perfectly valid, and is for a
+     * question nobody is asking any more.
+     */
+    generation: number;
+    disposed: boolean;
+}
+
+/** Fetches the targets of any links in a page that are not already known. */
+async function followLinks(
+    page: readonly Container[],
+    targets: Map<string, Container>,
+    options: PagedChildrenOptions
+): Promise<void> {
+    if (!options.resolveLinks) {
+        return;
+    }
+    const wanted = [...new Set(page.map((row) => row.linkTo).filter((id): id is string => id !== null))].filter(
+        (id) => !targets.has(id)
+    );
+    if (wanted.length === 0) {
+        return;
+    }
+    try {
+        for (const [id, container] of await options.resolveLinks(wanted)) {
+            targets.set(id, container);
+        }
+    } catch (error) {
+        // A row drawn as a bare link is a worse row, not a broken one.
+        options.onError?.(error);
+    }
+}
+
+/**
+ * What a link points at, wearing the link's own id.
+ *
+ * The id has to stay the link's: it is what was clicked, what the tree knows the row by, and what
+ * `open` must be given. Everything on the screen — title, type, icon — is the target's, which is
+ * what the sidebar has always drawn and therefore what "the same row" has to mean here.
+ */
+function withLinkTargets(rows: readonly Container[], targets: ReadonlyMap<string, Container>): Container[] {
+    return rows.map((row) => {
+        const target = row.linkTo === null ? undefined : targets.get(row.linkTo);
+        return target === undefined ? row : { ...target, id: row.id, parentId: row.parentId, linkTo: row.linkTo };
+    });
+}
+
+/**
+ * The rows a pushed batch leaves, or `undefined` when it touched none of them, and the rows it
+ * could not place. See {@link PagedChildren.absorb}.
+ */
+function absorbBatch(
+    rows: readonly Container[],
+    batch: { rows: readonly Container[]; removed: readonly string[] },
+    belongs: (row: Container) => boolean
+): { kept: Container[] | undefined; unplaceable: Container[] } {
+    const held = new Map(rows.map((row) => [row.id, row]));
+    const unplaceable: Container[] = [];
+    let touched = false;
+
+    for (const row of batch.rows) {
+        // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
+        // server did not send is not a deletion.
+        const gone = Boolean(row.deletedAt) || !belongs(row);
+        if (held.has(row.id)) {
+            if (gone) {
+                held.delete(row.id);
+            } else {
+                held.set(row.id, row);
+            }
+            touched = true;
+        } else if (!gone) {
+            unplaceable.push(row);
+        }
+    }
+    for (const id of batch.removed) {
+        if (held.delete(id)) {
+            touched = true;
+        }
+    }
+    if (!touched) {
+        return { kept: undefined, unplaceable };
+    }
+    // Order is left exactly as it was. A rename can change where a row belongs in a
+    // title-ordered listing, and moving it here would reorder one row against a page the
+    // server sorted — the next reload is what settles that, as it always was.
+    const remaining = rows.flatMap((row) => {
+        const kept = held.get(row.id);
+        return kept ? [kept] : [];
+    });
+    return { kept: remaining, unplaceable };
+}
+
+/** The loads a listing makes: a fresh run of pages, one more page, the rest, and a reload. */
+interface PageLoader {
+    load(pages: number): Promise<void>;
+    loadMore(): Promise<void>;
+    loadRest(): Promise<void>;
+    reload(): Promise<void>;
+}
+
+/** Builds the loader over the shared state; `ask` says what a page after a cursor is asked with. */
+function createPageLoader(
+    state: PagingState,
+    fetchPage: (options: PageRequest) => Promise<ChildPage>,
+    ask: (after: string | undefined) => PageRequest,
+    follow: (page: readonly Container[]) => Promise<void>,
+    onError: ((error: unknown) => void) | undefined
+): PageLoader {
+    const { rows, status, busy, cursor, hasMore } = state;
+
+    async function take(pages: number, mine: number): Promise<void> {
+        const collected: Container[] = [];
+        let after: string | undefined;
+        let taken = 0;
+        for (; taken < pages; taken += 1) {
+            const page = await fetchPage(ask(after));
+            if (mine !== state.generation || state.disposed) {
+                return;
+            }
+            collected.push(...page.items);
+            void follow(page.items);
+            after = page.next;
+            if (!after) {
+                taken += 1;
+                break;
+            }
+        }
+        rows.value = collected;
+        cursor.value = after;
+        hasMore.value = after !== undefined;
+        state.pagesTaken = taken;
+        status.value = "ready";
+    }
+
+    async function load(pages: number): Promise<void> {
+        const mine = ++state.generation;
+        busy.value = true;
+        try {
+            await take(pages, mine);
+        } catch (error) {
+            if (mine === state.generation && !state.disposed) {
+                status.value = "failed";
+                onError?.(error);
+            }
+        } finally {
+            if (mine === state.generation) {
+                busy.value = false;
+            }
+        }
+    }
+
+    async function loadMore(): Promise<void> {
+        if (busy.value || cursor.value === undefined || state.disposed) {
+            return;
+        }
+        const mine = state.generation;
+        busy.value = true;
+        try {
+            const page = await fetchPage(ask(cursor.value));
+            if (mine !== state.generation || state.disposed) {
+                return;
+            }
+            rows.value = [...rows.value, ...page.items];
+            void follow(page.items);
+            cursor.value = page.next;
+            hasMore.value = page.next !== undefined;
+            state.pagesTaken += 1;
+        } catch (error) {
+            onError?.(error);
+            // Deliberately not `status = failed`: the rows already on screen are still good, and
+            // replacing a listing somebody is reading with an error card because its *fourth* page
+            // timed out loses more than it explains. The footer still says there is more.
+        } finally {
+            if (mine === state.generation) {
+                busy.value = false;
+            }
+        }
+    }
+
+    async function loadRest(): Promise<void> {
+        while (cursor.value !== undefined && !state.disposed) {
+            const before = cursor.value;
+            await loadMore();
+            if (cursor.value === before) {
+                // The page failed, or another load replaced this one. Either way, asking for the same
+                // page for ever is the one option that helps nobody.
+                return;
+            }
+        }
+    }
+
+    async function reload(): Promise<void> {
+        await load(Math.max(1, state.pagesTaken));
+    }
+
+    return { load, loadMore, loadRest, reload };
+}
+
 /**
  * The paging state machine behind a listing, shared for the same reason {@link ContainerList} is.
  *
@@ -62,28 +298,8 @@ export interface PagedChildren {
  * like a right one.
  */
 export function usePagedChildren(
-    fetchPage: (options: {
-        after?: string | undefined;
-        query?: string | undefined;
-        sort?: ChildrenSort | undefined;
-        dir?: SortDirection | undefined;
-    }) => Promise<ChildPage>,
-    options: {
-        debounceMs?: number;
-        onError?: (error: unknown) => void;
-        /**
-         * The containers behind a page's links, for drawing them as what they point at.
-         *
-         * A `link` is a second name for something that lives elsewhere (§2.3), and the sidebar has
-         * always drawn one as its target — `subject = target ?? container` — with a small chain badge
-         * to say that is what it is. A listing that drew the link itself instead would fill a wiki
-         * category, which is made of nothing but links, with four identical rows saying "link".
-         *
-         * Optional because a caller with no links to draw should not have to say so. Ids that come
-         * back missing are ones this reader may not follow, and those rows keep the little they have.
-         */
-        resolveLinks?: (ids: readonly string[]) => Promise<Map<string, Container>>;
-    } = {}
+    fetchPage: (options: PageRequest) => Promise<ChildPage>,
+    options: PagedChildrenOptions = {}
 ): PagedChildren {
     const debounceMs = options.debounceMs ?? 200;
 
@@ -98,51 +314,10 @@ export function usePagedChildren(
     const cursor = ref<string | undefined>(undefined);
     const hasMore = ref(false);
 
-    /** How many pages are in hand, so a reload after a change restores what was on screen. */
-    let pagesTaken = 0;
-    /**
-     * Which load is the current one. A slow first page for "bar" must not overwrite the rows for
-     * "barn" typed while it was in flight — the answer arrives looking perfectly valid, and is for a
-     * question nobody is asking any more.
-     */
-    let generation = 0;
+    const state: PagingState = { rows, status, busy, cursor, hasMore, pagesTaken: 0, generation: 0, disposed: false };
     let debounce: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
 
-    /** Fetches the targets of any links in a page that are not already known. */
-    async function follow(page: readonly Container[]): Promise<void> {
-        if (!options.resolveLinks) {
-            return;
-        }
-        const wanted = [...new Set(page.map((row) => row.linkTo).filter((id): id is string => id !== null))].filter(
-            (id) => !targets.has(id)
-        );
-        if (wanted.length === 0) {
-            return;
-        }
-        try {
-            for (const [id, container] of await options.resolveLinks(wanted)) {
-                targets.set(id, container);
-            }
-        } catch (error) {
-            // A row drawn as a bare link is a worse row, not a broken one.
-            options.onError?.(error);
-        }
-    }
-
-    /**
-     * What a link points at, wearing the link's own id.
-     *
-     * The id has to stay the link's: it is what was clicked, what the tree knows the row by, and what
-     * `open` must be given. Everything on the screen — title, type, icon — is the target's, which is
-     * what the sidebar has always drawn and therefore what "the same row" has to mean here.
-     */
-    const items = computed(() =>
-        rows.value.map((row) => {
-            const target = row.linkTo === null ? undefined : targets.get(row.linkTo);
-            return target === undefined ? row : { ...target, id: row.id, parentId: row.parentId, linkTo: row.linkTo };
-        })
-    );
+    const items = computed(() => withLinkTargets(rows.value, targets));
 
     /**
      * What to ask for, which is not simply "the query and the sort".
@@ -153,12 +328,7 @@ export function usePagedChildren(
      * throws away the only ordering that had anything to do with what was typed. The chosen sort is
      * not forgotten — it is waiting for the box to be cleared.
      */
-    function ask(after: string | undefined): {
-        after?: string | undefined;
-        query?: string | undefined;
-        sort?: ChildrenSort | undefined;
-        dir?: SortDirection | undefined;
-    } {
+    function ask(after: string | undefined): PageRequest {
         const searching = query.value !== "";
         return {
             after,
@@ -168,90 +338,13 @@ export function usePagedChildren(
         };
     }
 
-    async function take(pages: number, mine: number): Promise<void> {
-        const collected: Container[] = [];
-        let after: string | undefined;
-        let taken = 0;
-        for (; taken < pages; taken += 1) {
-            const page = await fetchPage(ask(after));
-            if (mine !== generation || disposed) {
-                return;
-            }
-            collected.push(...page.items);
-            void follow(page.items);
-            after = page.next;
-            if (!after) {
-                taken += 1;
-                break;
-            }
-        }
-        rows.value = collected;
-        cursor.value = after;
-        hasMore.value = after !== undefined;
-        pagesTaken = taken;
-        status.value = "ready";
-    }
-
-    async function load(pages: number): Promise<void> {
-        const mine = ++generation;
-        busy.value = true;
-        try {
-            await take(pages, mine);
-        } catch (error) {
-            if (mine === generation && !disposed) {
-                status.value = "failed";
-                options.onError?.(error);
-            }
-        } finally {
-            if (mine === generation) {
-                busy.value = false;
-            }
-        }
-    }
-
-    async function loadMore(): Promise<void> {
-        if (busy.value || cursor.value === undefined || disposed) {
-            return;
-        }
-        const mine = generation;
-        busy.value = true;
-        try {
-            const page = await fetchPage(ask(cursor.value));
-            if (mine !== generation || disposed) {
-                return;
-            }
-            rows.value = [...rows.value, ...page.items];
-            void follow(page.items);
-            cursor.value = page.next;
-            hasMore.value = page.next !== undefined;
-            pagesTaken += 1;
-        } catch (error) {
-            options.onError?.(error);
-            // Deliberately not `status = failed`: the rows already on screen are still good, and
-            // replacing a listing somebody is reading with an error card because its *fourth* page
-            // timed out loses more than it explains. The footer still says there is more.
-        } finally {
-            if (mine === generation) {
-                busy.value = false;
-            }
-        }
-    }
-
-    async function loadRest(): Promise<void> {
-        while (cursor.value !== undefined && !disposed) {
-            const before = cursor.value;
-            await loadMore();
-            if (cursor.value === before) {
-                // The page failed, or another load replaced this one. Either way, asking for the same
-                // page for ever is the one option that helps nobody.
-                return;
-            }
-        }
-    }
-
-    async function reload(): Promise<void> {
-        await load(Math.max(1, pagesTaken));
-    }
+    const loader = createPageLoader(
+        state,
+        fetchPage,
+        ask,
+        (page) => followLinks(page, targets, options),
+        options.onError
+    );
 
     watch(query, () => {
         clearTimeout(debounce);
@@ -259,8 +352,8 @@ export function usePagedChildren(
         // every keystroke makes the list flash. They stay until the answer arrives; `busy` is what
         // says the count cannot be trusted yet.
         debounce = setTimeout(() => {
-            pagesTaken = 0;
-            void load(1);
+            state.pagesTaken = 0;
+            void loader.load(1);
         }, debounceMs);
     });
 
@@ -274,10 +367,10 @@ export function usePagedChildren(
      */
     watch([sort, direction], () => {
         clearTimeout(debounce);
-        void load(Math.max(1, pagesTaken));
+        void loader.load(Math.max(1, state.pagesTaken));
     });
 
-    void load(1);
+    void loader.load(1);
 
     /**
      * Applies rows that arrived on their own, and says what it could not place (ADR 0103).
@@ -301,38 +394,9 @@ export function usePagedChildren(
         batch: { rows: readonly Container[]; removed: readonly string[] },
         belongs: (row: Container) => boolean
     ): Container[] {
-        const held = new Map(rows.value.map((row) => [row.id, row]));
-        const unplaceable: Container[] = [];
-        let touched = false;
-
-        for (const row of batch.rows) {
-            // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
-            // server did not send is not a deletion.
-            const gone = Boolean(row.deletedAt) || !belongs(row);
-            if (held.has(row.id)) {
-                if (gone) {
-                    held.delete(row.id);
-                } else {
-                    held.set(row.id, row);
-                }
-                touched = true;
-            } else if (!gone) {
-                unplaceable.push(row);
-            }
-        }
-        for (const id of batch.removed) {
-            if (held.delete(id)) {
-                touched = true;
-            }
-        }
-        if (touched) {
-            // Order is left exactly as it was. A rename can change where a row belongs in a
-            // title-ordered listing, and moving it here would reorder one row against a page the
-            // server sorted — the next reload is what settles that, as it always was.
-            rows.value = rows.value.flatMap((row) => {
-                const kept = held.get(row.id);
-                return kept ? [kept] : [];
-            });
+        const { kept, unplaceable } = absorbBatch(rows.value, batch, belongs);
+        if (kept) {
+            rows.value = kept;
         }
         return unplaceable;
     }
@@ -346,12 +410,12 @@ export function usePagedChildren(
         direction,
         busy,
         hasMore,
-        loadMore,
-        loadRest,
-        reload,
+        loadMore: loader.loadMore,
+        loadRest: loader.loadRest,
+        reload: loader.reload,
         dispose: () => {
-            disposed = true;
-            generation += 1;
+            state.disposed = true;
+            state.generation += 1;
             clearTimeout(debounce);
         }
     };

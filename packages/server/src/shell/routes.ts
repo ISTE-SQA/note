@@ -29,7 +29,9 @@ const idParam = z.object({ id: idSchema });
 export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
     registerViewGroupCollectionRoutes(app);
     registerViewGroupItemRoutes(app);
+    registerViewGroupReorderRoute(app);
     registerNotificationCentreRoutes(app);
+    registerNotificationChoiceRoutes(app);
     registerNotificationMuteAndClearRoutes(app);
 }
 
@@ -72,7 +74,7 @@ function registerViewGroupCollectionRoutes(app: FastifyInstance): void {
     );
 }
 
-/** Updating, deleting and reordering one view group; each write tells the person's other windows. */
+/** Updating and deleting one view group; each write tells the person's other windows. */
 function registerViewGroupItemRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
@@ -116,6 +118,11 @@ function registerViewGroupItemRoutes(app: FastifyInstance): void {
             return reply.status(204).send(null);
         }
     );
+}
+
+/** `POST /api/view-groups/:id/reorder`: moving one view group; tells the person's other windows. */
+function registerViewGroupReorderRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.post(
         "/api/view-groups/:id/reorder",
@@ -142,7 +149,7 @@ function registerViewGroupItemRoutes(app: FastifyInstance): void {
 
 // --- notifications ------------------------------------------------------------------------------
 
-/** The notification centre, marking read, and the mutes and sources a person can choose between. */
+/** The notification centre, and marking read. */
 function registerNotificationCentreRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
@@ -176,6 +183,11 @@ function registerNotificationCentreRoutes(app: FastifyInstance): void {
             unreadCount: await app.notifications.markRead(request.principal!.userId, request.body)
         })
     );
+}
+
+/** The mutes a person has set, and the sources they can choose between. */
+function registerNotificationChoiceRoutes(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.get(
         "/api/notifications/mutes",

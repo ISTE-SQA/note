@@ -1,49 +1,3 @@
-import type {
-    ChatAttachment,
-    ChatCustomEmoji,
-    ChatHistory,
-    ChatInteraction,
-    ChatMessage,
-    ChatQuote,
-    ChatReaction,
-    ChatRoom,
-    ChatSource,
-    ChatUser,
-    ChatAccountSettings,
-    NewChannel,
-    NewDiscussion
-} from "./source.js";
-import { missingCredential, previewFor } from "./source.js";
-import { assertAllowedHost, readUpTo, safePublicFetch } from "@note/plugin-sdk-server";
-import { createHash, randomUUID } from "node:crypto";
-import { blocksFit, readAnswer, readBlocks, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
-import { readableDescription, type ChatCommand } from "../src/lib/commands.js";
-import { SurfaceListener } from "./surfaces.js";
-import {
-    PICTURE_MAX_BYTES,
-    PICTURES_LIMIT,
-    looksLikePicture,
-    picture,
-    pictureName,
-    pictureUrl,
-    smallerRendition,
-    sniffImage,
-    type ChatPicture
-} from "../src/lib/pictures.js";
-
-/**
- * `ROCKETCHAT_ALLOWED_HOSTS` — the chat servers this instance may reach, comma-separated, a leading
- * `.` meaning "and its subdomains". Empty allows any host, which is the default.
- *
- * The address comes from a container's configuration, so any approved account chooses it, and an
- * internal RocketChat is a perfectly ordinary thing to mirror — which is why this is an operator's
- * allowlist rather than a rule about private addresses. See `assertAllowedHost`.
- */
-const allowedHosts = (process.env.ROCKETCHAT_ALLOWED_HOSTS ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
 /**
  * RocketChat's REST API, as much of it as a mirror needs (§7.7).
  *
@@ -56,193 +10,50 @@ const allowedHosts = (process.env.ROCKETCHAT_ALLOWED_HOSTS ?? "")
  * the socket is the half that is told when to ask one. The two share a session — {@link session} —
  * so the account signs in once however new a message arrives.
  */
+import type {
+    ChatAttachment,
+    ChatCustomEmoji,
+    ChatHistory,
+    ChatInteraction,
+    ChatMessage,
+    ChatRoom,
+    ChatSource,
+    ChatUser,
+    ChatAccountSettings,
+    NewChannel,
+    NewDiscussion
+} from "./source.js";
+import { assertAllowedHost, safePublicFetch } from "@note/plugin-sdk-server";
+import type { UiAnswer } from "../src/lib/uikit.js";
+import type { ChatCommand } from "../src/lib/commands.js";
+import { SurfaceListener } from "./surfaces.js";
+import { PICTURE_MAX_BYTES, pictureName, smallerRendition, sniffImage } from "../src/lib/pictures.js";
+import {
+    mediaTypes,
+    previewFields,
+    readCustomEmoji,
+    readStatus,
+    toMessage,
+    type RawCustomEmoji,
+    type RawMessage,
+    type RawRoom,
+    type RawSubscription,
+    type RawUser
+} from "./rocketchat/wire.js";
+import { allowedHosts, readCapped, RocketChatRest, type Session } from "./rocketchat/rest.js";
+import {
+    listCommands,
+    runSlashCommand,
+    sendInteraction,
+    sendViewAction,
+    sendViewSubmit,
+    type CommandRun,
+    type ViewAction,
+    type ViewSubmission
+} from "./rocketchat/apps.js";
 
-interface LoginResult {
-    /**
-     * `me` is the account that just signed in. It is read for its username alone, and it is the
-     * reason {@link RocketChatSource.whoami} costs no request: RocketChat returns the whole profile
-     * with the session, by both methods, so asking who we are afterwards would be asking twice.
-     */
-    data?: { userId?: string; authToken?: string; me?: { username?: string } };
-}
-
-interface RawSubscription {
-    rid: string;
-    /** The room's slug, or the other person's *username* for a direct message. */
-    name?: string;
-    /** What a client shows: the room's display name, or the other person's display name. */
-    fname?: string;
-    t?: string;
-    prid?: string;
-    unread?: number;
-    open?: boolean;
-    /** When the last message in the room was posted. RocketChat's own sidebar sorts by it. */
-    lm?: string;
-    /** When this account joined the room, which is the last thing that happened in one nobody has spoken in. */
-    ts?: string;
-    _updatedAt?: string;
-}
-
-interface RawRoom {
-    _id: string;
-    topic?: string;
-    /** When the room was created. The room carries it; a subscription's `ts` is when *you* joined. */
-    ts?: string;
-    /** When the room's last message was posted. Subscriptions carry it only sometimes; the room always does. */
-    lm?: string;
-    /**
-     * The last message itself, which is a whole message document and not a string.
-     *
-     * Present only while the server's `Store_Last_Message` is on — it is a setting, and one some
-     * administrators turn off to keep the rooms collection small — so everything downstream of it is
-     * optional and a rail must read fine without it.
-     */
-    lastMessage?: RawMessage;
-    /** The handles in a direct message, this account's among them. Absent or empty for a channel. */
-    usernames?: string[];
-    usersCount?: number;
-}
-
-interface RawMessage {
-    _id: string;
-    ts: string;
-    _updatedAt?: string;
-    /** Only on an entry of `chat.syncMessages`'s `deleted`. */
-    _deletedAt?: string;
-    msg?: string;
-    /** Present on join/leave/topic messages: `uj`, `ul`, `room_changed_topic`, and friends. */
-    t?: string;
-    u?: { _id?: string; username?: string; name?: string };
-    file?: { _id: string; name?: string; type?: string };
-    /** RocketChat's `tmid`: the message this one is a threaded reply to. */
-    tmid?: string;
-    tcount?: number;
-    editedAt?: string;
-    reactions?: Record<string, { usernames?: string[] }>;
-    attachments?: RawAttachment[];
-    /** What an app drew: UIKit blocks, read through `readBlocks` and never trusted as they come. */
-    blocks?: unknown;
-    /**
-     * The links in the text, as the server's link preview read them. `headers.contentType` is there
-     * once RocketChat has fetched the URL itself, which it does a moment after the message is saved.
-     */
-    urls?: { url?: unknown; headers?: { contentType?: unknown }; ignoreParse?: unknown }[];
-}
-
-/**
- * The part of a RocketChat attachment this mirror reads. A quote — and so a forward — is one with a
- * `message_link`; a file it carried is a nested attachment of `type: "file"` with its `fileId`.
- */
-interface RawAttachment {
-    message_link?: string;
-    author_name?: string;
-    text?: string;
-    ts?: string;
-    type?: string;
-    fileId?: string;
-    title?: string;
-    /** A picture shown with the attachment: a Giphy GIF, or an upload's own preview (`type: "file"`). */
-    image_url?: string;
-    image_dimensions?: { width?: unknown; height?: unknown };
-    image_type?: string;
-    audio_type?: string;
-    video_type?: string;
-    attachments?: RawAttachment[];
-}
-
-/** The quotes a message carries — what a reply quoting a message, or a forward of one, attaches. */
-function quotesOf(raw: RawMessage): ChatQuote[] {
-    const quotes: ChatQuote[] = [];
-    for (const attachment of raw.attachments ?? []) {
-        const messageId = attachment.message_link ? messageIdIn(attachment.message_link) : undefined;
-        if (!messageId) {
-            continue;
-        }
-        const files = (attachment.attachments ?? [])
-            .filter((inner) => inner.type === "file" && typeof inner.fileId === "string" && inner.fileId)
-            .map((inner) => ({
-                id: inner.fileId!,
-                name: inner.title || "attachment",
-                contentType: inner.image_type ?? inner.video_type ?? inner.audio_type ?? "application/octet-stream"
-            }));
-        quotes.push({
-            messageId,
-            author: attachment.author_name ?? "",
-            text: attachment.text ?? "",
-            at: typeof attachment.ts === "string" ? attachment.ts : undefined,
-            files
-        });
-    }
-    return quotes;
-}
-
-/**
- * The pictures a message shows from a URL (`../src/lib/pictures.ts`): an attachment's `image_url` —
- * what Giphy and most integrations post — a link in the text that is a picture, and an app's image
- * blocks. Deduplicated by address and capped at {@link PICTURES_LIMIT}.
- *
- * Not an upload's attachment (`type: "file"`, whose picture is the file the mirror already fetches),
- * and not a quote's (`message_link`), whose pictures are the quoted message's.
- */
-export function picturesOf(
-    raw: Pick<RawMessage, "attachments" | "urls">,
-    blocks: readonly UiBlock[] = []
-): ChatPicture[] {
-    const found: ChatPicture[] = [];
-    const seen = new Set<string>();
-    const add = (entry: ChatPicture | undefined): void => {
-        if (entry && !seen.has(entry.url) && found.length < PICTURES_LIMIT) {
-            seen.add(entry.url);
-            found.push(entry);
-        }
-    };
-    for (const attachment of raw.attachments ?? []) {
-        if (attachment.message_link || attachment.type === "file" || attachment.fileId) {
-            continue;
-        }
-        const url = pictureUrl(attachment.image_url);
-        if (url) {
-            add(
-                picture(url, attachment.title, attachment.image_dimensions?.width, attachment.image_dimensions?.height)
-            );
-        }
-    }
-    for (const link of raw.urls ?? []) {
-        const url = pictureUrl(link.url);
-        if (!url || link.ignoreParse === true) {
-            continue;
-        }
-        const type = typeof link.headers?.contentType === "string" ? link.headers.contentType : "";
-        // The server's own answer when it has one; the address's extension while it has not — and
-        // for a server whose link previews are switched off, which never will.
-        if (type ? type.startsWith("image/") : looksLikePicture(url)) {
-            add(picture(url, undefined, undefined, undefined));
-        }
-    }
-    for (const block of blocks) {
-        if (block.type === "image" && block.imageUrl) {
-            const url = pictureUrl(block.imageUrl);
-            if (url) {
-                add(picture(url, block.title?.text || block.altText, undefined, undefined));
-            }
-        }
-    }
-    return found;
-}
-
-function messageIdIn(link: string): string | undefined {
-    const query = link.indexOf("?");
-    return query < 0 ? undefined : (new URLSearchParams(link.slice(query + 1)).get("msg") ?? undefined);
-}
-
-interface RawCustomEmoji {
-    _id?: unknown;
-    name?: unknown;
-    /** An array on current servers, a comma-separated string on old ones. */
-    aliases?: unknown;
-    extension?: unknown;
-    _updatedAt?: unknown;
-}
+/** Kept here for the realtime half, which reads a frame with the same reader as a REST answer. */
+export { messageFromFrame } from "./rocketchat/wire.js";
 
 /**
  * The most of one `chat.syncMessages` answer that is read (see `fetchSincePaged`). A normal pass's
@@ -261,150 +72,6 @@ const pagingRooms = new Set<string>();
 /** A custom emoji is a few kilobytes; one past this is not something to draw at the size of a letter. */
 const CUSTOM_EMOJI_MAX_BYTES = 2 * 1024 * 1024;
 
-/** One entry of `emoji-custom.list`, or undefined for one missing what makes it addressable. */
-export function readCustomEmoji(raw: RawCustomEmoji): ChatCustomEmoji | undefined {
-    const name = typeof raw.name === "string" ? raw.name.trim() : "";
-    const extension = typeof raw.extension === "string" ? raw.extension.trim() : "";
-    if (!name || !extension || typeof raw._id !== "string") {
-        return undefined;
-    }
-    const aliases = (
-        Array.isArray(raw.aliases) ? raw.aliases : typeof raw.aliases === "string" ? raw.aliases.split(",") : []
-    )
-        .filter((alias): alias is string => typeof alias === "string")
-        .map((alias) => alias.trim())
-        .filter((alias) => alias.length > 0 && alias !== name);
-    return {
-        id: raw._id,
-        name,
-        aliases,
-        extension,
-        updatedAt: typeof raw._updatedAt === "string" ? raw._updatedAt : ""
-    };
-}
-
-/**
- * A response's body, or `"too-big"` once it passes `max` — read as a stream and abandoned there, so a
- * "picture" that is a video does not land in memory first.
- */
-async function readCapped(response: Response, max: number): Promise<Uint8Array | "too-big"> {
-    const declared = Number(response.headers.get("content-length") ?? "");
-    if (Number.isFinite(declared) && declared > max) {
-        await response.body?.cancel().catch(() => undefined);
-        return "too-big";
-    }
-    if (!response.body) {
-        return new Uint8Array(await response.arrayBuffer());
-    }
-    return (await readUpTo(response.body.getReader(), max)) ?? "too-big";
-}
-
-interface RawUser {
-    _id: string;
-    username?: string;
-    name?: string;
-    status?: string;
-    statusText?: string;
-    roles?: string[];
-    emails?: { address?: string; verified?: boolean }[];
-}
-
-/** RocketChat's four, and anything else read as offline rather than shown as a word nobody knows. */
-function readStatus(status: string | undefined): ChatUser["status"] {
-    return status === "online" || status === "away" || status === "busy" ? status : "offline";
-}
-
-/**
- * A RocketChat message document as this mirror reads it — from a REST answer, or from the realtime
- * socket once `ddp.ts` has turned its EJSON dates into ISO strings. The two are the same document
- * (compared field by field against RocketChat 8.8.1 on 2026-09-21), and this is the one reader of it.
- */
-function toMessage(raw: RawMessage): ChatMessage {
-    const reactions: ChatReaction[] = Object.entries(raw.reactions ?? {}).map(([emoji, value]) => ({
-        emoji,
-        usernames: value.usernames ?? []
-    }));
-    const quotes = quotesOf(raw);
-    const blocks = readBlocks(raw.blocks);
-    const pictures = picturesOf(raw, blocks);
-    return {
-        id: raw._id,
-        at: raw.ts,
-        // A message RocketChat has never touched since has no `_updatedAt` in some payloads; its
-        // own timestamp is then the truth about when it last changed.
-        updatedAt: raw._updatedAt ?? raw.ts,
-        authorId: raw.u?._id ?? "",
-        authorName: raw.u?.name ?? "",
-        username: raw.u?.username ?? "",
-        markdown: raw.msg ?? "",
-        file: raw.file?._id
-            ? {
-                  id: raw.file._id,
-                  name: raw.file.name ?? "attachment",
-                  contentType: raw.file.type ?? "application/octet-stream"
-              }
-            : undefined,
-        system: typeof raw.t === "string" && raw.t.length > 0,
-        threadId: raw.tmid,
-        replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
-        reactions,
-        editedAt: raw.editedAt,
-        ...(quotes.length > 0 ? { quotes } : {}),
-        ...(blocks.length > 0 && blocksFit(blocks) ? { blocks } : {}),
-        ...(pictures.length > 0 ? { pictures } : {})
-    };
-}
-
-/**
- * A room's last message as the two fields a row draws, or nothing when the server did not send one.
- *
- * Through {@link toMessage} rather than off the raw document, so that "what counts as a system
- * message" and "where the author's name lives" are answered in one place for a preview and for the
- * transcript both.
- */
-function previewFields(raw: RawMessage | undefined): { lastText?: string; lastBy?: string } {
-    if (!raw?._id || typeof raw.ts !== "string") {
-        return {};
-    }
-    const { lastText, lastBy } = previewFor(toMessage(raw));
-    return { ...(lastText ? { lastText } : {}), ...(lastBy ? { lastBy } : {}) };
-}
-
-/**
- * A message the realtime socket carried, or undefined when the frame is not a whole message.
- *
- * The frame's first argument *is* the message document `chat.syncMessages` would return (ADR 0069),
- * so it goes through {@link toMessage} like every other — there is one reader, not two. Anything
- * missing its id or its timestamp is left to a read of the room instead.
- */
-export function messageFromFrame(record: unknown): ChatMessage | undefined {
-    if (typeof record !== "object" || record === null) {
-        return undefined;
-    }
-    const raw = record as Partial<RawMessage>;
-    if (typeof raw._id !== "string" || !raw._id || typeof raw.ts !== "string" || Number.isNaN(Date.parse(raw.ts))) {
-        return undefined;
-    }
-    return toMessage(raw as RawMessage);
-}
-
-/**
- * One of RocketChat's media-type settings, as a list.
- *
- * Comma-separated on the wire and routinely spaced (`image/*, application/pdf`), empty for "no
- * list" — which means *everything* for the whitelist and *nothing* for the blacklist, so the two
- * empties mean opposite things and neither is decided here. Lower-cased because a MIME type is an
- * identity and two spellings of one identity is a bug in every comparison downstream.
- */
-function mediaTypes(value: unknown): string[] {
-    return typeof value === "string"
-        ? value
-              .split(",")
-              .map((entry) => entry.trim().toLowerCase())
-              .filter(Boolean)
-        : [];
-}
-
 /**
  * One RocketChat account over its REST API: rooms, history, people, search and the sends, under a
  * session shared by every source for the same account.
@@ -415,165 +82,11 @@ export class RocketChatSource implements ChatSource {
      * Set by the service, which owns the logger; unset in a test, where nothing is listening.
      */
     log: ((message: string, error?: unknown) => void) | undefined;
-    /**
-     * Which session in {@link sessions} is this account's — the account itself, never the credential,
-     * so nothing secret is ever a map key or lands in a message built from one.
-     */
-    private readonly account: string;
+    /** The authenticated door every call goes through, and the session it shares (`rocketchat/rest.ts`). */
+    private readonly rest: RocketChatRest;
 
     constructor(private readonly settings: ChatAccountSettings) {
-        this.account = accountKey(settings);
-    }
-
-    /**
-     * Trades the stored credential for the pair of headers every other call carries.
-     *
-     * Both methods go through `/api/v1/login`, which is deliberate: a personal access token is not a
-     * session, and RocketChat's own way of turning one into a session is the `resume` field of this
-     * same endpoint. Doing it here rather than sending the token as `X-Auth-Token` directly is what
-     * saves the account dialog from also asking for a user id, which nobody knows by heart — the
-     * answer comes back in the login's own payload.
-     *
-     * **The session it finds is the one every other source for this account is using**, which is the
-     * whole of why this is not one line. See {@link sessions}.
-     */
-    private async login(): Promise<Session> {
-        const open = sessions.get(this.account);
-        if (open) {
-            return open;
-        }
-        // Shared while it is in flight and dropped either way once it settles: concurrent first calls
-        // must wait on one login rather than each starting their own, and a failed login must not be
-        // the answer every later call goes on waiting for.
-        let flight = signingIn.get(this.account);
-        if (!flight) {
-            flight = this.authenticate().finally(() => {
-                signingIn.delete(this.account);
-            });
-            signingIn.set(this.account, flight);
-        }
-        return flight;
-    }
-
-    private async authenticate(): Promise<Session> {
-        // The same check the mirror makes before it even connects, so that the two cannot drift into
-        // disagreeing about what a configured account is.
-        const missing = missingCredential(this.settings);
-        if (missing) {
-            throw new Error(`this server cannot sign in: ${missing}`);
-        }
-        const credential =
-            this.settings.auth === "token"
-                ? { resume: this.settings.token }
-                : { user: this.settings.username, password: this.settings.password };
-        // Before the credential goes anywhere: this request carries a username and password, or a
-        // personal access token, to whatever address the container names.
-        assertAllowedHost(this.settings.url, allowedHosts);
-        // Through the same limiter as everything else. `/api/v1/login` is an endpoint like any other
-        // and RocketChat counts it like any other, but it is the one call that cannot go through
-        // `request` — `request` begins by awaiting this. Keyed by server with no account in it,
-        // because the limiter cannot key an unauthenticated call by the account it is about to
-        // become: every account signing in to one server spends one budget, which is also how the
-        // server sees it from behind a single pod address.
-        const response = await limited(`${this.settings.url}||api/v1/login`, () =>
-            fetch(`${this.settings.url}/api/v1/login`, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify(credential),
-                signal: AbortSignal.timeout(15_000)
-            })
-        );
-        if (!response.ok) {
-            // 401 is the credential, whichever kind it is, and saying which kind was tried is the
-            // difference between checking a password and checking a token that was revoked. A 429 is
-            // not about the credential at all, and saying it was sent an afternoon into checking a
-            // personal access token that had been fine all along.
-            throw new Error(
-                response.status === 429
-                    ? `RocketChat is rate-limiting sign-in for ${this.describe()} (429)`
-                    : this.settings.auth === "token"
-                      ? `RocketChat refused the personal access token (${response.status})`
-                      : `RocketChat refused the login for ${this.settings.username} (${response.status})`
-            );
-        }
-        const result = (await response.json()) as LoginResult;
-        if (!result.data?.authToken || !result.data.userId) {
-            throw new Error("RocketChat accepted the login and returned no token");
-        }
-        const session: Session = {
-            userId: result.data.userId,
-            token: result.data.authToken,
-            // The settings' username as the fallback, which a password account always has and a token
-            // account never does — an older server that answers without `me` costs the latter the two
-            // gestures that need to know whose messages are whose, and nothing more.
-            username: result.data.me?.username ?? this.settings.username
-        };
-        sessions.set(this.account, session);
-        return session;
-    }
-
-    /** This account as a log line may name it: the server, and a username only if there is one. */
-    private describe(): string {
-        return this.settings.username ? `${this.settings.username} on ${this.settings.url}` : this.settings.url;
-    }
-
-    /**
-     * One authenticated request, **waiting out RocketChat's rate limiter rather than failing on it**.
-     *
-     * RocketChat limits every REST endpoint per account, and out of the box that is ten calls a minute
-     * each. A mirror pass asks `chat.syncMessages` once per opened room, so an account with a dozen
-     * rooms open hit a 429 in the middle of every pass — and since sending a message ran a pass to read
-     * itself back, sending failed too, having already sent. The server says when the window reopens
-     * (`X-RateLimit-Reset`); this waits for it, and waits *before* a call it already knows would be
-     * refused (`X-RateLimit-Remaining: 0`) rather than spending one to find out.
-     *
-     * Bounded twice: no single wait is longer than a minute, and a 429 is retried twice, so a server
-     * that keeps refusing surfaces as the error it is.
-     */
-    private async request(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
-        const auth = await this.login();
-        const key = `${this.settings.url}|${auth.userId}|${path.split("?")[0]}`;
-        const response = await limited(key, () =>
-            fetch(`${this.settings.url}/${path}`, {
-                ...init,
-                headers: {
-                    "X-Auth-Token": auth.token,
-                    "X-User-Id": auth.userId,
-                    ...init.headers
-                },
-                signal: AbortSignal.timeout(timeoutMs)
-            })
-        );
-        if (response.status === 401) {
-            // The session expired or was revoked on the server. Forgetting it — for every source on
-            // this account, not just this one — means the next call signs in again rather than the
-            // whole service failing forever on a token that is no longer one. This is what makes
-            // sharing a session safe: revocation costs one refused call, not a restart.
-            sessions.delete(this.account);
-        }
-        return response;
-    }
-
-    /** {@link call}, with the answer read only up to `max` bytes and not turned into a string past it. */
-    private async callCapped<T>(path: string, max: number): Promise<T | "too-big"> {
-        const response = await this.request(`api/v1/${path}`);
-        if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined);
-            throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
-        }
-        const bytes = await readCapped(response, max);
-        return bytes === "too-big" ? bytes : (JSON.parse(new TextDecoder().decode(bytes)) as T);
-    }
-
-    private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
-        const response = await this.request(`api/v1/${path}`, {
-            ...init,
-            headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers }
-        });
-        if (!response.ok) {
-            throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
-        }
-        return (await response.json()) as T;
+        this.rest = new RocketChatRest(settings);
     }
 
     /**
@@ -586,10 +99,10 @@ export class RocketChatSource implements ChatSource {
      */
     async listRooms(): Promise<ChatRoom[]> {
         const [subscriptions, rooms] = await Promise.all([
-            this.call<{ update?: RawSubscription[] }>("subscriptions.get"),
+            this.rest.call<{ update?: RawSubscription[] }>("subscriptions.get"),
             // Topics, the last message and who is in a direct message. A failure here costs a subtitle,
             // an order and some faces, so it is not worth failing the pass for.
-            this.call<{ update?: RawRoom[] }>("rooms.get").catch(() => ({}) as { update?: RawRoom[] })
+            this.rest.call<{ update?: RawRoom[] }>("rooms.get").catch(() => ({}) as { update?: RawRoom[] })
         ]);
         const byId = new Map((rooms.update ?? []).map((room) => [room._id, room]));
 
@@ -652,7 +165,7 @@ export class RocketChatSource implements ChatSource {
         const paging = `${this.settings.url}|${room.id}`;
         if (!pagingRooms.has(paging)) {
             const query = new URLSearchParams({ roomId: room.id, lastUpdate: since });
-            const result = await this.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
+            const result = await this.rest.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
                 `chat.syncMessages?${query}`,
                 SYNC_MAX_BYTES
             );
@@ -694,7 +207,7 @@ export class RocketChatSource implements ChatSource {
         const from = Date.parse(since);
         const page = async (type: "UPDATED" | "DELETED"): Promise<RawMessage[]> => {
             const query = new URLSearchParams({ roomId: room.id, type, next: String(from), count: String(limit) });
-            const answer = await this.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
+            const answer = await this.rest.callCapped<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
                 `chat.syncMessages?${query}`,
                 SYNC_MAX_BYTES
             );
@@ -754,7 +267,7 @@ export class RocketChatSource implements ChatSource {
             // previous one ended on — and cannot stall on a room where two messages share a second.
             ...(before ? { latest: before, inclusive: "false" } : {})
         });
-        const result = await this.call<{ messages?: RawMessage[] }>(`${historyPath(room.kind)}?${query}`);
+        const result = await this.rest.call<{ messages?: RawMessage[] }>(`${historyPath(room.kind)}?${query}`);
         return this.toHistory(result.messages ?? [], [], undefined);
     }
 
@@ -783,17 +296,21 @@ export class RocketChatSource implements ChatSource {
      */
     async searchMessages(room: ChatRoom, text: string, limit: number): Promise<ChatMessage[]> {
         const query = new URLSearchParams({ roomId: room.id, searchText: text, count: String(limit) });
-        const result = await this.call<{ messages?: RawMessage[] }>(`chat.search?${query}`).catch((error: unknown) => {
-            this.log?.(`could not search ${room.name}`, error);
-            return {} as { messages?: RawMessage[] };
-        });
+        const result = await this.rest
+            .call<{ messages?: RawMessage[] }>(`chat.search?${query}`)
+            .catch((error: unknown) => {
+                this.log?.(`could not search ${room.name}`, error);
+                return {} as { messages?: RawMessage[] };
+            });
         return (result.messages ?? []).map((raw) => toMessage(raw));
     }
 
     /** One message by id, or undefined where the server no longer has it. */
     async fetchMessage(messageId: string): Promise<ChatMessage | undefined> {
         const query = new URLSearchParams({ msgId: messageId });
-        const result = await this.call<{ message?: RawMessage }>(`chat.getMessage?${query}`).catch(() => undefined);
+        const result = await this.rest
+            .call<{ message?: RawMessage }>(`chat.getMessage?${query}`)
+            .catch(() => undefined);
         return result?.message ? toMessage(result.message) : undefined;
     }
 
@@ -805,7 +322,7 @@ export class RocketChatSource implements ChatSource {
      * not exceptional, and a mirror that threw on one would stop mirroring the messages after it.
      */
     async fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined> {
-        const response = await this.request(
+        const response = await this.rest.request(
             `file-upload/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`,
             {},
             60_000
@@ -830,7 +347,7 @@ export class RocketChatSource implements ChatSource {
      * different people.
      */
     async fetchAvatar(username: string): Promise<ChatAttachment | undefined> {
-        const response = await this.request(`avatar/${encodeURIComponent(username)}`, {}, 15_000);
+        const response = await this.rest.request(`avatar/${encodeURIComponent(username)}`, {}, 15_000);
         if (!response.ok) {
             return undefined;
         }
@@ -876,7 +393,7 @@ export class RocketChatSource implements ChatSource {
             if (!path) {
                 return undefined;
             }
-            response = await this.request(`${path}${target.search}`, { headers: { accept: "image/*" } }, 30_000);
+            response = await this.rest.request(`${path}${target.search}`, { headers: { accept: "image/*" } }, 30_000);
         } else {
             if (!/^https?:$/.test(target.protocol)) {
                 return undefined;
@@ -914,7 +431,7 @@ export class RocketChatSource implements ChatSource {
      */
     async listCustomEmoji(since?: string): Promise<{ update: ChatCustomEmoji[]; remove: string[] }> {
         const query = since ? `?${new URLSearchParams({ updatedSince: since })}` : "";
-        const answer = await this.call<{
+        const answer = await this.rest.call<{
             emojis?: { update?: RawCustomEmoji[]; remove?: { _id?: unknown }[] };
         }>(`emoji-custom.list${query}`);
         return {
@@ -932,7 +449,7 @@ export class RocketChatSource implements ChatSource {
      * everything else asked of it. Typed from the bytes: RocketChat labels every one `image/jpeg`.
      */
     async fetchCustomEmoji(emoji: ChatCustomEmoji): Promise<ChatAttachment | undefined> {
-        const response = await this.request(
+        const response = await this.rest.request(
             `emoji-custom/${encodeURIComponent(emoji.name)}.${encodeURIComponent(emoji.extension)}`,
             {},
             30_000
@@ -961,7 +478,7 @@ export class RocketChatSource implements ChatSource {
         const users: ChatUser[] = [];
         for (const username of usernames) {
             try {
-                const answer = await this.call<{ user?: RawUser }>(
+                const answer = await this.rest.call<{ user?: RawUser }>(
                     `users.info?username=${encodeURIComponent(username)}`
                 );
                 const user = answer.user;
@@ -986,7 +503,7 @@ export class RocketChatSource implements ChatSource {
 
     /** The direct room with somebody, created on the first call and found on every one after it. */
     async openDirect(username: string): Promise<string> {
-        const answer = await this.call<{ room?: { _id?: string; rid?: string } }>("im.create", {
+        const answer = await this.rest.call<{ room?: { _id?: string; rid?: string } }>("im.create", {
             method: "POST",
             body: JSON.stringify({ username })
         });
@@ -1010,22 +527,27 @@ export class RocketChatSource implements ChatSource {
      */
     async createChannel(request: NewChannel): Promise<string> {
         const kind = request.private ? "groups" : "channels";
-        const answer = await this.call<{ channel?: { _id?: string }; group?: { _id?: string } }>(`${kind}.create`, {
-            method: "POST",
-            body: JSON.stringify({
-                name: request.name,
-                ...(request.members?.length ? { members: request.members } : {})
-            })
-        });
+        const answer = await this.rest.call<{ channel?: { _id?: string }; group?: { _id?: string } }>(
+            `${kind}.create`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    name: request.name,
+                    ...(request.members?.length ? { members: request.members } : {})
+                })
+            }
+        );
         const roomId = answer.channel?._id ?? answer.group?._id;
         if (!roomId) {
             throw new Error("RocketChat did not say which room it made");
         }
         if (request.topic) {
-            await this.call(`${kind}.setTopic`, {
-                method: "POST",
-                body: JSON.stringify({ roomId, topic: request.topic })
-            }).catch(() => undefined);
+            await this.rest
+                .call(`${kind}.setTopic`, {
+                    method: "POST",
+                    body: JSON.stringify({ roomId, topic: request.topic })
+                })
+                .catch(() => undefined);
         }
         return roomId;
     }
@@ -1046,7 +568,7 @@ export class RocketChatSource implements ChatSource {
      * so there is nothing here to offer and nothing to get wrong.
      */
     async createDiscussion(request: NewDiscussion): Promise<string> {
-        const answer = await this.call<{ discussion?: { _id?: string; rid?: string } }>("rooms.createDiscussion", {
+        const answer = await this.rest.call<{ discussion?: { _id?: string; rid?: string } }>("rooms.createDiscussion", {
             method: "POST",
             body: JSON.stringify({
                 prid: request.parentRoomId,
@@ -1074,7 +596,7 @@ export class RocketChatSource implements ChatSource {
         markdown: string,
         options: { threadId?: string; id?: string } = {}
     ): Promise<string | undefined> {
-        const answer = await this.call<{ message?: { _id?: string } }>("chat.sendMessage", {
+        const answer = await this.rest.call<{ message?: { _id?: string } }>("chat.sendMessage", {
             method: "POST",
             body: JSON.stringify({
                 message: {
@@ -1140,7 +662,7 @@ export class RocketChatSource implements ChatSource {
         bytes.set(file.content);
         form.append("file", new Blob([bytes.buffer], { type: file.contentType }), file.filename);
         const room = encodeURIComponent(roomId);
-        const sent = await this.request(`api/v1/rooms.media/${room}`, { method: "POST", body: form }, 120_000);
+        const sent = await this.rest.request(`api/v1/rooms.media/${room}`, { method: "POST", body: form }, 120_000);
         if (!sent.ok) {
             throw new Error(`RocketChat refused the upload (${await refusal(sent)})`);
         }
@@ -1158,7 +680,7 @@ export class RocketChatSource implements ChatSource {
         fileId: string,
         options: { markdown?: string; threadId?: string } = {}
     ): Promise<string | undefined> {
-        const confirmed = await this.request(
+        const confirmed = await this.rest.request(
             `api/v1/rooms.mediaConfirm/${encodeURIComponent(roomId)}/${encodeURIComponent(fileId)}`,
             {
                 method: "POST",
@@ -1194,7 +716,7 @@ export class RocketChatSource implements ChatSource {
             next: String(Number.isFinite(from) ? from - 60_000 : Date.now() - 3_600_000),
             count: "100"
         });
-        const answer = await this.call<{ result?: { updated?: RawMessage[] } }>(`chat.syncMessages?${query}`);
+        const answer = await this.rest.call<{ result?: { updated?: RawMessage[] } }>(`chat.syncMessages?${query}`);
         const carrying = (answer.result?.updated ?? []).find(
             (raw) =>
                 raw.file?._id === fileId ||
@@ -1215,15 +737,7 @@ export class RocketChatSource implements ChatSource {
      * properties of undefined`, which is said as what it means; anything else is the app's own error.
      */
     async interact(request: ChatInteraction): Promise<UiAnswer> {
-        return this.uiInteraction(request.appId, {
-            type: "blockAction",
-            actionId: request.actionId,
-            triggerId: request.triggerId ?? randomUUID(),
-            payload: { blockId: request.blockId, value: request.value },
-            container: { type: "message", id: request.messageId },
-            rid: request.roomId,
-            mid: request.messageId
-        });
+        return sendInteraction(this.rest, request);
     }
 
     /**
@@ -1234,23 +748,8 @@ export class RocketChatSource implements ChatSource {
      * (`modal.update`), which is why this needs no socket; one that opens a second form on the stream
      * instead is caught by the caller's {@link SurfaceListener}.
      */
-    async viewAction(request: {
-        appId: string;
-        viewId: string;
-        roomId: string;
-        blockId: string;
-        actionId: string;
-        value: string | undefined;
-        triggerId: string;
-    }): Promise<UiAnswer> {
-        return this.uiInteraction(request.appId, {
-            type: "blockAction",
-            actionId: request.actionId,
-            triggerId: request.triggerId,
-            payload: { blockId: request.blockId, value: request.value },
-            container: { type: "view", id: request.viewId },
-            rid: request.roomId
-        });
+    async viewAction(request: ViewAction): Promise<UiAnswer> {
+        return sendViewAction(this.rest, request);
     }
 
     /**
@@ -1260,53 +759,8 @@ export class RocketChatSource implements ChatSource {
      * `view.id` and reads `view.state`, and the blocks it drew are its own to remember. An answer of
      * `errors` is the app refusing a field; anything else is accepted.
      */
-    async submitView(request: {
-        appId: string;
-        viewId: string;
-        state: Record<string, Record<string, string | string[]>>;
-        triggerId: string;
-    }): Promise<UiAnswer> {
-        return this.uiInteraction(request.appId, {
-            type: "viewSubmit",
-            actionId: "",
-            triggerId: request.triggerId,
-            payload: { view: { appId: request.appId, type: "modal", id: request.viewId, state: request.state } },
-            viewId: request.viewId
-        });
-    }
-
-    /**
-     * Tells an app something happened to what it drew — the one door every press and submit goes through.
-     *
-     * Not under `api/v1`: the Apps-Engine has its own router at `/api/apps/ui.interaction/:appId`,
-     * authenticated by the same two headers (read from 8.8.1's `useMessageBlockContextValue`).
-     * `triggerId` is the client's own id for the gesture — an app that answers by opening a form names
-     * it back — so a fresh one per gesture is the contract.
-     *
-     * A 500 is the app failing or not being there. An app that is not installed answers `Cannot read
-     * properties of undefined`, which is said as what it means; anything else is the app's own error.
-     */
-    private async uiInteraction(appId: string, body: Record<string, unknown>): Promise<UiAnswer> {
-        const response = await this.request(`api/apps/ui.interaction/${encodeURIComponent(appId)}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body)
-        });
-        const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-        if (!response.ok) {
-            const said = typeof answer?.error === "string" ? answer.error : "";
-            // What 8.8.1 answers when no app by that id is installed and enabled: a TypeError from
-            // its own dispatcher, which reads as a fault in Note if it is shown as it comes.
-            if (/Cannot read properties of undefined/.test(said)) {
-                throw new Error("That app is not installed or not enabled on the RocketChat server.");
-            }
-            throw new Error(
-                said
-                    ? `The app ran into an error: ${said}`
-                    : `The app did not answer (RocketChat answered ${response.status}).`
-            );
-        }
-        return readAnswer(answer);
+    async submitView(request: ViewSubmission): Promise<UiAnswer> {
+        return sendViewSubmit(this.rest, request);
     }
 
     /**
@@ -1318,73 +772,7 @@ export class RocketChatSource implements ChatSource {
      * built-in's is a key into RocketChat's, which `readableDescription` turns into words where it can.
      */
     async commands(): Promise<ChatCommand[]> {
-        const raw: Record<string, unknown>[] = [];
-        for (let offset = 0; offset < 1000;) {
-            const page = await this.call<{ commands?: Record<string, unknown>[]; total?: number }>(
-                `commands.list?count=200&offset=${offset}`
-            );
-            const commands = page.commands ?? [];
-            raw.push(...commands);
-            offset += commands.length;
-            if (commands.length === 0 || offset >= (page.total ?? 0)) {
-                break;
-            }
-        }
-        let languages: Map<string, Record<string, string>> | undefined;
-        if (raw.some((entry) => typeof entry.appId === "string")) {
-            languages = await this.appLanguages().catch(() => undefined);
-        }
-        const translate = (value: unknown, appId: string): string | undefined => {
-            const text = typeof value === "string" ? value.trim() : "";
-            const prefix = `app-${appId}.`;
-            if (appId && text.startsWith(prefix)) {
-                return languages?.get(appId)?.[text.slice(prefix.length)] || undefined;
-            }
-            return readableDescription(text);
-        };
-        return raw.flatMap((entry) => {
-            const command = typeof entry.command === "string" ? entry.command : "";
-            if (!command || entry.clientOnly === true) {
-                return [];
-            }
-            const appId = typeof entry.appId === "string" ? entry.appId : "";
-            const params = translate(entry.params, appId);
-            const description = translate(entry.description, appId);
-            return [
-                {
-                    command,
-                    ...(params ? { params } : {}),
-                    ...(description ? { description } : {}),
-                    ...(appId ? { appId } : {})
-                }
-            ];
-        });
-    }
-
-    /** Each installed app's strings, in English where it has them. */
-    private async appLanguages(): Promise<Map<string, Record<string, string>>> {
-        const response = await this.request("api/apps/languages");
-        if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined);
-            throw new Error(`RocketChat answered ${response.status} for apps/languages`);
-        }
-        const answer = (await response.json()) as { apps?: { id?: string; languages?: Record<string, unknown> }[] };
-        const found = new Map<string, Record<string, string>>();
-        for (const app of answer.apps ?? []) {
-            const languages = app.languages ?? {};
-            const strings = (languages.en ?? Object.values(languages)[0]) as Record<string, unknown> | undefined;
-            if (app.id && strings && typeof strings === "object") {
-                found.set(
-                    app.id,
-                    Object.fromEntries(
-                        Object.entries(strings).filter(
-                            (entry): entry is [string, string] => typeof entry[1] === "string"
-                        )
-                    )
-                );
-            }
-        }
-        return found;
+        return listCommands(this.rest);
     }
 
     /**
@@ -1392,30 +780,8 @@ export class RocketChatSource implements ChatSource {
      * built-in acts at once, an app's usually opens a form, which arrives on the socket under the same
      * `triggerId` ({@link SurfaceListener}). A refusal is RocketChat's own words for it.
      */
-    async runCommand(request: {
-        command: string;
-        params: string;
-        roomId: string;
-        threadId?: string;
-        triggerId: string;
-    }): Promise<void> {
-        const response = await this.request("api/v1/commands.run", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-                command: request.command,
-                params: request.params,
-                roomId: request.roomId,
-                ...(request.threadId ? { tmid: request.threadId } : {}),
-                triggerId: request.triggerId
-            })
-        });
-        if (!response.ok) {
-            const answer = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-            const said = typeof answer?.error === "string" ? answer.error : "";
-            throw new Error(said || `RocketChat did not run /${request.command} (${response.status}).`);
-        }
-        await response.body?.cancel().catch(() => undefined);
+    async runCommand(request: CommandRun): Promise<void> {
+        return runSlashCommand(this.rest, request);
     }
 
     /**
@@ -1424,12 +790,12 @@ export class RocketChatSource implements ChatSource {
      */
     async listenForSurfaces(): Promise<SurfaceListener> {
         assertAllowedHost(this.settings.url, allowedHosts);
-        const session = await this.login();
+        const session = await this.rest.login();
         return SurfaceListener.open({ url: this.settings.url, session });
     }
 
     async react(messageId: string, emoji: string, on: boolean): Promise<void> {
-        await this.call("chat.react", {
+        await this.rest.call("chat.react", {
             method: "POST",
             body: JSON.stringify({ messageId, emoji, shouldReact: on })
         });
@@ -1445,7 +811,7 @@ export class RocketChatSource implements ChatSource {
      * clock that matters is the server's.
      */
     async edit(roomId: string, messageId: string, markdown: string): Promise<void> {
-        await this.call("chat.update", {
+        await this.rest.call("chat.update", {
             method: "POST",
             body: JSON.stringify({ roomId, msgId: messageId, text: markdown })
         });
@@ -1495,7 +861,7 @@ export class RocketChatSource implements ChatSource {
             "FileUpload_MediaTypeBlackList"
         ];
         try {
-            const answer = await this.call<{ settings?: { _id?: string; value?: unknown }[] }>(
+            const answer = await this.rest.call<{ settings?: { _id?: string; value?: unknown }[] }>(
                 `settings.public?_id=${wanted.map(encodeURIComponent).join(",")}`
             );
             const read = (id: string): unknown => answer.settings?.find((setting) => setting._id === id)?.value;
@@ -1526,7 +892,7 @@ export class RocketChatSource implements ChatSource {
      * properties allowed, so sending both to hedge is a request that satisfies neither.
      */
     async markRead(roomId: string): Promise<void> {
-        await this.call("subscriptions.read", {
+        await this.rest.call("subscriptions.read", {
             method: "POST",
             body: JSON.stringify({ rid: roomId })
         });
@@ -1539,12 +905,12 @@ export class RocketChatSource implements ChatSource {
      * made, so on a mirror pass this is free.
      */
     async whoami(): Promise<string> {
-        return (await this.login()).username;
+        return (await this.rest.login()).username;
     }
 
     /** The account's user id, off the same session — free for the same reason. */
     async whoamiId(): Promise<string> {
-        return (await this.login()).userId;
+        return (await this.rest.login()).userId;
     }
 
     /**
@@ -1556,7 +922,7 @@ export class RocketChatSource implements ChatSource {
      * reconnect from being a second login on a server that rate-limits them.
      */
     async session(): Promise<Session> {
-        return this.login();
+        return this.rest.login();
     }
 
     /**
@@ -1595,121 +961,6 @@ async function refusal(response: Response): Promise<string> {
     const body = (await response.json().catch(() => undefined)) as { error?: unknown; errorType?: unknown } | undefined;
     const said = [body?.errorType, body?.error].find((part) => typeof part === "string" && part.trim());
     return said ? `${response.status} ${String(said).trim()}` : String(response.status);
-}
-
-/** A signed-in account: what `/api/v1/login` hands back, and what every call after it carries. */
-export interface Session {
-    userId: string;
-    token: string;
-    username: string;
-}
-
-/**
- * The open session for each account, and the sign-in currently buying one.
- *
- * **Module-wide, for the same reason {@link allowedAt} is.** A `RocketChatSource` lives for one
- * action — the mirror builds one per room it reads, and every RPC action builds one and closes it in
- * a `finally` — but the account on the other end is one account, and RocketChat counts its sign-ins
- * per minute whoever asked. Per-instance, the in-flight dedupe below deduplicated nothing across
- * instances: realtime coalesces per room, so a quiet minute in which 28 rooms each said something
- * was 28 sources, 28 sign-ins and a 429 by the eleventh.
- *
- * Keyed by {@link accountKey} — the server and the account, never the credential.
- */
-const sessions = new Map<string, Session>();
-const signingIn = new Map<string, Promise<Session>>();
-
-/**
- * Which account a session belongs to: the server, the method, and the name or the token's shape.
- *
- * The credential is **hashed, not included**. A token account has no username to be told apart by, so
- * something derived from the token has to be in the key or two accounts on one server would share a
- * session; a digest distinguishes them without a secret ever becoming a map key, appearing in a heap
- * dump beside the map, or riding along in a message built by interpolating one.
- *
- * Rotating a credential therefore lands on a different key, which is the behaviour to want: the new
- * one signs in rather than inheriting the session the old one opened.
- */
-function accountKey(settings: ChatAccountSettings): string {
-    const secret = settings.auth === "token" ? settings.token : settings.password;
-    const digest = createHash("sha256").update(secret).digest("hex").slice(0, 16);
-    return `${settings.url}|${settings.auth}|${settings.username}|${digest}`;
-}
-
-/**
- * One call, **waiting out RocketChat's rate limiter rather than failing on it** (ADR 0069).
- *
- * RocketChat limits every REST endpoint per account, and out of the box that is ten calls a minute
- * each. A mirror pass asks `chat.syncMessages` once per opened room, so an account with a dozen rooms
- * open hit a 429 in the middle of every pass — and since sending a message ran a pass to read itself
- * back, sending failed too, having already sent. The server says when the window reopens
- * (`X-RateLimit-Reset`); this waits for it, and waits *before* a call it already knows would be
- * refused (`X-RateLimit-Remaining: 0`) rather than spending one to find out.
- *
- * Bounded twice: no single wait is longer than a minute, and a 429 is retried twice, so a server that
- * keeps refusing surfaces as the error it is.
- *
- * It is a free function and not a method because `authenticate` needs it too, and `authenticate` is
- * the one call that cannot go through `request` — `request` starts by awaiting it.
- */
-async function limited(key: string, call: () => Promise<Response>): Promise<Response> {
-    for (let attempt = 0; ; attempt += 1) {
-        await untilAllowed(key);
-        const response = await call();
-        noteLimit(key, response);
-        if (response.status !== 429 || attempt >= maxRateLimitRetries) {
-            return response;
-        }
-        await response.body?.cancel();
-    }
-}
-
-/** How often one call is retried after a 429, and the longest one wait may be. */
-const maxRateLimitRetries = 2;
-const maxRateLimitWaitMs = 60_000;
-/** A 429 that does not say when to come back is given this long. */
-const unannouncedLimitMs = 5_000;
-
-/**
- * When each endpoint may be called again, keyed by server, account and endpoint — which is how
- * RocketChat counts. Module-wide rather than per source, because a source lives for one pass or one
- * action and the limiter on the other end remembers all of them.
- */
-const allowedAt = new Map<string, number>();
-
-async function untilAllowed(key: string): Promise<void> {
-    const at = allowedAt.get(key);
-    if (at === undefined) {
-        return;
-    }
-    const wait = at - Date.now();
-    if (wait > 0) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(wait, maxRateLimitWaitMs)));
-    }
-    if (allowedAt.get(key) === at) {
-        allowedAt.delete(key);
-    }
-}
-
-/**
- * Reads RocketChat's rate-limit headers off an answer.
- *
- * `X-RateLimit-Reset` is a point in time in milliseconds on the servers measured; seconds since the
- * epoch and seconds from now are read as well, because a proxy in front of one may rewrite it into
- * either, and misreading one as the other is a wait of fifty years or of nothing.
- */
-function noteLimit(key: string, response: Response): void {
-    const limited = response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0";
-    if (!limited) {
-        return;
-    }
-    const raw = Number(response.headers.get("x-ratelimit-reset") ?? response.headers.get("retry-after"));
-    const now = Date.now();
-    let at = now + unannouncedLimitMs;
-    if (Number.isFinite(raw) && raw > 0) {
-        at = raw > 1e12 ? raw : raw > 1e9 ? raw * 1000 : now + raw * 1000;
-    }
-    allowedAt.set(key, Math.min(Math.max(at, now), now + maxRateLimitWaitMs));
 }
 
 /** RocketChat keeps one history endpoint per room kind, and refuses the wrong one with a 403. */

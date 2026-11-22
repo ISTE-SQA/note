@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fromEjson } from "../service/ddp.js";
-import { messageFromFrame } from "../service/rocketchat.js";
+import { messageFromFrame } from "../service/rocketchat/wire.js";
 
 /**
  * A message off the realtime socket is the same document a REST read returns (ADR 0069), and is read

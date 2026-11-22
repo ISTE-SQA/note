@@ -1,4 +1,5 @@
-import { messageFromFrame, picturesOf, readCustomEmoji, RocketChatSource } from "../service/rocketchat.js";
+import { RocketChatSource } from "../service/rocketchat.js";
+import { messageFromFrame, picturesOf, readCustomEmoji } from "../service/rocketchat/wire.js";
 import { previewFor, readSettings } from "../service/source.js";
 import { readPictures, smallerRendition, sniffImage, pictureName, pictureLabel } from "../src/lib/pictures.js";
 import { readBlocks } from "../src/lib/uikit.js";

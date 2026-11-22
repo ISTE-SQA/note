@@ -58,6 +58,23 @@ const listStepsResult: Record<string, unknown> = {
     }
 };
 
+/** What `list_workflow_steps` tells the model it does: the installed steps, searchable, by id. */
+const listStepsDescription =
+    "The steps a workflow can be built from, with the ports each one takes and gives. " +
+    "Search with `q` — a step's name, or what it does. Every step has an id like `read`, " +
+    "`analyze`, `operate:create_container` or `trigger:mail.received`, and that id is what " +
+    "write_workflow expects. Look here before writing a graph: which triggers and which " +
+    "operations exist depends on what is installed.";
+
+/** The arguments of `list_workflow_steps`: optional search words and a page size. */
+const listStepsArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        q: { type: "string", description: "Words to match against a step's id, name or description." },
+        limit: { type: "number", description: "How many to list. 20 by default, 60 at most." }
+    }
+};
+
 /** `list_workflow_steps`: the node templates installed on this instance, with their ports and configuration. */
 function listWorkflowStepsOperation(deps: OperationDeps): Operation {
     return {
@@ -67,19 +84,8 @@ function listWorkflowStepsOperation(deps: OperationDeps): Operation {
         // What is installed on this instance, which is the same answer for everybody and about
         // nobody's containers. See `Operation.platformOnly` and `workflows/scope.ts`.
         platformOnly: true,
-        description:
-            "The steps a workflow can be built from, with the ports each one takes and gives. " +
-            "Search with `q` — a step's name, or what it does. Every step has an id like `read`, " +
-            "`analyze`, `operate:create_container` or `trigger:mail.received`, and that id is what " +
-            "write_workflow expects. Look here before writing a graph: which triggers and which " +
-            "operations exist depends on what is installed.",
-        args: {
-            type: "object",
-            properties: {
-                q: { type: "string", description: "Words to match against a step's id, name or description." },
-                limit: { type: "number", description: "How many to list. 20 by default, 60 at most." }
-            }
-        },
+        description: listStepsDescription,
+        args: listStepsArgs,
         result: listStepsResult,
         async run(_ctx, args) {
             const q = String(args.q ?? "")
@@ -90,15 +96,7 @@ function listWorkflowStepsOperation(deps: OperationDeps): Operation {
             const matched = q ? all.filter((template) => matches(template, q)) : all;
             const shown = matched.slice(0, limit);
 
-            const lines = shown.map((template) => {
-                const fields = settable(template);
-                return (
-                    `- ${template.id} — ${template.label} [${template.group}]\n` +
-                    `    in: ${ports(template.inputs)}\n` +
-                    `    out: ${ports(template.outputs)}` +
-                    (fields.length > 0 ? `\n    set: ${fields.join(", ")}` : "")
-                );
-            });
+            const lines = shown.map(stepLine);
             const more =
                 matched.length > shown.length
                     ? `\n(${matched.length - shown.length} more; narrow the search with q)`
@@ -129,39 +127,59 @@ function listWorkflowStepsOperation(deps: OperationDeps): Operation {
     };
 }
 
+/** One installed step as `list_workflow_steps` lists it: id, label, group, ports and settable keys. */
+function stepLine(template: WorkflowNodeTemplate): string {
+    const fields = settable(template);
+    return (
+        `- ${template.id} — ${template.label} [${template.group}]\n` +
+        `    in: ${ports(template.inputs)}\n` +
+        `    out: ${ports(template.outputs)}` +
+        (fields.length > 0 ? `\n    set: ${fields.join(", ")}` : "")
+    );
+}
+
+/** What `read_workflow` tells the model it does, and why it is the read to make before a write. */
+const readWorkflowDescription =
+    "The graph inside a workflow container, in the shape write_workflow takes: every " +
+    "step with its `step` id, its own id, its label and its `config` — bindings and " +
+    "trigger filters included — and every wire as from/fromPort/to/toPort. **Read this " +
+    "before changing a workflow.** `read_container` answers with the same graph as prose " +
+    "for somebody reading it, and prose has no ports in it: rebuilding from that and " +
+    "writing it back drops the constants and the filters. Hand the steps and wires back " +
+    "to write_workflow with your change made, and keep the `x` and `y` to leave the " +
+    "picture where the user arranged it.";
+
+/** The arguments of `read_workflow`: the workflow container. */
+const readWorkflowArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string", description: "An existing container of type `workflow`." }
+    },
+    required: ["containerId"]
+};
+
+/** The machine-readable half of a `read_workflow` answer: the graph, as `write_workflow` takes it. */
+const readWorkflowResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        title: { type: "string" },
+        /** Whether it is live now — which a write would end. */
+        enabled: { type: "boolean" },
+        steps: { type: "array", items: { type: "object", additionalProperties: true } },
+        wires: { type: "array", items: { type: "object", additionalProperties: true } }
+    }
+};
+
 /** `read_workflow`: a workflow's graph in exactly the shape `write_workflow` takes back. */
 function readWorkflowOperation(deps: OperationDeps): Operation {
     return {
         name: "read_workflow",
         label: "Read a workflow",
         risk: "read",
-        description:
-            "The graph inside a workflow container, in the shape write_workflow takes: every " +
-            "step with its `step` id, its own id, its label and its `config` — bindings and " +
-            "trigger filters included — and every wire as from/fromPort/to/toPort. **Read this " +
-            "before changing a workflow.** `read_container` answers with the same graph as prose " +
-            "for somebody reading it, and prose has no ports in it: rebuilding from that and " +
-            "writing it back drops the constants and the filters. Hand the steps and wires back " +
-            "to write_workflow with your change made, and keep the `x` and `y` to leave the " +
-            "picture where the user arranged it.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: { type: "string", description: "An existing container of type `workflow`." }
-            },
-            required: ["containerId"]
-        },
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                title: { type: "string" },
-                /** Whether it is live now — which a write would end. */
-                enabled: { type: "boolean" },
-                steps: { type: "array", items: { type: "object", additionalProperties: true } },
-                wires: { type: "array", items: { type: "object", additionalProperties: true } }
-            }
-        },
+        description: readWorkflowDescription,
+        args: readWorkflowArgs,
+        result: readWorkflowResult,
         async run(ctx, args) {
             const containerId = requireId(args.containerId);
             // `get` resolves the ACL for this user, which is the whole permission check a read needs.
@@ -248,34 +266,40 @@ const writeWorkflowArgs: Record<string, unknown> = {
     required: ["containerId", "steps"]
 };
 
+/** What `write_workflow` tells the model it does: the whole graph, replaced, and left switched off. */
+const writeWorkflowDescription =
+    "Put steps and wires into a workflow container. Each step names one `step` id from " +
+    "list_workflow_steps and an `id` of your own choosing, which is what the wires refer " +
+    "to. `config` is that step's own settings — a prompt, a condition, a trigger's " +
+    "filters; a constant for an **input port** goes in `config.bindings` keyed by the " +
+    "port's name, and anything a wire supplies needs neither. A wire runs from one step's " +
+    "output port to another's input port, named as list_workflow_steps names them. " +
+    "**This replaces the whole graph** — read_workflow first if you are changing one, and " +
+    "send back the steps you mean to keep — " +
+    "and it lays the boxes out for you unless you give coordinates. The result tells you " +
+    "what is still wrong with it, in the same words the editor shows the user. " +
+    "A workflow you write is left switched **off**: only a person turns one on.";
+
+/** The machine-readable half of a `write_workflow` answer: what was written and what is still wrong. */
+const writeWorkflowResult: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        steps: { type: "number" },
+        wires: { type: "number" },
+        problems: { type: "array", items: { type: "string" } }
+    }
+};
+
 /** `write_workflow`: a whole graph, checked by {@link readSpec}, written through the workflow author. */
 function writeWorkflowOperation(deps: OperationDeps): Operation {
     return {
         name: "write_workflow",
         label: "Write a workflow",
         risk: "write",
-        description:
-            "Put steps and wires into a workflow container. Each step names one `step` id from " +
-            "list_workflow_steps and an `id` of your own choosing, which is what the wires refer " +
-            "to. `config` is that step's own settings — a prompt, a condition, a trigger's " +
-            "filters; a constant for an **input port** goes in `config.bindings` keyed by the " +
-            "port's name, and anything a wire supplies needs neither. A wire runs from one step's " +
-            "output port to another's input port, named as list_workflow_steps names them. " +
-            "**This replaces the whole graph** — read_workflow first if you are changing one, and " +
-            "send back the steps you mean to keep — " +
-            "and it lays the boxes out for you unless you give coordinates. The result tells you " +
-            "what is still wrong with it, in the same words the editor shows the user. " +
-            "A workflow you write is left switched **off**: only a person turns one on.",
+        description: writeWorkflowDescription,
         args: writeWorkflowArgs,
-        result: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                steps: { type: "number" },
-                wires: { type: "number" },
-                problems: { type: "array", items: { type: "string" } }
-            }
-        },
+        result: writeWorkflowResult,
         async describe(_ctx, args) {
             const count = Array.isArray(args.steps) ? args.steps.length : 0;
             return `Write ${count} step${count === 1 ? "" : "s"} into a workflow`;

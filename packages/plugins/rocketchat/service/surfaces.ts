@@ -34,6 +34,69 @@ export interface SurfaceListenerOptions {
     readyTimeoutMs?: number;
 }
 
+/** What {@link onFrame} needs from the `open` it is answering for. */
+interface Handshake {
+    userId: string;
+    token: string;
+    send(frame: Record<string, unknown>): void;
+    /** Refuses the gesture with this reason, unless it has already settled. */
+    fail(why: string): void;
+    /** These subscriptions are ready; the listener resolves once all of them are. */
+    ready(ids: unknown[]): void;
+    /** A stream event, kept for whoever waits for it. */
+    take(frame: Record<string, unknown>): void;
+}
+
+/**
+ * One frame of the gesture's socket: keep-alive, the sign-in and the two subscriptions in turn, then
+ * the stream's events.
+ */
+function onFrame(frame: Record<string, unknown>, h: Handshake): void {
+    switch (frame.msg) {
+        case "ping":
+            h.send(frame.id ? { msg: "pong", id: frame.id } : { msg: "pong" });
+            return;
+        case "connected":
+            h.send({ msg: "method", method: "login", id: "login", params: [{ resume: h.token }] });
+            return;
+        case "failed":
+            h.fail("This RocketChat speaks a realtime protocol this client does not");
+            return;
+        case "result":
+            if (frame.id !== "login") {
+                return;
+            }
+            if (frame.error) {
+                h.fail("RocketChat refused the realtime sign-in");
+                return;
+            }
+            h.send({
+                msg: "sub",
+                id: "ui",
+                name: "stream-notify-user",
+                params: [`${h.userId}/uiInteraction`, false]
+            });
+            h.send({
+                msg: "sub",
+                id: "note",
+                name: "stream-notify-user",
+                params: [`${h.userId}/message`, false]
+            });
+            return;
+        case "nosub":
+            h.fail("RocketChat refused to tell this account about app forms");
+            return;
+        case "ready":
+            h.ready(Array.isArray(frame.subs) ? frame.subs : []);
+            return;
+        case "changed":
+            h.take(frame);
+            return;
+        default:
+            return;
+    }
+}
+
 export class SurfaceListener {
     private readonly socket: DdpSocket;
     private readonly events: SurfaceEvent[] = [];
@@ -82,42 +145,13 @@ export class SurfaceListener {
                 } catch {
                     return;
                 }
-                switch (frame.msg) {
-                    case "ping":
-                        send(frame.id ? { msg: "pong", id: frame.id } : { msg: "pong" });
-                        return;
-                    case "connected":
-                        send({ msg: "method", method: "login", id: "login", params: [{ resume: token }] });
-                        return;
-                    case "failed":
-                        fail("This RocketChat speaks a realtime protocol this client does not");
-                        return;
-                    case "result":
-                        if (frame.id !== "login") {
-                            return;
-                        }
-                        if (frame.error) {
-                            fail("RocketChat refused the realtime sign-in");
-                            return;
-                        }
-                        send({
-                            msg: "sub",
-                            id: "ui",
-                            name: "stream-notify-user",
-                            params: [`${userId}/uiInteraction`, false]
-                        });
-                        send({
-                            msg: "sub",
-                            id: "note",
-                            name: "stream-notify-user",
-                            params: [`${userId}/message`, false]
-                        });
-                        return;
-                    case "nosub":
-                        fail("RocketChat refused to tell this account about app forms");
-                        return;
-                    case "ready":
-                        for (const id of Array.isArray(frame.subs) ? frame.subs : []) {
+                onFrame(frame, {
+                    userId,
+                    token,
+                    send,
+                    fail,
+                    ready: (ids) => {
+                        for (const id of ids) {
                             subs.delete(String(id));
                         }
                         if (subs.size === 0 && !settled) {
@@ -125,13 +159,9 @@ export class SurfaceListener {
                             clearTimeout(timer);
                             resolve(listener);
                         }
-                        return;
-                    case "changed":
-                        listener.take(frame);
-                        return;
-                    default:
-                        return;
-                }
+                    },
+                    take: (changed) => listener.take(changed)
+                });
             }) as (event: never) => void);
         });
     }

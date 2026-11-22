@@ -650,6 +650,78 @@ export function readKnownForm(raw: unknown): KnownForm | undefined {
 /** The longest numbered row an answer may fill, past what the form draws: a guard, not a rule of any app. */
 const MAX_ROW = 30;
 
+/** The agent's answers as name/value pairs: a list of `{ field | key | name, value }`, or an object. */
+function answerPairs(answers: unknown): [string, unknown][] {
+    return Array.isArray(answers)
+        ? answers.flatMap((entry) => {
+              const raw = record(entry);
+              const name = str(raw?.field) || str(raw?.key) || str(raw?.name);
+              return name ? [[name, raw?.value] as [string, unknown]] : [];
+          })
+        : Object.entries(record(answers) ?? {});
+}
+
+/** The known field a name means: its key, its `actionId` when only one field has it, or its label. */
+function knownFieldFor(form: KnownForm, name: string): KnownField | undefined {
+    const byId = form.fields.filter((field) => field.field.split("/").slice(1).join("/") === name);
+    return (
+        form.fields.find((field) => field.field === name) ??
+        (byId.length === 1 ? byId[0] : undefined) ??
+        form.fields.find((field) => field.label && normal(field.label) === normal(name))
+    );
+}
+
+/**
+ * One answer, cleaned into `clean` under `key` — one text for a text field or a field the form has not
+ * drawn, the options' values for a choice — or what is wrong with it, into `problems`.
+ */
+function putAnswer(
+    clean: Record<string, string | string[]>,
+    problems: string[],
+    key: string,
+    field: KnownField | undefined,
+    value: unknown,
+    name: string
+): void {
+    const said = asStrings(value);
+    if (said.length === 0) {
+        return;
+    }
+    if (!field || field.kind === "text" || field.kind === "multiline") {
+        if (said.length > 1 || Array.isArray(value)) {
+            problems.push(`"${name}" takes one text, not a list.`);
+            return;
+        }
+        clean[key] = said[0]!;
+        return;
+    }
+    const chosen = said.map((entry) => optionOf(field.options, entry));
+    const bad = said.filter((_entry, index) => chosen[index] === undefined);
+    if (bad.length > 0) {
+        problems.push(
+            `${bad.map((entry) => `"${entry}"`).join(", ")} is not a choice for "${field.field}". ` +
+                `Its choices: ${field.options.map((option) => `${option.value} (${option.label})`).join(", ")}.`
+        );
+        return;
+    }
+    if (field.kind === "choice" && chosen.length > 1) {
+        problems.push(`"${field.field}" takes one choice, not ${chosen.length}.`);
+        return;
+    }
+    clean[key] = field.kind === "choices" ? (chosen as string[]) : chosen[0]!;
+}
+
+/** Where a cleaned answer sorts: at its field, or just after the last drawn field of its row. */
+function answerOrder(form: KnownForm, rows: ReturnType<typeof knownRows>, key: string): number {
+    const at = form.fields.findIndex((field) => field.field === key);
+    if (at >= 0) {
+        return at;
+    }
+    const row = rows.find((candidate) => key.startsWith(candidate.prefix));
+    const last = row ? form.fields.map((field) => field.field.startsWith(row.prefix)).lastIndexOf(true) : -1;
+    return (last >= 0 ? last : form.fields.length) + 0.5;
+}
+
 /**
  * Checks the agent's `answers` for a form against the form as it is known (ADR 0231), and answers with
  * them **cleaned** — every key the field's own `blockId/actionId`, every choice the option's value — or
@@ -666,55 +738,13 @@ export function checkAnswers(
 ): { answers: Record<string, string | string[]> } | { problems: string[] } {
     const clean: Record<string, string | string[]> = {};
     const problems: string[] = [];
-    const pairs: [string, unknown][] = Array.isArray(answers)
-        ? answers.flatMap((entry) => {
-              const raw = record(entry);
-              const name = str(raw?.field) || str(raw?.key) || str(raw?.name);
-              return name ? [[name, raw?.value] as [string, unknown]] : [];
-          })
-        : Object.entries(record(answers) ?? {});
+    const pairs = answerPairs(answers);
     const rows = knownRows(form);
     const grows = form.buttons.length > 0;
-    const fieldFor = (name: string): KnownField | undefined => {
-        const byId = form.fields.filter((field) => field.field.split("/").slice(1).join("/") === name);
-        return (
-            form.fields.find((field) => field.field === name) ??
-            (byId.length === 1 ? byId[0] : undefined) ??
-            form.fields.find((field) => field.label && normal(field.label) === normal(name))
-        );
-    };
-    const put = (key: string, field: KnownField | undefined, value: unknown, name: string): void => {
-        const said = asStrings(value);
-        if (said.length === 0) {
-            return;
-        }
-        if (!field || field.kind === "text" || field.kind === "multiline") {
-            if (said.length > 1 || Array.isArray(value)) {
-                problems.push(`"${name}" takes one text, not a list.`);
-                return;
-            }
-            clean[key] = said[0]!;
-            return;
-        }
-        const chosen = said.map((entry) => optionOf(field.options, entry));
-        const bad = said.filter((_entry, index) => chosen[index] === undefined);
-        if (bad.length > 0) {
-            problems.push(
-                `${bad.map((entry) => `"${entry}"`).join(", ")} is not a choice for "${field.field}". ` +
-                    `Its choices: ${field.options.map((option) => `${option.value} (${option.label})`).join(", ")}.`
-            );
-            return;
-        }
-        if (field.kind === "choice" && chosen.length > 1) {
-            problems.push(`"${field.field}" takes one choice, not ${chosen.length}.`);
-            return;
-        }
-        clean[key] = field.kind === "choices" ? (chosen as string[]) : chosen[0]!;
-    };
     for (const [name, value] of pairs) {
-        const field = fieldFor(name);
+        const field = knownFieldFor(form, name);
         if (field) {
-            put(field.field, field, value, name);
+            putAnswer(clean, problems, field.field, field, value, name);
             continue;
         }
         const wanted = normal(name);
@@ -730,14 +760,16 @@ export function checkAnswers(
                 );
                 continue;
             }
-            items.forEach((item, index) => put(`${row.prefix}${row.first + index}`, undefined, item, name));
+            items.forEach((item, index) =>
+                putAnswer(clean, problems, `${row.prefix}${row.first + index}`, undefined, item, name)
+            );
             continue;
         }
         const numbered = rows.find(
             (candidate) => name.startsWith(candidate.prefix) && /^\d+$/.test(name.slice(candidate.prefix.length))
         );
         if (numbered && grows && Number(name.slice(numbered.prefix.length)) < numbered.first + MAX_ROW) {
-            put(name, undefined, value, name);
+            putAnswer(clean, problems, name, undefined, value, name);
             continue;
         }
         problems.push(`"${name}" is not a field of this form.`);
@@ -746,17 +778,9 @@ export function checkAnswers(
         return { problems: [...problems, `The form's fields: ${describeKnownFields(form, rows)}.`] };
     }
     // In the form's own order, so what reads first is what the form asks first — the question.
-    const order = (key: string): number => {
-        const at = form.fields.findIndex((field) => field.field === key);
-        if (at >= 0) {
-            return at;
-        }
-        const row = rows.find((candidate) => key.startsWith(candidate.prefix));
-        const last = row ? form.fields.map((field) => field.field.startsWith(row.prefix)).lastIndexOf(true) : -1;
-        return (last >= 0 ? last : form.fields.length) + 0.5;
-    };
     const sorted = Object.keys(clean).sort(
-        (a, b) => order(a) - order(b) || a.localeCompare(b, undefined, { numeric: true })
+        (a, b) =>
+            answerOrder(form, rows, a) - answerOrder(form, rows, b) || a.localeCompare(b, undefined, { numeric: true })
     );
     return { answers: Object.fromEntries(sorted.map((key) => [key, clean[key]!])) };
 }

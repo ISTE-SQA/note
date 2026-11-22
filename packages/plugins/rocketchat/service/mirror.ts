@@ -1506,38 +1506,8 @@ export class ChatMirror {
      * neither needs a migration of its own.
      */
     private async ensureRoom(room: ChatRoom, section: Container, existing: Container | undefined): Promise<Container> {
-        const config = {
-            channelId: room.id,
-            kind: room.kind,
-            group: groupOf(room),
-            ...(room.parentRoomId ? { parentRoomId: room.parentRoomId } : {}),
-            ...(room.topic ? { topic: room.topic } : {}),
-            unread: room.unread,
-            // What the rail sorts by, and — for a direct message — whose face and how many people it
-            // draws (`src/lib/rooms.ts`, `RoomFace.vue`). A realtime hint may have written a newer
-            // time since this listing was read; the next listing agrees with it.
-            ...(room.lastAt ? { lastAt: room.lastAt } : {}),
-            // One line of the newest message, for the two-line row a narrow rail draws. Absent rather
-            // than empty where the server keeps no last message, so a row can tell "nothing said yet"
-            // from "this server does not say".
-            ...(room.lastText ? { lastText: room.lastText } : {}),
-            ...(room.lastBy ? { lastBy: room.lastBy } : {}),
-            ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
-            ...(room.kind === "d" && room.peer ? { peer: room.peer } : {}),
-            ...(room.memberCount ? { memberCount: room.memberCount } : {})
-        };
-        /**
-         * The room's own dates, on the platform's columns rather than in the configuration (ADR 0184).
-         *
-         * A room was made when RocketChat says it was made and last changed when somebody last spoke
-         * in it — not when a sync pass happened to list it, which is the same instant for every room
-         * an account has. `lastAt` stays in `config` as well, because the rail reads it out of a
-         * listing it already has and would otherwise need a second field from every row.
-         */
-        const dates = {
-            ...(room.createdAt ? { sourceCreatedAt: room.createdAt } : {}),
-            ...(room.lastAt ? { sourceUpdatedAt: room.lastAt } : {})
-        };
+        const config = roomConfig(room);
+        const dates = roomDates(room);
         if (!existing) {
             return this.deps.client.createContainer({
                 type: "rocketchat-channel",
@@ -2227,22 +2197,7 @@ export class ChatMirror {
     ): Promise<void> {
         message = withQuotedFile(message, stored);
         const held = configOf(container) as Partial<ChatMessageConfig>;
-        // A message sent from Note keeps what was written, and says it has no file: the pictures
-        // RocketChat was sent are not what this shows (ADR 0025). An edit upstream replaces the words,
-        // and with them the claim that these are the words that were written.
-        const editedNow = Boolean(message.editedAt) && message.editedAt !== held.editedAt;
-        const ours = typeof held.sent === "string" && held.sent.trim() === message.markdown.trim();
-        const keeps = typeof held.written === "string" && (!editedNow || ours);
-        const config: ChatMessageConfig = keeps
-            ? {
-                  ...writtenConfig(messageConfig(message)),
-                  hasFile: false,
-                  hasText: saysSomething(held.written ?? ""),
-                  written: held.written,
-                  ...(typeof held.sent === "string" ? { sent: held.sent } : {}),
-                  ...(held.alsoMessageIds?.length ? { alsoMessageIds: held.alsoMessageIds } : {})
-              }
-            : messageConfig(message);
+        const { keeps, config } = storedConfig(message, held);
         // Read **before** the container is updated: the trigger is a diff, and the old side of it is
         // whatever this mirror last stored. A moment later it is the new side.
         const arrived = newReactions(configOf(container).reactions, message.reactions);
@@ -2283,6 +2238,18 @@ export class ChatMirror {
         if (!keeps && config.pictures?.length && !same(held.pictures ?? null, config.pictures)) {
             await this.attachPictures(source, container, message, fileSafety(server), true);
         }
+        await this.announceReactions(arrived, self, container, message, channel, server);
+    }
+
+    /** {@link announceReaction} for each reaction that arrived, except this account's own. */
+    private async announceReactions(
+        arrived: ReturnType<typeof newReactions>,
+        self: string | undefined,
+        container: Container,
+        message: ChatMessage,
+        channel: ChatRoom,
+        server: Container
+    ): Promise<void> {
         for (const reaction of arrived) {
             // Your own reaction is no more news than your own message.
             if (self && reaction.username === self) {
@@ -2774,41 +2741,17 @@ export class ChatMirror {
                     newest = emoji.updatedAt;
                 }
                 // Renamed: the old name is the same id, and must not stay drawable.
-                for (const [name, entry] of Object.entries(next)) {
-                    if (entry.id === emoji.id && name !== emoji.name) {
-                        delete next[name];
-                    }
-                }
-                const held = known[emoji.name];
-                if (held && held.id === emoji.id && held.updatedAt === emoji.updatedAt) {
-                    next[emoji.name] = {
-                        id: held.id,
-                        blobId: held.blobId,
-                        ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
-                        updatedAt: held.updatedAt
-                    };
+                forgetRenamed(next, emoji);
+                const unchanged = unchangedEmoji(known[emoji.name], emoji);
+                if (unchanged) {
+                    next[emoji.name] = unchanged;
                     continue;
                 }
-                try {
-                    const picture = await source.fetchCustomEmoji(emoji);
-                    if (!picture) {
-                        failed = true;
-                        continue;
-                    }
-                    const blob = await this.deps.client.uploadBlob(server.id, picture.content, {
-                        contentType: picture.contentType,
-                        role: `emoji:${emoji.name}`,
-                        safety: fileSafety(server)
-                    });
-                    next[emoji.name] = {
-                        id: emoji.id,
-                        blobId: blob.id,
-                        ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
-                        updatedAt: emoji.updatedAt
-                    };
-                } catch (error) {
+                const entry = await this.fetchEmoji(source, server, emoji);
+                if (entry) {
+                    next[emoji.name] = entry;
+                } else {
                     failed = true;
-                    this.deps.logger.warn(`could not mirror the custom emoji :${emoji.name}:`, error);
                 }
             }
             if (failed) {
@@ -2829,6 +2772,37 @@ export class ChatMirror {
         } catch (error) {
             // A server without the endpoint, or one that refuses it, has no custom emoji to draw.
             this.deps.logger.warn("could not read the server's custom emoji", error);
+        }
+    }
+
+    /**
+     * One custom emoji's picture, downloaded and stored as a blob on the server container — or nothing
+     * when it could not be, which the pass counts as a failure to ask about again.
+     */
+    private async fetchEmoji(
+        source: ChatSource,
+        server: Container,
+        emoji: Parameters<NonNullable<ChatSource["fetchCustomEmoji"]>>[0]
+    ): Promise<CustomEmojiEntry | undefined> {
+        try {
+            const picture = await source.fetchCustomEmoji!(emoji);
+            if (!picture) {
+                return undefined;
+            }
+            const blob = await this.deps.client.uploadBlob(server.id, picture.content, {
+                contentType: picture.contentType,
+                role: `emoji:${emoji.name}`,
+                safety: fileSafety(server)
+            });
+            return {
+                id: emoji.id,
+                blobId: blob.id,
+                ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
+                updatedAt: emoji.updatedAt
+            };
+        } catch (error) {
+            this.deps.logger.warn(`could not mirror the custom emoji :${emoji.name}:`, error);
+            return undefined;
         }
     }
 
@@ -2865,20 +2839,9 @@ export class ChatMirror {
             return;
         }
 
-        let folder: Container | undefined;
-        const existing = new Map<string, Container>();
-        for await (const child of this.deps.client.iterateChildren(server.id)) {
-            if (child.type !== "rocketchat-people") {
-                continue;
-            }
-            folder = child;
-            for await (const person of this.deps.client.iterateChildren(child.id)) {
-                const username = textAt(person, "username");
-                if (username) {
-                    existing.set(username, person);
-                }
-            }
-        }
+        const people = await this.peopleFolder(server.id);
+        let folder = people.folder;
+        const existing = people.existing;
 
         // `users.info` is one request per person, so a caller that runs on every incoming message
         // asks only about the ones it has never seen; a scheduled pass asks about everybody, which is
@@ -2887,20 +2850,7 @@ export class ChatMirror {
         // avatar was known would otherwise carry no picture until a full pass rewrote them.
         // A full pass also asks about everybody already in the folder. It used to reach them through
         // every message of every room, which is a listing no read makes any more (`storedMessages`).
-        if (!options.onlyNew) {
-            for (const username of existing.keys()) {
-                wanted.add(username);
-            }
-        }
-        const asking = options.onlyNew
-            ? [...wanted].filter((username) => {
-                  const person = existing.get(username);
-                  return (
-                      !person ||
-                      (avatars[username] !== undefined && textAt(person, "avatarBlobId") !== avatars[username])
-                  );
-              })
-            : [...wanted];
+        const asking = whoToAsk(wanted, existing, avatars, options.onlyNew);
         if (asking.length === 0) {
             return;
         }
@@ -2926,19 +2876,7 @@ export class ChatMirror {
         });
 
         for (const user of users) {
-            const config = {
-                username: user.username,
-                userId: user.id,
-                name: user.name,
-                status: user.status,
-                statusText: user.statusText,
-                email: user.email,
-                roles: user.roles,
-                // The face is a blob on the *server* container, so the browser is told both halves:
-                // which blob, and which container to reach it through (D4).
-                ...(avatars[user.username] ? { avatarBlobId: avatars[user.username], avatarIn: server.id } : {}),
-                self: user.username === self
-            };
+            const config = personConfig(user, avatars, server.id, self);
             const title = user.name || user.username;
             const person = existing.get(user.username);
             if (!person) {
@@ -2955,6 +2893,163 @@ export class ChatMirror {
                 continue;
             }
             await this.deps.client.updateContainer(person.id, { title, config });
+        }
+    }
+
+    /** The server's people folder, if it has one, and the people in it by username. */
+    private async peopleFolder(serverId: string): Promise<{ folder?: Container; existing: Map<string, Container> }> {
+        let folder: Container | undefined;
+        const existing = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(serverId)) {
+            if (child.type !== "rocketchat-people") {
+                continue;
+            }
+            folder = child;
+            for await (const person of this.deps.client.iterateChildren(child.id)) {
+                const username = textAt(person, "username");
+                if (username) {
+                    existing.set(username, person);
+                }
+            }
+        }
+        return { folder, existing };
+    }
+}
+
+/**
+ * Whom a people pass asks about: everybody wanted and, on a full pass, everybody already in the
+ * folder — or, with `onlyNew`, only those not mirrored yet or whose face has changed.
+ */
+function whoToAsk(
+    wanted: Set<string>,
+    existing: Map<string, Container>,
+    avatars: Record<string, string>,
+    onlyNew: boolean | undefined
+): string[] {
+    if (!onlyNew) {
+        for (const username of existing.keys()) {
+            wanted.add(username);
+        }
+    }
+    return onlyNew
+        ? [...wanted].filter((username) => {
+              const person = existing.get(username);
+              return (
+                  !person || (avatars[username] !== undefined && textAt(person, "avatarBlobId") !== avatars[username])
+              );
+          })
+        : [...wanted];
+}
+
+/** A person container's config, from what the server says about them and the face fetched for them. */
+function personConfig(
+    user: ChatUser,
+    avatars: Record<string, string>,
+    serverId: string,
+    self: string
+): Record<string, unknown> {
+    return {
+        username: user.username,
+        userId: user.id,
+        name: user.name,
+        status: user.status,
+        statusText: user.statusText,
+        email: user.email,
+        roles: user.roles,
+        // The face is a blob on the *server* container, so the browser is told both halves:
+        // which blob, and which container to reach it through (D4).
+        ...(avatars[user.username] ? { avatarBlobId: avatars[user.username], avatarIn: serverId } : {}),
+        self: user.username === self
+    };
+}
+
+/**
+ * The config a mirrored message is stored with, and whether it `keeps` what was written in Note
+ * rather than taking RocketChat's words.
+ */
+function storedConfig(
+    message: ChatMessage,
+    held: Partial<ChatMessageConfig>
+): { keeps: boolean; config: ChatMessageConfig } {
+    // A message sent from Note keeps what was written, and says it has no file: the pictures
+    // RocketChat was sent are not what this shows (ADR 0025). An edit upstream replaces the words,
+    // and with them the claim that these are the words that were written.
+    const editedNow = Boolean(message.editedAt) && message.editedAt !== held.editedAt;
+    const ours = typeof held.sent === "string" && held.sent.trim() === message.markdown.trim();
+    const keeps = typeof held.written === "string" && (!editedNow || ours);
+    const config: ChatMessageConfig = keeps
+        ? {
+              ...writtenConfig(messageConfig(message)),
+              hasFile: false,
+              hasText: saysSomething(held.written ?? ""),
+              written: held.written,
+              ...(typeof held.sent === "string" ? { sent: held.sent } : {}),
+              ...(held.alsoMessageIds?.length ? { alsoMessageIds: held.alsoMessageIds } : {})
+          }
+        : messageConfig(message);
+    return { keeps, config };
+}
+
+/** What a room container's config says about the room, from the server's listing. */
+function roomConfig(room: ChatRoom) {
+    return {
+        channelId: room.id,
+        kind: room.kind,
+        group: groupOf(room),
+        ...(room.parentRoomId ? { parentRoomId: room.parentRoomId } : {}),
+        ...(room.topic ? { topic: room.topic } : {}),
+        unread: room.unread,
+        // What the rail sorts by, and — for a direct message — whose face and how many people it
+        // draws (`src/lib/rooms.ts`, `RoomFace.vue`). A realtime hint may have written a newer
+        // time since this listing was read; the next listing agrees with it.
+        ...(room.lastAt ? { lastAt: room.lastAt } : {}),
+        // One line of the newest message, for the two-line row a narrow rail draws. Absent rather
+        // than empty where the server keeps no last message, so a row can tell "nothing said yet"
+        // from "this server does not say".
+        ...(room.lastText ? { lastText: room.lastText } : {}),
+        ...(room.lastBy ? { lastBy: room.lastBy } : {}),
+        ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
+        ...(room.kind === "d" && room.peer ? { peer: room.peer } : {}),
+        ...(room.memberCount ? { memberCount: room.memberCount } : {})
+    };
+}
+
+/**
+ * The room's own dates, on the platform's columns rather than in the configuration (ADR 0184).
+ *
+ * A room was made when RocketChat says it was made and last changed when somebody last spoke
+ * in it — not when a sync pass happened to list it, which is the same instant for every room
+ * an account has. `lastAt` stays in `config` as well, because the rail reads it out of a
+ * listing it already has and would otherwise need a second field from every row.
+ */
+function roomDates(room: ChatRoom) {
+    return {
+        ...(room.createdAt ? { sourceCreatedAt: room.createdAt } : {}),
+        ...(room.lastAt ? { sourceUpdatedAt: room.lastAt } : {})
+    };
+}
+
+/** The entry already held for an emoji, with the aliases the server lists now — when its picture has not changed. */
+function unchangedEmoji(
+    held: CustomEmojiEntry | undefined,
+    emoji: { id: string; aliases: string[]; updatedAt: string }
+): CustomEmojiEntry | undefined {
+    if (held && held.id === emoji.id && held.updatedAt === emoji.updatedAt) {
+        return {
+            id: held.id,
+            blobId: held.blobId,
+            ...(emoji.aliases.length > 0 ? { aliases: emoji.aliases } : {}),
+            updatedAt: held.updatedAt
+        };
+    }
+    return undefined;
+}
+
+/** Drops every name in `next` that is this emoji's id under another name: what a rename leaves behind. */
+function forgetRenamed(next: Record<string, CustomEmojiEntry>, emoji: { id: string; name: string }): void {
+    for (const [name, entry] of Object.entries(next)) {
+        if (entry.id === emoji.id && name !== emoji.name) {
+            delete next[name];
         }
     }
 }

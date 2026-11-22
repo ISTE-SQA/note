@@ -18,7 +18,7 @@ import { blockRuleOnCards } from "./block-rule.js";
 import { dropPointAt } from "./drop-caret.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 import { CONTENT } from "./collab.js";
-import { primeEmbed } from "./widgets.js";
+import { primeEmbed } from "./embed-size.js";
 
 /**
  * The two ways another container gets into text: the slash menu, and dragging one in (§7.1).

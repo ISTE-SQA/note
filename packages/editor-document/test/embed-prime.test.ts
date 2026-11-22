@@ -2,7 +2,8 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { EmbedWidget, primeEmbed } from "../src/editor/widgets.js";
+import { primeEmbed } from "../src/editor/embed-size.js";
+import { EmbedWidget } from "../src/editor/widgets.js";
 
 /**
  * A card the editor already knows the size and shape of (ADR 0227).

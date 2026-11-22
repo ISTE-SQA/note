@@ -1,5 +1,5 @@
 import type { ApiError } from "@note/protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { hasZodFastifySchemaValidationErrors, isResponseSerializationError } from "fastify-type-provider-zod";
 import { ZodError } from "zod";
 import { AppError } from "./errors.js";
@@ -52,28 +52,36 @@ export function registerErrorHandler(app: FastifyInstance): void {
             } satisfies ApiError);
         }
 
-        // Fastify's own errors (rate limit, payload size, malformed JSON) carry a usable status.
-        // The narrowing above leaves `error` as `unknown` here, so it is read back defensively.
-        const fastifyError = error as { statusCode?: number; message?: string };
-        const statusCode = fastifyError.statusCode ?? 500;
-        if (statusCode < 500) {
-            request.log.info({ err: error }, "request failed");
-            if (statusCode === 429) {
-                reply.header("retry-after", String(retryAfterSeconds(reply.getHeader("retry-after"))));
-            }
-            return reply.status(statusCode).send({
-                error: {
-                    code: statusCode === 429 ? "rate_limited" : "bad_request",
-                    message: fastifyError.message ?? "Request failed"
-                }
-            } satisfies ApiError);
-        }
-
-        request.log.error({ err: error }, "unhandled error");
-        return reply.status(500).send({
-            error: { code: "internal", message: "Internal server error" }
-        } satisfies ApiError);
+        return answerUnclassified(error, request, reply);
     });
+}
+
+/**
+ * The errors no branch of the handler recognises: Fastify's own keep the status they carry (a 429
+ * with a capped `Retry-After`), and anything at 500 or above is logged as unhandled.
+ */
+function answerUnclassified(error: unknown, request: FastifyRequest, reply: FastifyReply): FastifyReply {
+    // Fastify's own errors (rate limit, payload size, malformed JSON) carry a usable status.
+    // The narrowing above leaves `error` as `unknown` here, so it is read back defensively.
+    const fastifyError = error as { statusCode?: number; message?: string };
+    const statusCode = fastifyError.statusCode ?? 500;
+    if (statusCode < 500) {
+        request.log.info({ err: error }, "request failed");
+        if (statusCode === 429) {
+            reply.header("retry-after", String(retryAfterSeconds(reply.getHeader("retry-after"))));
+        }
+        return reply.status(statusCode).send({
+            error: {
+                code: statusCode === 429 ? "rate_limited" : "bad_request",
+                message: fastifyError.message ?? "Request failed"
+            }
+        } satisfies ApiError);
+    }
+
+    request.log.error({ err: error }, "unhandled error");
+    return reply.status(500).send({
+        error: { code: "internal", message: "Internal server error" }
+    } satisfies ApiError);
 }
 
 /**

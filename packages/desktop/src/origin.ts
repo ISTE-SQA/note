@@ -528,27 +528,7 @@ export class LocalOrigin {
          * `localStorage` and nothing else, and the new port is what gets remembered.
          */
         const remembered = this.options.session.originPort();
-        const bind = (port: number): Promise<void> =>
-            new Promise<void>((resolve, reject) => {
-                server.once("error", reject);
-                server.listen(port, "127.0.0.1", () => {
-                    server.removeListener("error", reject);
-                    resolve();
-                });
-            });
-        if (remembered) {
-            try {
-                await bind(remembered);
-            } catch (error) {
-                this.options.log.info(
-                    { err: error, port: remembered },
-                    "the port this app used last time is taken; asking for another"
-                );
-                await bind(0);
-            }
-        } else {
-            await bind(0);
-        }
+        await this.listenWhereItWas(server, remembered);
         this.server = server;
         const address = server.address();
         const port = typeof address === "object" && address ? address.port : 0;
@@ -564,6 +544,23 @@ export class LocalOrigin {
                     server.close(() => resolve());
                 })
         };
+    }
+
+    /** Listens on loopback at `remembered`, or on a fresh port when there is none or it is taken. */
+    private async listenWhereItWas(server: Server, remembered: number | undefined): Promise<void> {
+        if (remembered) {
+            try {
+                await listenOn(server, remembered);
+            } catch (error) {
+                this.options.log.info(
+                    { err: error, port: remembered },
+                    "the port this app used last time is taken; asking for another"
+                );
+                await listenOn(server, 0);
+            }
+        } else {
+            await listenOn(server, 0);
+        }
     }
 
     async stop(): Promise<void> {
@@ -628,35 +625,46 @@ export class LocalOrigin {
             }
             return writeHead(...args);
         }) as typeof response.writeHead;
-        response.once("close", () => {
-            const ms = Math.round(performance.now() - started);
-            const launching = process.uptime() < 120;
-            if (ms < (launching ? 250 : 1000)) {
-                return;
-            }
-            const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-            const from =
-                marked ??
-                (response.getHeader(offlineHeader) !== undefined
-                    ? "copy, offline"
-                    : response.getHeader(fromCopyHeader) !== undefined
-                      ? "copy"
-                      : path.startsWith("/api/")
-                        ? "server"
-                        : "this machine");
-            this.options.log.info(
-                {
-                    method: request.method,
-                    path,
-                    status: response.statusCode,
-                    ms,
-                    from,
-                    finished: response.writableFinished,
-                    sinceLaunchMs: Math.round(process.uptime() * 1000)
-                },
-                "a slow answer to the window"
-            );
-        });
+        response.once("close", () => this.logIfSlow(request, response, started, marked));
+    }
+
+    /**
+     * Logs an answer that took longer than a person would want — a quarter second while launching, a
+     * second after — with where it came from: `marked` when the head said so, else what it carries.
+     */
+    private logIfSlow(
+        request: IncomingMessage,
+        response: ServerResponse,
+        started: number,
+        marked: string | undefined
+    ): void {
+        const ms = Math.round(performance.now() - started);
+        const launching = process.uptime() < 120;
+        if (ms < (launching ? 250 : 1000)) {
+            return;
+        }
+        const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+        const from =
+            marked ??
+            (response.getHeader(offlineHeader) !== undefined
+                ? "copy, offline"
+                : response.getHeader(fromCopyHeader) !== undefined
+                  ? "copy"
+                  : path.startsWith("/api/")
+                    ? "server"
+                    : "this machine");
+        this.options.log.info(
+            {
+                method: request.method,
+                path,
+                status: response.statusCode,
+                ms,
+                from,
+                finished: response.writableFinished,
+                sinceLaunchMs: Math.round(process.uptime() * 1000)
+            },
+            "a slow answer to the window"
+        );
     }
 
     /**
@@ -3770,6 +3778,17 @@ function applyViewGroupPatch(group: Record<string, unknown>, patch: Record<strin
         group.lastActiveAt = now;
     }
     group.updatedAt = now;
+}
+
+/** Listens on loopback at `port`; rejects with the server's error when it cannot bind there. */
+function listenOn(server: Server, port: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, "127.0.0.1", () => {
+            server.removeListener("error", reject);
+            resolve();
+        });
+    });
 }
 
 /** Reads a request body into memory. Only used for a plugin call, which is a small JSON object. */

@@ -34,7 +34,7 @@ interface Downstream {
 }
 
 /** What the window side asks of the gateway's server side. */
-export interface WindowLink {
+interface WindowLink {
     readonly log: Logger;
     readonly documents: LocalDocuments;
     /** Whether there is a live connection to the server. */

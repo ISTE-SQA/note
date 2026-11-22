@@ -12,7 +12,7 @@ import type { GatewayTiming } from "./timing.js";
  */
 
 /** What the deadlines ask of the gateway: its clocks, its log, and the socket they are judging. */
-export interface WatchedSocket {
+interface WatchedSocket {
     readonly timing: GatewayTiming;
     readonly log: Logger;
     /** The gateway's socket now; a deadline armed on an earlier one judges nothing. */

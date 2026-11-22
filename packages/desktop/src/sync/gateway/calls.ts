@@ -76,7 +76,7 @@ export interface CallAnswerFrame {
 }
 
 /** What the calls ask of the gateway about its socket to the server. */
-export interface CallLink {
+interface CallLink {
     /** Whether there is a server to ask at all: one is configured and the socket is not held down. */
     reachable(): boolean;
     /** The socket to the server, connecting or welcomed; undefined when there is none. */

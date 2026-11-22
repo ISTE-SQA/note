@@ -13,7 +13,7 @@ import { docKey } from "./wire.js";
  */
 
 /** What the subscriptions ask of the gateway. */
-export interface SubscriptionLink {
+interface SubscriptionLink {
     readonly documents: LocalDocuments;
     readonly log: Logger;
     /** Told when the server will not open a document for this account. */

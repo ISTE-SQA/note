@@ -278,19 +278,26 @@ function registerAccelerators(
             }
             return;
         }
-        // Zoom. `=` because that is the unshifted key people press for "+", and the numeric keypad
-        // sends its own, so both are accepted.
-        if (modifier && (key === "=" || key === "+")) {
-            event.preventDefault();
-            window.webContents.setZoomLevel(Math.min(window.webContents.getZoomLevel() + 0.5, 5));
-        } else if (modifier && key === "-") {
-            event.preventDefault();
-            window.webContents.setZoomLevel(Math.max(window.webContents.getZoomLevel() - 0.5, -3));
-        } else if (modifier && key === "0") {
-            event.preventDefault();
-            window.webContents.setZoomLevel(0);
+        if (modifier) {
+            zoom(event, window, key);
         }
     });
+}
+
+/** Zoom in, out or back to normal for a key pressed with the platform's modifier. */
+function zoom(event: Electron.Event, window: BrowserWindow, key: string): void {
+    // Zoom. `=` because that is the unshifted key people press for "+", and the numeric keypad
+    // sends its own, so both are accepted.
+    if (key === "=" || key === "+") {
+        event.preventDefault();
+        window.webContents.setZoomLevel(Math.min(window.webContents.getZoomLevel() + 0.5, 5));
+    } else if (key === "-") {
+        event.preventDefault();
+        window.webContents.setZoomLevel(Math.max(window.webContents.getZoomLevel() - 0.5, -3));
+    } else if (key === "0") {
+        event.preventDefault();
+        window.webContents.setZoomLevel(0);
+    }
 }
 
 /** Where the preload lives, relative to the compiled main process. */

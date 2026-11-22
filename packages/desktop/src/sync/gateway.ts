@@ -791,57 +791,66 @@ export class SyncGateway {
             );
         });
 
-        socket.on("message", (data: RawData, isBinary: boolean) => {
-            // Anything at all, not only a pong: what the heartbeat asks is whether this socket still
-            // carries traffic, and a frame is a better answer than the one it was going to ask for.
-            clearTimeout(this.pongTimer);
-            this.pongTimer = undefined;
-            this.lastInboundAt = Date.now();
-            try {
-                if (isBinary) {
-                    this.fromUpstreamBinary(toBuffer(data));
-                } else {
-                    this.fromUpstreamJson(toBuffer(data).toString("utf8"));
-                }
-            } catch (error) {
-                this.options.log.warn({ err: error }, "a frame from the server could not be handled");
-            }
-        });
+        socket.on("message", (data: RawData, isBinary: boolean) => this.fromUpstream(data, isBinary));
 
-        socket.on("close", (code, reason) => {
-            const wasReady = this.upstreamReady;
-            this.upstream = undefined;
-            this.upstreamReady = false;
-            this.awaitingSubscribe.clear();
-            this.breakCalls(wasReady ? "the connection to the server closed" : "the server could not be reached");
-            if (wasReady) {
-                this.options.onChange?.(false);
-                // Nothing half-arrived survives a connection (ADR 0103): a file is written whole or
-                // not at all, and what was outstanding is asked for again on the next one.
-                this.options.blobs?.reset();
-            }
-            this.stopHeartbeat();
-            clearTimeout(this.openTimer);
-            this.openTimer = undefined;
-            if (!wasReady) {
-                // Closed before it was ever welcomed: the handshake was refused, which is a different
-                // problem from a network that went away and must not look like one in the log. A
-                // rejected token and a malformed hello both land here.
-                this.options.log.warn(
-                    { code, reason: reason.toString("utf8") },
-                    "the server closed the socket before welcoming this app"
-                );
-                // And if it was the credential it refused, ask for a better one. The shell answers
-                // this by refreshing its session, which is something no part of this process can do.
-                if (code === wsCloseCodes.unauthorized) {
-                    this.askWindowsToReauth();
-                }
-            }
-            this.scheduleRetry();
-        });
+        socket.on("close", (code, reason) => this.upstreamClosed(code, reason));
         socket.on("error", (error) => {
             this.options.log.debug({ err: error }, "the server socket failed");
         });
+    }
+
+    /**
+     * One frame from the server socket: marks the socket alive, then hands it on by kind; a frame that
+     * throws is logged and dropped.
+     */
+    private fromUpstream(data: RawData, isBinary: boolean): void {
+        // Anything at all, not only a pong: what the heartbeat asks is whether this socket still
+        // carries traffic, and a frame is a better answer than the one it was going to ask for.
+        clearTimeout(this.pongTimer);
+        this.pongTimer = undefined;
+        this.lastInboundAt = Date.now();
+        try {
+            if (isBinary) {
+                this.fromUpstreamBinary(toBuffer(data));
+            } else {
+                this.fromUpstreamJson(toBuffer(data).toString("utf8"));
+            }
+        } catch (error) {
+            this.options.log.warn({ err: error }, "a frame from the server could not be handled");
+        }
+    }
+
+    /** The server socket closed: forget it and what hung on it, say why, and schedule the next dial. */
+    private upstreamClosed(code: number, reason: Buffer): void {
+        const wasReady = this.upstreamReady;
+        this.upstream = undefined;
+        this.upstreamReady = false;
+        this.awaitingSubscribe.clear();
+        this.breakCalls(wasReady ? "the connection to the server closed" : "the server could not be reached");
+        if (wasReady) {
+            this.options.onChange?.(false);
+            // Nothing half-arrived survives a connection (ADR 0103): a file is written whole or
+            // not at all, and what was outstanding is asked for again on the next one.
+            this.options.blobs?.reset();
+        }
+        this.stopHeartbeat();
+        clearTimeout(this.openTimer);
+        this.openTimer = undefined;
+        if (!wasReady) {
+            // Closed before it was ever welcomed: the handshake was refused, which is a different
+            // problem from a network that went away and must not look like one in the log. A
+            // rejected token and a malformed hello both land here.
+            this.options.log.warn(
+                { code, reason: reason.toString("utf8") },
+                "the server closed the socket before welcoming this app"
+            );
+            // And if it was the credential it refused, ask for a better one. The shell answers
+            // this by refreshing its session, which is something no part of this process can do.
+            if (code === wsCloseCodes.unauthorized) {
+                this.askWindowsToReauth();
+            }
+        }
+        this.scheduleRetry();
     }
 
     /**

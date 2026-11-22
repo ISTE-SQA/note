@@ -2,6 +2,7 @@ import { z } from "zod";
 import { userSummarySchema } from "./auth.js";
 import { blobSchema } from "./blobs.js";
 import { idSchema } from "./ids.js";
+import { queryBoolean } from "./query.js";
 
 /**
  * Containers are the only content unit in Note (Note.md §3.1). A document, a mail message, a
@@ -394,14 +395,6 @@ export const copyContainerRequestSchema = z.object({
 });
 
 export type CopyContainerRequest = z.infer<typeof copyContainerRequestSchema>;
-
-/**
- * `z.coerce.boolean()` is a trap for query strings: it applies JavaScript truthiness, so the string
- * "false" coerces to `true`. Query flags are therefore parsed explicitly.
- */
-const queryBoolean = z
-    .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
-    .transform((value) => value === true || value === "true" || value === "1");
 
 /**
  * How a level of children may be ordered (ADR-less: a listing control, not a new concept).

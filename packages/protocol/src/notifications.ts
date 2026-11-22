@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { labelColorSchema } from "./containers.js";
 import { idSchema } from "./ids.js";
+import { queryBoolean } from "./query.js";
 
 /**
  * Notifications (Note.md §9). A workflow's `notify` step emits one; the platform persists it and fans
@@ -79,11 +80,6 @@ export const notificationSchema = z.object({
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
 });
-
-/** Same trap, same answer as `containers.ts`: `z.coerce.boolean()` turns the string "false" into true. */
-const queryBoolean = z
-    .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
-    .transform((value) => value === true || value === "true" || value === "1");
 
 /**
  * The page the notification centre asks for, named here because two sides have to agree on it.

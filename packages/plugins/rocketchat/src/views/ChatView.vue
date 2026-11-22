@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Glyph } from "@note/ui/glyph";
+import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
 import { observePaneWidth } from "@note/ui/lib/pane-width";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { Button } from "@note/ui/button";
@@ -751,7 +751,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                         <Glyph name="plus" />
                     </Button>
                     <Button
-                        class="size-8 text-muted-foreground"
+                        :class="[SPIN_WHEN_BUSY, 'size-8 text-muted-foreground']"
                         variant="ghost"
                         size="icon"
                         type="button"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Composer from "../components/Composer.vue";
-import { Glyph } from "@note/ui/glyph";
+import { Glyph, SPIN_WHEN_BUSY } from "@note/ui/glyph";
 import { dragSeparator } from "@note/ui/lib/separator-drag";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
@@ -3071,7 +3071,7 @@ defineExpose({
                      particular message is the right-click menu. -->
 
                 <Button
-                    class="size-8 text-muted-foreground"
+                    :class="[SPIN_WHEN_BUSY, 'size-8 text-muted-foreground']"
                     variant="ghost"
                     size="icon"
                     type="button"

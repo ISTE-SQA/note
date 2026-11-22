@@ -211,6 +211,25 @@ function createTitleLoan(): { borrow(element: HTMLElement): void; giveBack(): vo
     return { borrow, giveBack };
 }
 
+/** The delegated `focusin`: opens the tip of the labelled element focus was walked to by the keyboard. */
+function openTipOnFocus(event: FocusEvent): void {
+    const element = tipped(event);
+    // As in `attachTooltip`: the keyboard has to have walked here. `:focus-visible` alone says yes
+    // to the focus a closing dialog hands back to the button that opened it, which is a label with
+    // no pointer to leave it and no blur coming (`lib/gesture`).
+    if (element && focusWasWalkedHere() && element.matches(":focus-visible")) {
+        openTip(element, () => tipLabel(element), sideOf(element), true);
+    }
+}
+
+/** The delegated `focusout`: closes the tip of the labelled element focus left. */
+function closeTipOnBlur(event: FocusEvent): void {
+    const element = tipped(event);
+    if (element) {
+        closeTip(element);
+    }
+}
+
 /**
  * `data-tip="Close"` on any element, anywhere in the product, shell or plugin (ADR 0018).
  *
@@ -267,23 +286,6 @@ export function installTips(): () => void {
         }
     };
 
-    const onFocus = (event: FocusEvent): void => {
-        const element = tipped(event);
-        // As in `attachTooltip`: the keyboard has to have walked here. `:focus-visible` alone says yes
-        // to the focus a closing dialog hands back to the button that opened it, which is a label with
-        // no pointer to leave it and no blur coming (`lib/gesture`).
-        if (element && focusWasWalkedHere() && element.matches(":focus-visible")) {
-            openTip(element, () => tipLabel(element), sideOf(element), true);
-        }
-    };
-
-    const onBlur = (event: FocusEvent): void => {
-        const element = tipped(event);
-        if (element) {
-            closeTip(element);
-        }
-    };
-
     // A press is an answer to the tooltip's question, so the label goes away rather than sitting over
     // whatever the press opened.
     const onDown = (): void => dismissTooltip();
@@ -301,16 +303,16 @@ export function installTips(): () => void {
     document.addEventListener("pointerover", onOver);
     document.addEventListener("pointermove", onOver);
     document.addEventListener("pointerdown", onDown, { capture: true });
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("focusout", onBlur);
+    document.addEventListener("focusin", openTipOnFocus);
+    document.addEventListener("focusout", closeTipOnBlur);
     document.documentElement.addEventListener("pointerleave", onLeave);
 
     return () => {
         document.removeEventListener("pointerover", onOver);
         document.removeEventListener("pointermove", onOver);
         document.removeEventListener("pointerdown", onDown, { capture: true });
-        document.removeEventListener("focusin", onFocus);
-        document.removeEventListener("focusout", onBlur);
+        document.removeEventListener("focusin", openTipOnFocus);
+        document.removeEventListener("focusout", closeTipOnBlur);
         document.documentElement.removeEventListener("pointerleave", onLeave);
         giveBack();
         hovered = undefined;

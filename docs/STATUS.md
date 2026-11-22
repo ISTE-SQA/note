@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-22 (latest) — second quality pass: file size, cycles, dead code, dependencies; behaviour is
+meant to be unchanged.** Every source file is ≤ 600 code lines (`max-lines`, an error; 38 were over,
+`desktop/src/origin.ts` at 2,205 — now a 300-line entry and 21 modules under `origin/`), split by
+responsibility with the original file as entry point; `db/schema.ts` is exempt. There is no import
+cycle left (`import/no-cycle`, an error): the two server registries share `plugins/manifest.ts`, and
+the client's `state/plugins` no longer imports a component — `main.ts` hands it the embed mounter.
+`noUnusedLocals`/`noUnusedParameters` are on everywhere, and **knip** (`npm run unused`, in `check`)
+fails on unused files, exports or dependencies and on undeclared imports: 234 dead exports and ~20
+dead functions went, and every workspace now declares what it imports (Tailwind and the Vue Vite
+plugin moved to the root with the shared plugin config). Typecheck (which now covers `@note/ui`),
+build, lint, jscpd and knip are green, and all 4,785 unit and server integration tests pass (`projection`'s "takes a heading's node out" failed once under full load and passes alone — a settle race in the test, seen before this pass too). **Still not run:
+`test:e2e`, `test:desktop`, `test:offline`** (no `.env`), and `origin.ts`, `core.ts`, the gateway and
+the Vue splits (Conversation, Composer, MailList, CalendarView, ContainerRow) are exactly what they
+cover. Found and not fixed (behaviour): a folder sorted by title orders a link by its target's title
+even when the reader may not see the target, so with sharing live someone who can edit a shared
+folder can narrow an unshared title down by placing siblings (`containers/service/listing.ts`,
+`sortExpression`); `closeCopy` leaves `blobCopy`/`accessSweep`, so the offline report shows a closed
+copy's file progress; `relayUpstream` awaits `pipe()`, which is not a promise. 118
+`.catch(() => undefined)` without a reason remain, 29 of them `getContainer` treating any failure as
+"not there".
+
 **2026-11-22 (later) — the code was refactored for the ICSA showcase; behaviour is meant to be unchanged.**
 Every function outside the tests is ≤ 50 lines (`max-lines-per-function`, an error now; it was 254
 functions over 50 and 19 over 300), and duplicated code went from 361 jscpd clones to 191 (2.2% → 1.2%

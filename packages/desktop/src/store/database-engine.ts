@@ -536,10 +536,17 @@ export class DatabaseEngine {
                 details.readyMs = Date.now() - at;
                 const version = await db
                     .query<{ value: string }>("select value from meta where key = 'schema'")
-                    .catch((error: unknown) => {
-                        // Read as "a different schema" below, which starts again without this copy.
-                        this.log.warn({ err: error }, "could not read the local database's schema version");
-                        return undefined;
+                    .catch(async (error: unknown) => {
+                        // No `meta` table (42P01) is a database from before the schema was written
+                        // down: a different schema, which starts again below without this copy. Any
+                        // other failure is a database that could not answer, and goes where one that
+                        // could not open goes — set aside, not deleted over a read that failed.
+                        if ((error as { code?: unknown }).code === "42P01") {
+                            return undefined;
+                        }
+                        // best-effort: the set-aside below releases the files whether or not this closes.
+                        await db.close().catch(() => undefined);
+                        throw error;
                     });
                 if (Number(version?.rows[0]?.value) === schemaVersion) {
                     at = Date.now();

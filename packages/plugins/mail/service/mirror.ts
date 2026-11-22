@@ -20,7 +20,13 @@ import {
     withMessage,
     withSummary
 } from "../src/lib/thread.js";
-import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
+import {
+    readSettings,
+    type MailAccountSettings,
+    type MailFolder,
+    type MailMessage,
+    type MailProvider
+} from "./provider.js";
 import { randomUUID } from "node:crypto";
 
 /** What a person who may edit a shared account, but does not own it, is told when they ask to delete for good. */
@@ -576,9 +582,7 @@ export class MailMirror {
     }
 
     private async readAccount(accountId: string): Promise<void> {
-        const account = await this.deps.client.getContainer(accountId);
-        const secrets = await this.deps.client.getSecrets(accountId);
-        const settings = readSettings(configOf(account), secrets);
+        const { account, settings } = await this.accountSettings(accountId);
         if (!settings.host || !settings.username) {
             this.unconfigured.warn(account.id, `${account.title} is not configured yet; skipping`);
             return;
@@ -588,39 +592,7 @@ export class MailMirror {
         const provider = this.deps.connect?.(settings) ?? new ImapMailProvider(settings);
         try {
             const folders = await provider.listFolders();
-            const children: Container[] = [];
-            const existing = new Map<string, Container>();
-            for await (const child of this.deps.client.iterateChildren(accountId)) {
-                children.push(child);
-                const path = textAt(child, "path");
-                if (path) {
-                    existing.set(path, child);
-                }
-            }
-
-            const mirrored: Container[] = [];
-            for (const folder of folders) {
-                if (folder.noSelect) {
-                    continue;
-                }
-                let container = existing.get(folder.path);
-                if (!container) {
-                    container = await this.deps.client.createContainer({
-                        type: "mail-folder",
-                        parentId: accountId,
-                        title: folder.name,
-                        config: { path: folder.path, ...(folder.specialUse ? { role: folder.specialUse } : {}) }
-                    });
-                } else if (folder.specialUse && textAt(container, "role") !== folder.specialUse) {
-                    // What the folder is *for*, recorded the first time this account is read by a
-                    // version that asks. The account's rail is built from it, and a folder that has
-                    // been in the tree since before roles existed would otherwise never gain one.
-                    container = await this.deps.client.updateContainer(container.id, {
-                        config: { ...configOf(container), role: folder.specialUse }
-                    });
-                }
-                mirrored.push(container);
-            }
+            const { children, mirrored } = await this.mirrorFolders(accountId, folders);
 
             // Somewhere to find what has been started and not sent: the server's own drafts mailbox when
             // it declares one, kept in both directions (ADR 0164), and a folder of ours when it does not.
@@ -650,27 +622,7 @@ export class MailMirror {
             let building: Promise<AccountIndex> | undefined;
             const index = (): Promise<AccountIndex> => (building ??= this.indexAccount(mirrored));
 
-            const unwanted = hiddenPaths(account);
-            const polled: Container[] = [];
-            for (const folder of mirrored) {
-                const path = textAt(folder, "path") ?? "";
-                if (unwanted.has(path)) {
-                    // Not polled, not imported (ADR 0155). What is already here stays.
-                    await this.setHidden(folder, true);
-                    continue;
-                }
-                const exists =
-                    textAt(folder, "role") === "drafts"
-                        ? await this.syncDrafts(provider, folder, index)
-                        : await this.syncFolder(provider, folder, settings.recent, index, account);
-                polled.push(folder);
-                // Empty on the server, and not one of the three a mail client always shows. A provider
-                // that cannot count leaves the folder as it was.
-                if (exists !== undefined) {
-                    const keep = alwaysShown.has(textAt(folder, "role") ?? "");
-                    await this.setHidden(folder, exists === 0 && !keep);
-                }
-            }
+            const polled = await this.pollFolders(provider, account, mirrored, settings.recent, index);
             await this.syncFlags(provider, polled, index);
             await this.mendBodies(accountId, provider, index).catch((error: unknown) => {
                 this.deps.logger.warn(`could not fetch the plain-text mail of ${account.title} again`, error);
@@ -678,6 +630,93 @@ export class MailMirror {
         } finally {
             await provider.close();
         }
+    }
+
+    /** The account's container and its settings, read with its secrets; not yet checked for being configured. */
+    private async accountSettings(accountId: string): Promise<{ account: Container; settings: MailAccountSettings }> {
+        const account = await this.deps.client.getContainer(accountId);
+        const secrets = await this.deps.client.getSecrets(accountId);
+        return { account, settings: readSettings(configOf(account), secrets) };
+    }
+
+    /**
+     * Each selectable folder the server listed, as its `mail-folder` container: created when it is new,
+     * given its role when it has gained one. `children` is everything the account held before.
+     */
+    private async mirrorFolders(
+        accountId: string,
+        folders: MailFolder[]
+    ): Promise<{ children: Container[]; mirrored: Container[] }> {
+        const children: Container[] = [];
+        const existing = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(accountId)) {
+            children.push(child);
+            const path = textAt(child, "path");
+            if (path) {
+                existing.set(path, child);
+            }
+        }
+
+        const mirrored: Container[] = [];
+        for (const folder of folders) {
+            if (folder.noSelect) {
+                continue;
+            }
+            let container = existing.get(folder.path);
+            if (!container) {
+                container = await this.deps.client.createContainer({
+                    type: "mail-folder",
+                    parentId: accountId,
+                    title: folder.name,
+                    config: { path: folder.path, ...(folder.specialUse ? { role: folder.specialUse } : {}) }
+                });
+            } else if (folder.specialUse && textAt(container, "role") !== folder.specialUse) {
+                // What the folder is *for*, recorded the first time this account is read by a
+                // version that asks. The account's rail is built from it, and a folder that has
+                // been in the tree since before roles existed would otherwise never gain one.
+                container = await this.deps.client.updateContainer(container.id, {
+                    config: { ...configOf(container), role: folder.specialUse }
+                });
+            }
+            mirrored.push(container);
+        }
+        return { children, mirrored };
+    }
+
+    /**
+     * Each folder the account has not unticked, read from the server in order — the drafts mailbox as
+     * drafts — and shown or hidden by what it holds; an unticked one is only marked hidden. Answers the
+     * folders that were read.
+     */
+    private async pollFolders(
+        provider: MailProvider,
+        account: Container,
+        mirrored: Container[],
+        recent: number,
+        index: () => Promise<AccountIndex>
+    ): Promise<Container[]> {
+        const unwanted = hiddenPaths(account);
+        const polled: Container[] = [];
+        for (const folder of mirrored) {
+            const path = textAt(folder, "path") ?? "";
+            if (unwanted.has(path)) {
+                // Not polled, not imported (ADR 0155). What is already here stays.
+                await this.setHidden(folder, true);
+                continue;
+            }
+            const exists =
+                textAt(folder, "role") === "drafts"
+                    ? await this.syncDrafts(provider, folder, index)
+                    : await this.syncFolder(provider, folder, recent, index, account);
+            polled.push(folder);
+            // Empty on the server, and not one of the three a mail client always shows. A provider
+            // that cannot count leaves the folder as it was.
+            if (exists !== undefined) {
+                const keep = alwaysShown.has(textAt(folder, "role") ?? "");
+                await this.setHidden(folder, exists === 0 && !keep);
+            }
+        }
+        return polled;
     }
 
     /**
@@ -1149,33 +1188,12 @@ export class MailMirror {
      * listing of the tree and no upstream request at all.
      */
     async importHistory(accountId: string, job: JobControl): Promise<ImportReport> {
-        const account = await this.deps.client.getContainer(accountId);
-        const secrets = await this.deps.client.getSecrets(accountId);
-        const settings = readSettings(configOf(account), secrets);
+        const { account, settings } = await this.accountSettings(accountId);
         if (!settings.host || !settings.username) {
             return { stored: 0, folders: 0, complete: false, cancelled: false };
         }
 
-        const folders: Container[] = [];
-        const unwanted = hiddenPaths(account);
-        for await (const child of this.deps.client.iterateChildren(accountId)) {
-            const path = textAt(child, "path");
-            // A folder the account unticked is not imported (ADR 0155). One hidden for being empty has
-            // nothing to import, and the walk would learn that in a single listing and mark it done.
-            if (child.type !== "mail-folder" || !path || unwanted.has(path)) {
-                continue;
-            }
-            // **Never the drafts mailbox** (ADR 0164). Its messages are unsent mail, and `storeMessage`
-            // would file each one as a received message in a conversation of its own — which is what
-            // "my Drafts folder is full of ordinary mail" was, because the pass that turns drafts
-            // mirrored as mail back into drafts runs once per account and an import runs after it.
-            if (textAt(child, "role") === "drafts") {
-                continue;
-            }
-            if (configOf(child).historyComplete !== true) {
-                folders.push(child);
-            }
-        }
+        const folders = await this.foldersOwingHistory(account);
         if (folders.length === 0) {
             return { stored: 0, folders: 0, complete: true, cancelled: false };
         }
@@ -1213,6 +1231,31 @@ export class MailMirror {
             await provider.close();
         }
         return { stored, folders: folders.length, complete, cancelled: job.cancelled };
+    }
+
+    /** The account's folders whose history is still to be walked: neither unticked, nor drafts, nor finished. */
+    private async foldersOwingHistory(account: Container): Promise<Container[]> {
+        const folders: Container[] = [];
+        const unwanted = hiddenPaths(account);
+        for await (const child of this.deps.client.iterateChildren(account.id)) {
+            const path = textAt(child, "path");
+            // A folder the account unticked is not imported (ADR 0155). One hidden for being empty has
+            // nothing to import, and the walk would learn that in a single listing and mark it done.
+            if (child.type !== "mail-folder" || !path || unwanted.has(path)) {
+                continue;
+            }
+            // **Never the drafts mailbox** (ADR 0164). Its messages are unsent mail, and `storeMessage`
+            // would file each one as a received message in a conversation of its own — which is what
+            // "my Drafts folder is full of ordinary mail" was, because the pass that turns drafts
+            // mirrored as mail back into drafts runs once per account and an import runs after it.
+            if (textAt(child, "role") === "drafts") {
+                continue;
+            }
+            if (configOf(child).historyComplete !== true) {
+                folders.push(child);
+            }
+        }
+        return folders;
     }
 
     /**
@@ -1495,9 +1538,7 @@ export class MailMirror {
     private async providerFor(
         accountId: string
     ): Promise<{ provider: MailProvider; settings: ReturnType<typeof readSettings> } | undefined> {
-        const account = await this.deps.client.getContainer(accountId);
-        const secrets = await this.deps.client.getSecrets(accountId);
-        const settings = readSettings(configOf(account), secrets);
+        const { settings } = await this.accountSettings(accountId);
         if (!settings.host || !settings.username) {
             return undefined;
         }

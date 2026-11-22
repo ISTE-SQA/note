@@ -10,7 +10,7 @@ import type { SearchService } from "../search/service.js";
 import type { ApprovalService } from "./approvals.js";
 import type { ChatService } from "./chats.js";
 import type { LlmMessage } from "./provider.js";
-import type { AgentRuntime, TurnQuestion, TurnRequest, TurnState } from "./runtime.js";
+import type { AgentRuntime, TurnControl, TurnQuestion, TurnRequest, TurnState } from "./runtime.js";
 
 /**
  * A turn's durable half (ADR 0009): the row, the job, and the park.
@@ -212,20 +212,7 @@ export class AgentTurns {
             .set({ attempts: turn.attempts + 1, updatedAt: new Date() })
             .where(eq(chatTurns.id, turnId));
 
-        const state: TurnState = {
-            id: turn.id,
-            userNodeId: turn.userNodeId,
-            userId: turn.userId,
-            chatId: turn.chatId,
-            model: turn.model,
-            round: turn.round,
-            messages: turn.messages as LlmMessage[],
-            steps: turn.steps as ChatStep[],
-            answer: turn.answer,
-            created: turn.created,
-            pullsSpent: turn.pullsSpent,
-            awaitingApprovalId: turn.awaitingApprovalId
-        };
+        const state = stateOf(turn);
 
         const controller = new AbortController();
         this.running.set(turn.id, { controller });
@@ -255,19 +242,9 @@ export class AgentTurns {
         try {
             const outcome = await this.deps.runtime.advance(
                 state,
-                {
-                    signal: controller.signal,
-                    // Read from the row rather than from a flag on this object: the button may have
-                    // been pressed in a browser attached to another instance.
-                    finalizing: () => this.finalizeRequested.has(turn.id),
-                    // The row, always: the message may have arrived at another instance.
-                    steering: () => this.takeSteering(turn.id)
-                },
+                this.controlOf(turn.id, controller),
                 emit,
-                async (next) => {
-                    await this.save(next);
-                    await this.write(next, "running", null);
-                },
+                (next) => this.checkpoint(next),
                 context
             );
 
@@ -469,6 +446,12 @@ export class AgentTurns {
             .where(eq(chatTurns.id, state.id));
     }
 
+    /** A round boundary written down: the row's copy of the state, then the node, still running. */
+    private async checkpoint(state: TurnState): Promise<void> {
+        await this.save(state);
+        await this.write(state, "running", null);
+    }
+
     /** The visible half: the agent node, as it stands. */
     private async write(state: TurnState, status: ChatNodeStatus, error: string | null): Promise<ChatNode> {
         return this.deps.chats.appendAgent(state.chatId, {
@@ -521,20 +504,7 @@ export class AgentTurns {
         error: string | null,
         state?: TurnState
     ): Promise<void> {
-        const settled = state ?? {
-            id: turn.id,
-            userNodeId: turn.userNodeId,
-            userId: turn.userId,
-            chatId: turn.chatId,
-            model: turn.model,
-            round: turn.round,
-            messages: turn.messages as LlmMessage[],
-            steps: turn.steps as ChatStep[],
-            answer: turn.answer,
-            created: turn.created,
-            pullsSpent: turn.pullsSpent,
-            awaitingApprovalId: turn.awaitingApprovalId
-        };
+        const settled = state ?? stateOf(turn);
         const node = await this.write(settled, status, error);
         // A turn that is stopped while it is parked leaves a question on somebody's screen that
         // nothing is waiting for any more.
@@ -596,8 +566,38 @@ export class AgentTurns {
         }
     }
 
+    /** The controls a running turn listens to: this worker's abort, and "answer now" and steering. */
+    private controlOf(turnId: string, controller: AbortController): TurnControl {
+        return {
+            signal: controller.signal,
+            // Read from the row rather than from a flag on this object: the button may have
+            // been pressed in a browser attached to another instance.
+            finalizing: () => this.finalizeRequested.has(turnId),
+            // The row, always: the message may have arrived at another instance.
+            steering: () => this.takeSteering(turnId)
+        };
+    }
+
     private async contextOf(turn: ChatTurnRow): Promise<string[]> {
         const node = await this.deps.chats.node(turn.chatId, turn.userNodeId);
         return node?.context ?? [];
     }
+}
+
+/** The state a turn's row holds: where the turn had got to at its last round boundary. */
+function stateOf(turn: ChatTurnRow): TurnState {
+    return {
+        id: turn.id,
+        userNodeId: turn.userNodeId,
+        userId: turn.userId,
+        chatId: turn.chatId,
+        model: turn.model,
+        round: turn.round,
+        messages: turn.messages as LlmMessage[],
+        steps: turn.steps as ChatStep[],
+        answer: turn.answer,
+        created: turn.created,
+        pullsSpent: turn.pullsSpent,
+        awaitingApprovalId: turn.awaitingApprovalId
+    };
 }

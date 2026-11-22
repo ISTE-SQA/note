@@ -306,6 +306,23 @@ const stale = computed(() => (invited.value || cancelled.value ? [] : staleInvit
 const alreadyInvited = computed(() => invitedAlready(fields.value));
 
 /**
+ * Sends `method` about this event to everybody who already has an invitation, as it is on screen; the
+ * stamps it writes are saved through {@link write}.
+ */
+function tellGuests(method: "REQUEST" | "CANCEL"): ReturnType<typeof tellInvitees> {
+    return tellInvitees({
+        ctx: props.ctx,
+        title: title.value.trim() || "Untitled event",
+        fields: fields.value,
+        method,
+        persist: async (next) => {
+            fields.value = next;
+            await write();
+        }
+    });
+}
+
+/**
  * Tells everybody who already has an invitation that it has changed — Outlook's "send update", and
  * the same message: the same `UID` at a higher `SEQUENCE`, so their client moves the meeting it holds
  * instead of drawing a second one beside it.
@@ -320,16 +337,7 @@ async function sendUpdate(): Promise<void> {
     }
     sending.value = true;
     try {
-        const outcome = await tellInvitees({
-            ctx: props.ctx,
-            title: title.value.trim() || "Untitled event",
-            fields: fields.value,
-            method: "REQUEST",
-            persist: async (next) => {
-                fields.value = next;
-                await write();
-            }
-        });
+        const outcome = await tellGuests("REQUEST");
         if (outcome.failed === 0) {
             props.ctx.ui.toast(`${outcome.sent} ${outcome.sent === 1 ? "person has" : "people have"} the new time`, {
                 kind: "success"
@@ -432,16 +440,7 @@ async function cancelEvent(): Promise<void> {
 
     sending.value = true;
     try {
-        const outcome = await tellInvitees({
-            ctx: props.ctx,
-            title: title.value.trim() || "Untitled event",
-            fields: fields.value,
-            method: "CANCEL",
-            persist: async (next) => {
-                fields.value = next;
-                await write();
-            }
-        });
+        const outcome = await tellGuests("CANCEL");
         props.ctx.ui.toast(
             outcome.failed === 0
                 ? "Cancelled, and everybody has been told"

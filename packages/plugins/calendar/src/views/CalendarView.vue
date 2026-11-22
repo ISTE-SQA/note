@@ -1127,6 +1127,27 @@ function overrideAt(seriesId: string, stamp: string): CalendarEntry | undefined 
 }
 
 /**
+ * Sends `method` about `entry`, as `fields` describe it, to everybody who already has an invitation;
+ * the stamps it writes go straight onto the entry's container.
+ */
+function tellEntryGuests(
+    entry: CalendarEntry,
+    fields: EventFields,
+    method: "REQUEST" | "CANCEL"
+): ReturnType<typeof tellInvitees> {
+    return tellInvitees({
+        ctx: props.ctx,
+        title: entry.title,
+        fields,
+        method,
+        containerId: entry.container.id,
+        persist: async (next) => {
+            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
+        }
+    });
+}
+
+/**
  * Offers to tell the guests that a meeting has moved, from out here (ADR 0029).
  *
  * A `confirm` rather than the event screen's bar, because there is no screen to put a bar on: the
@@ -1150,16 +1171,7 @@ async function offerUpdate(entry: CalendarEntry, moved: EventFields): Promise<vo
     if (!yes) {
         return;
     }
-    const outcome = await tellInvitees({
-        ctx: props.ctx,
-        title: entry.title,
-        fields: moved,
-        method: "REQUEST",
-        containerId: entry.container.id,
-        persist: async (next) => {
-            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
-        }
-    });
+    const outcome = await tellEntryGuests(entry, moved, "REQUEST");
     await load();
     props.ctx.ui.toast(outcome.failed === 0 ? "Everybody has the new time" : `${outcome.failed} could not be told`, {
         kind: outcome.failed === 0 ? "success" : "warning"
@@ -1189,16 +1201,7 @@ async function cancelEntry(entry: CalendarEntry): Promise<void> {
     if (!yes) {
         return;
     }
-    const outcome = await tellInvitees({
-        ctx: props.ctx,
-        title: entry.title,
-        fields: entry.fields,
-        method: "CANCEL",
-        containerId: entry.container.id,
-        persist: async (next) => {
-            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
-        }
-    });
+    const outcome = await tellEntryGuests(entry, entry.fields, "CANCEL");
     await load();
     props.ctx.ui.toast(
         outcome.failed === 0

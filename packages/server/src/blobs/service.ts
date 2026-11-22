@@ -11,7 +11,7 @@ import { matchesEtag } from "../http/etag.js";
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
 import { blobContentDisposition } from "@note/protocol";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
@@ -302,33 +302,17 @@ export class BlobService {
         role: string,
         canonical: string
     ): Promise<Blob> {
-        const hash = createHash("sha256");
-        const limit = row.size;
-        let received = 0;
-        const digesting = body.pipe(
-            new Transform({
-                transform(chunk: Buffer, _encoding, callback) {
-                    received += chunk.length;
-                    if (received > limit) {
-                        // The route cannot enforce a body limit here: a content-type parser that hands
-                        // over the raw stream is one Fastify never reads, so its own limit never runs.
-                        // This is where the promise made when the ticket was issued is kept, and it is
-                        // kept while the bytes are in flight rather than after they have all arrived.
-                        callback(new Error(`upload exceeded the ${limit} bytes it declared`));
-                        return;
-                    }
-                    hash.update(chunk);
-                    callback(null, chunk);
-                }
-            })
-        );
+        const { stream: digesting, hash, received } = digestingStream(body, row.size);
 
         try {
             await this.storage.write(canonical, digesting, row.contentType, row.size);
         } catch (error) {
             // A length that does not match the ticket lands here, as does a store that refused the
             // write. Either way nothing usable exists, and the pending row is left for the collector.
-            this.log.warn({ err: error, blobId, received, expected: row.size }, "an upload could not be stored");
+            this.log.warn(
+                { err: error, blobId, received: received(), expected: row.size },
+                "an upload could not be stored"
+            );
             throw badRequest("The upload could not be stored");
         }
 
@@ -356,7 +340,7 @@ export class BlobService {
                     // The count of what the platform actually received, rather than what it was told
                     // to expect. They agree — the store enforces the length — but the row should
                     // record the measurement, not the promise.
-                    size: received,
+                    size: received(),
                     refcount: referenceCount(blobId),
                     // What was just written. For a pending row these are the values it already had;
                     // for a ready row whose object was lost they are the correction L6 is about.
@@ -370,7 +354,7 @@ export class BlobService {
         this.settle();
 
         await this.jobs.enqueue("extract", { blobId }, { key: blobId });
-        this.log.info({ blobId, size: received, containerId }, "stored and verified an upload");
+        this.log.info({ blobId, size: received(), containerId }, "stored and verified an upload");
         return toDto(verified);
     }
 
@@ -563,26 +547,7 @@ export class BlobService {
         blobId: string,
         containerId: string,
         options: { download: boolean; range?: string; ifNoneMatch?: string; stored?: boolean }
-    ): Promise<
-        | {
-              body: Readable;
-              contentType: string;
-              disposition: string;
-              status: 200 | 206;
-              etag: string;
-              contentLength?: number;
-              contentRange?: string;
-              /** The file's own length, whatever `body` carries. */
-              fileLength: number;
-              /**
-               * Set only when `stored` was asked: `zstd` when `body` is the compressed object as it is
-               * in the bucket, `identity` when it is the file and the sweep has already decided it
-               * stays that way. Absent means the file, undecided. See `SyncBlobFetch.encodings`.
-               */
-              encoding?: StoredEncoding;
-          }
-        | { status: 304; etag: string }
-    > {
+    ): Promise<BlobContent> {
         const row = await this.reachable(actor, await this.canonical(blobId), containerId, "view");
         if (row.status !== "ready") {
             // Unverified bytes are not served at all, to anyone, for any reason.
@@ -751,42 +716,9 @@ export class BlobService {
         const storageKey = BlobStorage.key(sha256);
         const existing = await this.byDigest(sha256);
 
-        if (existing?.status === "ready") {
-            // The same rule the upload path keeps, on the one path that never had a browser in it: a
-            // matching digest is where the search stops, not where the trust begins. If the stored
-            // object is not these bytes, this render is not going to be filed under it.
-            if (!(await this.matchesStoredBytes(existing, bytes))) {
-                this.log.error(
-                    { blobId: existing.id, sha256 },
-                    "a stored object differs from bytes of the same digest"
-                );
-                throw new AppError("conflict", "The stored object with this digest is a different file");
-            }
-        }
+        await this.refuseDifferentBytes(existing, bytes, sha256);
 
-        /*
-         * Compressed here rather than left to the sweep (ADR 0005). This is the one write path that
-         * already holds the whole file in memory, so there is nothing to buffer and no length to
-         * discover — `encode` answers both questions before the object is written, and the row can
-         * say what is in the bucket in the same breath as putting it there.
-         *
-         * `written` is undefined on the deduplication path above, where nothing is stored and the
-         * existing row's encoding is the truth. Recomputing it from these bytes would be a fresh
-         * opinion about an object this call did not write.
-         *
-         * Gated on the same flag as the sweep, because it is the same promise: an instance with it off
-         * writes no compressed object anywhere, so a server of the previous version alongside this one
-         * during a rollout cannot be handed one to serve.
-         */
-        const written =
-            existing?.status === "ready"
-                ? undefined
-                : this.config.BLOB_COMPACTION_ENABLED
-                  ? await encodeAsync(Buffer.from(bytes), contentType)
-                  : { encoding: "identity" as const, bytes: Buffer.from(bytes) };
-        if (written) {
-            await this.storage.put(storageKey, written.bytes, contentType);
-        }
+        const written = await this.putUnlessStored(existing, storageKey, bytes, contentType);
 
         const stored = await this.db.transaction(async (tx) => {
             const [row] = await tx
@@ -828,6 +760,65 @@ export class BlobService {
             await this.jobs.enqueue("extract", { blobId: stored.id }, { key: stored.id });
         }
         return toDto(stored);
+    }
+
+    /**
+     * Throws `conflict` when `existing` is a ready row whose stored object is not `bytes`, though the
+     * digest says it is; anything else passes.
+     */
+    private async refuseDifferentBytes(
+        existing: BlobRow | undefined,
+        bytes: Uint8Array,
+        sha256: string
+    ): Promise<void> {
+        if (existing?.status === "ready") {
+            // The same rule the upload path keeps, on the one path that never had a browser in it: a
+            // matching digest is where the search stops, not where the trust begins. If the stored
+            // object is not these bytes, this render is not going to be filed under it.
+            if (!(await this.matchesStoredBytes(existing, bytes))) {
+                this.log.error(
+                    { blobId: existing.id, sha256 },
+                    "a stored object differs from bytes of the same digest"
+                );
+                throw new AppError("conflict", "The stored object with this digest is a different file");
+            }
+        }
+    }
+
+    /**
+     * Writes the object for `bytes` under `storageKey`, compressed when compaction is on — unless
+     * `existing` is already a ready row for them, when nothing is written. Answers what was written.
+     */
+    private async putUnlessStored(
+        existing: BlobRow | undefined,
+        storageKey: string,
+        bytes: Uint8Array,
+        contentType: string
+    ): Promise<{ encoding: StoredEncoding; bytes: Buffer } | undefined> {
+        /*
+         * Compressed here rather than left to the sweep (ADR 0005). This is the one write path that
+         * already holds the whole file in memory, so there is nothing to buffer and no length to
+         * discover — `encode` answers both questions before the object is written, and the row can
+         * say what is in the bucket in the same breath as putting it there.
+         *
+         * `written` is undefined on the deduplication path above, where nothing is stored and the
+         * existing row's encoding is the truth. Recomputing it from these bytes would be a fresh
+         * opinion about an object this call did not write.
+         *
+         * Gated on the same flag as the sweep, because it is the same promise: an instance with it off
+         * writes no compressed object anywhere, so a server of the previous version alongside this one
+         * during a rollout cannot be handed one to serve.
+         */
+        const written =
+            existing?.status === "ready"
+                ? undefined
+                : this.config.BLOB_COMPACTION_ENABLED
+                  ? await encodeAsync(Buffer.from(bytes), contentType)
+                  : { encoding: "identity" as const, bytes: Buffer.from(bytes) };
+        if (written) {
+            await this.storage.put(storageKey, written.bytes, contentType);
+        }
+        return written;
     }
 
     /** Drops a container's reference to a blob, decrementing the count the collector reads. */
@@ -1557,6 +1548,54 @@ export class BlobService {
             .set({ extractionStatus: status, extractedText: text, updatedAt: new Date() })
             .where(eq(blobs.id, blobId));
     }
+}
+
+/** What `openContent` answers: the bytes with what the response says about them, or a 304. */
+export type BlobContent =
+    | {
+          body: Readable;
+          contentType: string;
+          disposition: string;
+          status: 200 | 206;
+          etag: string;
+          contentLength?: number;
+          contentRange?: string;
+          /** The file's own length, whatever `body` carries. */
+          fileLength: number;
+          /**
+           * Set only when `stored` was asked: `zstd` when `body` is the compressed object as it is
+           * in the bucket, `identity` when it is the file and the sweep has already decided it
+           * stays that way. Absent means the file, undecided. See `SyncBlobFetch.encodings`.
+           */
+          encoding?: StoredEncoding;
+      }
+    | { status: 304; etag: string };
+
+/**
+ * `body` piped through a counter and a SHA-256. The stream fails once more than `limit` bytes have
+ * passed; `hash` digests exactly what was passed on, and `received()` is how many bytes that was.
+ */
+function digestingStream(body: Readable, limit: number): { stream: Transform; hash: Hash; received: () => number } {
+    const hash = createHash("sha256");
+    let received = 0;
+    const stream = body.pipe(
+        new Transform({
+            transform(chunk: Buffer, _encoding, callback) {
+                received += chunk.length;
+                if (received > limit) {
+                    // The route cannot enforce a body limit here: a content-type parser that hands
+                    // over the raw stream is one Fastify never reads, so its own limit never runs.
+                    // This is where the promise made when the ticket was issued is kept, and it is
+                    // kept while the bytes are in flight rather than after they have all arrived.
+                    callback(new Error(`upload exceeded the ${limit} bytes it declared`));
+                    return;
+                }
+                hash.update(chunk);
+                callback(null, chunk);
+            }
+        })
+    );
+    return { stream, hash, received: () => received };
 }
 
 /**

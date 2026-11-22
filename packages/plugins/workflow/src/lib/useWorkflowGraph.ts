@@ -154,6 +154,10 @@ export interface WorkflowGraphBinding {
 
 const emptyGraph = (): WorkflowGraph => ({ nodes: [], edges: [], enabled: false });
 
+/**
+ * Binds a workflow container's graph document to the canvas: the snapshot it renders, the plan and
+ * problems derived from it, and every write the canvas makes (see the comment above the binding).
+ */
 export function useWorkflowGraph(
     ctx: ContainerContext,
     containerId: Ref<string>,
@@ -164,6 +168,116 @@ export function useWorkflowGraph(
     const graph = ref<WorkflowGraph>(emptyGraph());
     const status = ref<DocumentStatus>("opening");
     const loaded = ref(false);
+
+    const context = computed<NodeContext>(() => ({
+        templates: templates.value,
+        containerTypes: containerTypes.value
+    }));
+    const planned = computed(() => plan(graph.value, context.value));
+    const problemsByNode = computed(() => problemsOf(planned.value));
+
+    const { write, step } = openGraphDocument(ctx, containerId, { graph, status, loaded });
+
+    function canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean {
+        return wireFits(graph.value, context.value, from, to);
+    }
+
+    return {
+        graph,
+        status,
+        loaded,
+        plan: planned,
+        problemsByNode,
+
+        addFromTemplate(template, at) {
+            const node = nodeFromTemplate(template, at);
+            write((doc) => putNode(doc, node));
+            return node.id;
+        },
+
+        addContainer(container, at) {
+            const node = containerNode(container, at);
+            write((doc) => putNode(doc, node));
+            return node.id;
+        },
+
+        arrange(positions, routes) {
+            // A move with no routes of its own straightens the wires it invalidated. See above.
+            const straighten = routes ?? straightenedRoutes(graph.value, positions);
+            write((doc) => {
+                for (const [nodeId, at] of positions) {
+                    moveNode(doc, nodeId, Math.round(at.x), Math.round(at.y));
+                }
+                for (const [edgeId, waypoints] of straighten) {
+                    routeEdge(doc, edgeId, waypoints);
+                }
+            });
+        },
+
+        configure(nodeId, config) {
+            write((doc) => configureNode(doc, nodeId, config), "typing");
+        },
+
+        rename(nodeId, label) {
+            write((doc) => labelNode(doc, nodeId, label), "typing");
+        },
+
+        remove(nodeId) {
+            write((doc) => removeNode(doc, nodeId));
+        },
+
+        connect(edge) {
+            if (!canConnect({ node: edge.from, port: edge.fromPort }, { node: edge.to, port: edge.toPort })) {
+                return false;
+            }
+            write((doc) => putEdge(doc, { id: uuidv7(), ...edge }));
+            return true;
+        },
+
+        disconnect(edgeId) {
+            write((doc) => removeEdge(doc, edgeId));
+        },
+
+        route(edgeId, waypoints) {
+            write((doc) => routeEdge(doc, edgeId, waypoints));
+        },
+
+        setEnabled(enabled) {
+            write((doc) => setEnabled(doc, enabled));
+        },
+
+        canConnect,
+
+        undo: () => step("undo"),
+        redo: () => step("redo")
+    };
+}
+
+/** The refs the document half of {@link useWorkflowGraph} writes, owned by the composable. */
+interface GraphRefs {
+    graph: Ref<WorkflowGraph>;
+    status: Ref<DocumentStatus>;
+    loaded: Ref<boolean>;
+}
+
+/** One local change to the graph document, as {@link openGraphDocument}'s `write` applies it. */
+type GraphChange = (doc: DocumentHandle["doc"]) => void;
+
+/** What {@link openGraphDocument} gives the composable: local writes, and undo/redo. */
+interface GraphDocument {
+    write(change: GraphChange, merging?: "gesture" | "typing"): void;
+    step(direction: "undo" | "redo"): boolean;
+}
+
+/**
+ * The document half of {@link useWorkflowGraph}: opens the container's graph document whenever the id
+ * changes, keeps `graph` re-read from it, and answers the writes and the undo history.
+ */
+function openGraphDocument(
+    ctx: ContainerContext,
+    containerId: Ref<string>,
+    { graph, status, loaded }: GraphRefs
+): GraphDocument {
     const handle = shallowRef<DocumentHandle>();
     let stopUpdates: (() => void) | undefined;
     /**
@@ -177,19 +291,7 @@ export function useWorkflowGraph(
      */
     let history: UndoManager | undefined;
 
-    const context = computed<NodeContext>(() => ({
-        templates: templates.value,
-        containerTypes: containerTypes.value
-    }));
-    const planned = computed(() => plan(graph.value, context.value));
-    const problemsByNode = computed(() => {
-        const byNode = new Map<string, string[]>();
-        for (const problem of planned.value.problems) {
-            byNode.set(problem.nodeId, [...(byNode.get(problem.nodeId) ?? []), problem.message]);
-        }
-        return byNode;
-    });
-
+    /** Re-reads the graph from the open document, or the empty graph when none is open. */
     function refresh(): void {
         graph.value = handle.value ? readGraph(handle.value.doc) : emptyGraph();
     }
@@ -288,150 +390,115 @@ export function useWorkflowGraph(
         return moved;
     }
 
-    function canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean {
-        if (from.node === to.node) {
-            return false;
-        }
-        const source = graph.value.nodes.find((node) => node.id === from.node);
-        const target = graph.value.nodes.find((node) => node.id === to.node);
-        if (!source || !target) {
-            return false;
-        }
-        const output = shapeOf(source, context.value).outputs.find((port) => port.id === from.port);
-        const input = shapeOf(target, context.value).inputs.find((port) => port.id === to.port);
-        if (!output || !input) {
-            return false;
-        }
-        // The same predicate the planner uses and the runner honours, called here so the canvas
-        // refuses a wrong wire while the pointer is still moving rather than at three in the morning.
-        return portsConnect(output.type, input.type) && !closesALoop(from.node, to.node);
-    }
+    return { write, step };
+}
 
-    /**
-     * Whether wiring these two would make a cycle.
-     *
-     * Asked on the canvas rather than left to the planner, because a loop is the one problem that is
-     * *fatal* — the graph cannot run at all — and letting somebody draw it and then telling them the
-     * whole workflow is broken is a worse answer than not letting go of the wire.
-     */
-    function closesALoop(from: string, to: string): boolean {
-        const outgoing = new Map<string, string[]>();
-        for (const edge of graph.value.edges) {
-            outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge.to]);
-        }
-        const seen = new Set<string>();
-        const stack = [to];
-        while (stack.length > 0) {
-            const current = stack.pop()!;
-            if (current === from) {
-                return true;
-            }
-            if (seen.has(current)) {
-                continue;
-            }
-            seen.add(current);
-            stack.push(...(outgoing.get(current) ?? []));
-        }
+/**
+ * Whether a wire from `from` to `to` may be drawn in `graph`: two different nodes, a port on each
+ * that exists, types that connect, and no loop closed by it.
+ */
+function wireFits(
+    graph: WorkflowGraph,
+    context: NodeContext,
+    from: { node: string; port: string },
+    to: { node: string; port: string }
+): boolean {
+    if (from.node === to.node) {
         return false;
     }
+    const source = graph.nodes.find((node) => node.id === from.node);
+    const target = graph.nodes.find((node) => node.id === to.node);
+    if (!source || !target) {
+        return false;
+    }
+    const output = shapeOf(source, context).outputs.find((port) => port.id === from.port);
+    const input = shapeOf(target, context).inputs.find((port) => port.id === to.port);
+    if (!output || !input) {
+        return false;
+    }
+    // The same predicate the planner uses and the runner honours, called here so the canvas
+    // refuses a wrong wire while the pointer is still moving rather than at three in the morning.
+    return portsConnect(output.type, input.type) && !closesALoop(graph, from.node, to.node);
+}
 
-    return {
-        graph,
-        status,
-        loaded,
-        plan: planned,
-        problemsByNode,
-
-        addFromTemplate(template, at) {
-            const node: WorkflowNode = {
-                id: uuidv7(),
-                kind: template.kind,
-                x: Math.round(at.x),
-                y: Math.round(at.y),
-                // A copy, not the template's own object: two nodes from one picker row must not share
-                // a configuration, or editing the prompt on one would edit it on the other.
-                //
-                // Through JSON rather than `structuredClone`, and not as a matter of taste: the
-                // template came out of a `ref`, so what is in hand is a **reactive proxy**, and
-                // `structuredClone` refuses one outright ("could not be cloned"). A node's config is
-                // JSON by definition — it goes into a CRDT and into a jsonb column — so the round
-                // trip loses nothing and strips the proxy on the way.
-                config: JSON.parse(JSON.stringify(template.config)) as Record<string, unknown>
-            };
-            write((doc) => putNode(doc, node));
-            return node.id;
-        },
-
-        addContainer(container, at) {
-            const node: WorkflowNode = {
-                id: uuidv7(),
-                kind: "container",
-                x: Math.round(at.x),
-                y: Math.round(at.y),
-                config: { container: container.id, title: container.title, containerType: container.type }
-            };
-            write((doc) => putNode(doc, node));
-            return node.id;
-        },
-
-        arrange(positions, routes) {
-            // A move with no routes of its own straightens the wires it invalidated. See above.
-            const straighten =
-                routes ??
-                new Map(
-                    graph.value.edges
-                        .filter(
-                            (edge) =>
-                                (positions.has(edge.from) || positions.has(edge.to)) &&
-                                (edge.waypoints?.length ?? 0) > 0
-                        )
-                        .map((edge) => [edge.id, [] as WorkflowWaypoint[]])
-                );
-            write((doc) => {
-                for (const [nodeId, at] of positions) {
-                    moveNode(doc, nodeId, Math.round(at.x), Math.round(at.y));
-                }
-                for (const [edgeId, waypoints] of straighten) {
-                    routeEdge(doc, edgeId, waypoints);
-                }
-            });
-        },
-
-        configure(nodeId, config) {
-            write((doc) => configureNode(doc, nodeId, config), "typing");
-        },
-
-        rename(nodeId, label) {
-            write((doc) => labelNode(doc, nodeId, label), "typing");
-        },
-
-        remove(nodeId) {
-            write((doc) => removeNode(doc, nodeId));
-        },
-
-        connect(edge) {
-            if (!canConnect({ node: edge.from, port: edge.fromPort }, { node: edge.to, port: edge.toPort })) {
-                return false;
-            }
-            write((doc) => putEdge(doc, { id: uuidv7(), ...edge }));
+/**
+ * Whether wiring these two would make a cycle.
+ *
+ * Asked on the canvas rather than left to the planner, because a loop is the one problem that is
+ * *fatal* — the graph cannot run at all — and letting somebody draw it and then telling them the
+ * whole workflow is broken is a worse answer than not letting go of the wire.
+ */
+function closesALoop(graph: WorkflowGraph, from: string, to: string): boolean {
+    const outgoing = new Map<string, string[]>();
+    for (const edge of graph.edges) {
+        outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge.to]);
+    }
+    const seen = new Set<string>();
+    const stack = [to];
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (current === from) {
             return true;
-        },
+        }
+        if (seen.has(current)) {
+            continue;
+        }
+        seen.add(current);
+        stack.push(...(outgoing.get(current) ?? []));
+    }
+    return false;
+}
 
-        disconnect(edgeId) {
-            write((doc) => removeEdge(doc, edgeId));
-        },
+/** The planner's problems grouped by the node they are about, in the order the plan lists them. */
+function problemsOf(planned: Plan): Map<string, string[]> {
+    const byNode = new Map<string, string[]>();
+    for (const problem of planned.problems) {
+        byNode.set(problem.nodeId, [...(byNode.get(problem.nodeId) ?? []), problem.message]);
+    }
+    return byNode;
+}
 
-        route(edgeId, waypoints) {
-            write((doc) => routeEdge(doc, edgeId, waypoints));
-        },
-
-        setEnabled(enabled) {
-            write((doc) => setEnabled(doc, enabled));
-        },
-
-        canConnect,
-
-        undo: () => step("undo"),
-        redo: () => step("redo")
+/** A new node from a picker row, at a rounded position, with a configuration of its own. */
+function nodeFromTemplate(template: WorkflowNodeTemplate, at: { x: number; y: number }): WorkflowNode {
+    return {
+        id: uuidv7(),
+        kind: template.kind,
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        // A copy, not the template's own object: two nodes from one picker row must not share
+        // a configuration, or editing the prompt on one would edit it on the other.
+        //
+        // Through JSON rather than `structuredClone`, and not as a matter of taste: the
+        // template came out of a `ref`, so what is in hand is a **reactive proxy**, and
+        // `structuredClone` refuses one outright ("could not be cloned"). A node's config is
+        // JSON by definition — it goes into a CRDT and into a jsonb column — so the round
+        // trip loses nothing and strips the proxy on the way.
+        config: JSON.parse(JSON.stringify(template.config)) as Record<string, unknown>
     };
+}
+
+/** A container node for a container dropped onto the canvas, with its title and type copied in. */
+function containerNode(
+    container: { id: string; title: string; type: string },
+    at: { x: number; y: number }
+): WorkflowNode {
+    return {
+        id: uuidv7(),
+        kind: "container",
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        config: { container: container.id, title: container.title, containerType: container.type }
+    };
+}
+
+/** Empty routes for every bent wire touching a moved node — what a drag with no routes writes. */
+function straightenedRoutes(
+    graph: WorkflowGraph,
+    positions: Map<string, { x: number; y: number }>
+): Map<string, WorkflowWaypoint[]> {
+    return new Map(
+        graph.edges
+            .filter((edge) => (positions.has(edge.from) || positions.has(edge.to)) && (edge.waypoints?.length ?? 0) > 0)
+            .map((edge) => [edge.id, [] as WorkflowWaypoint[]])
+    );
 }

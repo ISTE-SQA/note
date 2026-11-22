@@ -1,7 +1,7 @@
 import { isContentHashed, type PluginManifest } from "@note/protocol";
 import type { FastifyInstance } from "fastify";
 import { AppError, notFound } from "../http/errors.js";
-import { manifestOf } from "./registry.js";
+import { manifestOf } from "./manifest.js";
 
 /**
  * The asset proxy (Note.md §2.3): `GET /api/plugins/:id/assets/*` serves a plugin's frontend bundle

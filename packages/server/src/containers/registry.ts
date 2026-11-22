@@ -4,7 +4,7 @@ import type { Database } from "../db/index.js";
 import { containerFilterFields, containers, plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
-import { manifestOf } from "../plugins/registry.js";
+import { manifestOf } from "../plugins/manifest.js";
 import type {
     CapabilityDeclaration,
     ContainerAction,

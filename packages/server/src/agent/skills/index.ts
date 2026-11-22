@@ -1,4 +1,5 @@
-import { manifestOf, type PluginRegistry } from "../../plugins/registry.js";
+import { manifestOf } from "../../plugins/manifest.js";
+import type { PluginRegistry } from "../../plugins/registry.js";
 import { platformSkills } from "./platform.js";
 
 /**
@@ -32,7 +33,7 @@ export interface Skill {
 }
 
 /** The platform's own, in the position a plugin's id occupies. Matches `triggers.ts`. */
-export const platformSource = "note.core";
+const platformSource = "note.core";
 
 /**
  * The most the index will list.

@@ -19,6 +19,7 @@ import { pluginUserSettings, plugins, type PluginRow } from "../db/schema.js";
 import type { SecretBox } from "../crypto/secretbox.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import { manifestOf } from "./manifest.js";
 import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
 
 /**
@@ -666,7 +667,7 @@ export class PluginRegistry {
  * its digest moves whenever a bundle does — the same property the build's own digest has, for a
  * plugin built by something other than `scripts/vite-note-plugin.mjs`. Never a string a person picks.
  */
-export function versionOf(manifest: PluginManifest): string {
+function versionOf(manifest: PluginManifest): string {
     return manifest.version ?? createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16);
 }
 
@@ -681,7 +682,7 @@ function fingerprintOf(files: readonly string[]): string {
 }
 
 /** `/api/plugins/:id/assets/...` — root-relative, so `import()` resolves it against this origin. */
-export function assetUrl(pluginId: string, path: string): string {
+function assetUrl(pluginId: string, path: string): string {
     return `/api/plugins/${encodeURIComponent(pluginId)}/assets${path}`;
 }
 
@@ -689,7 +690,7 @@ export function assetUrl(pluginId: string, path: string): string {
  * Trailing slashes are stripped so `https://x/` and `https://x` are one plugin rather than two, and
  * so `${url}${path}` is unambiguous everywhere else.
  */
-export function normaliseUrl(url: string): string {
+function normaliseUrl(url: string): string {
     let parsed: URL;
     try {
         parsed = new URL(url);
@@ -700,21 +701,6 @@ export function normaliseUrl(url: string): string {
         throw badRequest("Plugin URLs must be http or https");
     }
     return parsed.toString().replace(/\/+$/, "");
-}
-
-/**
- * The stored manifest, re-read as its type.
- *
- * It is a **parse**, not a cast, and the difference is the manifest schema growing a field. A row
- * installed a version ago was validated against the schema of the day, so it is missing whatever has
- * been added since — `structural` was the first — and every consumer downstream, including the
- * response serializers, expects the current shape. Parsing here is what applies the new defaults to
- * old rows, so adding an optional field to the manifest never needs a data migration.
- *
- * A row that fails is a row that was written by something other than `install`, and it throws.
- */
-export function manifestOf(row: PluginRow): PluginManifest {
-    return pluginManifestSchema.parse(row.manifest);
 }
 
 function toDto(row: PluginRow, userSettings: Record<string, unknown> = {}): Plugin {

@@ -3,7 +3,7 @@ import { RelativeTime } from "@note/ui/time";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
+import RoleSelect from "@/components/settings/RoleSelect.vue";
 import { Skeleton } from "@note/ui/skeleton";
 import { Switch } from "@note/ui/switch";
 import { logger } from "@/lib/logger";
@@ -172,15 +172,12 @@ function status(invite: Invite): string {
                     :disabled="creating"
                     @keydown.enter.prevent="create"
                 />
-                <Select :model-value="role" @update:model-value="setRole($event)">
-                    <SelectTrigger aria-label="Invite role" class="w-36">
-                        <SelectValue placeholder="Role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="member">Member</SelectItem>
-                        <SelectItem value="admin">Administrator</SelectItem>
-                    </SelectContent>
-                </Select>
+                <RoleSelect
+                    :model-value="role"
+                    label="Invite role"
+                    trigger-class="w-36"
+                    @update:model-value="setRole($event)"
+                />
                 <Button size="sm" :disabled="creating || email.trim() === ''" @click="create">Create invite</Button>
             </div>
 
@@ -248,20 +245,14 @@ function status(invite: Invite): string {
                         you &middot; {{ account.role }}
                     </span>
                     <template v-else>
-                        <Select
+                        <RoleSelect
                             class="ml-auto"
                             :model-value="account.role"
+                            :label="`Role for ${account.email}`"
+                            trigger-class="ml-auto w-36"
                             :disabled="busy === account.id"
                             @update:model-value="setAccountRole(account, $event)"
-                        >
-                            <SelectTrigger :aria-label="`Role for ${account.email}`" class="ml-auto w-36">
-                                <SelectValue placeholder="Role" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="member">Member</SelectItem>
-                                <SelectItem value="admin">Administrator</SelectItem>
-                            </SelectContent>
-                        </Select>
+                        />
                         <Button
                             size="sm"
                             :variant="account.disabledAt ? 'outline' : 'ghost'"

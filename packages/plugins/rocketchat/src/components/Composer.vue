@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { Glyph } from "@note/ui/glyph";
-import { convert } from "../lib/outbound";
-import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/draft";
-import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
-import { editAnswered, intendEdit } from "../lib/pending-edits";
+import { createDraft, dropEmptyDraft } from "../lib/draft";
+import { deliver, dropOutgoing, putOutgoing } from "../lib/outgoing";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
-import { commandIn, draftedCommand, type ChatCommand } from "../lib/commands";
+import { commandIn, type ChatCommand } from "../lib/commands";
 import { chatCommandCompletions } from "../lib/command-complete";
 import { askForm, useFormHost } from "../lib/forms";
-import { formFields, matchAnswers, readForm, readFormValues, valueOf } from "../lib/surface";
 import {
     CONTENT,
     NoteEditor,
@@ -31,6 +28,11 @@ import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { searchCustomEmoji, useCustomEmoji } from "../lib/custom-emoji";
 import { customEmojiCompletions } from "../lib/custom-emoji-complete";
+import { useCornerStrip } from "./composer/corner-strip";
+import { useCorrection } from "./composer/correction";
+import { useFormCard } from "./composer/form-card";
+import { draftListing } from "./composer/listing";
+import { typingIndicator } from "./composer/typing";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
@@ -173,58 +175,8 @@ const call = computed(() => {
     void revision.value;
     return correcting.value ? undefined : commandIn(text(), props.commands ?? []);
 });
-/**
- * The app form this draft holds, unsubmitted — and then **the form is the draft** (ADR 0231). The box
- * draws it as one card instead of an editor, so there is nowhere to write beside it, and a draft holds
- * at most one form because `form` is one value. What a command line opens either replaces the draft it
- * was the whole of, or goes into a draft of its own beside the message it was written above.
- */
-const heldForm = computed(() => readForm(draftSettings.value));
-/**
- * A form the agent drafted (`command` and `answers`) and nobody has opened yet. It is the form as much
- * as an opened one is — the same card — and opening it runs the command, so the app's own form comes
- * up with the answers in it.
- */
-const draftedForm = computed(() => {
-    void revision.value;
-    return heldForm.value ? undefined : draftedCommand(draftSettings.value, text(), props.commands ?? []);
-});
-/** The card the box draws instead of an editor, for a draft that is a form — opened or drafted. */
-const card = computed(() => {
-    const form = heldForm.value;
-    if (form) {
-        return { title: form.view.title?.text || "A form", summary: formSummary.value };
-    }
-    const drafted = draftedForm.value;
-    if (drafted) {
-        const command = drafted.command;
-        // The line's own words, else what the agent drafted for the form's first text field — the
-        // question. Not "the first answer": the stored config's key order is the database's.
-        const answers = draftSettings.value.answers as Record<string, unknown> | undefined;
-        const lead = command.formLead ? answers?.[command.formLead] : undefined;
-        const first = typeof lead === "string" ? lead : undefined;
-        return {
-            title: command.formTitle || command.description || `/${command.command}`,
-            summary: drafted.args || first || ""
-        };
-    }
-    return undefined;
-});
-/** What the card says about an opened form after its title: the first thing written into it. */
-const formSummary = computed(() => {
-    const form = heldForm.value;
-    if (!form) {
-        return "";
-    }
-    const { values } = matchAnswers(form.view, draftSettings.value.answers, readFormValues(draftSettings.value));
-    for (const field of formFields(form.view)) {
-        const value = valueOf(field, values);
-        if ((field.kind === "text" || field.kind === "multiline") && typeof value === "string" && value.trim()) {
-            return value.trim().split("\n")[0]!;
-        }
-    }
-    return form.args ?? "";
-});
+/** The form this draft is, when it is one — opened, or drafted by the agent (ADR 0231). */
+const { heldForm, draftedForm, card } = useFormCard(draftSettings, text, revision, () => props.commands ?? []);
 let unwatch: (() => void) | undefined;
 /** The current room's look for a draft, so `focus` knows whether it is aiming at an editor or at the stand-in. */
 let settled: Promise<void> = Promise.resolve();
@@ -257,45 +209,7 @@ onMounted(() => {
         watchBox = new ResizeObserver(() => remeasure());
         watchBox.observe(host.value);
     }
-    stopChanges = props.ctx.containers.onChanged((event) => {
-        // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
-        if (event.change === "content") {
-            return;
-        }
-        if (event.containerId === draft.value?.id) {
-            // Gone, or filed somewhere else: either way this box is no longer the way into it.
-            if (event.change === "deleted" || event.change === "moved") {
-                detach();
-                draftsMayHaveChanged();
-                return;
-            }
-            // Its settings: a form the service opened on it, answers the agent drafted (ADR 0231).
-            const id = event.containerId;
-            void props.ctx.containers
-                .get(id)
-                .then((fresh) => {
-                    if (draft.value?.id === id) {
-                        draftNow.value = fresh;
-                    }
-                })
-                .catch(() => undefined);
-            return;
-        }
-        // A sibling appearing or going: the one that is attached is unaffected, but the row of arrows
-        // above it counts them, so `2/3` would go on saying 3 after somebody in another window sent
-        // one of the three.
-        if (event.parentId !== props.roomId) {
-            return;
-        }
-        if (event.change === "deleted") {
-            // Only a draft this box knows about can change what it counts; a message going is not one.
-            if (drafts.value.some((candidate) => candidate.id === event.containerId)) {
-                draftsMayHaveChanged();
-            }
-        } else if (event.change === "created" || event.change === "restored") {
-            siblingAppeared(event.containerId);
-        }
-    });
+    stopChanges = props.ctx.containers.onChanged((event) => roomChanged(event));
 });
 
 /*
@@ -393,127 +307,22 @@ function setText(value: string): void {
 
 /* --- correcting what was just said ------------------------------------------------------------ */
 
-/**
- * The message this box is rewriting, while it is rewriting one.
- *
- * Two ways in: ↑ in an empty box, which is the chat convention for "let me fix that", and **Edit** on
- * the message's own right-click menu, which is how you reach one further up. There is no pencil drawn
- * on the message itself, because the box you type in is where you type, and a second editor opening
- * inside the transcript is a second place for the same sentence to live.
- *
- * The draft is reused rather than a new document made — it is the same box, doing the same thing with
- * a different destination — so `/table`, an embed, a drop, undo and the resize all keep working
- * without knowing about any of this. What changes is where Enter sends it, and that is one branch.
- */
-const correcting = shallowRef<{ containerId: string }>();
+const { correcting, correct, startCorrection, cancelCorrection, correctFromRest, sendCorrection, forgetCorrection } =
+    useCorrection(props, {
+        handle,
+        sending,
+        failure,
+        text,
+        setText,
+        begin,
+        focusWhenReady,
+        edited: (containerId) => emit("edited", containerId)
+    });
 
 // One place, so that every way in and out of a correction announces itself: ↑, the menu, Escape, the
 // save, and leaving the room. Five call sites emitting for themselves is five chances for the
 // transcript to keep a message lit that nothing is aimed at any more.
 watch(correcting, (value) => emit("correcting", value?.containerId));
-
-/**
- * What was in the box before a correction took it over, put back when the correction ends.
- *
- * ↑ needs none of this — it is only offered when the box is empty. The menu is the reason: it can be
- * used halfway through writing something else, and a gesture that silently threw away a half-written
- * message would be a gesture nobody uses twice. Kept as text rather than as a document, because it
- * goes back in through the same one-splice replacement everything else here uses.
- */
-let stashed = "";
-
-/**
- * The message's text as it was when the correction took it over — what the row above is drawing.
- * Handed to `pending-edits.ts` on save, because the row goes on drawing the correction until the
- * mirror's text has moved off this.
- */
-let original = "";
-
-/**
- * Takes the offer, if there is one. Answers whether it did — `editOnUp` hands the key back when not,
- * so ↑ in a box with nothing to correct is ↑ in an empty document, which does nothing.
- */
-function correct(): boolean {
-    const offer = props.correctable?.();
-    if (!offer || correcting.value || !handle.value || props.ctx.permission.value === "view") {
-        return false;
-    }
-    // The key is taken now and the text arrives in a moment: `editOnUp` needs a synchronous yes or no,
-    // and the *answer* — is there a message of mine the server would still take — is synchronous. Only
-    // its text is a fetch, and it is fetched rather than taken from the transcript because a message
-    // sent seconds ago is one the transcript may not have read yet.
-    void startCorrection(offer.containerId);
-    return true;
-}
-
-/**
- * Correcting **that** message: the menu's half of the gesture, and what ↑ goes through as well.
- *
- * Whether the server would still take it is decided by the conversation before this is called — it is
- * what holds the policy and the clock — so this is the mechanism and not the judgement. The box may
- * not exist yet (a room that has only been read has no draft) and it may hold something already, and
- * both are handled here rather than at each call site.
- */
-async function startCorrection(containerId: string): Promise<void> {
-    if (props.ctx.permission.value === "view" || correcting.value?.containerId === containerId) {
-        return;
-    }
-    if (!handle.value) {
-        await begin();
-    }
-    if (!handle.value) {
-        return;
-    }
-    // Only the *draft* is stashed. Switching straight from one correction to another must not put
-    // somebody's last message where their unsent one was.
-    if (!correcting.value) {
-        stashed = text();
-    }
-    correcting.value = { containerId };
-    void fill(containerId);
-}
-
-async function fill(containerId: string): Promise<void> {
-    const markdown = await props.ctx.containers
-        .contents([containerId])
-        .then((texts) => texts.get(containerId) ?? "")
-        // A message whose text cannot be read is a correction that would rewrite it to nothing, so
-        // the box stays empty and Enter — which needs something in it — does nothing.
-        .catch(() => "");
-    // Still the same correction: ↑, then Escape, then a fetch landing late must not refill the box.
-    if (correcting.value?.containerId !== containerId) {
-        return;
-    }
-    original = markdown;
-    setText(markdown);
-    await nextTick();
-    focusWhenReady();
-}
-
-/** Escape puts it back — the message as it was, and whatever was in the box before it. */
-function cancelCorrection(): void {
-    if (!correcting.value) {
-        return;
-    }
-    correcting.value = undefined;
-    setText(stashed);
-    stashed = "";
-    void nextTick(() => focusWhenReady());
-}
-
-/**
- * ↑ on the box before it has become an editor.
- *
- * A room that has only been read has no draft and therefore no editor to bind a keymap to — the
- * placeholder is a `<button>`, and this is its half of the same gesture. Engaging first is exactly
- * what clicking does, so the draft that gets made is the one that would have been made anyway.
- */
-async function correctFromRest(): Promise<void> {
-    const offer = props.correctable?.();
-    if (offer) {
-        await startCorrection(offer.containerId);
-    }
-}
 
 /**
  * A container dropped **anywhere on the room**, put at the end of the message being written.
@@ -602,107 +411,11 @@ const hasText = computed(() => {
 
 /* --- the controls in the corner, and the room they need ----------------------------------------- */
 
-/**
- * The strip sits **inside** the box, in the bottom right corner, over the text rather than above it.
- *
- * A row of chrome above the box is a row the box pays for always: an empty composer in a room nobody
- * has typed in became two lines tall to carry a counter about drafts that mostly do not exist. In the
- * corner it costs nothing until it is in the way — which is the whole of the arrangement below.
- */
-const strip = useTemplateRef<HTMLElement>("strip");
-
-/** How wide the strip is: the form card keeps its buttons clear of it, as text does with `reserve`. */
-const stripWidth = ref(0);
-watch(
-    [() => strip.value, () => drafts.value.length, card, hasText],
-    async () => {
-        await nextTick();
-        stripWidth.value = strip.value?.offsetWidth ?? 0;
-    },
-    { immediate: true }
+const { stripWidth, reserve, remeasure, cancelRemeasure } = useCornerStrip(
+    host,
+    [() => drafts.value.length, card, hasText],
+    [revision, hasText, () => drafts.value.length, () => handle.value, editorKey]
 );
-
-/** The air kept between the last thing written and the controls, in pixels. */
-const CONTROL_GAP = 6;
-
-/**
- * How much of the bottom of the box is being kept clear for the controls, in pixels.
- *
- * Zero nearly always: the controls float over the empty end of a short last line, and adding padding
- * for them there would move the text somebody is writing for the sake of a button they are not
- * looking at. It becomes the strip's height in the two cases where floating would hide something —
- * the last line has grown along far enough to run underneath them, or the box has started to scroll,
- * where the strip stands still while the text passes beneath it.
- */
-const reserve = ref(0);
-
-/** The lowest block in the editor: the last line, or the card of an embed at the end of the message. */
-function bottomMost(content: HTMLElement): HTMLElement | undefined {
-    let found: HTMLElement | undefined;
-    let lowest = Number.NEGATIVE_INFINITY;
-    for (const child of content.children) {
-        const rect = child.getBoundingClientRect();
-        if (rect.bottom > lowest) {
-            lowest = rect.bottom;
-            found = child as HTMLElement;
-        }
-    }
-    return found;
-}
-
-/**
- * Where the writing in that block actually ends — a `Range` over its contents rather than the
- * element's own box, which is the full width of the editor whatever is in it and would read as "in
- * the way" for every line ever typed. The *last* client rect, because a wrapped line has one per
- * visual row and only the bottom one can reach the corner. A line with nothing in it has none, and an
- * embed's card has one the width of the box, which is the right answer for both.
- */
-function writtenTo(block: HTMLElement): number {
-    const range = document.createRange();
-    range.selectNodeContents(block);
-    const rects = range.getClientRects();
-    const last = rects.item(rects.length - 1);
-    return last ? last.right : block.getBoundingClientRect().left;
-}
-
-function measure(): void {
-    const scroller = host.value?.querySelector<HTMLElement>(".cm-scroller");
-    const content = host.value?.querySelector<HTMLElement>(".cm-content");
-    const controls = strip.value;
-    if (!scroller || !content || !controls) {
-        reserve.value = 0;
-        return;
-    }
-    const held = reserve.value;
-    // Scrollable *without* what is already being kept clear, or the reservation is its own reason to
-    // go on reserving and the box never comes back down.
-    const scrolls = scroller.scrollHeight - held > scroller.clientHeight + 1;
-    const block = bottomMost(content);
-    // Horizontal only. The strip's left edge does not move when the padding below it changes, so the
-    // question "would this line run into the controls" has the same answer before and after the
-    // answer is acted on — which is what stops the two from oscillating a frame apart.
-    const reaches = block ? writtenTo(block) > controls.getBoundingClientRect().left - CONTROL_GAP : false;
-    reserve.value = scrolls || reaches ? Math.round(controls.getBoundingClientRect().height) + CONTROL_GAP : 0;
-}
-
-/**
- * Measured on the next frame and once per frame, because everything that changes the answer changes
- * it in bursts: a keystroke rewraps a line, the grip drags the box through a hundred heights, and the
- * padding this writes is itself a resize that comes back through the observer.
- */
-let scheduled: number | undefined;
-
-function remeasure(): void {
-    if (scheduled !== undefined) {
-        return;
-    }
-    scheduled = requestAnimationFrame(() => {
-        scheduled = undefined;
-        measure();
-    });
-}
-
-watch([revision, hasText, () => drafts.value.length, () => handle.value, editorKey], remeasure);
 
 /** Opens a draft's document and starts watching it, so the Send button follows what is typed. */
 async function attach(container: Container): Promise<void> {
@@ -728,181 +441,21 @@ function detach(): void {
     unwatch = undefined;
     handle.value = undefined;
     draft.value = undefined;
-    correcting.value = undefined;
-    stashed = "";
+    forgetCorrection();
     typedAhead = "";
     revision.value += 1;
 }
 
-/**
- * What is already here — the agent's drafts, the ones from before this tab was closed, another
- * window's.
- *
- * **A refresh as well as an opening.** It is called on mount, on a room change, and every time
- * something under the room appears or goes, so it has to leave a box that is being typed into exactly
- * as it found it: the listing updates the arrows, and only a box holding *nothing* is given a draft
- * to hold. The one exception is an attached draft that is no longer in the listing — sent or thrown
- * away from another window — which is let go here rather than left bound to a row the server has
- * taken away.
- */
-/**
- * Sent drafts found in a listing — this window's own, still on their way, or another window's, or one
- * a closed window left mid-send — handed to the conversation to draw. The body is read once here; the
- * row does not follow later edits to it, because nothing edits a message that has been sent.
- */
-async function adoptOutgoing(sent: Container[]): Promise<void> {
-    const unknown = sent.filter((candidate) => !isOutgoing(props.roomId, candidate.id));
-    if (unknown.length === 0) {
-        return;
-    }
-    const texts = await props.ctx.containers
-        .contents(unknown.map((candidate) => candidate.id))
-        .catch(() => new Map<string, string>());
-    for (const candidate of unknown) {
-        const sending = readSending(candidate);
-        // One that says what it became is not on its way: it is that message (`finished`).
-        if (sending && !sending.adoptedAs) {
-            putOutgoing(props.roomId, {
-                draft: candidate,
-                body: texts.get(candidate.id) ?? "",
-                threadId: props.threadId ?? "",
-                sending
-            });
-        }
-    }
-}
-
-async function load(): Promise<void> {
-    if (starting.value) {
-        return;
-    }
-    try {
-        const listed = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
-        // A draft that has been sent is a message on its way, not something this box can hold: the
-        // conversation draws it (ADR 0025).
-        const found = listed.filter((candidate) => !readSending(candidate));
-        await adoptOutgoing(listed.filter((candidate) => readSending(candidate)));
-        drafts.value = found;
-        const attached = draft.value;
-        if (attached && !found.some((candidate) => candidate.id === attached.id)) {
-            detach();
-        }
-        // `begin`, or a switch, may have made or taken one while the listing was in flight; the box
-        // has a draft either way, and attaching a second would leave the editor bound to a document
-        // nobody is writing into.
-        if (starting.value) {
-            return;
-        }
-        if (draft.value) {
-            await giveWayToNewer(found);
-            return;
-        }
-        const asked = found.find((candidate) => candidate.id === props.draftId);
-        const wanted = asked ?? found[0];
-        if (wanted) {
-            await attach(wanted);
-            if (!asked) {
-                await giveWayToNewer(found);
-            }
-        }
-    } catch (error) {
-        props.ctx.log.debug("could not look for a draft", { error: String(error) });
-    }
-}
-
-/**
- * **An empty box gives way to a draft that arrived after it** — the agent's, or one from another
- * window. Otherwise the agent's poll sat behind a blank draft while the box showed nothing, and the
- * blank one was only ever there because somebody once clicked the box. Only a box with nothing in it,
- * and only for a newer draft: a box somebody has written in is theirs, and an empty one they just made
- * with **+** is the newest there is. The focus is not moved: the agent finishing is not a reason to
- * take it.
- */
-async function giveWayToNewer(found: Container[]): Promise<void> {
-    const current = draft.value;
-    if (!current || correcting.value || sending.value || card.value || text().trim()) {
-        return;
-    }
-    const newer = found.filter((candidate) => candidate.id !== current.id && candidate.createdAt > current.createdAt);
-    const target = newer[newer.length - 1];
-    if (!target) {
-        return;
-    }
-    // Shown, not swapped: the blank draft is left as it is. This runs in every window that has the
-    // room open, prompted by somebody else's draft rather than by anything done here, and a window
-    // whose copy of the text is a beat behind would delete a draft another window is typing into.
-    // The blank one goes the ordinary way, when somebody leaves it (`releaseDraft`).
-    detach();
-    await attach(target);
-}
-
-/**
- * A draft that appeared, or went, somewhere else.
- *
- * **The draft is a container, and the box only looked for it once.** `load` runs when the room is
- * opened and when it changes, so a window that had the room open before anybody started typing kept
- * the inert placeholder: the container existed, its CRDT was syncing, and this composer had never
- * been told to go and find it. Opening the room again picked it up — which is exactly the report,
- * "it appears after a reopen, and then live editing works fine". Live editing was never the broken
- * half; *finding* the document was.
- *
- * The same listener answers the other direction. Sending from the other window deletes the draft and
- * makes a fresh one, so a box still bound to the old container would be writing into a row the
- * server has taken away.
- *
- * Coalesced, because a room gains children for reasons that have nothing to do with drafts — a page
- * of mirrored history is forty creations in a second — and the answer to all of them is the same one
- * listing.
- */
-let pendingLoad: ReturnType<typeof setTimeout> | undefined;
-
-function draftsMayHaveChanged(): void {
-    clearTimeout(pendingLoad);
-    pendingLoad = setTimeout(() => {
-        if (!starting.value) {
-            void load();
-        }
-    }, 200);
-}
-
-/**
- * Something new in the room — and **almost never a draft**, so it is looked at before the room is.
- *
- * `load` lists every child of the room, because a draft can sit anywhere in it. Answering each
- * creation with that listing was the desktop app freezing during "Import the whole history": the
- * import writes thousands of messages into the room a few a second, every one of them re-listed the
- * whole room five hundred rows at a time, the listings overlapped once the room was large enough for
- * one to outlast the 200 ms debounce, and in the desktop app every page went through the main
- * process's copy — 598 listings of 500 rows for 100 messages into a 6,000-message room, 13 s of main
- * process CPU in 23 s. Now the new rows are read by id, together, and the room is listed only when
- * one of them is a draft.
- */
-const appeared = new Set<string>();
-let pendingLook: ReturnType<typeof setTimeout> | undefined;
-
-function siblingAppeared(containerId: string): void {
-    appeared.add(containerId);
-    clearTimeout(pendingLook);
-    pendingLook = setTimeout(() => void lookAtAppeared(), 200);
-}
-
-async function lookAtAppeared(): Promise<void> {
-    const ids = [...appeared];
-    appeared.clear();
-    if (ids.length === 0) {
-        return;
-    }
-    try {
-        const rows = await props.ctx.containers.many(ids);
-        if ([...rows.values()].some((row) => row.type === "rocketchat-draft")) {
-            draftsMayHaveChanged();
-        }
-    } catch (error) {
-        // Could not tell: list the room, which is what every creation used to cost.
-        props.ctx.log.debug("could not read what appeared in the room", { error: String(error) });
-        draftsMayHaveChanged();
-    }
-}
+/** The room's drafts: listed when it opens, and followed while it is open. */
+const { load, roomChanged, stopListing } = draftListing(props, {
+    draft,
+    drafts,
+    draftNow,
+    starting,
+    attach,
+    detach,
+    busy: () => !!(correcting.value || sending.value || card.value || text().trim())
+});
 
 /**
  * Clicking the inert box: the container is made, and the caret goes into the editor that replaces it.
@@ -1135,68 +688,16 @@ async function releaseDraft(): Promise<void> {
 
 /* --- telling the room somebody is typing ------------------------------------------------------ */
 
-/**
- * "Niklas is typing…" for everybody else in the room, the way RocketChat's own clients say it.
- *
- * Said when the text changes, repeated every few seconds while it keeps changing — the other clients
- * forget an indicator nobody renews — and taken back when it stops, when the box is emptied, when the
- * message goes and when the box goes. Aimed at the room and thread it was *said* in, because by the
- * time it is taken back the box may be showing another one.
- *
- * A correction is not typing a new message, and a reader with `view` cannot write here at all.
- */
-const TYPING_REPEAT_MS = 4000;
-const TYPING_IDLE_MS = 5000;
-let typingIn: { roomId: string; threadId?: string } | undefined;
-let typingSaid = 0;
-let typingIdle: ReturnType<typeof setTimeout> | undefined;
-
-function sayTyping(target: { roomId: string; threadId?: string }, on: boolean): void {
-    void props.ctx
-        .rpc({
-            containerId: target.roomId,
-            action: "typing",
-            payload: { on, ...(target.threadId ? { threadId: target.threadId } : {}) }
-        })
-        .catch(() => undefined);
-}
-
-function typed(): void {
-    if (correcting.value || props.ctx.permission.value === "view" || !text().trim()) {
-        stopTyping();
-        return;
-    }
-    const target = { roomId: props.roomId, ...(props.threadId ? { threadId: props.threadId } : {}) };
-    if (typingIn && (typingIn.roomId !== target.roomId || typingIn.threadId !== target.threadId)) {
-        stopTyping();
-    }
-    if (!typingIn || Date.now() - typingSaid >= TYPING_REPEAT_MS) {
-        typingIn = target;
-        typingSaid = Date.now();
-        sayTyping(target, true);
-    }
-    clearTimeout(typingIdle);
-    typingIdle = setTimeout(stopTyping, TYPING_IDLE_MS);
-}
-
-function stopTyping(): void {
-    clearTimeout(typingIdle);
-    typingIdle = undefined;
-    if (typingIn) {
-        sayTyping(typingIn, false);
-        typingIn = undefined;
-        typingSaid = 0;
-    }
-}
+const { typed, stopTyping } = typingIndicator(
+    props,
+    () => !!correcting.value || props.ctx.permission.value === "view" || !text().trim()
+);
 
 onBeforeUnmount(() => {
     stopTyping();
     release?.();
-    clearTimeout(pendingLoad);
-    clearTimeout(pendingLook);
-    if (scheduled !== undefined) {
-        cancelAnimationFrame(scheduled);
-    }
+    stopListing();
+    cancelRemeasure();
     watchBox?.disconnect();
     stopChanges?.();
     void releaseDraft();
@@ -1422,63 +923,6 @@ async function take(draftId: string): Promise<void> {
     focusWhenReady();
 }
 
-/**
- * The same box, aimed at a message that already exists.
- *
- * Called on the **message** container rather than the room, which is what makes the platform's
- * permission check the right one — and there are deliberately no attachments in this path: an edit
- * rewrites the text of something already said, and a file added on second thoughts is a new message.
- * The syntax conversion is the same one the send path uses, because it is going to the same server.
- *
- * A refusal is shown and the box is *left as it is*, with the correction still in it. The usual
- * reason for one is the server's editing window having closed while it was being typed, and throwing
- * the rewrite away at that moment would be the worst possible response to it.
- */
-async function sendCorrection(body: string): Promise<void> {
-    const target = correcting.value;
-    if (!target) {
-        return;
-    }
-    sending.value = true;
-    failure.value = "";
-    try {
-        // A message sent from Note shows what was written, embeds and all; RocketChat gets the words.
-        const message = await props.ctx.containers.get(target.containerId).catch(() => undefined);
-        const config = (message?.config as Record<string, unknown> | null) ?? {};
-        const written = typeof config.written === "string";
-        const outbound = written ? await textForEdit(props.ctx, props.siteUrl, body) : body;
-        // On screen now, not when the mirror has read it back (`pending-edits.ts`) — which with no
-        // network is whenever the desktop app's outbox gets to send it.
-        intendEdit(target.containerId, {
-            text: body,
-            before: original,
-            editedAt: typeof config.editedAt === "string" ? config.editedAt : ""
-        });
-        try {
-            const answer = (await props.ctx.rpc({
-                containerId: target.containerId,
-                action: "edit",
-                payload: { markdown: convert(outbound).trim(), ...(written ? { written: body } : {}) }
-            })) as { queued?: boolean } | null;
-            // `queued` is the desktop app's outbox holding it until there is a network (ADR 0042).
-            editAnswered(target.containerId, answer?.queued ? "queued" : "delivered");
-        } catch (error) {
-            editAnswered(target.containerId, "failed");
-            throw error;
-        }
-        correcting.value = undefined;
-        original = "";
-        // The message being written before the correction interrupted it comes back, as it does on
-        // Escape: the correction was the detour, not the thing that replaced it.
-        setText(stashed);
-        stashed = "";
-        emit("edited", target.containerId);
-    } catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
-    } finally {
-        sending.value = false;
-    }
-}
 /**
  * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates
  * with: what this destination takes, and what that container can be.

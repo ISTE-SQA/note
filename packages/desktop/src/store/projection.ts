@@ -1,10 +1,21 @@
-import { blobSchema, containerSchema, containerTextSchema, match, type Container } from "@note/protocol";
-import { refreshPathsSql } from "@note/search-sql";
+import { blobSchema, containerTextSchema, match, type Container } from "@note/protocol";
 import type { LocalDatabase } from "./database.js";
 import type { LocalStore } from "./store.js";
 import { heldText, type LocalDocuments } from "../sync/documents.js";
 import type { Logger } from "../logger.js";
 import { batchWithPendingEdits, withPendingEdits, type PendingEdit } from "./pending-edits.js";
+import { harvest, type Harvested } from "./projection/harvest.js";
+import {
+    inBatches,
+    rowsPerStatement,
+    writeAttachments,
+    writeBlobRows,
+    writeBodies,
+    writeContainers,
+    writeRow,
+    writeRows,
+    writeTexts
+} from "./projection/writes.js";
 
 /**
  * Turning what the server said into rows (ADR 0041).
@@ -38,134 +49,11 @@ import { batchWithPendingEdits, withPendingEdits, type PendingEdit } from "./pen
  * offline index and the honest half of ADR 0041.
  */
 
-/**
- * A container as a stored answer describes it, and **how completely**.
- *
- * The first six fields are what any mention of a container carries — a search hit, an embed card, a
- * plugin's own payload — and they are enough to find it. `container` is the whole DTO, present only
- * when the answer was one the platform composed as a container: a listing's items, a batch read, a
- * single `GET`. See `database.ts` on `complete` for why the two may not be merged.
- */
-interface Harvested {
-    id: string;
-    parentId: string | null;
-    type: string;
-    title: string;
-    icon: string | null;
-    deletedAt: string | null;
-    updatedAt: string;
-    /**
-     * The dates a reader is shown and a date filter compares against: the source's where this stands
-     * for something in another system, ours otherwise (ADR 0184).
-     *
-     * Resolved in {@link harvest} rather than here, because what an answer carries differs by shape —
-     * a container has all four dates, a search hit has the two the server already resolved — and the
-     * index wants one answer either way.
-     */
-    shownCreatedAt: string;
-    shownUpdatedAt: string;
-    container: Container | undefined;
-}
-
 /** How long a burst of responses is allowed to accumulate before it reaches the database. */
 const flushAfterMs = 750;
 
-/**
- * How many rows go into one statement.
- *
- * PGlite is a real Postgres over a message channel, and the cost of a write is dominated by the
- * round trip rather than by the row: measured, 2,000 upserts one at a time is 327ms and the same
- * 2,000 as one statement is 13ms. A first copy projects five rows per container — the container, its
- * search row, its text, its attachments, its level — so this is not a marginal saving. Measured on
- * the whole thing, the development instance's 10,111 readable containers copied end to end with the
- * index built as it goes: **493 containers a second at one row per statement, 708 at two hundred**.
- * Every one of those writes is also serialised against the single connection the shell reads
- * through, so it is the app's own responsiveness while a copy runs as much as it is the copy's.
- *
- * Two hundred rather than everything at once because a statement's parameters are held in memory on
- * both sides of that channel, and a batch that has to be retried row by row after a failure should
- * be a batch somebody can read in a log line.
- */
-const rowsPerStatement = 200;
-
 /** How long {@link Projection.rebuild} reads stored answers before letting anything else run. */
 const sweepSliceMs = 20;
-
-/** A list in {@link rowsPerStatement}-sized pieces, which is the unit every write below goes in. */
-function inBatches<T>(items: readonly T[]): T[][] {
-    const batches: T[][] = [];
-    for (let at = 0; at < items.length; at += rowsPerStatement) {
-        batches.push(items.slice(at, at + rowsPerStatement));
-    }
-    return batches;
-}
-
-/**
- * A full container's bind values, in the column order of {@link Projection}'s `row` and `rows`
- * upserts (`complete` is a literal there and has no value here).
- */
-function containerValues(container: Container): unknown[] {
-    return [
-        container.id,
-        container.parentId,
-        // `?? ""` on the three not-null text columns, because {@link Projection.apply} is also fed by
-        // `OfflineContainers`, whose rows come back out of a response cache that may hold an
-        // answer written by a version of the platform with fewer fields in it. A null here
-        // is a 502 on a rename; an empty string is a column nothing reads.
-        container.type ?? "",
-        container.pluginId ?? "",
-        container.title ?? "",
-        container.icon,
-        container.color,
-        container.ownerId,
-        container.sortKey ?? "",
-        // Text, and the bytes as they came. See `database.ts` on why this is not `jsonb`.
-        container.config === null ? null : JSON.stringify(container.config),
-        container.linkTo,
-        container.hasChildren,
-        container.permission,
-        container.createdAt,
-        container.updatedAt,
-        // Null for anything made here, and for a row sent by a platform older than the two
-        // columns — which reads as "this is from here", the honest answer in both cases.
-        container.sourceCreatedAt ?? null,
-        container.sourceUpdatedAt ?? null,
-        container.deletedAt
-    ];
-}
-
-/** Appends `values` to `params` and returns their placeholders, `$n` numbered on from where `params` stood. */
-function bindAll(params: unknown[], values: readonly unknown[]): string[] {
-    const at = params.length;
-    params.push(...values);
-    return values.map((_, index) => `$${at + index + 1}`);
-}
-
-/**
- * The condition every full container upsert is written under: **only when something is different.**
- *
- * `on conflict do update` with no condition writes a new version of the row whether or not a single
- * column moved — a new heap tuple, an entry in every index on the table, and in `search_document` a
- * recomputed `tsvector` into a GIN index and a trigram index — each of those pages then sealed and
- * written by `SealedFilesystem`. And the copy hears about the same rows again constantly: every
- * reconnection's push from its watermark, every walk page's listing of a changed container's
- * siblings, every launch's catch-up. Measured, re-applying 20,000 rows that had not changed wrote
- * **19 MB** through the push path and **89 MB** through the walk's, which is the disk being busy for
- * a copy that has nothing to do.
- *
- * `is distinct from` rather than `<>`, so a null on either side compares as a value.
- */
-const unchangedContainer = `(container.parent_id, container.type, container.plugin_id, container.title, container.icon,
-                    container.color, container.owner_id, container.sort_key, container.config, container.link_to,
-                    container.has_children, container.permission, container.complete, container.created_at,
-                    container.updated_at, container.source_created_at, container.source_updated_at,
-                    container.deleted_at)
-                   is distinct from
-                   (excluded.parent_id, excluded.type, excluded.plugin_id, excluded.title, excluded.icon,
-                    excluded.color, excluded.owner_id, excluded.sort_key, excluded.config, excluded.link_to,
-                    excluded.has_children, excluded.permission, true, excluded.created_at,
-                    excluded.updated_at, excluded.source_created_at, excluded.source_updated_at,
-                    excluded.deleted_at)`;
 
 /**
  * Turns what the server answered into the copy's rows and search index, batched off the request
@@ -424,7 +312,7 @@ export class Projection {
         for (let at = 0; at < rows.length; at += rowsPerStatement) {
             const batch = rows.slice(at, at + rowsPerStatement);
             try {
-                await this.rows(batch);
+                await writeRows(this.db, batch);
             } catch (error) {
                 // The batch is the optimisation; the row is the behaviour. Anything a batch would not
                 // take is retried one at a time below, where a single bad row costs only itself and
@@ -439,7 +327,7 @@ export class Projection {
     private async applyOneByOne(containers: readonly Container[]): Promise<void> {
         for (const container of containers) {
             try {
-                await this.row(container);
+                await writeRow(this.db, container);
             } catch (error) {
                 /*
                  * **A projection that cannot be written must not take the request down** — the rule
@@ -528,26 +416,6 @@ export class Projection {
      */
     async markEveryLevelListed(): Promise<void> {
         await this.db.write("update container set listed = true where not listed");
-    }
-
-    /** One statement's worth of "this container references this blob, at this position". */
-    private async attach(rows: readonly { id: string; position: number; blob: { id: string; body: string } }[]) {
-        if (rows.length === 0) {
-            return;
-        }
-        const params: unknown[] = [];
-        const tuples = rows.map((row) => {
-            const at = params.length;
-            params.push(row.id, row.blob.id, row.position, row.blob.body);
-            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
-        });
-        await this.db.write(
-            `insert into container_blob (container_id, blob_id, position, body)
-             values ${tuples.join(", ")}
-             on conflict (container_id, blob_id) do update set
-                position = excluded.position, body = excluded.body`,
-            params
-        );
     }
 
     async markListed(containerId: string): Promise<void> {
@@ -706,432 +574,27 @@ export class Projection {
             return;
         }
 
-        await this.writeContainers(containers);
+        await writeContainers(this.db, this.log, containers);
 
         try {
             // `insert … on conflict` rather than an update: a level can be listed before anything has
             // described the parent itself, and the mark has to survive that order.
             await this.markManyListed([...levels]);
 
-            await this.writeTexts(texts);
+            await writeTexts(this.db, texts);
 
             if (attachments.length > 0) {
-                await this.writeAttachments(attachments);
+                await writeAttachments(this.db, this.log, attachments);
             }
 
             // After the listings, so a blob's own newer answer wins over a listing in the same burst.
             // See {@link blobRows}.
-            await this.writeBlobRows(blobRows);
+            await writeBlobRows(this.db, blobRows);
 
-            await this.writeBodies(stale);
+            await writeBodies(this.db, stale, (id) => this.body(id));
         } catch (error) {
             // A projection that cannot be written is a search that finds less, not an app that stops.
             this.log.warn({ err: error }, "could not write part of the projection");
-        }
-    }
-
-    /** The drained containers, batch by batch; a batch the database refuses is written again one row at a time. */
-    private async writeContainers(containers: readonly Harvested[]): Promise<void> {
-        /*
-         * **In batches, and one at a time only when a batch would not go in.**
-         *
-         * A first copy projects five rows per container — the container, its search row, its text,
-         * its attachments and its level — and every one of them used to be its own round trip to
-         * PGlite. See {@link rowsPerStatement} for what that costs at the scale this has to reach.
-         *
-         * The per-container `try` that used to be here is not gone, it has moved: a batch that fails
-         * is retried row by row, and the warning still names the container that could not be written.
-         * That was the fix for a `try` around the whole drain, where one row the database would not
-         * take threw away every row after it — and it stays true here, because a batch is only ever
-         * an optimisation of the loop below it.
-         */
-        for (let at = 0; at < containers.length; at += rowsPerStatement) {
-            const batch = containers.slice(at, at + rowsPerStatement);
-            try {
-                await this.rows(batch.map((container) => container.container).filter((row) => row !== undefined));
-                await this.mentions(batch.filter((container) => !container.container));
-                await this.searchable(batch);
-            } catch (error) {
-                this.log.debug({ err: error, containers: batch.length }, "a batch of rows went in one at a time");
-                await this.projectOneByOne(batch);
-            }
-        }
-    }
-
-    /** The projected texts, upserted only where something actually changed. */
-    private async writeTexts(
-        texts: readonly [string, { text: string; source: string; truncated: boolean }][]
-    ): Promise<void> {
-        for (const batch of inBatches([...texts])) {
-            const params: unknown[] = [];
-            const tuples = batch.map(([id, projected]) => {
-                const at = params.length;
-                params.push(id, projected.text, projected.source, projected.truncated);
-                return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
-            });
-            await this.db.write(
-                `insert into container_text (container_id, text, source, truncated)
-                     values ${tuples.join(", ")}
-                     on conflict (container_id) do update set
-                        text = excluded.text, source = excluded.source, truncated = excluded.truncated
-                     where (container_text.text, container_text.source, container_text.truncated)
-                           is distinct from (excluded.text, excluded.source, excluded.truncated)`,
-                params
-            );
-        }
-    }
-
-    /** Attachment listings, each replaced whole and marked listed; a batch that fails goes row by row. */
-    private async writeAttachments(attachments: readonly [string, { id: string; body: string }[]][]): Promise<void> {
-        // Replaced whole rather than merged: the listing *is* the set, and a row left behind
-        // is a card for an attachment somebody removed. Both statements, always, so that an
-        // empty listing clears the container out.
-        for (const batch of inBatches(attachments.map(([id]) => id))) {
-            await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [batch]);
-            // And that a listing was taken at all, which an empty one cannot say through
-            // `container_blob`. See `database.ts` on `container_blob_listed`.
-            await this.db.write(
-                `insert into container_blob_listed (container_id)
-                         select unnest($1::uuid[]) on conflict (container_id) do nothing`,
-                [batch]
-            );
-        }
-        const rows = attachments.flatMap(([id, listing]) =>
-            listing.map((row, position) => ({ id, position, blob: row }))
-        );
-        for (const batch of inBatches(rows)) {
-            try {
-                await this.attach(batch);
-            } catch (error) {
-                /*
-                 * **The batch is the optimisation; the row is the behaviour** — the rule the
-                 * container rows above already follow, and the one this write was missing.
-                 *
-                 * The deletes have all run by now, so anything this statement will not take is
-                 * a container whose files have just been removed from the copy and not put
-                 * back. Batched, one row Postgres refused cost the *whole* batch and then
-                 * threw past the search bodies below: a finished copy with no attachments in
-                 * it and one warning to say so. Row by row, it costs itself.
-                 */
-                this.log.debug({ err: error, rows: batch.length }, "a batch of blobs went in one at a time");
-                for (const row of batch) {
-                    try {
-                        await this.attach([row]);
-                    } catch (rowError) {
-                        this.log.warn(
-                            { err: rowError, containerId: row.id, blobId: row.blob.id },
-                            "could not keep which blob a container references"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /** A blob's own newer row, over every listing that names it. */
-    private async writeBlobRows(blobRows: readonly [string, string][]): Promise<void> {
-        for (const batch of inBatches(blobRows)) {
-            await this.db.write(
-                `update container_blob set body = fresh.body
-                       from (select unnest($1::uuid[]) as blob_id, unnest($2::text[]) as body) fresh
-                      where container_blob.blob_id = fresh.blob_id`,
-                [batch.map(([blobId]) => blobId), batch.map(([, body]) => body)]
-            );
-        }
-    }
-
-    /** Search bodies from the CRDT, for containers that may not have a row yet. */
-    private async writeBodies(stale: readonly string[]): Promise<void> {
-        // `insert … on conflict` rather than an update: the CRDT can reach this peer before any
-        // listing mentions the container, and text with no row to put it in is text that is not
-        // findable until something else happens to mention it.
-        const bodies = stale
-            .map((id) => ({ id, text: this.body(id) }))
-            .filter((row): row is { id: string; text: string } => row.text !== undefined);
-        for (const batch of inBatches(bodies)) {
-            const params: unknown[] = [];
-            const tuples = batch.map((row) => {
-                const at = params.length;
-                params.push(row.id, row.text);
-                return `($${at + 1}::uuid, $${at + 2}::text)`;
-            });
-            // With its dates, as every other write here does: the open used to fill a null in on
-            // every launch, and no longer does (see `additions` in `database-engine.ts`). The
-            // container's own when this machine holds it, and the column's default otherwise —
-            // which is what that fill used to write.
-            await this.db.write(
-                `insert into search_document (container_id, type, title, body, shown_created_at, shown_updated_at)
-                     select v.id, '', '', v.body,
-                            coalesce(c.source_created_at, c.created_at, '-infinity'),
-                            coalesce(c.source_updated_at, c.source_created_at, c.updated_at, '-infinity')
-                       from (values ${tuples.join(", ")}) as v (id, body)
-                       left join container c on c.id = v.id
-                     on conflict (container_id) do update set body = excluded.body
-                     where search_document.body is distinct from excluded.body`,
-                params
-            );
-        }
-    }
-
-    /**
-     * A container the server described in full, written as one.
-     *
-     * Unconditional: a complete answer is the best thing this table can hold about a row, and a later
-     * one is a later complete answer. `complete` goes true here and nothing sets it back — a row that
-     * has once been described in full is not un-described by being mentioned again.
-     */
-    private async row(container: Container): Promise<void> {
-        await this.db.write(
-            `insert into container (
-                 id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
-                 link_to, has_children, permission, complete, created_at, updated_at,
-                 source_created_at, source_updated_at, deleted_at
-             )
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16, $17, $18)
-             on conflict (id) do update set
-                parent_id = excluded.parent_id,
-                type = excluded.type,
-                plugin_id = excluded.plugin_id,
-                title = excluded.title,
-                icon = excluded.icon,
-                color = excluded.color,
-                owner_id = excluded.owner_id,
-                sort_key = excluded.sort_key,
-                config = excluded.config,
-                link_to = excluded.link_to,
-                has_children = excluded.has_children,
-                permission = excluded.permission,
-                complete = true,
-                created_at = excluded.created_at,
-                updated_at = excluded.updated_at,
-                source_created_at = excluded.source_created_at,
-                source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at
-             where ${unchangedContainer}`,
-            containerValues(container)
-        );
-    }
-
-    /**
-     * {@link row}, for several at once — the same statement with more tuples in it.
-     *
-     * The columns and the conflict clause are the ones above, deliberately duplicated rather than
-     * generated: this is the read surface's own table, and a statement somebody can read beside the
-     * single-row one is worth more than the seventeen column names it repeats. `complete` is a
-     * literal in both, because a row written from a complete answer is complete by construction.
-     */
-    private async rows(containers: readonly Container[]): Promise<void> {
-        if (containers.length === 0) {
-            return;
-        }
-        const params: unknown[] = [];
-        const tuples = containers.map((container) => {
-            const holder = bindAll(params, containerValues(container));
-            return `(${holder.slice(0, 13).join(", ")}, true, ${holder.slice(13).join(", ")})`;
-        });
-        await this.db.write(
-            `insert into container (
-                 id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
-                 link_to, has_children, permission, complete, created_at, updated_at,
-                 source_created_at, source_updated_at, deleted_at
-             )
-             values ${tuples.join(", ")}
-             on conflict (id) do update set
-                parent_id = excluded.parent_id,
-                type = excluded.type,
-                plugin_id = excluded.plugin_id,
-                title = excluded.title,
-                icon = excluded.icon,
-                color = excluded.color,
-                owner_id = excluded.owner_id,
-                sort_key = excluded.sort_key,
-                config = excluded.config,
-                link_to = excluded.link_to,
-                has_children = excluded.has_children,
-                permission = excluded.permission,
-                complete = true,
-                created_at = excluded.created_at,
-                updated_at = excluded.updated_at,
-                source_created_at = excluded.source_created_at,
-                source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at
-             where ${unchangedContainer}`,
-            params
-        );
-    }
-
-    /**
-     * A container something merely *mentioned* — a search hit, an embed card, a plugin's payload.
-     *
-     * `where not container.complete` is the whole of the rule: this may create a row and may correct
-     * one of its own kind, and may not touch a row the server described in full. Without it a search
-     * answer listing three fields would quietly blank the `permission` and `sortKey` of a container
-     * a listing had just delivered properly, and the read path would start serving containers with
-     * invented columns — which is the derived authority `database.ts` forbids.
-     */
-    private async mention(container: Harvested): Promise<void> {
-        await this.db.write(
-            `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
-             values ($1, $2, $3, $4, $5, $6, $7)
-             on conflict (id) do update set
-                parent_id = excluded.parent_id,
-                type = excluded.type,
-                title = excluded.title,
-                icon = excluded.icon,
-                deleted_at = excluded.deleted_at,
-                updated_at = excluded.updated_at
-             where not container.complete
-               and (container.parent_id, container.type, container.title, container.icon,
-                    container.deleted_at, container.updated_at)
-                   is distinct from
-                   (excluded.parent_id, excluded.type, excluded.title, excluded.icon,
-                    excluded.deleted_at, excluded.updated_at)`,
-            [
-                container.id,
-                container.parentId,
-                container.type,
-                container.title,
-                container.icon,
-                container.deletedAt,
-                container.updatedAt
-            ]
-        );
-    }
-
-    /** {@link mention}, for several at once. The `where not container.complete` rule is per row. */
-    private async mentions(containers: readonly Harvested[]): Promise<void> {
-        if (containers.length === 0) {
-            return;
-        }
-        const params: unknown[] = [];
-        const tuples = containers.map((container) => {
-            const values = [
-                container.id,
-                container.parentId,
-                container.type,
-                container.title,
-                container.icon,
-                container.deletedAt,
-                container.updatedAt
-            ];
-            return `(${bindAll(params, values).join(", ")})`;
-        });
-        await this.db.write(
-            `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
-             values ${tuples.join(", ")}
-             on conflict (id) do update set
-                parent_id = excluded.parent_id,
-                type = excluded.type,
-                title = excluded.title,
-                icon = excluded.icon,
-                deleted_at = excluded.deleted_at,
-                updated_at = excluded.updated_at
-             where not container.complete
-               and (container.parent_id, container.type, container.title, container.icon,
-                    container.deleted_at, container.updated_at)
-                   is distinct from
-                   (excluded.parent_id, excluded.type, excluded.title, excluded.icon,
-                    excluded.deleted_at, excluded.updated_at)`,
-            params
-        );
-    }
-
-    /**
-     * The searchable rows, written **without** touching the body.
-     *
-     * A listing arriving must not wipe text that a CRDT put there: the two arrive from different
-     * places at different times, and the last one in would otherwise win. So a new row starts with an
-     * empty body and an existing one keeps whatever it has, and the body is only ever written by
-     * {@link body}.
-     */
-    private async searchable(containers: readonly Harvested[]): Promise<void> {
-        if (containers.length === 0) {
-            return;
-        }
-        const ids = containers.map((container) => container.id);
-        const before = await this.db.query<{ container_id: string; title: string; path: string }>(
-            "select container_id, title, path from search_document where container_id = any($1::uuid[])",
-            [ids]
-        );
-        await this.writeSearchable(containers);
-
-        /*
-         * The paths (`search_document.path`, `refreshPathsSql`). Each row's own, from the tree as it now
-         * stands — `container` is written before this runs — and then, for a row whose name or place
-         * changed, everything beneath it. Only then: a room's unread count is re-sent far more often
-         * than the room is renamed, and walking its messages each time would be most of the copy's work.
-         */
-        await this.db.write(refreshPathsSql("$1::uuid[]", false), [ids]);
-        if (before.length === 0) {
-            return;
-        }
-        const after = new Map(
-            (
-                await this.db.query<{ container_id: string; path: string }>(
-                    "select container_id, path from search_document where container_id = any($1::uuid[])",
-                    [before.map((row) => row.container_id)]
-                )
-            ).map((row) => [row.container_id, row.path])
-        );
-        const titles = new Map(containers.map((container) => [container.id, container.title]));
-        const changed = before
-            .filter((row) => row.title !== titles.get(row.container_id) || row.path !== after.get(row.container_id))
-            .map((row) => row.container_id);
-        if (changed.length > 0) {
-            await this.db.write(refreshPathsSql("$1::uuid[]", true), [changed]);
-        }
-    }
-
-    private async writeSearchable(containers: readonly Harvested[]): Promise<void> {
-        const params: unknown[] = [];
-        const tuples = containers.map((container) => {
-            const at = params.length;
-            params.push(
-                container.id,
-                container.type,
-                container.title,
-                container.updatedAt,
-                container.shownCreatedAt,
-                container.shownUpdatedAt
-            );
-            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6})`;
-        });
-        await this.db.write(
-            `insert into search_document (container_id, type, title, updated_at, shown_created_at, shown_updated_at)
-             values ${tuples.join(", ")}
-             on conflict (container_id) do update set
-                type = excluded.type,
-                title = excluded.title,
-                updated_at = excluded.updated_at,
-                shown_created_at = excluded.shown_created_at,
-                shown_updated_at = excluded.shown_updated_at
-             where (search_document.type, search_document.title, search_document.updated_at,
-                    search_document.shown_created_at, search_document.shown_updated_at)
-                   is distinct from
-                   (excluded.type, excluded.title, excluded.updated_at,
-                    excluded.shown_created_at, excluded.shown_updated_at)`,
-            params
-        );
-    }
-
-    /**
-     * A batch the database would not take, row by row.
-     *
-     * The behaviour the batch is an optimisation of: one row that cannot be written costs only
-     * itself, and says which one it was. See {@link drain}.
-     */
-    private async projectOneByOne(containers: readonly Harvested[]): Promise<void> {
-        for (const container of containers) {
-            try {
-                if (container.container) {
-                    await this.row(container.container);
-                } else {
-                    await this.mention(container);
-                }
-                await this.searchable([container]);
-            } catch (error) {
-                this.log.warn({ err: error, containerId: container.id }, "could not project a container");
-            }
         }
     }
 
@@ -1139,82 +602,4 @@ export class Projection {
     private body(containerId: string): string | undefined {
         return heldText(this.documents, containerId, this.log, "could not read a document for the index");
     }
-}
-
-/**
- * Every container-shaped object anywhere in a stored answer, however it was wrapped.
- *
- * `{ items: [...] }` is a page of children, `{ hits: [...] }` is a search answer, a container is
- * itself, and a workspace holds a tree of them. Rather than name those shapes — which would make this
- * a second copy of the platform's DTOs, out of date the first time one changes — anything with an
- * `id`, a `type` and a `title` is taken as a container and everything else is descended into.
- */
-function harvest(value: unknown): Harvested[] {
-    if (Array.isArray(value)) {
-        return value.flatMap(harvest);
-    }
-    if (typeof value !== "object" || value === null) {
-        return [];
-    }
-    const record = value as Record<string, unknown>;
-    const found: Harvested[] = [];
-    if (typeof record.id === "string" && typeof record.type === "string" && typeof record.title === "string") {
-        found.push({
-            id: record.id,
-            parentId: typeof record.parentId === "string" ? record.parentId : null,
-            type: record.type,
-            title: record.title,
-            icon: typeof record.icon === "string" ? record.icon : null,
-            deletedAt: typeof record.deletedAt === "string" ? record.deletedAt : null,
-            // A container with no timestamp sorts last rather than *now*: an empty query is answered
-            // "most recently changed first", and a missing value that read as the present would put
-            // whatever the harvest understood least at the top of it.
-            updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date(0).toISOString(),
-            ...shownDates(record),
-            container: whole(record)
-        });
-    }
-    for (const nested of Object.values(record)) {
-        if (Array.isArray(nested) || (typeof nested === "object" && nested !== null)) {
-            found.push(...harvest(nested));
-        }
-    }
-    return found;
-}
-
-/**
- * The two dates the index sorts and filters by, out of whatever shape the answer had.
- *
- * A **container** carries all four and the rule is the platform's own: the source's date where there
- * is one, ours otherwise. A **search hit** carries two that the server has already resolved this way,
- * and no source pair — so the same expression reads them unchanged. Anything else is a mention with
- * one timestamp at best, and falls back to it.
- */
-function shownDates(record: Record<string, unknown>): { shownCreatedAt: string; shownUpdatedAt: string } {
-    const at = (key: string): string | undefined =>
-        typeof record[key] === "string" ? (record[key] as string) : undefined;
-    const epoch = new Date(0).toISOString();
-    const updated = at("sourceUpdatedAt") ?? at("sourceCreatedAt") ?? at("updatedAt") ?? epoch;
-    return { shownCreatedAt: at("sourceCreatedAt") ?? at("createdAt") ?? updated, shownUpdatedAt: updated };
-}
-
-/**
- * The DTO, when this object is one — decided by **the platform's own schema** and not by a second
- * list of field names here.
- *
- * That is the point of parsing rather than picking: a column added to a container reaches this table
- * the day the schema gains it, and a shape that merely resembles a container fails to parse instead
- * of arriving as one with invented columns. `snapshot.ts` used to keep a second hand-written version
- * of this and the two had already drifted by four fields.
- *
- * Gated on `permission` first because {@link harvest} calls this for every object in every response
- * it sees, and a `safeParse` per node of a five-hundred-item listing is not free. Nothing but a
- * container DTO carries a `permission` beside an `id`, and a partial mention never carries one.
- */
-function whole(record: Record<string, unknown>): Container | undefined {
-    if (typeof record.permission !== "string" || typeof record.sortKey !== "string") {
-        return undefined;
-    }
-    const parsed = containerSchema.safeParse(record);
-    return parsed.success ? parsed.data : undefined;
 }

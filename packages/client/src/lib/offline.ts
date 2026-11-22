@@ -664,45 +664,7 @@ export function describeCopy(
 ): CopyStatus | undefined {
     const { files, now = Date.now() } = options;
     if (!progress) {
-        /*
-         * **No walk to report on, which is not the same as nothing happening.**
-         *
-         * The rows arrive over the container push (ADR 0103) on a machine that has never run a walk,
-         * so `backfill` is null there while files are streaming in over the same socket. Returning
-         * `undefined` for that hid the file queue behind the absence of the *other* queue — the panel
-         * drew nothing at all, which is what a copy that is doing nothing also looks like.
-         */
-        if (!files || (files.waiting === 0 && files.copied === 0)) {
-            return undefined;
-        }
-        const idle: BackfillProgress = {
-            state: "idle",
-            containers: 0,
-            discovered: 0,
-            requests: 0,
-            skipped: 0,
-            bytes: 0
-        };
-        const size = files.bytes > 0 ? `, ${formatBytes(files.bytes)}` : "";
-        return files.waiting > 0
-            ? {
-                  stage: "copying",
-                  // `never` for the rows: there is no walk here, so there is no containers row to
-                  // draw. Passing a moving stage put an empty "0 copied so far" bar beside the files.
-                  bars: barsFor(idle, files, "never"),
-                  moving: true,
-                  label: "copying files",
-                  headline: `Copying files — ${files.waiting} still to come.`,
-                  detail: `${files.copied} on this machine${size}.`
-              }
-            : {
-                  stage: "done",
-                  bars: [],
-                  moving: false,
-                  label: "up to date",
-                  headline: "Finished — the files this connection asked for are all on this machine.",
-                  detail: `${files.copied} ${files.copied === 1 ? "file" : "files"}${size}.`
-              };
+        return describeFilesOnly(files);
     }
     const rows = stageOf(progress);
     /*
@@ -737,55 +699,8 @@ export function describeCopy(
                 headline: "Starting — asking the server what this account can read.",
                 ...(progress.phase && { detail: phaseWords[progress.phase] })
             };
-        case "copying": {
-            /*
-             * **The rows are done and the files are not.** Its own sentence, because the generic one
-             * ("Copying from the server") under a full containers bar and a half-empty files bar is
-             * the panel inviting somebody to read the first bar and stop. What is true here is worth
-             * a whole line: the tree is here, the bytes in it are not, and opening a file now is the
-             * one thing that will not work.
-             */
-            if (rows === "done") {
-                return {
-                    stage,
-                    bars,
-                    moving: true,
-                    label: "copying files",
-                    headline: `Containers are all here. ${filesLeft} ${
-                        filesLeft === 1 ? "file is" : "files are"
-                    } still on the way.`,
-                    detail: "A file that has not arrived cannot be opened offline yet; the rest can."
-                };
-            }
-            /*
-             * **A batch, not a container — and now several batches at once.**
-             *
-             * The pass reports `chunk[0]` of a chunk of up to `CONTENTS_LIMIT`, and then spends that
-             * chunk's whole cost — children, text projections, blob bytes and documents for all
-             * hundred — before the name changes. Said as "Now at X" it reads as one container taking
-             * twenty seconds, and the honest version of that sentence is the one that mentions the
-             * other ninety-nine. Since the first copy fetches several chunks at a time, the one named
-             * here is the most recently started of them rather than the only one in flight, and the
-             * sentence says that too: a name that jumps about is otherwise a copy that looks lost.
-             */
-            const at = progress.current?.title
-                ? ` A few batches of up to ${CONTENTS_LIMIT} at once; the latest starts at “${progress.current.title}”.`
-                : "";
-            /*
-             * The phase **is** the headline. It used to be "Copying from the server." with the phase
-             * underneath, directly below a section already titled "Copying from the server" — the
-             * same sentence twice, and the one line that said what was actually happening demoted to
-             * a footnote.
-             */
-            return {
-                stage,
-                bars,
-                moving: true,
-                label: "copying",
-                headline: progress.phase ? phaseWords[progress.phase] : "Copying from the server.",
-                ...(at && { detail: at.trim() })
-            };
-        }
+        case "copying":
+            return describeCopying(progress, bars, rows, filesLeft);
         case "waiting": {
             const seconds = progress.resumesAt
                 ? Math.max(0, Math.round((Date.parse(progress.resumesAt) - now) / 1000))
@@ -799,43 +714,8 @@ export function describeCopy(
                 ...(seconds !== undefined && { detail: `Resuming in ${seconds}s.` })
             };
         }
-        case "done": {
-            // What the pass did, not what the machine holds — the usage line above already says that,
-            // and after an incremental pass the two are wildly different numbers.
-            const did = progress.containers === 0 ? "Nothing had changed." : `${copied}${size} arrived.`;
-            const at = progress.finishedAt ? ` at ${new Date(progress.finishedAt).toLocaleTimeString()}` : "";
-            const checks = `Last checked${at}; it checks again when the app starts, and every few hours.`;
-            /*
-             * **The claim is about both halves, so the sentence names both.**
-             *
-             * "Everything this account can read is on this machine" was said on the rows alone, and
-             * the files it did not mention are the half that decides whether a container can actually
-             * be *opened*. Where the app is too old to report them the sentence says that outright:
-             * an admission is the one honest answer, and a silence here reads as a yes.
-             */
-            if (!files) {
-                return {
-                    stage,
-                    // A finished copy is a sentence. See `barsFor`.
-                    bars: [],
-                    moving: false,
-                    label: "up to date",
-                    headline:
-                        "Finished — everything this account can read is on this machine, as far as its containers go.",
-                    detail: `${did} This app is too old to say whether their files came too. ${checks}`
-                };
-            }
-            const withFiles =
-                files.copied > 0 ? ` ${files.copied} ${files.copied === 1 ? "file" : "files"} came with them.` : "";
-            return {
-                stage,
-                bars: [],
-                moving: false,
-                label: "up to date",
-                headline: "Finished — everything this account can read is on this machine, files and all.",
-                detail: `${did}${withFiles} ${checks}`
-            };
-        }
+        case "done":
+            return describeDone(progress, files, `${copied}${size}`);
         case "stopped":
             return {
                 stage,
@@ -855,6 +735,136 @@ export function describeCopy(
                 detail: "It is tried again when the app starts, and every few hours."
             };
     }
+}
+
+/** {@link describeCopy} with no walk to report on: the file queue alone, or nothing. */
+function describeFilesOnly(files: FileCopyProgress | undefined): CopyStatus | undefined {
+    /*
+     * **No walk to report on, which is not the same as nothing happening.**
+     *
+     * The rows arrive over the container push (ADR 0103) on a machine that has never run a walk,
+     * so `backfill` is null there while files are streaming in over the same socket. Returning
+     * `undefined` for that hid the file queue behind the absence of the *other* queue — the panel
+     * drew nothing at all, which is what a copy that is doing nothing also looks like.
+     */
+    if (!files || (files.waiting === 0 && files.copied === 0)) {
+        return undefined;
+    }
+    const idle: BackfillProgress = {
+        state: "idle",
+        containers: 0,
+        discovered: 0,
+        requests: 0,
+        skipped: 0,
+        bytes: 0
+    };
+    const size = files.bytes > 0 ? `, ${formatBytes(files.bytes)}` : "";
+    return files.waiting > 0
+        ? {
+              stage: "copying",
+              // `never` for the rows: there is no walk here, so there is no containers row to
+              // draw. Passing a moving stage put an empty "0 copied so far" bar beside the files.
+              bars: barsFor(idle, files, "never"),
+              moving: true,
+              label: "copying files",
+              headline: `Copying files — ${files.waiting} still to come.`,
+              detail: `${files.copied} on this machine${size}.`
+          }
+        : {
+              stage: "done",
+              bars: [],
+              moving: false,
+              label: "up to date",
+              headline: "Finished — the files this connection asked for are all on this machine.",
+              detail: `${files.copied} ${files.copied === 1 ? "file" : "files"}${size}.`
+          };
+}
+
+/** The `copying` stage: either the rows still arriving, or the rows done and the files not. */
+function describeCopying(progress: BackfillProgress, bars: CopyBar[], rows: CopyStage, filesLeft: number): CopyStatus {
+    /*
+     * **The rows are done and the files are not.** Its own sentence, because the generic one
+     * ("Copying from the server") under a full containers bar and a half-empty files bar is
+     * the panel inviting somebody to read the first bar and stop. What is true here is worth
+     * a whole line: the tree is here, the bytes in it are not, and opening a file now is the
+     * one thing that will not work.
+     */
+    if (rows === "done") {
+        return {
+            stage: "copying",
+            bars,
+            moving: true,
+            label: "copying files",
+            headline: `Containers are all here. ${filesLeft} ${filesLeft === 1 ? "file is" : "files are"} still on the way.`,
+            detail: "A file that has not arrived cannot be opened offline yet; the rest can."
+        };
+    }
+    /*
+     * **A batch, not a container — and now several batches at once.**
+     *
+     * The pass reports `chunk[0]` of a chunk of up to `CONTENTS_LIMIT`, and then spends that
+     * chunk's whole cost — children, text projections, blob bytes and documents for all
+     * hundred — before the name changes. Said as "Now at X" it reads as one container taking
+     * twenty seconds, and the honest version of that sentence is the one that mentions the
+     * other ninety-nine. Since the first copy fetches several chunks at a time, the one named
+     * here is the most recently started of them rather than the only one in flight, and the
+     * sentence says that too: a name that jumps about is otherwise a copy that looks lost.
+     */
+    const at = progress.current?.title
+        ? ` A few batches of up to ${CONTENTS_LIMIT} at once; the latest starts at “${progress.current.title}”.`
+        : "";
+    /*
+     * The phase **is** the headline. It used to be "Copying from the server." with the phase
+     * underneath, directly below a section already titled "Copying from the server" — the
+     * same sentence twice, and the one line that said what was actually happening demoted to
+     * a footnote.
+     */
+    return {
+        stage: "copying",
+        bars,
+        moving: true,
+        label: "copying",
+        headline: progress.phase ? phaseWords[progress.phase] : "Copying from the server.",
+        ...(at && { detail: at.trim() })
+    };
+}
+
+/** The `done` stage. `arrived` is the pass's own count and size, already worded. */
+function describeDone(progress: BackfillProgress, files: FileCopyProgress | undefined, arrived: string): CopyStatus {
+    // What the pass did, not what the machine holds — the usage line above already says that,
+    // and after an incremental pass the two are wildly different numbers.
+    const did = progress.containers === 0 ? "Nothing had changed." : `${arrived} arrived.`;
+    const at = progress.finishedAt ? ` at ${new Date(progress.finishedAt).toLocaleTimeString()}` : "";
+    const checks = `Last checked${at}; it checks again when the app starts, and every few hours.`;
+    /*
+     * **The claim is about both halves, so the sentence names both.**
+     *
+     * "Everything this account can read is on this machine" was said on the rows alone, and
+     * the files it did not mention are the half that decides whether a container can actually
+     * be *opened*. Where the app is too old to report them the sentence says that outright:
+     * an admission is the one honest answer, and a silence here reads as a yes.
+     */
+    if (!files) {
+        return {
+            stage: "done",
+            // A finished copy is a sentence. See `barsFor`.
+            bars: [],
+            moving: false,
+            label: "up to date",
+            headline: "Finished — everything this account can read is on this machine, as far as its containers go.",
+            detail: `${did} This app is too old to say whether their files came too. ${checks}`
+        };
+    }
+    const withFiles =
+        files.copied > 0 ? ` ${files.copied} ${files.copied === 1 ? "file" : "files"} came with them.` : "";
+    return {
+        stage: "done",
+        bars: [],
+        moving: false,
+        label: "up to date",
+        headline: "Finished — everything this account can read is on this machine, files and all.",
+        detail: `${did}${withFiles} ${checks}`
+    };
 }
 
 /**

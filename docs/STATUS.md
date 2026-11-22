@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-22 (later) — the code was refactored for the ICSA showcase; behaviour is meant to be unchanged.**
+Every function outside the tests is ≤ 50 lines (`max-lines-per-function`, an error now; it was 254
+functions over 50 and 19 over 300), and duplicated code went from 361 jscpd clones to 191 (2.2% → 1.2%
+of lines), with `npm run dupes:check` failing `check` on any new one. Shared code that came out of it:
+`consoleLogger` and friends in `plugin-sdk-server`, `@note/ui/lib/*` (hit rows, embedded reader,
+separator drag, autosave, file chooser, pane width), `Glyph`, `scripts/lib/`, one `notePluginConfig` for
+the plugins' Vite configs. Four independent reviews read every commit for behaviour changes and found
+none; typecheck, build, 4,084 unit and 919 server integration tests are green. **Not run: `test:e2e`,
+`test:desktop`, `test:offline`** — see below for what was. Real bugs found on the way and fixed: the
+agent's `remember` lost its result for workflows; a created-date-only search never asked; a dragged
+block highlighted from the top of the document; a file in a wiki table's caption was never fetched;
+chat's check-now never spun. **`packages/desktop/src` changed a great deal (origin, core, store, sync)
+and reaches nobody until an installer is published**; the plugin services and the server reach an
+instance with the next tag.
+
 **2026-11-22 — desktop 1.0.37 and android 1.0.19 are published; the cluster is still on v1.0.50.**
 This checkout is a fresh clone, and the deployment state, the cluster6 certificates, the FCM key and
 both signing files were copied into `infra/tofu` and `packages/android/app` from the previous checkout

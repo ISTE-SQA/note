@@ -150,17 +150,13 @@ export function toSearchQuery(
 }
 
 /** One controller's refs and its debounce-and-abort bookkeeping, shared by the functions below. */
-interface SearchState {
+interface SearchState extends Pick<
+    SearchController,
+    "term" | "filters" | "hits" | "status" | "error" | "hasMore" | "loadingMore"
+> {
     readonly runner: SearchRunner;
     readonly limit: number;
     readonly debounceMs: number;
-    readonly term: Ref<string>;
-    readonly filters: SearchFilters;
-    readonly hits: Ref<SearchHit[]>;
-    readonly status: Ref<SearchStatus>;
-    readonly error: Ref<string | undefined>;
-    readonly hasMore: Ref<boolean>;
-    readonly loadingMore: Ref<boolean>;
     timer: ReturnType<typeof setTimeout> | undefined;
     inFlight: AbortController | undefined;
     /**
@@ -278,8 +274,8 @@ function schedule(state: SearchState): void {
     }, state.debounceMs);
 }
 
-/** A search surface's controller: its own term, filters and results, debounced and abortable. */
-export function createSearchController(options: SearchControllerOptions = {}): SearchController {
+/** A controller's refs, in the order the controller always created them, and its empty bookkeeping. */
+function createSearchState(options: SearchControllerOptions): SearchState {
     const term = ref("");
     const filters = reactive<SearchFilters>({ types: [...(options.types ?? [])] });
     const hits = shallowRef<SearchHit[]>([]);
@@ -303,6 +299,13 @@ export function createSearchController(options: SearchControllerOptions = {}): S
         inFlight: undefined,
         ticket: 0
     };
+    return state;
+}
+
+/** A search surface's controller: its own term, filters and results, debounced and abortable. */
+export function createSearchController(options: SearchControllerOptions = {}): SearchController {
+    const state = createSearchState(options);
+    const { term, filters, hits, status, error, hasMore, loadingMore } = state;
 
     const stop = watch(
         () =>

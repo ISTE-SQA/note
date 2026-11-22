@@ -97,6 +97,19 @@ function onFrame(frame: Record<string, unknown>, h: Handshake): void {
     }
 }
 
+/** Hands every frame the socket receives to {@link onFrame}; a message that is not JSON is ignored. */
+function listenForFrames(socket: DdpSocket, h: Handshake): void {
+    socket.addEventListener("message", ((event: { data: unknown }) => {
+        let frame: Record<string, unknown>;
+        try {
+            frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+        } catch {
+            return;
+        }
+        onFrame(frame, h);
+    }) as (event: never) => void);
+}
+
 /**
  * One gesture's socket: signed in, subscribed to the account's app-interaction and message streams,
  * and holding what arrives on them until it is asked for or closed.
@@ -142,31 +155,23 @@ export class SurfaceListener {
                 listener.wake();
                 fail("RocketChat closed the realtime connection");
             }) as (event: never) => void);
-            socket.addEventListener("message", ((event: { data: unknown }) => {
-                let frame: Record<string, unknown>;
-                try {
-                    frame = JSON.parse(String(event.data)) as Record<string, unknown>;
-                } catch {
-                    return;
-                }
-                onFrame(frame, {
-                    userId,
-                    token,
-                    send,
-                    fail,
-                    ready: (ids) => {
-                        for (const id of ids) {
-                            subs.delete(String(id));
-                        }
-                        if (subs.size === 0 && !settled) {
-                            settled = true;
-                            clearTimeout(timer);
-                            resolve(listener);
-                        }
-                    },
-                    take: (changed) => listener.take(changed)
-                });
-            }) as (event: never) => void);
+            listenForFrames(socket, {
+                userId,
+                token,
+                send,
+                fail,
+                ready: (ids) => {
+                    for (const id of ids) {
+                        subs.delete(String(id));
+                    }
+                    if (subs.size === 0 && !settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(listener);
+                    }
+                },
+                take: (changed) => listener.take(changed)
+            });
         });
     }
 
